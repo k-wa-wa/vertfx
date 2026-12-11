@@ -144,8 +144,9 @@ function FlowWorkspace({
       listeningOutId,
       iface: state.interface,
       devices: state.devices,
+      debug: settings.debug,
     }),
-    [listeningOutId, state.devices, state.interface, status],
+    [listeningOutId, settings.debug, state.devices, state.interface, status],
   );
 
   // サーバーから新しい graph が届いたときは座標もサーバーを正として描き直す（ドラッグ中のみ手元を優先）

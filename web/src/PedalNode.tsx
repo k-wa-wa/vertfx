@@ -1,7 +1,7 @@
 import { createContext, memo, useContext, useRef } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
-import type { DeviceInfo, GraphNode, Product, Status } from "./api";
-import { formatInputPort, formatOutputPort, genreToneClass, parsePort } from "./params";
+import type { DeviceInfo, GraphNode, ParamSpec, Product, Status } from "./api";
+import { formatInputPort, formatOutputPort, genreToneClass, parsePort, toNorm } from "./params";
 
 /** 配線が変わったときだけ変わるもの（React Flow に渡す） */
 export interface PedalNodeData extends Record<string, unknown> {
@@ -22,6 +22,8 @@ export interface NodeLive {
   /** 今開いているインターフェース（none は使っていない） */
   iface: string;
   devices: DeviceInfo[];
+  /** デバッグモード（箱の処理負荷を見せる） */
+  debug: boolean;
 }
 
 export const NodeLiveContext = createContext<NodeLive>({
@@ -29,6 +31,7 @@ export const NodeLiveContext = createContext<NodeLive>({
   listeningOutId: null,
   iface: "none",
   devices: [],
+  debug: false,
 });
 
 /** 入出力の箱に出すもの */
@@ -77,6 +80,56 @@ function formatLoad(load: number): string {
   return `${Math.round(pct)}%`;
 }
 
+/** 実機の並び順に合わせてつまみを並べる（未指定の製品や未知の項目は定義順） */
+const PEDAL_KNOB_ORDER: Record<string, readonly string[]> = {
+  bd2: ["level", "tone", "gain"],
+  ts808: ["drive", "level", "tone"],
+  janray: ["volume", "gain", "bass", "treble"],
+};
+
+function visiblePedalParams(product: Product | undefined): ParamSpec[] {
+  if (!product) return [];
+  const visible = product.params.filter((p) => !p.advanced);
+  const order = PEDAL_KNOB_ORDER[product.id];
+  if (!order) return visible;
+  const rank = new Map(order.map((id, i) => [id, i]));
+  return [...visible].sort(
+    (a, b) => (rank.get(a.id) ?? order.length) - (rank.get(b.id) ?? order.length),
+  );
+}
+
+function pedalKnobGridClass(productId: string, count: number): string {
+  if (productId === "ts808") return "pedal-knobs-tri";
+  if (count <= 1) return "pedal-knobs-1";
+  if (count === 2 || count === 4) return "pedal-knobs-2";
+  return "pedal-knobs-3";
+}
+
+/** キャンバス上のペダルに描く表示専用の小さなつまみ（Knob.tsx と同じ 270 度回転） */
+function PedalKnob({ label, norm }: { label: string; norm: number }) {
+  const angle = -135 + norm * 270;
+  const rad = ((angle - 90) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+
+  return (
+    <div className="pedal-knob">
+      <svg viewBox="0 0 36 36" className="pedal-knob-svg" aria-hidden="true">
+        <circle cx="18" cy="18" r="14.5" className="pedal-knob-skirt" />
+        <circle cx="18" cy="18" r="11" className="pedal-knob-cap" />
+        <line
+          x1={18 + 2.5 * cos}
+          y1={18 + 2.5 * sin}
+          x2={18 + 10.5 * cos}
+          y2={18 + 10.5 * sin}
+          className="pedal-knob-pointer"
+        />
+      </svg>
+      <span className="pedal-knob-label">{label}</span>
+    </div>
+  );
+}
+
 export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProps<PedalFlowNode>) {
   const live = useContext(NodeLiveContext);
   const { node, product } = d;
@@ -89,6 +142,11 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
 
   const genre = isInput || isOutput ? "io" : product?.genre;
   const toneClass = genreToneClass(genre);
+  const isPedal = !isMissing && (genre === "drive" || genre === "space");
+  const productId = product?.id ?? "";
+  const productClass =
+    isPedal && productId ? `product-${productId.replace(/[^a-z0-9_-]/gi, "-")}` : "";
+  const pedalParams = isPedal ? visiblePedalParams(product) : [];
 
   const title =
     product?.name ?? (isInput ? "入力" : isOutput ? "出力" : node.kind);
@@ -146,6 +204,9 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
       className={[
         "pedal-node",
         toneClass,
+        isPedal ? "is-pedal" : "",
+        productClass,
+        live.debug ? "is-debug" : "",
         node.bypass && isEffect ? "is-bypass" : "",
         isMissing ? "is-missing" : "",
         selected ? "is-selected" : "",
@@ -227,6 +288,23 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
                   LIM {limiting ? limiterDb.toFixed(1) : "0"}
                 </span>
               </div>
+            </div>
+          </div>
+        ) : isPedal ? (
+          <div className="pedal-stomp">
+            <div className="pedal-face">
+              <div className={`pedal-knobs ${pedalKnobGridClass(productId, pedalParams.length)}`}>
+                {pedalParams.map((p) => (
+                  <PedalKnob
+                    key={p.id}
+                    label={p.label}
+                    norm={toNorm(p, node.params[p.id] ?? p.default)}
+                  />
+                ))}
+              </div>
+            </div>
+            <div className="pedal-footswitch" aria-hidden="true">
+              <div className="pedal-footswitch-cap" />
             </div>
           </div>
         ) : (

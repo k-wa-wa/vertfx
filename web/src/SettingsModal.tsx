@@ -33,7 +33,7 @@ export function SettingsModal({ settings, onChange, onClose }: Props) {
             <span className="settings-text">
               <span className="settings-label">デバッグモード</span>
               <span className="settings-desc">
-                上のバーに、リミッター・DSP 負荷・未収束を出す
+                上のバーに、リミッター・DSP 負荷・未収束を出し、箱に処理負荷を出す
               </span>
             </span>
             <input
