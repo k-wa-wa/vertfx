@@ -11,7 +11,10 @@ use vertfx::dsp::bd2::BASE_RATE;
 use vertfx::dsp::chain::Chain;
 use vertfx::dsp::convolver::Ir;
 use vertfx::dsp::nam::{self, NamModel};
+use vertfx::dsp::nodes::Resources;
 use vertfx::engine::{MAX_BLOCK, Shared};
+use vertfx::graph::GraphStore;
+use vertfx::input;
 use vertfx::output::{self, OutputManager};
 use vertfx::params::{self, PARAMS, SharedParams};
 use vertfx::server::{self, App};
@@ -40,6 +43,9 @@ enum Cmd {
         /// NAM のモデル（.nam）を置いたディレクトリ
         #[arg(long, env = "VERTFX_NAMS", default_value = "nams")]
         nams: PathBuf,
+        /// 配線を保存するファイル（無ければ入力と出力だけから始める）
+        #[arg(long, env = "VERTFX_GRAPH", default_value = "graph.json")]
+        graph: PathBuf,
         /// 起動時の出し先（browser か、devices で表示される id）
         #[arg(long, default_value = output::BROWSER_ID)]
         output: String,
@@ -83,8 +89,9 @@ fn main() -> Result<()> {
             samples,
             irs,
             nams,
+            graph,
             output,
-        } => serve(listen, samples, irs, nams, output),
+        } => serve(listen, samples, irs, nams, graph, output),
         Cmd::Render {
             input,
             output,
@@ -237,6 +244,7 @@ fn serve(
     samples_dir: PathBuf,
     irs_dir: PathBuf,
     nams_dir: PathBuf,
+    graph_path: PathBuf,
     output_id: String,
 ) -> Result<()> {
     let t0 = Instant::now();
@@ -260,10 +268,26 @@ fn serve(
 
     let irs = load_irs(&irs_dir)?;
     let nams = load_nams(&nams_dir)?;
-    let shared = Shared::new(samples, irs, nams);
-    fit_cab_type(&shared.params, shared.irs.len());
-    fit_amp_type(&shared.params, shared.nams.len());
-    let shared = Arc::new(shared);
+    let res = Arc::new(Resources {
+        nams,
+        irs: irs.into_iter().map(Arc::new).collect(),
+    });
+    let graph = GraphStore::load(Some(&graph_path), res, MAX_BLOCK)?;
+    tracing::info!("配線: {}", graph_path.display());
+    let input_list = input::list_inputs();
+    let saved_input = graph.input();
+    let shared = Arc::new(Shared::new(samples, graph));
+    if saved_input != input::WAV_ID {
+        // 前回の入力デバイスを開く。開けなければ WAV のままにして知らせる
+        match shared.input.select(&saved_input) {
+            Ok(ring) => shared.graph.send_input(ring)?,
+            Err(e) => {
+                tracing::warn!("前回の入力 {saved_input} を開けない。WAV にする: {e:#}");
+                shared.input.select(input::WAV_ID)?;
+                shared.graph.set_input(input::WAV_ID);
+            }
+        }
+    }
     let (audio_tx, _) = broadcast::channel(64);
     let (events_tx, _) = broadcast::channel(256);
     let app = Arc::new(App {
@@ -272,6 +296,7 @@ fn serve(
         audio_tx,
         events_tx,
         output_list: output::list_outputs(),
+        input_list,
     });
     app.outputs.select(&output_id)?;
 

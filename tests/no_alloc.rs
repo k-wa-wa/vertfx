@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use vertfx::dsp::convolver::Ir;
 use vertfx::dsp::nam::NamModel;
-use vertfx::engine::{Engine, Shared};
-use vertfx::params;
+use vertfx::dsp::nodes::Resources;
+use vertfx::engine::{Engine, MAX_BLOCK, Shared};
+use vertfx::graph::GraphStore;
 use vertfx::wav::Sample;
 
 struct CountingAlloc;
@@ -58,50 +59,67 @@ fn sample(name: &str, len: usize) -> Sample {
 fn render_does_not_allocate() {
     let ir = |name: &str, d: usize| {
         let h: Vec<f64> = (0..600).map(|i| if i == d { 1.0 } else { 0.0 }).collect();
-        Ir::from_samples(name, &h, 48000.0).unwrap()
+        Arc::new(Ir::from_samples(name, &h, 48000.0).unwrap())
     };
     let nam = |name: &str| {
         let path = format!(
             "{}/tests/fixtures/nam/{name}.nam",
             env!("CARGO_MANIFEST_DIR")
         );
-        NamModel::load(std::path::Path::new(&path), vertfx::engine::MAX_BLOCK).unwrap()
+        NamModel::load(std::path::Path::new(&path), MAX_BLOCK).unwrap()
     };
+    let res = Arc::new(Resources {
+        nams: vec![nam("wavenet_a1_standard"), nam("lstm")],
+        irs: vec![ir("x", 0), ir("y", 5)],
+    });
+    let graph = GraphStore::load(None, res, MAX_BLOCK).unwrap();
+    // in → BD-2 → NAM → IR → out と、in → 簡易キャビ → out の並列
+    let bd2 = graph.add_node("bd2", 0.0, 0.0).unwrap();
+    let amp = graph.add_node("nam:wavenet_a1_standard", 0.0, 0.0).unwrap();
+    let cab = graph.add_node("ir:x", 0.0, 0.0).unwrap();
+    let eq = graph.add_node("cab_eq", 0.0, 0.0).unwrap();
+    graph.connect("in", &bd2).unwrap();
+    graph.connect(&bd2, &amp).unwrap();
+    graph.connect(&amp, &cab).unwrap();
+    graph.connect(&cab, "out").unwrap();
+    graph.connect("in", &eq).unwrap();
+    graph.connect(&eq, "out").unwrap();
+
     let shared = Arc::new(Shared::new(
         vec![sample("a", 48000), sample("b", 30000)],
-        vec![ir("x", 0), ir("y", 5)],
-        vec![nam("wavenet_a1_standard"), nam("lstm")],
+        graph,
     ));
     let mut engine = Engine::new(shared.clone());
     let mut out = vec![0f32; 480];
     shared.playing.store(true, Ordering::Relaxed);
 
-    COUNTING.with(|c| c.set(true));
+    let g = &shared.graph;
+    let mut extra: Option<String> = None;
+    let mut cable: Option<String> = None;
     for i in 0..300 {
-        // 再生中にパラメータ・音源・ループ・シーク・バイパスを変える
-        shared
-            .params
-            .set(params::find("gain").unwrap(), (i % 10) as f64 / 10.0);
-        shared
-            .params
-            .set(params::find("tone_cap_nf").unwrap(), 18.0 + i as f64 * 0.2);
-        shared
-            .params
-            .set(params::find("bypass").unwrap(), ((i / 50) % 2) as f64);
-        // アンプのつまみと種類（OFF → NAM 2 つ → 回路モデル）を動かす
-        shared
-            .params
-            .set(params::find("amp_volume").unwrap(), (i % 7) as f64 / 7.0);
-        shared
-            .params
-            .set(params::find("amp_type").unwrap(), ((i / 30) % 4) as f64);
-        shared
-            .params
-            .set(params::find("nam_input_db").unwrap(), (i % 5) as f64);
-        // キャビの種類を 簡易 EQ → IR x → IR y と切り替える
-        shared
-            .params
-            .set(params::find("cab_type").unwrap(), ((i / 40) % 3) as f64);
+        // 制御スレッドの操作（ヒープを使ってよい）: つまみ・ON/OFF・配線・ノードの追加と削除
+        g.set_param(&bd2, "gain", (i % 10) as f64 / 10.0).unwrap();
+        g.set_param(&bd2, "tone_cap_nf", 18.0 + i as f64 * 0.2)
+            .unwrap();
+        g.set_param(&amp, "input_db", (i % 5) as f64).unwrap();
+        g.set_param("out", "master_db", -((i % 6) as f64)).unwrap();
+        g.set_bypass(&bd2, (i / 50) % 2 == 1).unwrap();
+        if i % 40 == 10 {
+            let id = g.add_node("lstm_missing_check", 0.0, 0.0);
+            assert!(id.is_err(), "知らない製品は置けない");
+            let n = g.add_node("nam:lstm", 0.0, 0.0).unwrap();
+            cable = Some(g.connect(&bd2, &n).unwrap());
+            g.connect(&n, "out").unwrap();
+            extra = Some(n);
+        }
+        if i % 40 == 25 {
+            if let Some(c) = cable.take() {
+                g.disconnect(&c).unwrap();
+            }
+            if let Some(n) = extra.take() {
+                g.remove_node(&n).unwrap();
+            }
+        }
         if i == 100 {
             shared.current.store(1, Ordering::Relaxed);
         }
@@ -112,9 +130,11 @@ fn render_does_not_allocate() {
         if i == 200 {
             shared.seek.store(5000, Ordering::Relaxed);
         }
+        COUNTING.with(|c| c.set(true));
         engine.render(&mut out);
+        COUNTING.with(|c| c.set(false));
+        let _ = g.take_loads();
     }
-    COUNTING.with(|c| c.set(false));
 
     assert_eq!(
         ALLOCS.load(Ordering::Relaxed),
@@ -122,4 +142,5 @@ fn render_does_not_allocate() {
         "Engine::render がヒープを確保・解放した"
     );
     assert!(out.iter().all(|v| v.is_finite()));
+    assert!(out.iter().any(|v| v.abs() > 1e-4), "音が出ていない");
 }

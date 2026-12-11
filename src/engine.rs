@@ -1,4 +1,4 @@
-//! 音声エンジン: 音源の再生（ループ・区間指定）とエフェクトチェーンを回す。
+//! 音声エンジン: 入力（音源のループ再生か USB 入力）と、配線（`crate::rig`）を回す。
 //! `Engine::render` は音声スレッドから呼ばれる。ヒープ確保・ロック・I/O をしない。
 //! 制御スレッドとは `Shared` の原子変数だけでやりとりする。
 
@@ -6,10 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use crate::dsp::bd2::BASE_RATE;
-use crate::dsp::chain::Chain;
-use crate::dsp::convolver::Ir;
-use crate::dsp::nam::NamModel;
-use crate::params::SharedParams;
+use crate::graph::GraphStore;
+use crate::input::InputManager;
+use crate::rig::Rig;
 use crate::wav::Sample;
 
 /// 一度に処理する最大のフレーム数
@@ -61,6 +60,8 @@ pub struct Meters {
     pub dsp_load: AtomicF32,
     /// アンプの回路の解が収束しなかった回数（エンジンを作ってからの累計）
     pub amp_failures: AtomicU64,
+    /// USB 入力が足りなかったサンプル数（累計）
+    pub input_underruns: AtomicU64,
 }
 
 impl Default for Meters {
@@ -71,19 +72,19 @@ impl Default for Meters {
             limiter_gain: AtomicF32::new(1.0),
             dsp_load: AtomicF32::new(0.0),
             amp_failures: AtomicU64::new(0),
+            input_underruns: AtomicU64::new(0),
         }
     }
 }
 
 /// 制御スレッドと音声スレッドで共有する状態
 pub struct Shared {
-    pub params: SharedParams,
     /// 起動時に読み込んだ音源。以後は変えない（音声スレッドで解放が起きないようにする）
     pub samples: Vec<Arc<Sample>>,
-    /// 起動時に読み込んだキャビの IR。以後は変えない
-    pub irs: Vec<Arc<Ir>>,
-    /// 起動時に読み込んだ NAM（チェーンはこれを複製して使う）。以後は変えない
-    pub nams: Vec<NamModel>,
+    /// 配線（ノード・ケーブル・つまみの値）
+    pub graph: GraphStore,
+    /// 入力の選択（WAV か デバイス）
+    pub input: InputManager,
     pub current: AtomicUsize,
     pub playing: AtomicBool,
     /// ループ区間（フレーム）。loop_end が 0 なら最後まで
@@ -97,12 +98,11 @@ pub struct Shared {
 }
 
 impl Shared {
-    pub fn new(samples: Vec<Sample>, irs: Vec<Ir>, nams: Vec<NamModel>) -> Self {
+    pub fn new(samples: Vec<Sample>, graph: GraphStore) -> Self {
         Self {
-            params: SharedParams::new(),
             samples: samples.into_iter().map(Arc::new).collect(),
-            irs: irs.into_iter().map(Arc::new).collect(),
-            nams,
+            graph,
+            input: InputManager::default(),
             current: AtomicUsize::new(0),
             playing: AtomicBool::new(false),
             loop_start: AtomicU64::new(0),
@@ -124,7 +124,7 @@ impl Shared {
 
 pub struct Engine {
     shared: Arc<Shared>,
-    chain: Chain,
+    rig: Rig,
     sample_idx: usize,
     pos: usize,
     play_gain: f64,
@@ -134,13 +134,14 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// DSP の初期化（空回しを含む）をするので、音声スレッドを始める前に呼ぶ
+    /// 配線の部品を全部作る（回路モデルの空回しを含む）ので、音声スレッドを始める前に呼ぶ
     pub fn new(shared: Arc<Shared>) -> Self {
-        let chain = Chain::new(MAX_BLOCK, &shared.irs, &shared.nams);
+        let ring = shared.input.reattach();
+        let rig = shared.graph.build_rig(ring);
         let sample_idx = shared.current.load(Ordering::Relaxed);
         Self {
             shared,
-            chain,
+            rig,
             sample_idx,
             pos: 0,
             play_gain: 0.0,
@@ -160,7 +161,11 @@ impl Engine {
     fn render_block(&mut self, out: &mut [f32]) {
         let n = out.len();
         let shared = &*self.shared;
-        self.chain.apply_params(&shared.params);
+        if shared.input.is_device() {
+            let m = self.rig.process(None, out);
+            self.store_meters(m);
+            return;
+        }
 
         let idx = shared.current.load(Ordering::Relaxed);
         if idx != self.sample_idx {
@@ -210,16 +215,20 @@ impl Engine {
             _ => input.fill(0.0),
         }
 
-        let m = self.chain.process(&self.input[..n], out);
-        shared.meters.in_peak.fetch_max(m.in_peak);
-        shared.meters.out_peak.fetch_max(m.out_peak);
-        let lg = shared.meters.limiter_gain.load();
-        if m.limiter_gain < lg {
-            shared.meters.limiter_gain.store(m.limiter_gain);
+        let m = self.rig.process(Some(&self.input[..n]), out);
+        self.store_meters(m);
+    }
+
+    fn store_meters(&self, m: crate::rig::RigMeters) {
+        let meters = &self.shared.meters;
+        meters.in_peak.fetch_max(m.in_peak);
+        meters.out_peak.fetch_max(m.out_peak);
+        if m.limiter_gain < meters.limiter_gain.load() {
+            meters.limiter_gain.store(m.limiter_gain);
         }
-        shared
-            .meters
-            .amp_failures
-            .store(m.amp_failures, Ordering::Relaxed);
+        meters.amp_failures.store(m.amp_failures, Ordering::Relaxed);
+        meters
+            .input_underruns
+            .fetch_add(m.input_underruns, Ordering::Relaxed);
     }
 }

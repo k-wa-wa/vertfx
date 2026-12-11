@@ -24,9 +24,10 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
 use crate::dsp::bd2::BASE_RATE;
+use crate::dsp::nodes::GENRES;
 use crate::engine::Shared;
+use crate::input::InputInfo;
 use crate::output::{self, FRAME_SAMPLES, OutputManager};
-use crate::params::{self, PARAMS};
 
 #[derive(RustEmbed)]
 #[folder = "web/dist"]
@@ -40,6 +41,8 @@ pub struct App {
     pub events_tx: broadcast::Sender<String>,
     /// 起動時に列挙した出し先（ALSA の列挙は遅く、ログも出すので毎回はしない）
     pub output_list: Vec<output::OutputInfo>,
+    /// 起動時に列挙した入力（WAV ＋ 入力デバイス）
+    pub input_list: Vec<InputInfo>,
 }
 
 pub async fn serve(app: Arc<App>, addr: SocketAddr) -> Result<()> {
@@ -89,15 +92,6 @@ async fn static_handler(uri: Uri) -> Response {
 
 fn state_json(app: &App) -> Value {
     let sh = &app.shared;
-    let params: Vec<Value> = PARAMS
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let mut v = serde_json::to_value(p).unwrap();
-            v["value"] = json!(sh.params.get(i));
-            v
-        })
-        .collect();
     let samples: Vec<Value> = sh
         .samples
         .iter()
@@ -118,15 +112,14 @@ fn state_json(app: &App) -> Value {
     let rate = BASE_RATE as f64;
     json!({
         "t": "state",
-        "params": params,
+        "catalog": {
+            "genres": GENRES,
+            "products": sh.graph.resources().catalog(),
+        },
+        "graph": sh.graph.view(),
+        "inputs": app.input_list,
+        "input": sh.input.current(),
         "samples": samples,
-        // cab_type の番号に対応する名前（0 は簡易 EQ）
-        "cab_types": std::iter::once("簡易 EQ").chain(sh.irs.iter().map(|ir| ir.name.as_str())).collect::<Vec<_>>(),
-        // amp_type の番号に対応する名前と種類（0 は OFF、最後は回路モデル）
-        "amp_types": std::iter::once(json!({"name": "OFF", "kind": "off"}))
-            .chain(sh.nams.iter().map(|m| json!({"name": m.name, "kind": "nam"})))
-            .chain(std::iter::once(json!({"name": "回路モデル Deluxe（実験的）", "kind": "circuit"})))
-            .collect::<Vec<_>>(),
         "transport": {
             "sample": cur,
             "playing": sh.playing.load(Ordering::Relaxed),
@@ -160,6 +153,8 @@ async fn api_state(State(app): State<Arc<App>>) -> Json<Value> {
 async fn status_loop(app: Arc<App>) {
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut last_amp_failures = 0u64;
+    let mut last_underruns = 0u64;
+    let mut tick_count = 0u64;
     loop {
         tick.tick().await;
         if app.events_tx.receiver_count() == 0 {
@@ -172,6 +167,14 @@ async fn status_loop(app: Arc<App>) {
         let amp_failures = fails.checked_sub(last_amp_failures).unwrap_or(fails);
         last_amp_failures = fails;
         let db = |v: f32| if v > 1e-6 { 20.0 * v.log10() } else { -120.0 };
+        let underruns = m.input_underruns.load(Ordering::Relaxed);
+        let input_underruns = underruns.saturating_sub(last_underruns);
+        last_underruns = underruns;
+        let node_loads = sh.graph.take_loads();
+        tick_count += 1;
+        if tick_count.is_multiple_of(10) {
+            sh.graph.save_if_dirty();
+        }
         let msg = json!({
             "t": "status",
             "position": sh.position.load(Ordering::Relaxed) as f64 / BASE_RATE as f64,
@@ -181,6 +184,8 @@ async fn status_loop(app: Arc<App>) {
             "limiter_db": db(m.limiter_gain.take(1.0)),
             "dsp_load": m.dsp_load.take(0.0),
             "amp_failures": amp_failures,
+            "input_underruns": input_underruns,
+            "node_loads": node_loads,
             "clients": app.audio_tx.receiver_count(),
         });
         let _ = app.events_tx.send(msg.to_string());
@@ -194,9 +199,37 @@ async fn ws_handler(ws: WebSocketUpgrade, State(app): State<Arc<App>>) -> Respon
 #[derive(Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 enum Command {
-    Param {
+    AddNode {
+        kind: String,
+        x: f64,
+        y: f64,
+    },
+    RemoveNode {
         id: String,
+    },
+    MoveNode {
+        id: String,
+        x: f64,
+        y: f64,
+    },
+    Connect {
+        from: String,
+        to: String,
+    },
+    Disconnect {
+        id: String,
+    },
+    NodeParam {
+        id: String,
+        param: String,
         v: f64,
+    },
+    NodeBypass {
+        id: String,
+        on: bool,
+    },
+    Input {
+        id: String,
     },
     Play {
         playing: bool,
@@ -298,7 +331,8 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
                 }
             }
             other => {
-                if let Err(e) = apply_command(&app, other) {
+                // ノードを作るのは重いことがある（回路モデルの空回し）ので、非同期の実行を止めないようにする
+                if let Err(e) = tokio::task::block_in_place(|| apply_command(&app, other)) {
                     let _ = out_tx
                         .send(Message::Text(
                             json!({"t": "error", "message": e.to_string()})
@@ -319,17 +353,57 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
     let _ = send_task.await;
 }
 
+fn send_graph(app: &App) {
+    let _ = app
+        .events_tx
+        .send(json!({"t": "graph", "graph": app.shared.graph.view()}).to_string());
+}
+
 fn apply_command(app: &App, cmd: Command) -> Result<()> {
     let sh = &app.shared;
     let rate = BASE_RATE as f64;
     match cmd {
-        Command::Param { id, v } => {
-            let i = params::find(&id).ok_or_else(|| anyhow::anyhow!("知らないパラメータ: {id}"))?;
-            let v = sh.params.set(i, v);
+        Command::AddNode { kind, x, y } => {
+            let r = sh.graph.add_node(&kind, x, y);
+            send_graph(app);
+            r?;
+        }
+        Command::RemoveNode { id } => {
+            let r = sh.graph.remove_node(&id);
+            send_graph(app);
+            r?;
+        }
+        Command::MoveNode { id, x, y } => {
+            sh.graph.move_node(&id, x, y)?;
+            send_graph(app);
+        }
+        Command::Connect { from, to } => {
+            let r = sh.graph.connect(&from, &to);
+            send_graph(app);
+            r?;
+        }
+        Command::Disconnect { id } => {
+            let r = sh.graph.disconnect(&id);
+            send_graph(app);
+            r?;
+        }
+        Command::NodeParam { id, param, v } => {
+            let v = sh.graph.set_param(&id, &param, v)?;
             let _ = app
                 .events_tx
-                .send(json!({"t": "param", "id": id, "v": v}).to_string());
-            return Ok(());
+                .send(json!({"t": "node_param", "id": id, "param": param, "v": v}).to_string());
+        }
+        Command::NodeBypass { id, on } => {
+            sh.graph.set_bypass(&id, on)?;
+            send_graph(app);
+        }
+        Command::Input { id } => {
+            let r = sh.input.select(&id).and_then(|ring| {
+                sh.graph.set_input(&id);
+                sh.graph.send_input(ring)
+            });
+            let _ = app.events_tx.send(state_json(app).to_string());
+            return r;
         }
         Command::Play { playing } => sh.playing.store(playing, Ordering::Relaxed),
         Command::Sample { id } => {
