@@ -1,0 +1,513 @@
+//! 配線で置けるエフェクトの部品（ノード）と、その製品の一覧（カタログ）。
+//!
+//! 製品は `kind` の文字列で指す: `bd2`・`nam:<モデル名>`・`deluxe`・`ir:<IR 名>`・`cab_eq`。
+//! 入力（`input`）と出力（`output`）もカタログに載せるが、音の処理はエンジン（`crate::rig`）が受け持つ。
+//! 信号は f64 のモノラルで、単位はボルト（1V = デジタルのフルスケール 1.0）とする。
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use serde::Serialize;
+
+use super::bd2::{BASE_RATE, Bd2, Bd2Param};
+use super::convolver::{Convolver, Ir};
+use super::deluxe::{Deluxe, DeluxeKnobs};
+use super::nam::NamModel;
+use crate::faust::cab::Cab;
+
+/// 回路モデルのアンプのスピーカー端子の電圧を、デジタルに戻すときの換算（このボルトがフルスケール 1.0）
+pub const AMP_VOLTS_PER_FS: f64 = 100.0;
+/// 回路モデルのアンプを作ったとき、動作点を落ち着かせる時間
+const AMP_PREROLL_SEC: f64 = 0.3;
+
+/// 音声スレッドで動く部品。どのメソッドもヒープを確保しない
+pub trait NodeDsp: Send {
+    /// idx は製品の params の番号。v は範囲に丸め済み
+    fn set_param(&mut self, idx: usize, v: f64);
+    /// input と output は同じ長さで max_block 以下
+    fn process(&mut self, input: &[f64], output: &mut [f64]);
+    /// 回路の解が収束しなかった回数の累計（回路モデルだけ）
+    fn failures(&self) -> u64 {
+        0
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scale {
+    Linear,
+    Log,
+}
+
+/// UI での見せ方
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Display {
+    /// 0〜10 の目盛り
+    Dial,
+    /// ±dB
+    Db,
+    /// 値と単位
+    Value,
+}
+
+#[derive(Copy, Clone, Debug, Serialize)]
+pub struct ParamSpec {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub unit: &'static str,
+    pub min: f64,
+    pub max: f64,
+    pub default: f64,
+    pub scale: Scale,
+    pub display: Display,
+    /// 普段は畳んでおく項目（改造など）
+    pub advanced: bool,
+}
+
+impl ParamSpec {
+    pub fn clamp(&self, v: f64) -> f64 {
+        if v.is_finite() {
+            v.clamp(self.min, self.max)
+        } else {
+            self.default
+        }
+    }
+}
+
+const fn spec(
+    id: &'static str,
+    label: &'static str,
+    unit: &'static str,
+    range: (f64, f64, f64),
+    scale: Scale,
+    display: Display,
+    advanced: bool,
+) -> ParamSpec {
+    ParamSpec {
+        id,
+        label,
+        unit,
+        min: range.0,
+        max: range.1,
+        default: range.2,
+        scale,
+        display,
+        advanced,
+    }
+}
+
+const fn dial(id: &'static str, label: &'static str, default: f64) -> ParamSpec {
+    spec(
+        id,
+        label,
+        "",
+        (0.0, 1.0, default),
+        Scale::Linear,
+        Display::Dial,
+        false,
+    )
+}
+
+const fn db(id: &'static str, label: &'static str, min: f64, max: f64) -> ParamSpec {
+    spec(
+        id,
+        label,
+        "dB",
+        (min, max, 0.0),
+        Scale::Linear,
+        Display::Db,
+        false,
+    )
+}
+
+pub const INPUT_PARAMS: &[ParamSpec] = &[db("input_db", "入力レベル", -24.0, 18.0)];
+pub const OUTPUT_PARAMS: &[ParamSpec] = &[db("master_db", "マスター", -40.0, 6.0)];
+
+/// BD-2 のつまみと改造。並びは Bd2Node::set_param の番号と合わせる
+pub const BD2_PARAMS: &[ParamSpec] = &[
+    dial("gain", "GAIN", 0.5),
+    dial("tone", "TONE", 0.5),
+    dial("level", "LEVEL", 0.5),
+    spec(
+        "tone_cap_nf",
+        "トーン C15",
+        "nF",
+        (10.0, 150.0, 18.0),
+        Scale::Linear,
+        Display::Value,
+        true,
+    ),
+    spec(
+        "diode_is",
+        "ダイオード Is",
+        "A",
+        (1e-20, 1e-4, 2.52e-9),
+        Scale::Log,
+        Display::Value,
+        true,
+    ),
+    spec(
+        "diode_n",
+        "ダイオード n",
+        "",
+        (1.0, 4.0, 1.752),
+        Scale::Linear,
+        Display::Value,
+        true,
+    ),
+    spec(
+        "jfet_idss",
+        "JFET IDSS",
+        "mA",
+        (0.1, 10.0, 0.6),
+        Scale::Log,
+        Display::Value,
+        true,
+    ),
+    spec(
+        "jfet_vp",
+        "JFET |Vp|",
+        "V",
+        (0.2, 3.0, 0.8),
+        Scale::Linear,
+        Display::Value,
+        true,
+    ),
+];
+
+pub const NAM_PARAMS: &[ParamSpec] = &[
+    db("input_db", "INPUT", -24.0, 24.0),
+    db("output_db", "OUTPUT", -24.0, 24.0),
+];
+
+pub const DELUXE_PARAMS: &[ParamSpec] = &[
+    dial("volume", "VOLUME", 0.4),
+    dial("treble", "TREBLE", 0.6),
+    dial("bass", "BASS", 0.4),
+];
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Preset {
+    pub label: String,
+    pub values: BTreeMap<String, f64>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Genre {
+    pub id: &'static str,
+    pub name: &'static str,
+}
+
+/// 追加の一覧に出すジャンル（並び順）。io は一覧に出さない
+pub const GENRES: &[Genre] = &[
+    Genre {
+        id: "drive",
+        name: "歪み",
+    },
+    Genre {
+        id: "amp",
+        name: "アンプ",
+    },
+    Genre {
+        id: "cab",
+        name: "キャビネット",
+    },
+    Genre {
+        id: "io",
+        name: "入出力",
+    },
+];
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Product {
+    pub id: String,
+    pub genre: &'static str,
+    pub name: String,
+    pub subtitle: String,
+    pub params: &'static [ParamSpec],
+    pub presets: Vec<Preset>,
+}
+
+/// ノードの部品を作るのに要る、起動時に読み込んだもの
+pub struct Resources {
+    pub nams: Vec<NamModel>,
+    pub irs: Vec<Arc<Ir>>,
+}
+
+fn preset(label: &str, values: &[(&str, f64)]) -> Preset {
+    Preset {
+        label: label.to_string(),
+        values: values.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+    }
+}
+
+impl Resources {
+    /// 製品の一覧
+    pub fn catalog(&self) -> Vec<Product> {
+        let mut list = vec![
+            Product {
+                id: "input".into(),
+                genre: "io",
+                name: "入力".into(),
+                subtitle: "WAV か オーディオインターフェース".into(),
+                params: INPUT_PARAMS,
+                presets: vec![],
+            },
+            Product {
+                id: "output".into(),
+                genre: "io",
+                name: "出力".into(),
+                subtitle: "マスター・リミッター".into(),
+                params: OUTPUT_PARAMS,
+                presets: vec![],
+            },
+            Product {
+                id: "bd2".into(),
+                genre: "drive",
+                name: "BD-2".into(),
+                subtitle: "BOSS Blues Driver · WDF 回路モデル".into(),
+                params: BD2_PARAMS,
+                // 改造の候補。ダイオードは Vf(1mA) がそれらしくなる値（docs/bd2-model.md）
+                presets: vec![
+                    preset("C15 18nF（純正）", &[("tone_cap_nf", 18.0)]),
+                    preset("C15 33nF", &[("tone_cap_nf", 33.0)]),
+                    preset("C15 68nF", &[("tone_cap_nf", 68.0)]),
+                    preset("C15 86nF（Phat）", &[("tone_cap_nf", 86.0)]),
+                    preset("C15 100nF", &[("tone_cap_nf", 100.0)]),
+                    preset(
+                        "1SS133（純正）",
+                        &[("diode_is", 2.52e-9), ("diode_n", 1.752)],
+                    ),
+                    preset("ゲルマ 1N34A", &[("diode_is", 1.4e-7), ("diode_n", 1.3)]),
+                    preset("ショットキー", &[("diode_is", 4e-10), ("diode_n", 1.05)]),
+                    preset("赤色 LED", &[("diode_is", 5e-18), ("diode_n", 2.0)]),
+                    preset("J201（純正）", &[("jfet_idss", 0.6), ("jfet_vp", 0.8)]),
+                    preset("2SK184-GR", &[("jfet_idss", 4.0), ("jfet_vp", 0.7)]),
+                    preset("2N5457", &[("jfet_idss", 3.0), ("jfet_vp", 1.8)]),
+                ],
+            },
+        ];
+        for m in &self.nams {
+            list.push(Product {
+                id: format!("nam:{}", m.name),
+                genre: "amp",
+                name: m.name.clone(),
+                subtitle: format!("NAM（{}）", m.info.architecture),
+                params: NAM_PARAMS,
+                presets: vec![],
+            });
+        }
+        list.push(Product {
+            id: "deluxe".into(),
+            genre: "amp",
+            name: "Deluxe Reverb（実験的）".into(),
+            subtitle: "AB763 Normal ch · 真空管回路モデル".into(),
+            params: DELUXE_PARAMS,
+            presets: vec![],
+        });
+        for ir in &self.irs {
+            list.push(Product {
+                id: format!("ir:{}", ir.name),
+                genre: "cab",
+                name: ir.name.clone(),
+                subtitle: "IR".into(),
+                params: &[],
+                presets: vec![],
+            });
+        }
+        list.push(Product {
+            id: "cab_eq".into(),
+            genre: "cab",
+            name: "簡易キャビ".into(),
+            subtitle: "EQ で近似した 1x12".into(),
+            params: &[],
+            presets: vec![],
+        });
+        list
+    }
+
+    /// 製品の ParamSpec（知らない製品なら None）
+    pub fn params_of(&self, kind: &str) -> Option<&'static [ParamSpec]> {
+        Some(match kind {
+            "input" => INPUT_PARAMS,
+            "output" => OUTPUT_PARAMS,
+            "bd2" => BD2_PARAMS,
+            "deluxe" => DELUXE_PARAMS,
+            "cab_eq" => &[],
+            k => {
+                if let Some(name) = k.strip_prefix("nam:") {
+                    self.nams.iter().find(|m| m.name == name)?;
+                    NAM_PARAMS
+                } else {
+                    let name = k.strip_prefix("ir:")?;
+                    self.irs.iter().find(|ir| ir.name == name)?;
+                    &[]
+                }
+            }
+        })
+    }
+
+    /// 部品を作る（重いものもあるので制御スレッドで呼ぶ）。知らない製品なら None
+    pub fn create(&self, kind: &str, max_block: usize) -> Option<Box<dyn NodeDsp>> {
+        Some(match kind {
+            "bd2" => Box::new(Bd2Node {
+                bd2: Bd2::new(max_block),
+            }),
+            "deluxe" => {
+                let fs = BASE_RATE as f64;
+                let mut amp = Box::new(Deluxe::new(fs, max_block));
+                let knobs = DeluxeKnobs {
+                    volume: DELUXE_PARAMS[0].default,
+                    treble: DELUXE_PARAMS[1].default,
+                    bass: DELUXE_PARAMS[2].default,
+                };
+                amp.set_knobs(knobs);
+                amp.preroll(AMP_PREROLL_SEC, fs);
+                Box::new(DeluxeNode { amp, knobs })
+            }
+            "cab_eq" => {
+                let mut cab = Box::new(Cab::new());
+                cab.init(BASE_RATE as i32);
+                Box::new(CabEqNode { cab })
+            }
+            k => {
+                if let Some(name) = k.strip_prefix("nam:") {
+                    let m = self.nams.iter().find(|m| m.name == name)?;
+                    Box::new(NamNode {
+                        model: m.clone(),
+                        in_gain: 1.0,
+                        out_gain: 1.0,
+                        x: vec![0.0; max_block],
+                        y: vec![0.0; max_block],
+                    })
+                } else {
+                    let name = k.strip_prefix("ir:")?;
+                    let ir = self.irs.iter().find(|ir| ir.name == name)?;
+                    let conv = Convolver::new(vec![ir.clone()]).ok()?;
+                    Box::new(IrNode { conv })
+                }
+            }
+        })
+    }
+}
+
+fn db_to_lin(db: f64) -> f64 {
+    10f64.powf(db / 20.0)
+}
+
+/// 製品が見つからないノード。無音を出す（気づけるように）
+pub struct Missing;
+
+impl NodeDsp for Missing {
+    fn set_param(&mut self, _: usize, _: f64) {}
+    fn process(&mut self, _: &[f64], output: &mut [f64]) {
+        output.fill(0.0);
+    }
+}
+
+struct Bd2Node {
+    bd2: Bd2,
+}
+
+impl NodeDsp for Bd2Node {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        let (p, scale) = match idx {
+            0 => (Bd2Param::Gain, 1.0),
+            1 => (Bd2Param::Tone, 1.0),
+            2 => (Bd2Param::Level, 1.0),
+            3 => (Bd2Param::ToneCapNf, 1.0),
+            4 => (Bd2Param::DiodeIs, 1.0),
+            5 => (Bd2Param::DiodeN, 1.0),
+            6 => (Bd2Param::JfetIdss, 1e-3),
+            7 => (Bd2Param::JfetVp, 1.0),
+            _ => return,
+        };
+        self.bd2.set(p, v * scale);
+    }
+
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.bd2.process(input, output);
+    }
+}
+
+struct NamNode {
+    model: NamModel,
+    in_gain: f64,
+    out_gain: f64,
+    x: Vec<f32>,
+    y: Vec<f32>,
+}
+
+impl NodeDsp for NamNode {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        match idx {
+            0 => self.in_gain = db_to_lin(v),
+            1 => self.out_gain = db_to_lin(v),
+            _ => {}
+        }
+    }
+
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        let n = input.len();
+        let g = self.in_gain / self.model.volts_per_fs();
+        for (a, b) in self.x[..n].iter_mut().zip(input) {
+            *a = (b * g) as f32;
+        }
+        self.model.process(&self.x[..n], &mut self.y[..n]);
+        let g = self.out_gain * self.model.loudness_gain();
+        for (a, b) in output.iter_mut().zip(&self.y[..n]) {
+            *a = *b as f64 * g;
+        }
+    }
+}
+
+struct DeluxeNode {
+    amp: Box<Deluxe>,
+    knobs: DeluxeKnobs,
+}
+
+impl NodeDsp for DeluxeNode {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        match idx {
+            0 => self.knobs.volume = v,
+            1 => self.knobs.treble = v,
+            2 => self.knobs.bass = v,
+            _ => return,
+        }
+        self.amp.set_knobs(self.knobs);
+    }
+
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.amp.process(input, output);
+        for v in output.iter_mut() {
+            *v /= AMP_VOLTS_PER_FS;
+        }
+    }
+
+    fn failures(&self) -> u64 {
+        self.amp.newton_failures()
+    }
+}
+
+struct IrNode {
+    conv: Convolver,
+}
+
+impl NodeDsp for IrNode {
+    fn set_param(&mut self, _: usize, _: f64) {}
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.conv.process(input, output);
+    }
+}
+
+struct CabEqNode {
+    cab: Box<Cab>,
+}
+
+impl NodeDsp for CabEqNode {
+    fn set_param(&mut self, _: usize, _: f64) {}
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.cab.compute(input.len(), &[input], &mut [output]);
+    }
+}

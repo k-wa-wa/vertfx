@@ -6,5 +6,6 @@ pub mod convolver;
 pub mod deluxe;
 pub mod dk;
 pub mod nam;
+pub mod nodes;
 pub mod oversample;
 pub mod tubes;
