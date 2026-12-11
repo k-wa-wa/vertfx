@@ -54,6 +54,8 @@ pub enum Display {
     Db,
     /// 値と単位
     Value,
+    /// ON / OFF の切り替え（0 か 1。0.5 以上を ON とみなす）
+    Switch,
 }
 
 #[derive(Copy, Clone, Debug, Serialize)]
@@ -114,6 +116,18 @@ const fn dial(id: &'static str, label: &'static str, default: f64) -> ParamSpec 
     )
 }
 
+const fn switch(id: &'static str, label: &'static str) -> ParamSpec {
+    spec(
+        id,
+        label,
+        "",
+        (0.0, 1.0, 0.0),
+        Scale::Linear,
+        Display::Switch,
+        false,
+    )
+}
+
 const fn db(id: &'static str, label: &'static str, min: f64, max: f64) -> ParamSpec {
     spec(
         id,
@@ -128,6 +142,13 @@ const fn db(id: &'static str, label: &'static str, min: f64, max: f64) -> ParamS
 
 pub const INPUT_PARAMS: &[ParamSpec] = &[db("input_db", "入力レベル", -24.0, 18.0)];
 pub const OUTPUT_PARAMS: &[ParamSpec] = &[db("master_db", "マスター", -40.0, 6.0)];
+/// ループスイッチャーの各ループの ON / OFF（順番はループの番号。rig のスイッチャーがこの順で読む）
+pub const SWITCHER_PARAMS: &[ParamSpec] = &[
+    switch("loop1", "LOOP 1"),
+    switch("loop2", "LOOP 2"),
+    switch("loop3", "LOOP 3"),
+    switch("loop4", "LOOP 4"),
+];
 
 /// BD-2 のつまみと改造。並びは Bd2Node::set_param の番号と合わせる
 pub const BD2_PARAMS: &[ParamSpec] = &[
@@ -272,6 +293,10 @@ pub const GENRES: &[Genre] = &[
         id: "space",
         name: "空間系",
     },
+    Genre {
+        id: "routing",
+        name: "ルーティング",
+    },
 ];
 
 #[derive(Clone, Debug, Serialize)]
@@ -413,6 +438,14 @@ impl Resources {
             params: DELAY_PARAMS,
             presets: vec![],
         });
+        list.push(Product {
+            id: "switcher".into(),
+            genre: "routing",
+            name: "ループスイッチャー".into(),
+            subtitle: "4 ループ · SEND と RETURN の間にペダルを挟み、踏んだループだけ通す".into(),
+            params: SWITCHER_PARAMS,
+            presets: vec![],
+        });
         list
     }
 
@@ -428,6 +461,7 @@ impl Resources {
             "cab_eq" => &[],
             "reverb" => REVERB_PARAMS,
             "delay" => DELAY_PARAMS,
+            "switcher" => SWITCHER_PARAMS,
             k => {
                 if let Some(name) = k.strip_prefix("nam:") {
                     self.nams.iter().find(|m| m.name == name)?;

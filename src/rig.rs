@@ -6,6 +6,9 @@
 //!
 //! 入力ノード（WAV の再生かインターフェースのチャンネル）・エフェクト・出力ノード（マスター・リミッター）を、
 //! どれも同じ番号の並び（スロット）に置く。
+//!
+//! ループスイッチャーは、ループごとの SEND から出た音が外のペダルを通って RETURN に戻るので、
+//! 1 回では計算できない。段（stage）に分け、外のペダルと交互に計算する（`Step`）。
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64, AtomicUsize, Ordering};
@@ -18,6 +21,8 @@ use crate::wav::Sample;
 
 /// 置けるノード（入出力を含む）の数の上限
 pub const MAX_NODES: usize = 64;
+/// ループスイッチャーのループの数
+pub const LOOPS: usize = 4;
 /// 命令・ごみの列の長さ
 pub const QUEUE_LEN: usize = 1024;
 /// インターフェースのチャンネル数の上限
@@ -136,10 +141,27 @@ struct OutputRt {
     browser: rtrb::Producer<f32>,
 }
 
+/// ループスイッチャーの状態。
+///
+/// 段 s（0..=LOOPS）で次を計算する:
+/// - 段 0: IN に入った音を、通り道（chain）に置く
+/// - 段 1..=LOOPS: ループ s の RETURN に戻った音と通り道を、ループ s の ON / OFF で混ぜる
+/// - 段 0..LOOPS: 通り道を、ループ s+1 の SEND へ出す（OFF なら無音）
+/// - 段 LOOPS: 通り道を OUT へ出す
+///
+/// ON / OFF の切り替えは XFADE_SEC で混ぜる。SEND で使った混ぜ具合（mix_buf）を、同じブロックの RETURN で使う
+struct SwitcherRt {
+    chain: Vec<f64>,
+    send: [Vec<f64>; LOOPS],
+    mix: [f64; LOOPS],
+    mix_buf: [Vec<f64>; LOOPS],
+}
+
 enum Body {
     Effect(Box<dyn NodeDsp>),
     Input(InputRt),
     Output(OutputRt),
+    Switcher(Box<SwitcherRt>),
 }
 
 /// 置かれたノード 1 つ
@@ -188,6 +210,30 @@ impl Slot {
         )
     }
 
+    /// ループスイッチャー。ループの ON / OFF は shared の値（0..LOOPS 番）から読む
+    pub fn switcher(shared: Arc<NodeShared>, max_block: usize) -> Box<Self> {
+        let mix = std::array::from_fn(|l| if shared.get(l) >= 0.5 { 1.0 } else { 0.0 });
+        Self::with(
+            Body::Switcher(Box::new(SwitcherRt {
+                chain: vec![0.0; max_block],
+                send: std::array::from_fn(|_| vec![0.0; max_block]),
+                mix,
+                mix_buf: std::array::from_fn(|_| vec![0.0; max_block]),
+            })),
+            shared,
+            max_block,
+        )
+    }
+
+    /// 出口 buf の音（0 は OUT。スイッチャーの 1..=LOOPS はループの SEND）
+    fn out_buf(&self, buf: u8) -> &[f64] {
+        match (&self.body, buf) {
+            (_, 0) => &self.out,
+            (Body::Switcher(sw), b) if (b as usize) <= LOOPS => &sw.send[b as usize - 1],
+            _ => &[],
+        }
+    }
+
     /// browser はブラウザへ配る音を書く先（読む側は制御スレッドの配る係が持つ）
     pub fn output(
         shared: Arc<NodeShared>,
@@ -220,19 +266,23 @@ impl Slot {
     }
 }
 
-/// 処理の順番。order は出力ノードまでつながっているノード（出力ノード自身を含む）を、上流から順に並べたもの
+/// 計算の 1 歩。ノード 1 つ分（ループスイッチャーは段ごとに分かれる）
+pub struct Step {
+    pub slot: u16,
+    /// ループスイッチャーの段（0..=LOOPS）。他のノードは 0
+    pub stage: u8,
+    /// 足し合わせて入れる音（ノードの番号と、その出口の番号。出口は Slot::out_buf を見る）
+    pub inputs: Vec<(u16, u8)>,
+}
+
+/// 処理の順番。出力ノードまでつながっているノード（出力ノード自身を含む）と入力ノードを、上流から順に並べたもの
 pub struct Topo {
-    pub order: Vec<u16>,
-    /// ノードの番号ごとの、入力につながっているノードの番号
-    pub inputs: Vec<Vec<u16>>,
+    pub steps: Vec<Step>,
 }
 
 impl Topo {
     pub fn empty() -> Self {
-        Self {
-            order: Vec::new(),
-            inputs: vec![Vec::new(); MAX_NODES],
-        }
+        Self { steps: Vec::new() }
     }
 }
 
@@ -392,12 +442,24 @@ impl Rig {
 
         let fs = BASE_RATE as f64;
         let mut dev_out = dev_out;
-        for k in 0..self.topo.order.len() {
-            let i = self.topo.order[k] as usize;
-            sum_into(&mut self.sum[..n], &self.topo.inputs[i], &self.slots);
+        for k in 0..self.topo.steps.len() {
+            let step = &self.topo.steps[k];
+            let i = step.slot as usize;
+            sum_into(&mut self.sum[..n], &step.inputs, &self.slots);
             let Some(slot) = self.slots[i].as_mut() else {
                 continue;
             };
+            if let Body::Switcher(sw) = &mut slot.body {
+                run_switcher(
+                    sw,
+                    &slot.shared,
+                    step.stage as usize,
+                    &self.sum[..n],
+                    &mut slot.out[..n],
+                    self.ramp_step,
+                );
+                continue;
+            }
             if matches!(slot.body, Body::Effect(_)) {
                 slot.apply_params();
                 let target = if slot.shared.bypass.load(Ordering::Relaxed) {
@@ -495,7 +557,7 @@ impl Rig {
                         }
                     }
                 }
-                Body::Effect(_) => unreachable!(),
+                Body::Effect(_) | Body::Switcher(_) => unreachable!(),
             }
         }
         for s in self.slots.iter().flatten() {
@@ -601,16 +663,49 @@ fn play_wav(
     ctl.position.store(rt.pos as u64, Ordering::Relaxed);
 }
 
-fn sum_into(sum: &mut [f64], from: &[u16], slots: &[Option<Box<Slot>>]) {
-    let n = sum.len();
+fn sum_into(sum: &mut [f64], from: &[(u16, u8)], slots: &[Option<Box<Slot>>]) {
     sum.fill(0.0);
-    for &s in from {
+    for &(s, buf) in from {
         let Some(slot) = slots[s as usize].as_ref() else {
             continue;
         };
-        for (a, b) in sum.iter_mut().zip(&slot.out[..n]) {
+        for (a, b) in sum.iter_mut().zip(slot.out_buf(buf)) {
             *a += b;
         }
+    }
+}
+
+/// ループスイッチャーの段 stage を計算する（SwitcherRt の説明のとおり）。input はその段に入る音
+fn run_switcher(
+    sw: &mut SwitcherRt,
+    shared: &NodeShared,
+    stage: usize,
+    input: &[f64],
+    out: &mut [f64],
+    ramp_step: f64,
+) {
+    let n = input.len();
+    if stage == 0 {
+        sw.chain[..n].copy_from_slice(input);
+    } else {
+        // ループ stage の RETURN
+        let mix = &sw.mix_buf[stage - 1][..n];
+        for ((c, &r), &m) in sw.chain[..n].iter_mut().zip(input).zip(mix) {
+            *c = *c * (1.0 - m) + r * m;
+        }
+    }
+    if stage < LOOPS {
+        // ループ stage + 1 の SEND
+        let target = if shared.get(stage) >= 0.5 { 1.0 } else { 0.0 };
+        let mut m = sw.mix[stage];
+        for j in 0..n {
+            m = step_toward(m, target, ramp_step);
+            sw.mix_buf[stage][j] = m;
+            sw.send[stage][j] = sw.chain[j] * m;
+        }
+        sw.mix[stage] = m;
+    } else {
+        out[..n].copy_from_slice(&sw.chain[..n]);
     }
 }
 

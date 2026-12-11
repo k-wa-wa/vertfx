@@ -15,13 +15,15 @@ use serde_json::{Value, json};
 use crate::dsp::bd2::BASE_RATE;
 use crate::dsp::nodes::{Missing, NodeDsp, Resources};
 use crate::rig::{
-    BROWSER_RING, Capture, Cmd, Link, MAX_CHANNELS, MAX_NODES, NodeShared, PORT_DEFAULT, Rig, Slot,
-    Topo,
+    BROWSER_RING, Capture, Cmd, LOOPS, Link, MAX_CHANNELS, MAX_NODES, NodeShared, PORT_DEFAULT,
+    Rig, Slot, Step, Topo,
 };
 use crate::wav::Sample;
 
 pub const INPUT: &str = "input";
 pub const OUTPUT: &str = "output";
+/// ループスイッチャー（端子は IN・OUT と、ループごとの send<n>・ret<n>）
+pub const SWITCHER: &str = "switcher";
 /// オーディオインターフェースを使っていないこと
 pub const NO_INTERFACE: &str = "none";
 
@@ -55,6 +57,12 @@ pub struct Cable {
     pub id: String,
     pub from: String,
     pub to: String,
+    /// from の出力端子。空は普通の出力（OUT）。スイッチャーのループの SEND は send1..send4
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub from_port: String,
+    /// to の入力端子。空は普通の入力（IN）。スイッチャーのループの RETURN は ret1..ret4
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub to_port: String,
 }
 
 /// 保存する形
@@ -225,6 +233,7 @@ impl GraphStore {
                     }),
                 )
             }
+            SWITCHER => (Slot::switcher(shared, self.max_block), None),
             _ => {
                 let dsp: Box<dyn NodeDsp> = self
                     .res
@@ -348,7 +357,19 @@ impl GraphStore {
         Ok(())
     }
 
+    /// 普通の端子どうしをつなぐ
     pub fn connect(&self, from: &str, to: &str) -> Result<String> {
+        self.connect_ports(from, "", to, "")
+    }
+
+    /// 端子を選んでつなぐ（空は普通の出力・入力）
+    pub fn connect_ports(
+        &self,
+        from: &str,
+        from_port: &str,
+        to: &str,
+        to_port: &str,
+    ) -> Result<String> {
         let mut g = self.inner.lock().unwrap();
         let kind = |id: &str| {
             g.file
@@ -363,13 +384,18 @@ impl GraphStore {
         if fk == OUTPUT || tk == INPUT {
             bail!("出力ノードから出す・入力ノードへ入れることはできない");
         }
-        if from == to {
+        let (Some((fs, _)), Some(ts)) = (out_port(&fk, from_port), in_port(&tk, to_port)) else {
+            bail!("無い端子: {from}.{from_port} → {to}.{to_port}");
+        };
+        if from == to && fk != SWITCHER {
             bail!("自分自身にはつなげない");
         }
-        if g.file.cables.iter().any(|c| c.from == from && c.to == to) {
+        if g.file.cables.iter().any(|c| {
+            c.from == from && c.to == to && c.from_port == from_port && c.to_port == to_port
+        }) {
             bail!("もうつながっている");
         }
-        if reaches(&g.file.cables, to, from) {
+        if reaches(&edges(&g.file.nodes, &g.file.cables), (to, ts), (from, fs)) {
             bail!("ループになるのでつなげない");
         }
         g.file.next_id += 1;
@@ -378,6 +404,8 @@ impl GraphStore {
             id: id.clone(),
             from: from.to_string(),
             to: to.to_string(),
+            from_port: from_port.to_string(),
+            to_port: to_port.to_string(),
         });
         let topo = compile(&g);
         let r = send(&mut g, Cmd::Topo(Box::new(topo)));
@@ -421,8 +449,10 @@ impl GraphStore {
     pub fn set_bypass(&self, id: &str, on: bool) -> Result<()> {
         let mut g = self.inner.lock().unwrap();
         let n = node_mut(&mut g, id)?;
-        if n.kind == INPUT || n.kind == OUTPUT {
-            bail!("入力・出力は OFF にできない");
+        if n.kind == INPUT || n.kind == OUTPUT || n.kind == SWITCHER {
+            bail!(
+                "入力・出力・スイッチャーは OFF にできない（スイッチャーはループごとに切り替える）"
+            );
         }
         n.bypass = on;
         g.live[id].shared.bypass.store(on, Ordering::Relaxed);
@@ -647,76 +677,149 @@ fn send(g: &mut Inner, c: Cmd) -> Result<()> {
         .map_err(|_| anyhow!("音声スレッドが命令を受け取れない（詰まっている）"))
 }
 
-/// from から to へケーブルをたどって行けるか
-fn reaches(cables: &[Cable], from: &str, to: &str) -> bool {
+/// ループ番号（1..=LOOPS）を読む（send3 → 3）
+fn loop_no(port: &str, prefix: &str) -> Option<usize> {
+    let k: usize = port.strip_prefix(prefix)?.parse().ok()?;
+    (1..=LOOPS).contains(&k).then_some(k)
+}
+
+/// 出力端子を、それを作る段と出口の番号にする（無い端子なら None）
+fn out_port(kind: &str, port: &str) -> Option<(u8, u8)> {
+    match (kind, port) {
+        (OUTPUT, _) => None,
+        (SWITCHER, "") => Some((LOOPS as u8, 0)),
+        (SWITCHER, p) => loop_no(p, "send").map(|k| ((k - 1) as u8, k as u8)),
+        (_, "") => Some((0, 0)),
+        _ => None,
+    }
+}
+
+/// 入力端子を、それを受け取る段にする（無い端子なら None）
+fn in_port(kind: &str, port: &str) -> Option<u8> {
+    match (kind, port) {
+        (INPUT, _) => None,
+        (SWITCHER, "") => Some(0),
+        (SWITCHER, p) => loop_no(p, "ret").map(|k| k as u8),
+        (_, "") => Some(0),
+        _ => None,
+    }
+}
+
+/// 計算の単位（ノードと段）。スイッチャー以外の段は 0 だけ
+type Unit<'a> = (&'a str, u8);
+
+/// 段の数（スイッチャーは 0..=LOOPS、他は 0 だけ）
+fn stages(kind: &str) -> u8 {
+    if kind == SWITCHER { LOOPS as u8 + 1 } else { 1 }
+}
+
+/// 単位の間の依存（前を計算してから後を計算する）。ケーブルと、スイッチャーの段の並び
+fn edges<'a>(nodes: &'a [NodeDesc], cables: &'a [Cable]) -> Vec<(Unit<'a>, Unit<'a>)> {
+    let kinds: HashMap<&str, &str> = nodes
+        .iter()
+        .map(|n| (n.id.as_str(), n.kind.as_str()))
+        .collect();
+    let mut e = Vec::new();
+    for c in cables {
+        let (Some(fk), Some(tk)) = (kinds.get(c.from.as_str()), kinds.get(c.to.as_str())) else {
+            continue;
+        };
+        if let (Some((fs, _)), Some(ts)) = (out_port(fk, &c.from_port), in_port(tk, &c.to_port)) {
+            e.push(((c.from.as_str(), fs), (c.to.as_str(), ts)));
+        }
+    }
+    for n in nodes {
+        for st in 1..stages(&n.kind) {
+            e.push(((n.id.as_str(), st - 1), (n.id.as_str(), st)));
+        }
+    }
+    e
+}
+
+/// from から to へ依存をたどって行けるか
+fn reaches(edges: &[(Unit<'_>, Unit<'_>)], from: Unit<'_>, to: Unit<'_>) -> bool {
     let mut stack = vec![from];
     let mut seen = HashSet::new();
-    while let Some(n) = stack.pop() {
-        if n == to {
+    while let Some(u) = stack.pop() {
+        if u == to {
             return true;
         }
-        if !seen.insert(n) {
+        if !seen.insert(u) {
             continue;
         }
-        stack.extend(cables.iter().filter(|c| c.from == n).map(|c| c.to.as_str()));
+        stack.extend(edges.iter().filter(|(a, _)| *a == u).map(|(_, b)| *b));
     }
     false
 }
 
-/// 計算するノード（出力ノードと、そこまでつながっているノード、それに入力ノード）を、上流から順に並べる。
+/// 計算する単位（出力ノードと、そこまでつながっている単位、それに入力ノード）を、上流から順に並べる。
 /// 入力ノードは、どこにもつないでいなくてもメーターと再生位置が動くよう、いつも計算する（軽い）
 fn compile(g: &Inner) -> Topo {
+    let nodes = &g.file.nodes;
     let cables = &g.file.cables;
-    let mut need: HashSet<&str> = HashSet::new();
-    let mut stack: Vec<&str> = g
-        .file
-        .nodes
+    let deps = edges(nodes, cables);
+    let mut need: HashSet<Unit<'_>> = HashSet::new();
+    let mut stack: Vec<Unit<'_>> = nodes
         .iter()
         .filter(|n| n.kind == OUTPUT)
-        .map(|n| n.id.as_str())
+        .map(|n| (n.id.as_str(), 0))
         .collect();
     need.extend(stack.iter().copied());
     need.extend(
-        g.file
-            .nodes
+        nodes
             .iter()
             .filter(|n| n.kind == INPUT)
-            .map(|n| n.id.as_str()),
+            .map(|n| (n.id.as_str(), 0)),
     );
-    while let Some(n) = stack.pop() {
-        for c in cables.iter().filter(|c| c.to == n) {
-            if need.insert(c.from.as_str()) {
-                stack.push(c.from.as_str());
+    while let Some(u) = stack.pop() {
+        for (a, _) in deps.iter().filter(|(_, b)| *b == u) {
+            if need.insert(*a) {
+                stack.push(*a);
             }
         }
     }
+    let kinds: HashMap<&str, &str> = nodes
+        .iter()
+        .map(|n| (n.id.as_str(), n.kind.as_str()))
+        .collect();
     let slot = |id: &str| g.live.get(id).map(|l| l.slot);
     let mut topo = Topo::empty();
     // 上流が全部並んだものから並べる（ループはつなぐときに断っている）
-    let mut placed: HashSet<&str> = HashSet::new();
-    let mut left: Vec<&str> = g
-        .file
-        .nodes
+    let mut placed: HashSet<Unit<'_>> = HashSet::new();
+    let mut left: Vec<Unit<'_>> = nodes
         .iter()
-        .map(|n| n.id.as_str())
-        .filter(|id| need.contains(id))
+        .flat_map(|n| (0..stages(&n.kind)).map(move |st| (n.id.as_str(), st)))
+        .filter(|u| need.contains(u))
         .collect();
     while !left.is_empty() {
         let before = left.len();
-        left.retain(|&id| {
-            let ready = cables
+        left.retain(|&u| {
+            let ready = deps
                 .iter()
-                .filter(|c| c.to == id && need.contains(c.from.as_str()))
-                .all(|c| placed.contains(c.from.as_str()));
+                .filter(|(a, b)| *b == u && need.contains(a))
+                .all(|(a, _)| placed.contains(a));
             if ready {
-                let s = slot(id).expect("ノードは番号を持つ");
-                topo.order.push(s);
-                topo.inputs[s as usize] = cables
+                let inputs = cables
                     .iter()
-                    .filter(|c| c.to == id && need.contains(c.from.as_str()))
-                    .filter_map(|c| slot(&c.from))
+                    .filter(|c| {
+                        c.to == u.0
+                            && kinds
+                                .get(c.to.as_str())
+                                .and_then(|k| in_port(k, &c.to_port))
+                                == Some(u.1)
+                    })
+                    .filter_map(|c| {
+                        let (fs, buf) = out_port(kinds.get(c.from.as_str())?, &c.from_port)?;
+                        need.contains(&(c.from.as_str(), fs))
+                            .then_some((slot(&c.from)?, buf))
+                    })
                     .collect();
-                placed.insert(id);
+                topo.steps.push(Step {
+                    slot: slot(u.0).expect("ノードは番号を持つ"),
+                    stage: u.1,
+                    inputs,
+                });
+                placed.insert(u);
             }
             !ready
         });
@@ -817,18 +920,30 @@ fn normalize(file: &mut GraphFile, res: &Resources, samples: &[Arc<Sample>]) {
         .collect();
     let mut kept: Vec<Cable> = Vec::new();
     for c in std::mem::take(&mut file.cables) {
-        let ends_ok = matches!(
-            (kinds.get(&c.from), kinds.get(&c.to)),
-            (Some(f), Some(t)) if f != OUTPUT && t != INPUT
-        );
-        let ok = ends_ok
-            && c.from != c.to
-            && !kept.iter().any(|k| k.from == c.from && k.to == c.to)
-            && !reaches(&kept, &c.to, &c.from);
+        let ends = match (kinds.get(&c.from), kinds.get(&c.to)) {
+            (Some(f), Some(t)) => out_port(f, &c.from_port)
+                .zip(in_port(t, &c.to_port))
+                .filter(|_| c.from != c.to || f == SWITCHER),
+            _ => None,
+        };
+        let ok = ends.is_some_and(|((fs, _), ts)| {
+            !kept.iter().any(|k| {
+                k.from == c.from
+                    && k.to == c.to
+                    && k.from_port == c.from_port
+                    && k.to_port == c.to_port
+            }) && !reaches(&edges(&file.nodes, &kept), (&c.to, ts), (&c.from, fs))
+        });
         if ok {
             kept.push(c);
         } else {
-            tracing::warn!("使えないケーブルを外す: {} → {}", c.from, c.to);
+            tracing::warn!(
+                "使えないケーブルを外す: {}.{} → {}.{}",
+                c.from,
+                c.from_port,
+                c.to,
+                c.to_port
+            );
         }
     }
     file.cables = kept;

@@ -101,6 +101,14 @@ fn render_does_not_allocate() {
     graph.connect(&janray, &delay).unwrap();
     graph.connect(&delay, &reverb).unwrap();
     graph.connect(&reverb, out).unwrap();
+    // 簡易キャビの出口をループスイッチャーにも通す: ループ 1 に IR、ループ 2 は SEND と RETURN を直結
+    let sw = graph.add_node("switcher", 0.0, 0.0).unwrap();
+    let loop_ir = graph.add_node("ir:y", 0.0, 0.0).unwrap();
+    graph.connect(&eq, &sw).unwrap();
+    graph.connect_ports(&sw, "send1", &loop_ir, "").unwrap();
+    graph.connect_ports(&loop_ir, "", &sw, "ret1").unwrap();
+    graph.connect_ports(&sw, "send2", &sw, "ret2").unwrap();
+    graph.connect(&sw, out).unwrap();
     let dev_in = graph.add_node("input", 0.0, 0.0).unwrap();
     graph.set_port(&dev_in, "ch:2@device:x").unwrap();
     let dev_out = graph.add_node("output", 0.0, 0.0).unwrap();
@@ -138,6 +146,11 @@ fn render_does_not_allocate() {
         g.set_param(&janray, "gain", (i % 10) as f64 / 10.0)
             .unwrap();
         g.set_param(&reverb, "decay", 0.5 + (i % 7) as f64).unwrap();
+        // スイッチャーのループを踏みかえる
+        for (l, every) in [(1, 7), (2, 11), (3, 13)] {
+            g.set_param(&sw, &format!("loop{l}"), ((i / every) % 2) as f64)
+                .unwrap();
+        }
         if i % 40 == 10 {
             let id = g.add_node("lstm_missing_check", 0.0, 0.0);
             assert!(id.is_err(), "知らない製品は置けない");

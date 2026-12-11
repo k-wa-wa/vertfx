@@ -197,6 +197,11 @@ enum Command {
     Connect {
         from: String,
         to: String,
+        /// 端子（空は普通の出力・入力。スイッチャーは send<n>・ret<n>）
+        #[serde(default)]
+        from_port: String,
+        #[serde(default)]
+        to_port: String,
     },
     Disconnect {
         id: String,
@@ -368,8 +373,13 @@ fn apply_command(app: &App, cmd: Command) -> Result<()> {
             sh.graph.move_node(&id, x, y)?;
             send_graph(app);
         }
-        Command::Connect { from, to } => {
-            let r = sh.graph.connect(&from, &to);
+        Command::Connect {
+            from,
+            to,
+            from_port,
+            to_port,
+        } => {
+            let r = sh.graph.connect_ports(&from, &from_port, &to, &to_port);
             send_graph(app);
             r?;
         }

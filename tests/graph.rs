@@ -235,6 +235,88 @@ fn rejects_bad_operations() {
 }
 
 #[test]
+fn switcher_routes_through_the_loops_that_are_on() {
+    let g = store(None);
+    let mut rig = g.build_rig(None);
+    g.play(None, true).unwrap();
+    let sw = g.add_node("switcher", 0.0, 0.0).unwrap();
+    g.connect(IN, &sw).unwrap();
+    g.connect(&sw, OUT).unwrap();
+    // ループが全部 OFF なら素通し
+    let dry = rms(&run(&g, &mut rig, 0.3)[OUT]);
+    assert!((dry - SINE_RMS).abs() < 0.001, "素通し {dry}");
+    // ループ 1 に、素通しの IR を 2 つ並列に挟む（戻る音は 2 倍）
+    for _ in 0..2 {
+        let ir = g.add_node("ir:x", 0.0, 0.0).unwrap();
+        g.connect_ports(&sw, "send1", &ir, "").unwrap();
+        g.connect_ports(&ir, "", &sw, "ret1").unwrap();
+    }
+    let off = rms(&run(&g, &mut rig, 0.3)[OUT]);
+    assert!((off - dry).abs() < 0.001, "OFF のループは通らない {off}");
+    g.set_param(&sw, "loop1", 1.0).unwrap();
+    let on = rms(&run(&g, &mut rig, 0.3)[OUT]);
+    assert!((on / dry - 2.0).abs() < 0.01, "ON のループを通る {on}");
+    // RETURN に何もつないでいないループを ON にすると無音（実物と同じ）
+    g.set_param(&sw, "loop2", 1.0).unwrap();
+    assert!(rms(&run(&g, &mut rig, 0.3)[OUT]) < 1e-9, "RETURN が空");
+    // SEND と RETURN を直結すると、また通る
+    g.connect_ports(&sw, "send2", &sw, "ret2").unwrap();
+    let jumper = rms(&run(&g, &mut rig, 0.3)[OUT]);
+    assert!((jumper / dry - 2.0).abs() < 0.01, "直結 {jumper}");
+    // OFF のループの SEND には音を送らない
+    let out2 = g.add_node("output", 0.0, 0.0).unwrap();
+    g.connect_ports(&sw, "send4", &out2, "").unwrap();
+    assert!(rms(&run(&g, &mut rig, 0.3)[&out2]) < 1e-9, "OFF の SEND");
+    g.set_param(&sw, "loop4", 1.0).unwrap();
+    let send = rms(&run(&g, &mut rig, 0.3)[&out2]);
+    assert!((send / dry - 2.0).abs() < 0.01, "ON の SEND {send}");
+    // ループ 1 を OFF に戻すと、1 倍に戻る（ループ 4 は RETURN が空なので OUT は無音）
+    g.set_param(&sw, "loop1", 0.0).unwrap();
+    let send = rms(&run(&g, &mut rig, 0.3)[&out2]);
+    assert!((send - dry).abs() < 0.001, "ループ 1 を OFF {send}");
+    assert!(
+        rms(&run(&g, &mut rig, 0.3)[OUT]) < 1e-9,
+        "ループ 4 の RETURN が空"
+    );
+}
+
+#[test]
+fn switcher_rejects_cycles_and_unknown_ports() {
+    let g = store(None);
+    let sw = g.add_node("switcher", 0.0, 0.0).unwrap();
+    let a = g.add_node("cab_eq", 0.0, 0.0).unwrap();
+    let b = g.add_node("cab_eq", 0.0, 0.0).unwrap();
+    // 後ろのループの SEND から前のループの RETURN へ戻すと、ループになる
+    g.connect_ports(&sw, "send3", &a, "").unwrap();
+    assert!(
+        g.connect_ports(&a, "", &sw, "ret1").is_err(),
+        "send3 → ret1"
+    );
+    assert!(
+        g.connect_ports(&sw, "send2", &sw, "ret1").is_err(),
+        "send2 → ret1"
+    );
+    // OUT から IN へ戻すのもループ
+    g.connect(&sw, &b).unwrap();
+    assert!(g.connect(&b, &sw).is_err(), "OUT → IN");
+    // 同じループの SEND から RETURN へは、つなげる
+    g.connect_ports(&a, "", &sw, "ret3").unwrap();
+    g.connect_ports(&sw, "send1", &sw, "ret1").unwrap();
+    assert!(g.connect_ports(&sw, "send1", &sw, "ret1").is_err(), "重複");
+    // 無い端子
+    assert!(g.connect_ports(&sw, "send5", &b, "").is_err());
+    assert!(g.connect_ports(&b, "", &sw, "ret0").is_err());
+    assert!(
+        g.connect_ports(&a, "send1", &b, "").is_err(),
+        "普通の箱に SEND は無い"
+    );
+    assert!(
+        g.set_bypass(&sw, true).is_err(),
+        "スイッチャーは OFF にしない"
+    );
+}
+
+#[test]
 fn saves_and_loads() {
     let dir = std::env::temp_dir().join(format!("vertfx-graph-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -250,11 +332,15 @@ fn saves_and_loads() {
         g.move_node(OUT, 700.0, 90.0).unwrap();
         g.set_sample(IN, 1).unwrap();
         g.set_port(OUT, "ch:2@device:x").unwrap();
+        let sw = g.add_node("switcher", 0.0, 0.0).unwrap();
+        // つまみの値はまとめて書くので、配線（すぐ書く）より先に変える
+        g.set_param(&sw, "loop2", 1.0).unwrap();
+        g.connect_ports(&sw, "send2", &sw, "ret2").unwrap();
     }
     let g = store(Some(&path));
     let v = g.view();
     let nodes = v["nodes"].as_array().unwrap();
-    assert_eq!(nodes.len(), 3);
+    assert_eq!(nodes.len(), 4);
     let bd2 = nodes.iter().find(|n| n["kind"] == "bd2").unwrap();
     assert_eq!(bd2["params"]["gain"], 0.8);
     assert_eq!(bd2["bypass"], true);
@@ -264,7 +350,15 @@ fn saves_and_loads() {
     let out = nodes.iter().find(|n| n["id"] == OUT).unwrap();
     assert_eq!(out["x"], 700.0);
     assert_eq!(out["port"], "ch:2@device:x");
-    assert_eq!(v["cables"].as_array().unwrap().len(), 2);
+    let cables = v["cables"].as_array().unwrap();
+    assert_eq!(cables.len(), 3);
+    // スイッチャーの端子と、ループの ON / OFF も残る
+    let jumper = cables.iter().find(|c| c["from_port"] == "send2").unwrap();
+    assert_eq!(jumper["to_port"], "ret2");
+    let sw = nodes.iter().find(|n| n["kind"] == "switcher").unwrap();
+    assert_eq!(sw["params"]["loop2"], 1.0);
+    // 普通のケーブルは端子を書かない（前の形のファイルと同じ）
+    assert!(cables.iter().any(|c| c.get("from_port").is_none()));
     assert_eq!(g.required_device().as_deref(), Some("device:x"));
     // 新しく置くノードの id が、読み込んだものと重ならない
     let b = g.add_node("cab_eq", 0.0, 0.0).unwrap();
