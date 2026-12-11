@@ -12,6 +12,8 @@ vertfx で作業するエージェント向けのルールである。
 | 目的 | コマンド |
 | :-- | :-- |
 | サンプル音源の取得 | `./scripts/fetch_samples.sh` |
+| キャビの IR の取得 | `./scripts/fetch_irs.sh` |
+| アンプの測定（出力・THD・速さ・未収束） | `cargo test --release --test amp_probe -- --ignored --nocapture` |
 | 全体のビルド | `./scripts/build.sh` |
 | Web UI だけビルド | `npm --prefix web run build` |
 | テスト | `cargo test --release`（DSP のテストは release でないと遅い） |
@@ -28,6 +30,7 @@ vertfx で作業するエージェント向けのルールである。
 - `dsp/gen/` は `scripts/gen_networks.py` の生成物である。手で編集せず、スクリプトを直して生成し直す。
 - 384kHz で回す部分（`bd2_core.dsp`）では `ma.SR` を使わない（192kHz で頭打ちになる）。`common.lib` の `SR` / `K` を使う。
 - 音声スレッドで呼ばれる処理（`Engine::render` から下）では、ヒープ確保・ロック・I/O をしない。`tests/no_alloc.rs` で確かめている。
-- 回路の定数や近似を変えたら、`docs/bd2-model.md` を合わせて直す。参照した資料と、近似した理由を必ず残す。
-- サンプル音源はライセンスが確かなもの（CC0 など）だけを使い、出典を `samples/README.md` に書く。WAV はコミットしない。
+- 回路の定数や近似を変えたら、`docs/bd2-model.md`（BD-2）・`docs/deluxe-model.md`（アンプ）を合わせて直す。参照した資料と、近似した理由を必ず残す。
+- アンプのソルバー（`src/dsp/dk.rs`）を変えたら、`amp_probe` の `probe` と `real_riffs` で、出力・THD・未収束の回数・速さが悪くなっていないことを確かめる。
+- サンプル音源と IR はライセンスが確かなもの（CC0 など）だけを使い、出典を `samples/README.md`・`irs/README.md` に書く。WAV はコミットしない。
 - 文書とコメントは日本語の、である・する調で書く。
