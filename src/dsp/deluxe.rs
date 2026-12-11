@@ -9,7 +9,7 @@
 //! 全体を一つの非線形回路として、4 倍オーバーサンプリング（192kHz）で解く。
 //! 入力はボルト（ギター・ペダルの出力電圧）、出力はスピーカー端子の電圧である。
 
-use super::dk::{Circuit, Devices, Dk, GND, ResId, Source};
+use super::dk::{Circuit, Devices, Dk, GND, ResId, Source, VoltageLimiter};
 use super::oversample::{Downsampler, Upsampler};
 use super::tubes::{TUBE_6V6GT, TUBE_12AT7, TUBE_12AX7};
 
@@ -93,14 +93,28 @@ impl Devices for Tubes {
         }
     }
 
-    fn self_current(&self, port: usize, v: f64) -> Option<(f64, f64)> {
-        use port::*;
-        match port {
-            V1A_G | V1B_G => Some(TUBE_12AX7.grid(v)),
-            V6A_G | V6B_G => Some(TUBE_12AT7.grid.eval(v)),
-            V7_G1 | V8_G1 => Some(TUBE_6V6GT.grid.eval(v)),
-            _ => None,
-        }
+    fn voltage_limiter(&self) -> Option<VoltageLimiter> {
+        Some(limit_tube_voltage)
+    }
+}
+
+/// 急峻な領域を一足で飛び越す更新だけを、その領域の反対側の縁に置く。
+/// 次の反復ではそこから先へ進める。幅はニュートン反復用で、素子の電流式には入らない。
+fn limit_tube_voltage(port: usize, v: f64, trial: f64) -> f64 {
+    use port::*;
+    let (knee, width) = match port {
+        V7_P | V8_P => (TUBE_6V6GT.kvb, TUBE_6V6GT.kvb * 0.5),
+        V6A_G | V6B_G => (TUBE_12AT7.grid.v0, 0.3),
+        V7_G1 | V8_G1 => (TUBE_6V6GT.grid.v0, 0.3),
+        V1A_G | V1B_G => (0.0, 0.3),
+        _ => return trial,
+    };
+    if v < knee && trial > knee + width {
+        knee + width
+    } else if v > knee && trial < knee - width {
+        knee - width
+    } else {
+        trial
     }
 }
 

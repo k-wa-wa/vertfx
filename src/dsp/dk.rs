@@ -105,6 +105,9 @@ impl Circuit {
     }
 }
 
+/// 過渡解析の試行電圧をポートごとに制限する関数（ポート番号、現在の電圧、提案電圧 → 試行電圧）
+pub type VoltageLimiter = fn(usize, f64, f64) -> f64;
+
 /// 非線形素子のまとめ。ポートの電圧から電流とヤコビアンを返す
 pub trait Devices {
     /// v: ポート電圧（nn 個）。i に電流、jac（nn×nn、行優先）に ∂i/∂v を書く。
@@ -112,6 +115,11 @@ pub trait Devices {
     fn eval(&self, v: &[f64], i: &mut [f64], jac: &mut [f64]);
     /// ニュートン法の 1 回の更新でポート電圧を動かしてよい幅（発散を防ぐ）
     fn step_limit(&self, port: usize) -> f64;
+    /// 過渡解析で電圧を直接解き、ポートごとに試行電圧を制限する場合に指定する。
+    /// この場合、新しいヤコビアンによる更新では残差の一時的な増加を許す。
+    fn voltage_limiter(&self) -> Option<VoltageLimiter> {
+        None
+    }
     /// ポートの電流が自分の電圧だけで決まり、電圧について単調増加する（グリッド電流など）とき、
     /// 電圧 v での電流とその微分を返す。こうしたポートは、ニュートン法で
     /// 「自分の電流が回路に作る電圧降下を含めた変数」w = v + R i(v) に置き換えて動かす
@@ -123,7 +131,17 @@ pub trait Devices {
 
 #[inline]
 fn dot(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
+    debug_assert_eq!(a.len(), b.len());
+    // 4 本の部分和を独立に積算し、短い行の内積をベクトル化する。
+    let (a4, rest_a) = a.as_chunks::<4>();
+    let (b4, rest_b) = b.as_chunks::<4>();
+    let mut sums = [0.0; 4];
+    for (x, y) in a4.iter().zip(b4) {
+        for j in 0..4 {
+            sums[j] += x[j] * y[j];
+        }
+    }
+    sums.iter().sum::<f64>() + rest_a.iter().zip(rest_b).map(|(x, y)| x * y).sum::<f64>()
 }
 
 /// 小さな密行列の LU 分解（部分ピボット選択）。a は n×n 行優先で上書きする
@@ -150,13 +168,14 @@ fn lu_factor(a: &mut [f64], n: usize, piv: &mut [usize]) -> bool {
             }
             piv.swap(k, best);
         }
-        let d = a[k * n + k];
-        for r in k + 1..n {
-            let f = a[r * n + k] / d;
-            a[r * n + k] = f;
+        let (head, tail) = a.split_at_mut((k + 1) * n);
+        let pivot = &head[k * n..];
+        for row in tail.chunks_exact_mut(n) {
+            let f = row[k] / pivot[k];
+            row[k] = f;
             if f != 0.0 {
-                for c in k + 1..n {
-                    a[r * n + c] -= f * a[k * n + c];
+                for (x, y) in row[k + 1..].iter_mut().zip(&pivot[k + 1..]) {
+                    *x -= f * y;
                 }
             }
         }
@@ -169,19 +188,11 @@ fn lu_solve(lu: &[f64], n: usize, piv: &[usize], b: &mut [f64], tmp: &mut [f64])
     for i in 0..n {
         tmp[i] = b[piv[i]];
     }
-    for i in 0..n {
-        let mut s = tmp[i];
-        for k in 0..i {
-            s -= lu[i * n + k] * tmp[k];
-        }
-        tmp[i] = s;
+    for (i, row) in lu.chunks_exact(n).enumerate() {
+        tmp[i] -= dot(&row[..i], &tmp[..i]);
     }
-    for i in (0..n).rev() {
-        let mut s = tmp[i];
-        for k in i + 1..n {
-            s -= lu[i * n + k] * tmp[k];
-        }
-        tmp[i] = s / lu[i * n + i];
+    for (i, row) in lu.chunks_exact(n).enumerate().rev() {
+        tmp[i] = (tmp[i] - dot(&row[i + 1..], &tmp[i + 1..n])) / row[i];
     }
     b[..n].copy_from_slice(&tmp[..n]);
 }
@@ -269,9 +280,6 @@ pub struct Dk<D: Devices> {
     tmp_n: Vec<f64>,
     /// jn に有効な LU 分解が入っていないとき true（次の反復で分解し直す）
     need_factor: bool,
-    /// ヤコビアンの逆行列（行優先）と作業域
-    jinv: Vec<f64>,
-    tmp_col: Vec<f64>,
     dv: Vec<f64>,
     /// self_current を持つポートの、回路が見せる抵抗 R（-K の対角。置き換えないポートは 0）
     self_r: Vec<f64>,
@@ -370,8 +378,6 @@ impl<D: Devices> Dk<D> {
             piv_n: vec![0; nn],
             tmp_n: vec![0.0; nn],
             need_factor: true,
-            jinv: vec![0.0; nn * nn],
-            tmp_col: vec![0.0; nn],
             dv: vec![0.0; nn],
             v_try: vec![0.0; nn],
             self_r: vec![0.0; nn],
@@ -637,7 +643,7 @@ impl<D: Devices> Dk<D> {
         }
     }
 
-    /// 今の点の ji からヤコビアン J = K ∂i/∂v - I を作り、逆行列を jinv に置く
+    /// 今の点の ji からヤコビアン J = K ∂i/∂v - I を作り、その場で部分ピボット付き LU 分解を行う
     fn factor_jacobian(&mut self, k: &[f64]) -> bool {
         let nn = self.nn;
         self.jn.fill(0.0);
@@ -657,20 +663,6 @@ impl<D: Devices> Dk<D> {
         if !lu_factor(&mut self.jn, nn, &mut self.piv_n) {
             return false;
         }
-        for c in 0..nn {
-            self.tmp_col.fill(0.0);
-            self.tmp_col[c] = 1.0;
-            lu_solve(
-                &self.jn,
-                nn,
-                &self.piv_n,
-                &mut self.tmp_col,
-                &mut self.tmp_n,
-            );
-            for r in 0..nn {
-                self.jinv[r * nn + c] = self.tmp_col[r];
-            }
-        }
         self.need_factor = false;
         self.newton_factors += 1;
         true
@@ -678,9 +670,9 @@ impl<D: Devices> Dk<D> {
 
     /// v = p + K i(v) を解く（v は予測値から始める）。収束したら true。
     ///
-    /// 簡略ニュートン法: ヤコビアンの逆行列を前のサンプルから使い回し、うまく進まないときだけ作り直す。
-    /// 更新は残差の 2 乗和が減るときだけ受け入れる（直線探索）。減らなければ、
-    /// まずその点でヤコビアンを作り直し、それでも減らなければ更新幅を半分ずつにする。
+    /// 前のサンプルの LU 因子を使い回し、残差が減らなければ現在の点で分解し直す。
+    /// ポート別の制限を持つ回路では、新しいヤコビアンで導通の境目を越える際に
+    /// 残差の一時的な増加を許す。直流解析および制限を指定しない回路では直線探索を行う。
     fn newton(&mut self, k_mat_is_dc: bool, kdc: &[f64]) -> bool {
         let nn = self.nn;
         if nn == 0 {
@@ -689,7 +681,12 @@ impl<D: Devices> Dk<D> {
         let kbuf = std::mem::take(&mut self.k);
         let k: &[f64] = if k_mat_is_dc { kdc } else { &kbuf };
         // 直流の解析では K が違うので、変数の置き換えはしない
-        let transform = !k_mat_is_dc;
+        let limiter = if k_mat_is_dc {
+            None
+        } else {
+            self.devices.voltage_limiter()
+        };
+        let transform = !k_mat_is_dc && limiter.is_none();
         let evals_start = self.newton_iters;
         // 評価回数の上限。予算が尽きかけていても、最低 MIN_EVALS 回は試す
         let cap = NEWTON_MAX_EVALS.min(self.eval_budget.max(MIN_EVALS));
@@ -697,6 +694,10 @@ impl<D: Devices> Dk<D> {
         let mut converged = false;
         let mut prev_step = f64::INFINITY;
         'outer: for _ in 0..NEWTON_MAX_ITER {
+            if norm < NEWTON_TOL * NEWTON_TOL {
+                converged = true;
+                break;
+            }
             let mut fresh = false;
             if self.need_factor {
                 if !self.factor_jacobian(k) {
@@ -705,12 +706,11 @@ impl<D: Devices> Dk<D> {
                 fresh = true;
             }
             // 方向 Δ = J⁻¹ (-F) と、ポートごとの上限に収まる最大の倍率
-            let mut s = self.direction(transform);
-            let full = s;
+            let mut s = self.direction(transform, limiter.is_some());
             let mut halvings = 0;
             loop {
-                let (max_step, small) = self.make_trial(s, transform);
-                if small && s == 1.0 {
+                let (max_step, small) = self.make_trial(s, transform, limiter);
+                if small && s == 1.0 && norm < ACCEPT_RESIDUAL * ACCEPT_RESIDUAL {
                     // 全幅の更新が十分小さい: 線形近似で反映して終わる（評価を 1 回省く）
                     self.accept_linear();
                     converged = true;
@@ -720,15 +720,17 @@ impl<D: Devices> Dk<D> {
                     break 'outer;
                 }
                 let norm_t = self.eval_at(k, true);
-                if norm_t < norm {
+                if norm_t < norm || (limiter.is_some() && fresh && norm_t.is_finite()) {
                     self.accept_trial();
                     norm = norm_t;
-                    if small && s == full {
+                    if small && s == 1.0 && norm < ACCEPT_RESIDUAL * ACCEPT_RESIDUAL {
                         converged = true;
                         break 'outer;
                     }
-                    // 使い回したヤコビアンで進みが鈍ったら、次は作り直す
-                    if !fresh && max_step > 0.1 * prev_step {
+                    // 導通が切り替わる間は傾きも大きく変わる。小さく縮む更新だけ LU を使い回す。
+                    if (limiter.is_some() && max_step > 0.5)
+                        || ((limiter.is_some() || !fresh) && max_step > 0.1 * prev_step)
+                    {
                         self.need_factor = true;
                     }
                     prev_step = max_step;
@@ -740,7 +742,7 @@ impl<D: Devices> Dk<D> {
                         break 'outer;
                     }
                     fresh = true;
-                    s = self.direction(transform);
+                    s = self.direction(transform, limiter.is_some());
                     continue;
                 }
                 halvings += 1;
@@ -759,7 +761,7 @@ impl<D: Devices> Dk<D> {
             converged = true;
         }
         if !converged {
-            // 収束しなかった: いちばん残差の小さい点（いまの v）を使う。次は必ずヤコビアンを作り直す
+            // 次の立て直しは別の点から始めるため、ここでの分解は使わない。
             self.need_factor = true;
         }
         converged
@@ -767,12 +769,16 @@ impl<D: Devices> Dk<D> {
 
     /// ニュートン方向 dv = J⁻¹ (-F) を作り、ポートごとの上限に収まる最大の倍率（1 以下）を返す。
     /// 置き換えたポートは導通の膝を自分で越えられるので、上限をかけない
-    fn direction(&mut self, transform: bool) -> f64 {
+    fn direction(&mut self, transform: bool, per_port: bool) -> f64 {
         let nn = self.nn;
+        self.dv.copy_from_slice(&self.fv);
+        lu_solve(&self.jn, nn, &self.piv_n, &mut self.dv, &mut self.tmp_n);
+        if per_port {
+            return 1.0;
+        }
         let mut scale = 1.0f64;
         for q in 0..nn {
-            let d = dot(&self.jinv[q * nn..(q + 1) * nn], &self.fv);
-            self.dv[q] = d;
+            let d = self.dv[q];
             if transform && self.self_r[q] > 0.0 {
                 continue;
             }
@@ -786,25 +792,36 @@ impl<D: Devices> Dk<D> {
 
     /// 倍率 s で試す点を v_try に作る。置き換えたポートは w = v + R i(v) を線形に動かし、
     /// そこから v を解き直す。返り値は（いちばん大きく動いたポートの幅, すべて許容誤差内か）
-    fn make_trial(&mut self, s: f64, transform: bool) -> (f64, bool) {
+    fn make_trial(
+        &mut self,
+        s: f64,
+        transform: bool,
+        limiter: Option<VoltageLimiter>,
+    ) -> (f64, bool) {
         let nn = self.nn;
         let mut max_step = 0.0f64;
         let mut small = true;
         for q in 0..nn {
             let v = self.v[q];
             let r = if transform { self.self_r[q] } else { 0.0 };
-            let vt = if r > 0.0 {
+            let proposal = v + s * self.dv[q];
+            let vt = if let Some(limit) = limiter {
+                limit(q, v, proposal)
+            } else if r > 0.0 {
                 let gq = self.ji[q * nn + q];
                 let w = v + r * self.i[q];
                 let dw = self.dv[q] * (1.0 + r * gq);
-                self.solve_self(q, r, w + s * dw, v + s * self.dv[q])
+                self.solve_self(q, r, w + s * dw, proposal)
             } else {
-                v + s * self.dv[q]
+                proposal
             };
             self.v_try[q] = vt;
             let step = (vt - v).abs();
             max_step = max_step.max(step);
-            if step >= NEWTON_TOL + NEWTON_RTOL * v.abs() {
+            if !step.is_finite()
+                || step >= NEWTON_TOL + NEWTON_RTOL * v.abs()
+                || (limiter.is_some() && vt != proposal)
+            {
                 small = false;
             }
         }
