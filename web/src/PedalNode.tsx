@@ -82,7 +82,7 @@ function formatLoad(load: number): string {
 
 /** 実機の並び順に合わせてつまみを並べる（未指定の製品や未知の項目は定義順） */
 const PEDAL_KNOB_ORDER: Record<string, readonly string[]> = {
-  bd2: ["level", "tone", "gain"],
+  bd2: ["level", "gain", "tone"],
   ts808: ["drive", "level", "tone"],
   janray: ["volume", "gain", "bass", "treble"],
 };
@@ -99,7 +99,7 @@ function visiblePedalParams(product: Product | undefined): ParamSpec[] {
 }
 
 function pedalKnobGridClass(productId: string, count: number): string {
-  if (productId === "ts808") return "pedal-knobs-tri";
+  if (productId === "ts808" || productId === "bd2") return "pedal-knobs-tri";
   if (count <= 1) return "pedal-knobs-1";
   if (count === 2 || count === 4) return "pedal-knobs-2";
   return "pedal-knobs-3";
@@ -127,13 +127,39 @@ export function PedalDefs() {
           <stop offset="0.5" stopColor="#c99a2e" />
           <stop offset="1" stopColor="#7a5512" />
         </linearGradient>
+        <radialGradient id="pedal-knob-brass" cx="40%" cy="35%" r="70%">
+          <stop offset="0" stopColor="#f5e6ba" />
+          <stop offset="0.55" stopColor="#cbb06d" />
+          <stop offset="1" stopColor="#8f7236" />
+        </radialGradient>
       </defs>
     </svg>
   );
 }
 
-/** キャンバス上のペダルに描く表示専用の小さなつまみ（Knob.tsx と同じ 270 度回転） */
-function PedalKnob({ label, norm }: { label: string; norm: number }) {
+type KnobTicks = "none" | "dots" | "numbers";
+
+/** 270 度目盛り弧（7 時半〜4 時半、中心 18,18、半径 16.2） */
+const KNOB_TICK_ARC = "M 6.54 29.46 A 16.2 16.2 0 1 1 29.46 29.46";
+
+/** スカート上の目盛り数字（1〜10） */
+const KNOB_DIAL_NUMBERS = Array.from({ length: 10 }, (_, i) => {
+  const angle = -135 + (i / 9) * 270;
+  const rad = ((angle - 90) * Math.PI) / 180;
+  const r = 13.2;
+  return { n: i + 1, x: 18 + r * Math.cos(rad), y: 18 + r * Math.sin(rad) };
+});
+
+/** キャンバス上のペダル・アンプに描く表示専用の小さなつまみ（Knob.tsx と同じ 270 度回転） */
+function PedalKnob({
+  label,
+  norm,
+  ticks = "none",
+}: {
+  label: string;
+  norm: number;
+  ticks?: KnobTicks;
+}) {
   const angle = -135 + norm * 270;
   const rad = ((angle - 90) * Math.PI) / 180;
   const cos = Math.cos(rad);
@@ -142,7 +168,19 @@ function PedalKnob({ label, norm }: { label: string; norm: number }) {
   return (
     <div className="pedal-knob">
       <svg viewBox="0 0 36 36" className="pedal-knob-svg" aria-hidden="true">
+        {ticks === "dots" && (
+          <path d={KNOB_TICK_ARC} pathLength={10} className="pedal-knob-ticks" />
+        )}
         <circle cx="18" cy="18" r="14.5" className="pedal-knob-skirt" />
+        {ticks === "numbers" && (
+          <g className="pedal-knob-nums">
+            {KNOB_DIAL_NUMBERS.map((d) => (
+              <text key={d.n} x={d.x} y={d.y} textAnchor="middle" dominantBaseline="central">
+                {d.n}
+              </text>
+            ))}
+          </g>
+        )}
         <circle cx="18" cy="18" r="11" className="pedal-knob-cap" />
         <line
           x1={18 + 2.5 * cos}
@@ -170,10 +208,16 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
   const genre = isInput || isOutput ? "io" : product?.genre;
   const toneClass = genreToneClass(genre);
   const isPedal = !isMissing && (genre === "drive" || genre === "space");
+  const isAmp = !isMissing && genre === "amp";
+  const isCab = !isMissing && genre === "cab";
   const productId = product?.id ?? "";
   const productClass =
-    isPedal && productId ? `product-${productId.replace(/[^a-z0-9_-]/gi, "-")}` : "";
-  const pedalParams = isPedal ? visiblePedalParams(product) : [];
+    (isPedal || productId === "deluxe") && productId
+      ? `product-${productId.replace(/[^a-z0-9_-]/gi, "-")}`
+      : "";
+  const knobParams = isPedal || isAmp ? visiblePedalParams(product) : [];
+  const knobTicks: KnobTicks =
+    productId === "ts808" ? "dots" : productId === "deluxe" ? "numbers" : "none";
 
   const title =
     product?.name ?? (isInput ? "入力" : isOutput ? "出力" : node.kind);
@@ -232,6 +276,8 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
         "pedal-node",
         toneClass,
         isPedal ? "is-pedal" : "",
+        isAmp ? "is-amp" : "",
+        isCab ? "is-cab" : "",
         productClass,
         live.debug ? "is-debug" : "",
         node.bypass && isEffect ? "is-bypass" : "",
@@ -320,12 +366,13 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
         ) : isPedal ? (
           <div className="pedal-stomp">
             <div className="pedal-face">
-              <div className={`pedal-knobs ${pedalKnobGridClass(productId, pedalParams.length)}`}>
-                {pedalParams.map((p) => (
+              <div className={`pedal-knobs ${pedalKnobGridClass(productId, knobParams.length)}`}>
+                {knobParams.map((p) => (
                   <PedalKnob
                     key={p.id}
                     label={p.label}
                     norm={toNorm(p, node.params[p.id] ?? p.default)}
+                    ticks={knobTicks}
                   />
                 ))}
               </div>
@@ -333,6 +380,26 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
             <div className="pedal-footswitch" aria-hidden="true">
               <div className="pedal-footswitch-cap" />
             </div>
+          </div>
+        ) : isAmp ? (
+          <div className="amp-face">
+            <div className="amp-panel">
+              <div className="amp-panel-knobs">
+                {knobParams.map((p) => (
+                  <PedalKnob
+                    key={p.id}
+                    label={p.label}
+                    norm={toNorm(p, node.params[p.id] ?? p.default)}
+                    ticks={knobTicks}
+                  />
+                ))}
+              </div>
+            </div>
+            <div className="amp-grille" aria-hidden="true" />
+          </div>
+        ) : isCab ? (
+          <div className="cab-grille" aria-hidden="true">
+            <div className="cab-speaker" />
           </div>
         ) : (
           <div className="pedal-node-sub">
