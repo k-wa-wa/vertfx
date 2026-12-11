@@ -31,9 +31,13 @@ pub enum Target {
     Bd2(Bd2Param),
     InputDb,
     Bypass,
-    /// アンプの ON/OFF
-    AmpOn,
+    /// アンプの種類（0 = OFF、1..=N = 読み込んだ NAM、N + 1 = 回路モデル）
+    AmpType,
+    /// 回路モデルのつまみ
     Amp(AmpKnob),
+    /// NAM の入力・出力のゲイン（dB）
+    NamInputDb,
+    NamOutputDb,
     Cab,
     /// キャビの種類（0 = 簡易 EQ、1 以降 = 読み込んだ IR）
     CabType,
@@ -207,7 +211,42 @@ pub const PARAMS: &[ParamSpec] = &[
         1.0,
         Bypass,
     ),
-    p("amp", "アンプ", "io", "", 0.0, 1.0, 1.0, Toggle, 1.0, AmpOn),
+    p(
+        "amp_type",
+        "アンプの種類",
+        "io",
+        "",
+        0.0,
+        AMP_TYPE_MAX,
+        0.0,
+        Select,
+        1.0,
+        AmpType,
+    ),
+    p(
+        "nam_input_db",
+        "INPUT",
+        "nam",
+        "dB",
+        -24.0,
+        24.0,
+        0.0,
+        Linear,
+        1.0,
+        NamInputDb,
+    ),
+    p(
+        "nam_output_db",
+        "OUTPUT",
+        "nam",
+        "dB",
+        -24.0,
+        24.0,
+        0.0,
+        Linear,
+        1.0,
+        NamOutputDb,
+    ),
     p(
         "amp_volume",
         "VOLUME",
@@ -270,6 +309,9 @@ pub const PARAMS: &[ParamSpec] = &[
         MasterDb,
     ),
 ];
+
+/// amp_type の上限（読み込める NAM の数の上限 + 1）
+pub const AMP_TYPE_MAX: f64 = 64.0;
 
 /// cab_type の上限（読み込める IR の数の上限 + 1）
 pub const CAB_TYPE_MAX: f64 = 64.0;

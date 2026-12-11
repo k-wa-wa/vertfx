@@ -10,6 +10,7 @@ use tokio::sync::broadcast;
 use vertfx::dsp::bd2::BASE_RATE;
 use vertfx::dsp::chain::Chain;
 use vertfx::dsp::convolver::Ir;
+use vertfx::dsp::nam::{self, NamModel};
 use vertfx::engine::{MAX_BLOCK, Shared};
 use vertfx::output::{self, OutputManager};
 use vertfx::params::{self, PARAMS, SharedParams};
@@ -36,6 +37,9 @@ enum Cmd {
         /// キャビの IR（48kHz の WAV）を置いたディレクトリ
         #[arg(long, env = "VERTFX_IRS", default_value = "irs")]
         irs: PathBuf,
+        /// NAM のモデル（.nam）を置いたディレクトリ
+        #[arg(long, env = "VERTFX_NAMS", default_value = "nams")]
+        nams: PathBuf,
         /// 起動時の出し先（browser か、devices で表示される id）
         #[arg(long, default_value = output::BROWSER_ID)]
         output: String,
@@ -46,6 +50,8 @@ enum Cmd {
         output: PathBuf,
         #[arg(long, env = "VERTFX_IRS", default_value = "irs")]
         irs: PathBuf,
+        #[arg(long, env = "VERTFX_NAMS", default_value = "nams")]
+        nams: PathBuf,
         /// パラメータを id=値 で指定する（複数可）。id は `vertfx params` で見る
         #[arg(long = "set", value_name = "ID=VALUE")]
         sets: Vec<String>,
@@ -57,6 +63,8 @@ enum Cmd {
         seconds: f64,
         #[arg(long, env = "VERTFX_IRS", default_value = "irs")]
         irs: PathBuf,
+        #[arg(long, env = "VERTFX_NAMS", default_value = "nams")]
+        nams: PathBuf,
         #[arg(long = "set", value_name = "ID=VALUE")]
         sets: Vec<String>,
     },
@@ -74,15 +82,22 @@ fn main() -> Result<()> {
             listen,
             samples,
             irs,
+            nams,
             output,
-        } => serve(listen, samples, irs, output),
+        } => serve(listen, samples, irs, nams, output),
         Cmd::Render {
             input,
             output,
             irs,
+            nams,
             sets,
-        } => render(input, output, irs, sets),
-        Cmd::Bench { seconds, irs, sets } => bench(seconds, irs, sets),
+        } => render(input, output, irs, nams, sets),
+        Cmd::Bench {
+            seconds,
+            irs,
+            nams,
+            sets,
+        } => bench(seconds, irs, nams, sets),
         Cmd::Devices => {
             for o in output::list_outputs() {
                 println!("{}\t{}", o.id, o.label);
@@ -142,6 +157,73 @@ fn load_irs(dir: &Path) -> Result<Vec<Ir>> {
     Ok(irs)
 }
 
+/// NAM を読み込む。ディレクトリが無ければ警告して空を返す。
+/// 読めないモデルと 48kHz でないモデルは、警告して一覧から外す
+fn load_nams(dir: &Path) -> Result<Vec<NamModel>> {
+    if !dir.is_dir() {
+        tracing::warn!(
+            "NAM のディレクトリ {} が無い。アンプは OFF と回路モデルだけになる（.nam を置くと選べる）",
+            dir.display()
+        );
+        return Ok(Vec::new());
+    }
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
+        .with_context(|| format!("{} を読めない", dir.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("nam")))
+        .collect();
+    paths.sort();
+    let mut models = Vec::new();
+    for path in paths {
+        let m = match NamModel::load(&path, MAX_BLOCK) {
+            Ok(m) => m,
+            Err(e) => {
+                tracing::warn!("NAM を外す: {e:#}");
+                continue;
+            }
+        };
+        match m.info.sample_rate {
+            Some(sr) if (sr - BASE_RATE as f64).abs() > 0.5 => {
+                tracing::warn!(
+                    "NAM を外す: {} は {sr}Hz のモデル（{}Hz のものだけを使う）",
+                    path.display(),
+                    BASE_RATE
+                );
+                continue;
+            }
+            Some(_) => {}
+            None => tracing::info!(
+                "{} にサンプリング周波数が書かれていない。{}Hz とみなす",
+                path.display(),
+                nam::DEFAULT_SAMPLE_RATE
+            ),
+        }
+        tracing::info!(
+            "NAM: {}（{}、入力 {}）",
+            m.name,
+            m.info.architecture,
+            match m.info.input_level_dbu {
+                Some(d) => format!("{d} dBu"),
+                None => "レベルの記載なし。1V をフルスケールとする".to_string(),
+            }
+        );
+        models.push(m);
+    }
+    if models.is_empty() {
+        tracing::warn!(
+            "{} に使える NAM が無い。アンプは OFF と回路モデルだけになる",
+            dir.display()
+        );
+    }
+    Ok(models)
+}
+
+/// NAM があれば最初の NAM を、無ければ OFF を既定のアンプにする
+fn fit_amp_type(params: &SharedParams, nam_count: usize) {
+    let i = params::find("amp_type").expect("amp_type はある");
+    params.set(i, if nam_count > 0 { 1.0 } else { 0.0 });
+}
+
 /// IR が無いときは、キャビの種類を簡易 EQ にしておく
 fn fit_cab_type(params: &SharedParams, ir_count: usize) {
     let i = params::find("cab_type").expect("cab_type はある");
@@ -154,6 +236,7 @@ fn serve(
     listen: SocketAddr,
     samples_dir: PathBuf,
     irs_dir: PathBuf,
+    nams_dir: PathBuf,
     output_id: String,
 ) -> Result<()> {
     let t0 = Instant::now();
@@ -176,8 +259,10 @@ fn serve(
     tracing::info!("音源の読み込み: {:.1} 秒", t0.elapsed().as_secs_f64());
 
     let irs = load_irs(&irs_dir)?;
-    let shared = Shared::new(samples, irs);
+    let nams = load_nams(&nams_dir)?;
+    let shared = Shared::new(samples, irs, nams);
     fit_cab_type(&shared.params, shared.irs.len());
+    fit_amp_type(&shared.params, shared.nams.len());
     let shared = Arc::new(shared);
     let (audio_tx, _) = broadcast::channel(64);
     let (events_tx, _) = broadcast::channel(256);
@@ -196,13 +281,21 @@ fn serve(
     rt.block_on(server::serve(app, listen))
 }
 
-fn render(input: PathBuf, out_path: PathBuf, irs_dir: PathBuf, sets: Vec<String>) -> Result<()> {
+fn render(
+    input: PathBuf,
+    out_path: PathBuf,
+    irs_dir: PathBuf,
+    nams_dir: PathBuf,
+    sets: Vec<String>,
+) -> Result<()> {
     let sample = wav::load(&input)?;
     let irs: Vec<Arc<Ir>> = load_irs(&irs_dir)?.into_iter().map(Arc::new).collect();
+    let nams = load_nams(&nams_dir)?;
     let params = SharedParams::new();
     fit_cab_type(&params, irs.len());
+    fit_amp_type(&params, nams.len());
     apply_sets(&params, &sets)?;
-    let mut chain = Chain::new(MAX_BLOCK, &irs);
+    let mut chain = Chain::new(MAX_BLOCK, &irs, &nams);
     chain.apply_params(&params);
 
     // 末尾に 0.5 秒の無音を足して、余韻まで書き出す
@@ -239,12 +332,14 @@ fn render(input: PathBuf, out_path: PathBuf, irs_dir: PathBuf, sets: Vec<String>
     Ok(())
 }
 
-fn bench(seconds: f64, irs_dir: PathBuf, sets: Vec<String>) -> Result<()> {
+fn bench(seconds: f64, irs_dir: PathBuf, nams_dir: PathBuf, sets: Vec<String>) -> Result<()> {
     let irs: Vec<Arc<Ir>> = load_irs(&irs_dir)?.into_iter().map(Arc::new).collect();
+    let nams = load_nams(&nams_dir)?;
     let params = SharedParams::new();
     fit_cab_type(&params, irs.len());
+    fit_amp_type(&params, nams.len());
     apply_sets(&params, &sets)?;
-    let mut chain = Chain::new(MAX_BLOCK, &irs);
+    let mut chain = Chain::new(MAX_BLOCK, &irs, &nams);
     chain.apply_params(&params);
     let n = (seconds * BASE_RATE as f64) as usize;
     // 220Hz の正弦波＋少しの倍音（ギターの単音に近い負荷）

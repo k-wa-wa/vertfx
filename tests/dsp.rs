@@ -12,14 +12,14 @@ const FS: f64 = BASE_RATE as f64;
 /// 指定したパラメータでチェーンに通す（アンプ OFF・キャビ OFF・マスター 0dB）
 fn run(input: &[f32], sets: &[(&str, f64)]) -> Vec<f32> {
     let params = SharedParams::new();
-    params.set(params::find("amp").unwrap(), 0.0);
+    params.set(params::find("amp_type").unwrap(), 0.0);
     params.set(params::find("cab").unwrap(), 0.0);
     params.set(params::find("master_db").unwrap(), 0.0);
     for (id, v) in sets {
         let i = params::find(id).unwrap_or_else(|| panic!("param {id}"));
         params.set(i, *v);
     }
-    let mut chain = Chain::new(MAX_BLOCK, &[]);
+    let mut chain = Chain::new(MAX_BLOCK, &[], &[]);
     chain.apply_params(&params);
     // パラメータのなめらか化が落ち着くまで無音を流す
     let silence = vec![0f32; MAX_BLOCK];
@@ -192,4 +192,63 @@ fn extreme_settings_stay_finite_and_bounded() {
         ],
     );
     assert!(y.iter().all(|v| v.is_finite() && v.abs() <= 1.0));
+}
+
+fn fixture_nam(name: &str) -> vertfx::dsp::nam::NamModel {
+    let path = format!(
+        "{}/tests/fixtures/nam/{name}.nam",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    vertfx::dsp::nam::NamModel::load(std::path::Path::new(&path), MAX_BLOCK).unwrap()
+}
+
+/// NAM を選ぶと音が変わり、OFF・NAM・回路モデルの切り替えで音が跳ねない
+#[test]
+fn amp_type_switches_smoothly() {
+    let nams = [fixture_nam("wavenet_a1_standard"), fixture_nam("lstm")];
+    let params = SharedParams::new();
+    params.set(params::find("cab").unwrap(), 0.0);
+    params.set(params::find("bypass").unwrap(), 1.0);
+    let mut chain = Chain::new(MAX_BLOCK, &[], &nams);
+    chain.apply_params(&params);
+    // 切り替えの時刻が波の 0 点に重ならないよう、半端な周波数にする
+    let x = sine(101.3, 0.3, 2.0);
+    let mut y = vec![0f32; x.len()];
+    let block = 256;
+    let amp = params::find("amp_type").unwrap();
+    // 0.4 秒ごとに OFF → NAM 1 → NAM 2 → 回路モデル → NAM 1
+    let plan = [0.0, 1.0, 2.0, 3.0, 1.0];
+    for (k, (xi, yi)) in x.chunks(block).zip(y.chunks_mut(block)).enumerate() {
+        let t = k * block;
+        params.set(amp, plan[(t / 19200).min(plan.len() - 1)]);
+        chain.apply_params(&params);
+        chain.process(xi, yi);
+    }
+    assert!(y.iter().all(|v| v.is_finite()));
+    // OFF（バイパスの素通し）と NAM の区間で音が違う
+    let off = &y[9600..19200];
+    let nam = &y[19200 + 9600..38400];
+    let diff = off
+        .iter()
+        .zip(nam)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0f32, f32::max);
+    assert!(diff > 0.01, "NAM を選んでも音が変わらない（差 {diff}）");
+    assert!(rms(nam) > 1e-3, "NAM の出力が無音");
+    // 切り替えの最中に、1 サンプルの差が前後の落ち着いた区間より大きく跳ねない
+    for edge in [19200usize, 38400, 57600, 76800] {
+        let jump = (edge - 4..edge + 600)
+            .map(|i| (y[i + 1] - y[i]).abs())
+            .fold(0f32, f32::max);
+        // 切り替えの前と、クロスフェードが済んだ後の落ち着いた区間の大きい方を基準にする
+        let steady = (edge - 4000..edge - 100)
+            .chain(edge + 1000..edge + 5000)
+            .map(|i| (y[i + 1] - y[i]).abs())
+            .fold(0f32, f32::max)
+            .max(0.02);
+        assert!(
+            jump < 3.0 * steady,
+            "{edge} での切り替えで音が跳ねた（{jump} > 3 × {steady}）"
+        );
+    }
 }

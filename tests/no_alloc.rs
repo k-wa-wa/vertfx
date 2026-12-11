@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use vertfx::dsp::convolver::Ir;
+use vertfx::dsp::nam::NamModel;
 use vertfx::engine::{Engine, Shared};
 use vertfx::params;
 use vertfx::wav::Sample;
@@ -59,9 +60,17 @@ fn render_does_not_allocate() {
         let h: Vec<f64> = (0..600).map(|i| if i == d { 1.0 } else { 0.0 }).collect();
         Ir::from_samples(name, &h, 48000.0).unwrap()
     };
+    let nam = |name: &str| {
+        let path = format!(
+            "{}/tests/fixtures/nam/{name}.nam",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        NamModel::load(std::path::Path::new(&path), vertfx::engine::MAX_BLOCK).unwrap()
+    };
     let shared = Arc::new(Shared::new(
         vec![sample("a", 48000), sample("b", 30000)],
         vec![ir("x", 0), ir("y", 5)],
+        vec![nam("wavenet_a1_standard"), nam("lstm")],
     ));
     let mut engine = Engine::new(shared.clone());
     let mut out = vec![0f32; 480];
@@ -79,13 +88,16 @@ fn render_does_not_allocate() {
         shared
             .params
             .set(params::find("bypass").unwrap(), ((i / 50) % 2) as f64);
-        // アンプのつまみと ON/OFF を動かす
+        // アンプのつまみと種類（OFF → NAM 2 つ → 回路モデル）を動かす
         shared
             .params
             .set(params::find("amp_volume").unwrap(), (i % 7) as f64 / 7.0);
         shared
             .params
-            .set(params::find("amp").unwrap(), ((i / 70) % 2) as f64);
+            .set(params::find("amp_type").unwrap(), ((i / 30) % 4) as f64);
+        shared
+            .params
+            .set(params::find("nam_input_db").unwrap(), (i % 5) as f64);
         // キャビの種類を 簡易 EQ → IR x → IR y と切り替える
         shared
             .params

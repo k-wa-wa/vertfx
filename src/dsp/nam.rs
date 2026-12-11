@@ -19,6 +19,9 @@ const REWIND_FACTOR: usize = 8;
 /// 既定のサンプリング周波数（古い形式のモデルには書かれていない）
 pub const DEFAULT_SAMPLE_RATE: f64 = 48000.0;
 
+/// 出力の大きさをそろえる目標（dB。公式のプラグインの「Normalize」と同じ）
+pub const TARGET_LOUDNESS_DB: f64 = -18.0;
+
 /// モデルに書かれた付加情報
 #[derive(Clone, Debug, Default)]
 pub struct NamInfo {
@@ -34,13 +37,17 @@ pub struct NamInfo {
 }
 
 /// 読み込み済みのモデル（状態を持つ）
+#[derive(Clone)]
 pub struct NamModel {
     pub name: String,
     pub info: NamInfo,
     net: Net,
+    /// 落ち着かせた直後の状態（reset で戻す）
+    pristine: Box<Net>,
     prewarm: usize,
 }
 
+#[derive(Clone)]
 enum Net {
     WaveNet(WaveNet),
     Lstm(Lstm),
@@ -101,10 +108,13 @@ impl NamModel {
         let mut m = Self {
             name: name.to_string(),
             info,
+            pristine: Box::new(net.clone()),
             net,
             prewarm,
         };
         m.prewarm(max_block);
+        m.net.compact();
+        m.pristine = Box::new(m.net.clone());
         Ok(m)
     }
 
@@ -121,6 +131,28 @@ impl NamModel {
         }
     }
 
+    /// モデルのデジタルのフルスケール 1.0 が何ボルト（ピーク）に当たるか。
+    /// input_level_dbu（フルスケールの正弦波の RMS）があればそれから求め、無ければ 1V とする
+    pub fn volts_per_fs(&self) -> f64 {
+        match self.info.input_level_dbu {
+            Some(dbu) => 0.774_596_7 * 10f64.powf(dbu / 20.0) * std::f64::consts::SQRT_2,
+            None => 1.0,
+        }
+    }
+
+    /// 出力の大きさを TARGET_LOUDNESS_DB にそろえる倍率（loudness が無ければ 1）
+    pub fn loudness_gain(&self) -> f64 {
+        match self.info.loudness {
+            Some(l) => 10f64.powf((TARGET_LOUDNESS_DB - l) / 20.0),
+            None => 1.0,
+        }
+    }
+
+    /// 読み込んだ直後（無音で落ち着かせた状態）に戻す。ヒープを確保しない
+    pub fn reset(&mut self) {
+        self.net.restore(&self.pristine);
+    }
+
     /// 無音から落ち着くまでに要るサンプル数（受容野）
     pub fn prewarm_samples(&self) -> usize {
         self.prewarm
@@ -131,6 +163,37 @@ impl NamModel {
         match &mut self.net {
             Net::WaveNet(w) => w.process(input, output),
             Net::Lstm(l) => l.process(input, output),
+        }
+    }
+}
+
+impl Net {
+    /// 履歴を先頭に寄せる（restore で写す量を受容野ぶんだけにする）
+    fn compact(&mut self) {
+        if let Net::WaveNet(w) = self {
+            for l in w.arrays.iter_mut().flat_map(|a| a.layers.iter_mut()) {
+                l.compact();
+            }
+        }
+    }
+
+    /// 状態だけを src から写す（重みは同じものの前提）。ヒープを確保しない
+    fn restore(&mut self, src: &Net) {
+        match (self, src) {
+            (Net::WaveNet(w), Net::WaveNet(s)) => {
+                for (a, b) in w.arrays.iter_mut().zip(&s.arrays) {
+                    for (l, m) in a.layers.iter_mut().zip(&b.layers) {
+                        l.restore(m);
+                    }
+                }
+            }
+            (Net::Lstm(l), Net::Lstm(s)) => {
+                for (a, b) in l.layers.iter_mut().zip(&s.layers) {
+                    a.xh.copy_from_slice(&b.xh);
+                    a.c.copy_from_slice(&b.c);
+                }
+            }
+            _ => unreachable!("同じモデルの状態どうしで写す"),
         }
     }
 }
@@ -245,6 +308,7 @@ fn matvec_add(w: &[f32], x: &[f32], out: &mut [f32]) {
 }
 
 /// 1x1 の畳み込み（線形変換）
+#[derive(Clone)]
 struct Conv1x1 {
     /// out × in（行優先）
     w: Vec<f32>,
@@ -270,6 +334,7 @@ impl Conv1x1 {
 }
 
 /// WaveNet の 1 層: 膨張畳み込み + 条件の混ぜ込み → 活性化 → ヘッドへ足す・1x1 で残差に足す
+#[derive(Clone)]
 struct Layer {
     channels: usize,
     kernel: usize,
@@ -337,13 +402,26 @@ impl Layer {
         })
     }
 
+    /// 直近の lookback フレームを先頭へ移す
+    fn compact(&mut self) {
+        let ch = self.channels;
+        let src = (self.pos - self.lookback) * ch;
+        self.hist.copy_within(src..src + self.lookback * ch, 0);
+        self.pos = self.lookback;
+    }
+
+    /// 先頭に寄せた src の履歴を写す
+    fn restore(&mut self, src: &Layer) {
+        debug_assert_eq!(src.pos, src.lookback);
+        let k = self.lookback * self.channels;
+        self.hist[..k].copy_from_slice(&src.hist[..k]);
+        self.pos = self.lookback;
+    }
+
     /// n フレームを書く場所を空ける（足りなければ直近の lookback フレームを先頭へ移す）。書き始めの位置を返す
     fn prepare(&mut self, n: usize) -> usize {
         if self.pos + n > self.capacity {
-            let ch = self.channels;
-            let src = (self.pos - self.lookback) * ch;
-            self.hist.copy_within(src..src + self.lookback * ch, 0);
-            self.pos = self.lookback;
+            self.compact();
         }
         self.pos
     }
@@ -455,6 +533,7 @@ impl LayerArrayParams {
 }
 
 /// 層の並び: 入力の 1x1 → 層 → ヘッドの 1x1
+#[derive(Clone)]
 struct LayerArray {
     p: LayerArrayParams,
     rechannel: Conv1x1,
@@ -544,6 +623,7 @@ impl LayerArray {
     }
 }
 
+#[derive(Clone)]
 struct WaveNet {
     arrays: Vec<LayerArray>,
     head_scale: f32,
@@ -648,6 +728,7 @@ impl WaveNet {
 }
 
 /// LSTM の 1 層
+#[derive(Clone)]
 struct LstmCell {
     input_size: usize,
     hidden: usize,
@@ -701,6 +782,7 @@ impl LstmCell {
     }
 }
 
+#[derive(Clone)]
 struct Lstm {
     layers: Vec<LstmCell>,
     head_w: Vec<f32>,
@@ -799,6 +881,30 @@ mod tests {
     fn wavenet_standard_matches_reference() {
         check("wavenet_a1_standard", 256);
         check("wavenet_a1_standard", 1);
+    }
+
+    /// reset すると、読み込んだ直後と同じ出力に戻る
+    #[test]
+    fn reset_restores_initial_state() {
+        for model in ["wavenet_a1_standard", "lstm"] {
+            let text = std::fs::read_to_string(format!("{DIR}/{model}.nam")).unwrap();
+            let mut m = NamModel::from_json(model, &text, 64).unwrap();
+            let x = read_wav(&format!("{DIR}/in.wav"));
+            let mut first = vec![0f32; 640];
+            for (xi, yi) in x[..640].chunks(64).zip(first.chunks_mut(64)) {
+                m.process(xi, yi);
+            }
+            let mut junk = vec![0f32; 1000];
+            for (xi, yi) in x[3000..4000].chunks(50).zip(junk.chunks_mut(50)) {
+                m.process(xi, yi);
+            }
+            m.reset();
+            let mut again = vec![0f32; 640];
+            for (xi, yi) in x[..640].chunks(64).zip(again.chunks_mut(64)) {
+                m.process(xi, yi);
+            }
+            assert_eq!(first, again, "{model}");
+        }
     }
 
     #[test]

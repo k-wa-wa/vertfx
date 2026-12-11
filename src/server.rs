@@ -122,6 +122,11 @@ fn state_json(app: &App) -> Value {
         "samples": samples,
         // cab_type の番号に対応する名前（0 は簡易 EQ）
         "cab_types": std::iter::once("簡易 EQ").chain(sh.irs.iter().map(|ir| ir.name.as_str())).collect::<Vec<_>>(),
+        // amp_type の番号に対応する名前と種類（0 は OFF、最後は回路モデル）
+        "amp_types": std::iter::once(json!({"name": "OFF", "kind": "off"}))
+            .chain(sh.nams.iter().map(|m| json!({"name": m.name, "kind": "nam"})))
+            .chain(std::iter::once(json!({"name": "回路モデル Deluxe（実験的）", "kind": "circuit"})))
+            .collect::<Vec<_>>(),
         "transport": {
             "sample": cur,
             "playing": sh.playing.load(Ordering::Relaxed),

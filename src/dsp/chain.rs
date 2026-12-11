@@ -1,5 +1,5 @@
 //! 固定のエフェクトチェーン:
-//! 入力レベル → [BD-2 | バイパス]（クロスフェード）→ [アンプ | スルー]（クロスフェード）
+//! 入力レベル → [BD-2 | バイパス]（クロスフェード）→ アンプ（OFF・NAM・回路モデルを選ぶ。切替をクロスフェード）
 //! → キャビ（簡易 EQ か IR。ON/OFF・種類の切替をクロスフェード）→ マスター → リミッター
 //! 入出力はデジタル値（フルスケール ±1.0）。BD-2 とアンプの中はボルトで扱う。
 
@@ -8,6 +8,7 @@ use std::sync::Arc;
 use super::bd2::{BASE_RATE, Bd2};
 use super::convolver::{Convolver, Ir};
 use super::deluxe::{Deluxe, DeluxeKnobs};
+use super::nam::NamModel;
 use crate::faust::cab::Cab;
 use crate::params::{AmpKnob, PARAMS, SharedParams, Target};
 
@@ -41,10 +42,29 @@ pub struct BlockMeters {
     pub amp_failures: u64,
 }
 
+/// アンプの段で選べるもの
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum AmpSel {
+    Off,
+    Nam(usize),
+    Deluxe,
+}
+
 pub struct Chain {
     bd2: Bd2,
     amp: Box<Deluxe>,
     amp_knobs: DeluxeKnobs,
+    nams: Vec<NamModel>,
+    /// 今のアンプと、クロスフェードで消していく前のアンプ
+    amp_cur: AmpSel,
+    amp_prev: AmpSel,
+    /// 0 → 1 で amp_prev から amp_cur へ移る
+    amp_fade: f64,
+    nam_in_gain: f64,
+    nam_out_gain: f64,
+    nam_x: Vec<f32>,
+    nam_y: Vec<f32>,
+    amp_prev_out: Vec<f64>,
     cab: Box<Cab>,
     /// IR の畳み込み（IR が 1 つも無ければ None）
     conv: Option<Convolver>,
@@ -61,8 +81,6 @@ pub struct Chain {
     cab_target: f64,
     master_target: f64,
     bypass_mix: f64,
-    amp_target: f64,
-    amp_mix: f64,
     cab_mix: f64,
     /// 簡易 EQ（0）と IR（1）の混ぜ具合と、その目標
     ir_target: f64,
@@ -75,8 +93,8 @@ pub struct Chain {
 }
 
 impl Chain {
-    /// irs が空なら、キャビは簡易 EQ だけになる
-    pub fn new(max_block: usize, irs: &[Arc<Ir>]) -> Self {
+    /// irs が空なら、キャビは簡易 EQ だけになる。nams は読み込んだ NAM（複製して使う）
+    pub fn new(max_block: usize, irs: &[Arc<Ir>], nams: &[NamModel]) -> Self {
         let mut cab = Box::new(Cab::new());
         cab.init(BASE_RATE as i32);
         let fs = BASE_RATE as f64;
@@ -84,6 +102,15 @@ impl Chain {
             bd2: Bd2::new(max_block),
             amp: Box::new(Deluxe::new(fs, max_block)),
             amp_knobs: DeluxeKnobs::default(),
+            nams: nams.to_vec(),
+            amp_cur: AmpSel::Off,
+            amp_prev: AmpSel::Off,
+            amp_fade: 1.0,
+            nam_in_gain: 1.0,
+            nam_out_gain: 1.0,
+            nam_x: vec![0.0; max_block],
+            nam_y: vec![0.0; max_block],
+            amp_prev_out: vec![0.0; max_block],
             cab,
             conv: if irs.is_empty() {
                 None
@@ -103,8 +130,6 @@ impl Chain {
             cab_target: 1.0,
             master_target: 0.5,
             bypass_mix: 0.0,
-            amp_target: 1.0,
-            amp_mix: 1.0,
             cab_mix: 1.0,
             ir_target: 0.0,
             ir_mix: 0.0,
@@ -117,7 +142,7 @@ impl Chain {
         // 既定値を反映し、切替系は初めから目標値にしておく
         chain.apply_params(&SharedParams::new());
         chain.bypass_mix = chain.bypass_target;
-        chain.amp_mix = chain.amp_target;
+        chain.amp_fade = 1.0;
         // つまみの値で動作点を落ち着かせてから使う
         chain.amp.preroll(AMP_PREROLL_SEC, fs);
         chain.cab_mix = chain.cab_target;
@@ -142,7 +167,9 @@ impl Chain {
                 Target::Bd2(p) => self.bd2.set(p, v * spec.to_dsp),
                 Target::InputDb => self.in_gain = db_to_lin(v),
                 Target::Bypass => self.bypass_target = v,
-                Target::AmpOn => self.amp_target = v,
+                Target::AmpType => self.set_amp_type(v),
+                Target::NamInputDb => self.nam_in_gain = db_to_lin(v),
+                Target::NamOutputDb => self.nam_out_gain = db_to_lin(v),
                 Target::Amp(k) => {
                     match k {
                         AmpKnob::Volume => self.amp_knobs.volume = v,
@@ -154,6 +181,58 @@ impl Chain {
                 Target::Cab => self.cab_target = v,
                 Target::CabType => self.set_cab_type(v),
                 Target::MasterDb => self.master_target = db_to_lin(v),
+            }
+        }
+    }
+
+    /// 0 は OFF、1..=N は NAM の番号 + 1、N + 1（以上）は回路モデル
+    fn set_amp_type(&mut self, v: f64) {
+        let t = v.round().max(0.0) as usize;
+        let n = self.nams.len();
+        let sel = match t {
+            0 => AmpSel::Off,
+            t if t <= n => AmpSel::Nam(t - 1),
+            _ => AmpSel::Deluxe,
+        };
+        if sel == self.amp_cur {
+            return;
+        }
+        // 切り替えの途中でまた切り替えたときは、途中の音を捨てて今の音から移る
+        self.amp_prev = self.amp_cur;
+        self.amp_cur = sel;
+        self.amp_fade = 0.0;
+        // NAM は落ち着いた状態から始める（前に使ったときの履歴を残さない）
+        if let AmpSel::Nam(i) = sel {
+            self.nams[i].reset();
+        }
+    }
+
+    /// ボルトの入力 x を、選んだアンプで処理してデジタルの値（フルスケール 1.0）を y に書く
+    fn run_amp(&mut self, sel: AmpSel, n: usize, which: AmpBuf) {
+        let x = &self.mixed[..n];
+        let y = match which {
+            AmpBuf::Cur => &mut self.amped[..n],
+            AmpBuf::Prev => &mut self.amp_prev_out[..n],
+        };
+        match sel {
+            AmpSel::Off => y.copy_from_slice(x),
+            AmpSel::Nam(i) => {
+                let m = &mut self.nams[i];
+                let g = self.nam_in_gain / m.volts_per_fs();
+                for (a, b) in self.nam_x[..n].iter_mut().zip(x) {
+                    *a = (b * g) as f32;
+                }
+                m.process(&self.nam_x[..n], &mut self.nam_y[..n]);
+                let g = self.nam_out_gain * m.loudness_gain();
+                for (a, b) in y.iter_mut().zip(&self.nam_y[..n]) {
+                    *a = *b as f64 * g;
+                }
+            }
+            AmpSel::Deluxe => {
+                self.amp.process(x, y);
+                for a in y.iter_mut() {
+                    *a /= AMP_VOLTS_PER_FS;
+                }
             }
         }
     }
@@ -194,15 +273,17 @@ impl Chain {
             self.mixed[i] = wet * (1.0 - self.bypass_mix) + self.dry[i] * self.bypass_mix;
         }
 
-        // アンプ。OFF に切り替え終わったら計算しない（戻したときは止めたときの状態から続く）
-        if self.amp_target > 0.0 || self.amp_mix > 0.0 {
-            self.amp.process(&self.mixed[..n], &mut self.amped[..n]);
+        // アンプ。選んでいないものは計算しない（回路モデルは、戻したときに止めたときの状態から続く）
+        self.run_amp(self.amp_cur, n, AmpBuf::Cur);
+        if self.amp_fade < 1.0 {
+            self.run_amp(self.amp_prev, n, AmpBuf::Prev);
             for i in 0..n {
-                self.amp_mix = step_toward(self.amp_mix, self.amp_target, self.ramp_step);
-                let a = self.amped[i] / AMP_VOLTS_PER_FS;
-                self.mixed[i] = a * self.amp_mix + self.mixed[i] * (1.0 - self.amp_mix);
+                self.amp_fade = step_toward(self.amp_fade, 1.0, self.ramp_step);
+                self.amped[i] =
+                    self.amped[i] * self.amp_fade + self.amp_prev_out[i] * (1.0 - self.amp_fade);
             }
         }
+        self.mixed[..n].copy_from_slice(&self.amped[..n]);
         meters.amp_failures = self.amp.newton_failures();
 
         self.cab
@@ -237,6 +318,12 @@ impl Chain {
         }
         meters
     }
+}
+
+#[derive(Copy, Clone)]
+enum AmpBuf {
+    Cur,
+    Prev,
 }
 
 fn step_toward(cur: f64, target: f64, step: f64) -> f64 {
