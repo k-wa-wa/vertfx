@@ -138,10 +138,9 @@ function FlowWorkspace({
       status,
       listeningOutId,
       iface: state.interface,
-      channelsIn: state.channels.in,
-      channelsOut: state.channels.out,
+      devices: state.devices,
     }),
-    [listeningOutId, state.channels.in, state.channels.out, state.interface, status],
+    [listeningOutId, state.devices, state.interface, status],
   );
 
   // サーバーから新しい graph が届いたときは座標もサーバーを正として描き直す（ドラッグ中のみ手元を優先）
@@ -200,9 +199,18 @@ function FlowWorkspace({
       target: c.to,
       type: "cable",
       selected: c.id === selectedEdgeId,
-      data: { onDisconnect: handleDisconnect },
+      data: {},
     }));
-  }, [graph.cables, selectedEdgeId, handleDisconnect]);
+  }, [graph.cables, selectedEdgeId]);
+
+  const selectedCable = selectedEdgeId
+    ? graph.cables.find((c) => c.id === selectedEdgeId) ?? null
+    : null;
+  const nodeTitle = (id: string) => {
+    const n = graph.nodes.find((x) => x.id === id);
+    if (!n) return id;
+    return catalogMap.get(n.kind)?.name ?? n.kind;
+  };
 
   const onNodesChange = useCallback<OnNodesChange<PedalFlowNode>>((changes) => {
     // 選択・削除は専用操作で扱うため、位置やサイズ変更だけを反映する
@@ -326,7 +334,6 @@ function FlowWorkspace({
         graph={graph}
         status={status}
         connected={connected}
-        onSelectInterface={(id) => onSend({ t: "interface", id })}
       />
 
       <div className="canvas-wrap" ref={canvasWrapRef}>
@@ -382,6 +389,29 @@ function FlowWorkspace({
         >
           ＋
         </button>
+
+        {selectedCable && (
+          <div className="cable-bar" role="toolbar" aria-label="ケーブル">
+            <span className="cable-bar-name">
+              {nodeTitle(selectedCable.from)} → {nodeTitle(selectedCable.to)}
+            </span>
+            <button
+              type="button"
+              className="cable-bar-remove"
+              onClick={() => handleDisconnect(selectedCable.id)}
+            >
+              ケーブルを外す
+            </button>
+            <button
+              type="button"
+              className="cable-bar-close"
+              onClick={() => setSelectedEdgeId(null)}
+              aria-label="選択をやめる"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         {selectedNode && (
           <InspectorPanel

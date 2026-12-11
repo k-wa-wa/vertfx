@@ -162,8 +162,8 @@ fn interface_channels() {
         channels: 2,
     }));
     let dev_in = g.add_node("input", 0.0, 300.0).unwrap();
-    g.set_port(&dev_in, "ch:2").unwrap();
-    g.set_port(OUT, "ch:1").unwrap();
+    g.set_port(&dev_in, "ch:2@device:x").unwrap();
+    g.set_port(OUT, "ch:1@device:x").unwrap();
     g.connect(&dev_in, OUT).unwrap();
     let mut out = vec![0f32; 256 * 2];
     let mut last = Vec::new();
@@ -187,9 +187,22 @@ fn interface_channels() {
     // 録音が足りなければ数える
     out.fill(0.0);
     assert_eq!(rig.process(256, Some((&mut out, 2))).input_underruns, 256);
-    // 範囲外の port は断る
-    assert!(g.set_port(&dev_in, "ch:0").is_err());
-    assert!(g.set_port(&dev_in, "browser").is_err());
+    // 使っているデバイスが分かる。別のデバイスは同時に使えない
+    assert_eq!(g.required_device().as_deref(), Some("device:x"));
+    assert!(g.set_port(&dev_in, "ch:1@device:y").is_err(), "2 台目");
+    g.set_port(OUT, "browser").unwrap();
+    g.set_port(&dev_in, "ch:1@device:y").unwrap();
+    assert_eq!(
+        g.required_device().as_deref(),
+        Some("device:y"),
+        "1 台だけなら切り替えられる"
+    );
+    g.remove_node(&dev_in).unwrap();
+    assert_eq!(g.required_device(), None);
+    // 形の合わない port は断る
+    assert!(g.set_port(OUT, "ch:0@device:x").is_err());
+    assert!(g.set_port(OUT, "ch:1").is_err(), "デバイスが無い");
+    assert!(g.set_port(OUT, "ch:1@").is_err());
     assert!(g.set_port(OUT, "wav").is_err());
 }
 
@@ -209,7 +222,7 @@ fn rejects_bad_operations() {
     assert_eq!(g.set_param(&a, "gain", 5.0).unwrap(), 1.0, "範囲に丸める");
     assert!(g.set_bypass(IN, true).is_err(), "入出力は OFF にできない");
     assert!(
-        g.set_port(&a, "ch:1").is_err(),
+        g.set_port(&a, "ch:1@device:x").is_err(),
         "エフェクトは port を持たない"
     );
     assert!(g.set_sample(OUT, 0).is_err(), "出力は音源を持たない");
@@ -236,8 +249,7 @@ fn saves_and_loads() {
         g.set_bypass(&a, true).unwrap();
         g.move_node(OUT, 700.0, 90.0).unwrap();
         g.set_sample(IN, 1).unwrap();
-        g.set_port(OUT, "ch:2").unwrap();
-        g.set_interface("device:x");
+        g.set_port(OUT, "ch:2@device:x").unwrap();
     }
     let g = store(Some(&path));
     let v = g.view();
@@ -251,9 +263,9 @@ fn saves_and_loads() {
     assert_eq!(input["sample"], "soft");
     let out = nodes.iter().find(|n| n["id"] == OUT).unwrap();
     assert_eq!(out["x"], 700.0);
-    assert_eq!(out["port"], "ch:2");
+    assert_eq!(out["port"], "ch:2@device:x");
     assert_eq!(v["cables"].as_array().unwrap().len(), 2);
-    assert_eq!(g.interface(), "device:x");
+    assert_eq!(g.required_device().as_deref(), Some("device:x"));
     // 新しく置くノードの id が、読み込んだものと重ならない
     let b = g.add_node("cab_eq", 0.0, 0.0).unwrap();
     assert!(nodes.iter().all(|n| n["id"] != b.as_str()));

@@ -1,4 +1,4 @@
-import type { ParamSpec, Preset } from "./api";
+import type { DeviceInfo, ParamSpec, Preset } from "./api";
 
 function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
@@ -82,23 +82,30 @@ export function genreToneClass(genre?: string): string {
 }
 
 /** 入力ノードの port 表示文字列を返す。 */
-export function formatInputPort(port: string, sample?: string): string {
+/** ch:<番号>@<デバイスの id> を分ける。それ以外は null */
+export function parsePort(port: string): { ch: number; dev: string } | null {
+  const m = /^ch:(\d+)@(.+)$/.exec(port);
+  return m ? { ch: Number(m[1]), dev: m[2] } : null;
+}
+
+function deviceLabel(dev: string, devices: DeviceInfo[]): string {
+  return devices.find((d) => d.id === dev)?.label ?? "見つからないインターフェース";
+}
+
+/** 入力ノードの port 表示文字列を返す。 */
+export function formatInputPort(port: string, sample: string | undefined, devices: DeviceInfo[]): string {
   if (port === "wav") {
     return sample ? `WAV: ${sample}` : "WAV";
   }
-  if (port.startsWith("ch:")) {
-    return `IN ${port.slice(3)}`;
-  }
-  return port || "入力未設定";
+  const p = parsePort(port);
+  return p ? `${deviceLabel(p.dev, devices)} IN ${p.ch}` : port || "入力未設定";
 }
 
 /** 出力ノードの port 表示文字列を返す。 */
-export function formatOutputPort(port: string): string {
+export function formatOutputPort(port: string, devices: DeviceInfo[]): string {
   if (port === "browser") {
     return "ブラウザ";
   }
-  if (port.startsWith("ch:")) {
-    return `OUT ${port.slice(3)}`;
-  }
-  return port || "出力未設定";
+  const p = parsePort(port);
+  return p ? `${deviceLabel(p.dev, devices)} OUT ${p.ch}` : port || "出力未設定";
 }

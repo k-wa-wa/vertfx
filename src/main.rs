@@ -13,7 +13,7 @@ use vertfx::dsp::convolver::Ir;
 use vertfx::dsp::nam::{self, NamModel};
 use vertfx::dsp::nodes::Resources;
 use vertfx::engine::{MAX_BLOCK, Shared};
-use vertfx::graph::GraphStore;
+use vertfx::graph::{self, GraphStore};
 use vertfx::output::{self, AudioManager};
 use vertfx::params::{self, PARAMS, SharedParams};
 use vertfx::server::{self, App};
@@ -45,9 +45,6 @@ enum Cmd {
         /// 配線を保存するファイル（無ければ WAV の入力とブラウザの出力だけから始める）
         #[arg(long, env = "VERTFX_GRAPH", default_value = "graph.json")]
         graph: PathBuf,
-        /// 起動時のオーディオインターフェース（none か、devices で表示される id）。省くと前回のもの
-        #[arg(long)]
-        interface: Option<String>,
     },
     /// WAV をオフラインで処理する（48kHz・モノラル・32bit float で書き出す）
     Render {
@@ -89,8 +86,7 @@ fn main() -> Result<()> {
             irs,
             nams,
             graph,
-            interface,
-        } => serve(listen, samples, irs, nams, graph, interface),
+        } => serve(listen, samples, irs, nams, graph),
         Cmd::Render {
             input,
             output,
@@ -105,8 +101,11 @@ fn main() -> Result<()> {
             sets,
         } => bench(seconds, irs, nams, sets),
         Cmd::Devices => {
-            for o in output::list_interfaces() {
-                println!("{}\t{}", o.id, o.label);
+            for d in output::list_devices() {
+                println!(
+                    "{}\t{}\t入力 {}・出力 {}",
+                    d.id, d.label, d.inputs, d.outputs
+                );
             }
             Ok(())
         }
@@ -244,7 +243,6 @@ fn serve(
     irs_dir: PathBuf,
     nams_dir: PathBuf,
     graph_path: PathBuf,
-    interface: Option<String>,
 ) -> Result<()> {
     let t0 = Instant::now();
     let samples = wav::load_dir(&samples_dir)?;
@@ -274,7 +272,9 @@ fn serve(
     let samples = Arc::new(samples.into_iter().map(Arc::new).collect());
     let graph = GraphStore::load(Some(&graph_path), res, samples, MAX_BLOCK)?;
     tracing::info!("配線: {}", graph_path.display());
-    let interface = interface.unwrap_or_else(|| graph.interface());
+    let interface = graph
+        .required_device()
+        .unwrap_or_else(|| graph::NO_INTERFACE.to_string());
     let shared = Arc::new(Shared::new(graph));
     let (audio_tx, _) = broadcast::channel(256);
     let (events_tx, _) = broadcast::channel(256);
@@ -283,9 +283,9 @@ fn serve(
         audio: AudioManager::new(shared, audio_tx.clone()),
         audio_tx,
         events_tx,
-        interface_list: output::list_interfaces(),
+        devices: output::list_devices(),
     });
-    // 開けなければ「なし」で回して知らせる（保存した選択は書き換えない。挿し直して選び直せばよい）
+    // 開けなければ「なし」で回して知らせる（箱の選択は書き換えない。挿し直してサーバーを起動し直せばよい）
     if let Err(e) = app.audio.select(&interface) {
         tracing::warn!("{e:#}");
     }

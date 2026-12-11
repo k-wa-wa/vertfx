@@ -513,23 +513,43 @@ select {
   filter: drop-shadow(0 0 6px rgba(63, 167, 255, 0.65));
 }
 
-.cable-delete-btn {
+/* ケーブルを選んだときに画面の下に出す帯 */
+.cable-bar {
   position: absolute;
-  pointer-events: all;
-  width: 34px;
-  height: 34px;
-  min-height: 34px;
-  padding: 0;
-  border-radius: 50%;
-  background: #d93025;
-  color: #fff;
-  font-size: 16px;
-  font-weight: 700;
-  border: 2px solid #fff;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+  left: 50%;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 16;
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 10px;
+  max-width: calc(100% - 200px);
+  padding: 8px 8px 8px 16px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.cable-bar-name {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cable-bar-remove {
+  background: var(--danger);
+  color: #fff;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.cable-bar-close {
+  min-width: 44px;
+  padding: 0;
+  background: var(--card);
 }
 
 /* ---------------------------------------------------------------- 追加ボタン（FAB） */
@@ -1194,4 +1214,19 @@ select {
   font-weight: 600;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
   cursor: pointer;
+}
+
+/* 狭い画面では、左下の「中心へ」と右下の「＋」の上に出す */
+@media (max-width: 600px) {
+  .cable-bar {
+    left: 12px;
+    right: 12px;
+    bottom: calc(92px + env(safe-area-inset-bottom));
+    transform: none;
+    max-width: none;
+  }
+
+  .cable-bar-name {
+    flex: 1;
+  }
 }

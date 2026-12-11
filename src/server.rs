@@ -25,7 +25,8 @@ use tokio::sync::broadcast;
 use crate::dsp::bd2::BASE_RATE;
 use crate::dsp::nodes::GENRES;
 use crate::engine::Shared;
-use crate::output::{AudioManager, AudioPacket, FRAME_SAMPLES, InterfaceInfo};
+use crate::graph::{INPUT, NO_INTERFACE, parse_channel};
+use crate::output::{AudioManager, AudioPacket, DeviceInfo, FRAME_SAMPLES};
 
 #[derive(RustEmbed)]
 #[folder = "web/dist"]
@@ -38,7 +39,7 @@ pub struct App {
     /// 全クライアントへ配る JSON（状態の変化と、定期的な計測値）
     pub events_tx: broadcast::Sender<String>,
     /// 起動時に列挙したインターフェース（ALSA の列挙は遅く、ログも出すので毎回はしない）
-    pub interface_list: Vec<InterfaceInfo>,
+    pub devices: Vec<DeviceInfo>,
 }
 
 pub async fn serve(app: Arc<App>, addr: SocketAddr) -> Result<()> {
@@ -103,7 +104,6 @@ fn state_json(app: &App) -> Value {
             })
         })
         .collect();
-    let (ch_in, ch_out) = app.audio.channels();
     json!({
         "t": "state",
         "catalog": {
@@ -112,9 +112,8 @@ fn state_json(app: &App) -> Value {
         },
         "graph": sh.graph.view(),
         "samples": samples,
-        "interfaces": app.interface_list,
+        "devices": app.devices,
         "interface": app.audio.current(),
-        "channels": { "in": ch_in, "out": ch_out },
         "audio": { "sample_rate": BASE_RATE, "channels": 1, "frame_samples": FRAME_SAMPLES, "format": "s16le", "header_bytes": 4 },
     })
 }
@@ -231,9 +230,6 @@ enum Command {
     Seek {
         id: String,
         pos: f64,
-    },
-    Interface {
-        id: String,
     },
     /// UI のタップの記録（?debug のときだけ届く）。ログに書くだけ
     Debug {
@@ -366,6 +362,7 @@ fn apply_command(app: &App, cmd: Command) -> Result<()> {
             let r = sh.graph.remove_node(&id);
             send_graph(app);
             r?;
+            sync_interface(app)?;
         }
         Command::MoveNode { id, x, y } => {
             sh.graph.move_node(&id, x, y)?;
@@ -392,8 +389,10 @@ fn apply_command(app: &App, cmd: Command) -> Result<()> {
             send_graph(app);
         }
         Command::NodePort { id, port } => {
+            check_port(app, &id, &port)?;
             sh.graph.set_port(&id, &port)?;
             send_graph(app);
+            sync_interface(app)?;
         }
         Command::NodeSample { id, sample } => {
             sh.graph.set_sample(&id, sample)?;
@@ -402,14 +401,40 @@ fn apply_command(app: &App, cmd: Command) -> Result<()> {
         Command::Play { id, playing } => sh.graph.play(id.as_deref(), playing)?,
         Command::Loop { id, start, end } => sh.graph.set_loop(&id, start, end)?,
         Command::Seek { id, pos } => sh.graph.seek(&id, pos)?,
-        Command::Interface { id } => {
-            // エンジンを作り直すので重い
-            let r = app.audio.select(&id);
-            sh.graph.set_interface(&app.audio.current());
-            let _ = app.events_tx.send(state_json(app).to_string());
-            return r;
-        }
         Command::Listen { .. } | Command::Debug { .. } => unreachable!(),
     }
     Ok(())
+}
+
+/// デバイスのチャンネルなら、そのデバイスがあり、チャンネルが範囲内かを確かめる
+fn check_port(app: &App, id: &str, port: &str) -> Result<()> {
+    let Some((ch, dev)) = parse_channel(port) else {
+        return Ok(());
+    };
+    let d = app
+        .devices
+        .iter()
+        .find(|d| d.id == dev)
+        .ok_or_else(|| anyhow::anyhow!("知らないインターフェース: {dev}"))?;
+    let is_input = app.shared.graph.kind_of(id).as_deref() == Some(INPUT);
+    let max = if is_input { d.inputs } else { d.outputs };
+    if ch == 0 || ch > max {
+        anyhow::bail!("{} のチャンネルは 1〜{max}（{ch} を選んだ）", d.label);
+    }
+    Ok(())
+}
+
+/// 入出力の箱が使っているデバイスに合わせて、インターフェースを開き直す（変わったときだけ。エンジンを作り直すので一瞬途切れる）
+fn sync_interface(app: &App) -> Result<()> {
+    let want = app
+        .shared
+        .graph
+        .required_device()
+        .unwrap_or_else(|| NO_INTERFACE.to_string());
+    if want == app.audio.current() {
+        return Ok(());
+    }
+    let r = app.audio.select(&want);
+    let _ = app.events_tx.send(state_json(app).to_string());
+    r
 }

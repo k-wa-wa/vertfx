@@ -92,9 +92,9 @@ fn render_does_not_allocate() {
     graph.connect(input, &eq).unwrap();
     graph.connect(&eq, out).unwrap();
     let dev_in = graph.add_node("input", 0.0, 0.0).unwrap();
-    graph.set_port(&dev_in, "ch:2").unwrap();
+    graph.set_port(&dev_in, "ch:2@device:x").unwrap();
     let dev_out = graph.add_node("output", 0.0, 0.0).unwrap();
-    graph.set_port(&dev_out, "ch:1").unwrap();
+    graph.set_port(&dev_out, "ch:1@device:x").unwrap();
     graph.connect(&dev_in, &dev_out).unwrap();
 
     let (mut rec, cons) = rtrb::RingBuffer::new(48000 * 2);
@@ -152,7 +152,7 @@ fn render_does_not_allocate() {
         }
         if i == 200 {
             g.seek(input, 0.1).unwrap();
-            g.set_port(&dev_out, "ch:2").unwrap();
+            g.set_port(&dev_out, "ch:2@device:x").unwrap();
         }
         for k in 0..480 {
             let _ = rec.push(0.0);

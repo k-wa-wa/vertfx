@@ -1,8 +1,18 @@
 import { useMemo } from "react";
-import type { GraphNode, ParamSpec, Product, ServerState, Status } from "./api";
+import type { DeviceInfo, GraphNode, ParamSpec, Product, ServerState, Status } from "./api";
 import type { PcmPlayer, PlayerStats } from "./audio";
 import { Knob } from "./Knob";
-import { fmtParamValue, fmtTime, fromNorm, genreToneClass, presetMatches, toNorm } from "./params";
+import {
+  fmtParamValue,
+  fmtTime,
+  formatInputPort,
+  formatOutputPort,
+  fromNorm,
+  genreToneClass,
+  parsePort,
+  presetMatches,
+  toNorm,
+} from "./params";
 
 const BUFFERS = [80, 150, 300, 600];
 
@@ -31,10 +41,49 @@ interface Props {
   onChangeBufferMs: (ms: number) => void;
 }
 
-function parseChannelNumber(port: string): number | null {
-  if (!port.startsWith("ch:")) return null;
-  const n = Number(port.slice(3));
-  return Number.isFinite(n) && n > 0 ? n : null;
+/** 入出力のポートの選択欄。既定（WAV・ブラウザ）と、インターフェースごとのチャンネルを並べる */
+function PortSelect({
+  kind,
+  port,
+  devices,
+  onChange,
+}: {
+  kind: "input" | "output";
+  port: string;
+  devices: DeviceInfo[];
+  onChange: (port: string) => void;
+}) {
+  const isIn = kind === "input";
+  const usable = devices.filter((d) => (isIn ? d.inputs : d.outputs) > 0);
+  const known = port === (isIn ? "wav" : "browser") ||
+    usable.some((d) => {
+      const p = parsePort(port);
+      return p !== null && p.dev === d.id && p.ch <= (isIn ? d.inputs : d.outputs);
+    });
+  return (
+    <select value={port} onChange={(e) => onChange(e.target.value)}>
+      <option value={isIn ? "wav" : "browser"}>{isIn ? "WAV（サーバーの音源）" : "ブラウザ"}</option>
+      {usable.map((d) => (
+        <optgroup key={d.id} label={d.label}>
+          {Array.from({ length: isIn ? d.inputs : d.outputs }, (_, i) => i + 1).map((ch) => (
+            <option key={ch} value={`ch:${ch}@${d.id}`}>
+              {d.label} {isIn ? "IN" : "OUT"} {ch}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+      {!known && (
+        <option value={port} disabled>
+          {isIn ? formatInputPort(port, undefined, devices) : formatOutputPort(port, devices)}（使えない）
+        </option>
+      )}
+      {usable.length === 0 && (
+        <option value="" disabled>
+          （サーバーにオーディオインターフェースが無い）
+        </option>
+      )}
+    </select>
+  );
 }
 
 function fmtPeak(db: number | undefined): string {
@@ -130,9 +179,9 @@ export function InspectorPanel({
   const rawLoopEnd = meter?.loop_end ?? 0;
   const loopEnd = rawLoopEnd > 0 ? rawLoopEnd : (sample?.duration ?? 0);
 
-  const chNum = parseChannelNumber(node.port);
-  const inChCount = noInterface ? 0 : state.channels.in;
-  const outChCount = noInterface ? 0 : state.channels.out;
+  const devPort = parsePort(node.port);
+  // 選んだインターフェースを開けていない（見つからない・開けない）
+  const devUnavailable = devPort !== null && devPort.dev !== state.interface;
 
   const genreClass = genreToneClass(isInput || isOutput ? "io" : product?.genre);
   const title = product?.name ?? (isInput ? "入力" : isOutput ? "出力" : node.kind);
@@ -172,36 +221,12 @@ export function InspectorPanel({
             <section className="inspector-section">
               <label className="field-label">
                 <span>入力ポート</span>
-                <select value={node.port} onChange={(e) => onSelectPort(node.id, e.target.value)}>
-                  <option value="wav">WAV（サーバーの音源）</option>
-                  {inChCount <= 0 ? (
-                    <>
-                      {chNum !== null && (
-                        <option value={node.port} disabled>
-                          IN {chNum}（インターフェース未選択）
-                        </option>
-                      )}
-                      {chNum === null && (
-                        <option value="ch:disabled" disabled>
-                          IN（インターフェース未選択）
-                        </option>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      {Array.from({ length: inChCount }, (_, i) => i + 1).map((ch) => (
-                        <option key={ch} value={`ch:${ch}`}>
-                          IN {ch}
-                        </option>
-                      ))}
-                      {chNum !== null && chNum > inChCount && (
-                        <option value={node.port} disabled>
-                          IN {chNum}（チャンネル外）
-                        </option>
-                      )}
-                    </>
-                  )}
-                </select>
+                <PortSelect
+                  kind="input"
+                  port={node.port}
+                  devices={state.devices}
+                  onChange={(port) => onSelectPort(node.id, port)}
+                />
               </label>
 
               {normalParams.length > 0 && (
@@ -307,11 +332,9 @@ export function InspectorPanel({
                 </div>
               ) : (
                 <p className="note">
-                  {noInterface
-                    ? "オーディオインターフェースが未選択のため、無音になる。"
-                    : chNum !== null && chNum > inChCount
-                      ? `選んだインターフェースに入力 ${chNum} ch が無いため、無音になる。`
-                      : `オーディオインターフェースの入力 ${chNum ?? ""} ch を処理している。`}
+                  {devUnavailable
+                    ? "このインターフェースを開けていないため、無音になる（つなぎ直したら、サーバーを起動し直す）。"
+                    : `${formatInputPort(node.port, undefined, state.devices)} を処理している。`}
                   {!noInterface && status && (status.input_underruns ?? 0) > 0
                     ? `（入力の途切れ: ${status.input_underruns} サンプル）`
                     : ""}
@@ -348,36 +371,12 @@ export function InspectorPanel({
 
               <label className="field-label">
                 <span>出力ポート</span>
-                <select value={node.port} onChange={(e) => onSelectPort(node.id, e.target.value)}>
-                  <option value="browser">ブラウザ</option>
-                  {outChCount <= 0 ? (
-                    <>
-                      {chNum !== null && (
-                        <option value={node.port} disabled>
-                          OUT {chNum}（インターフェース未選択）
-                        </option>
-                      )}
-                      {chNum === null && (
-                        <option value="ch:disabled" disabled>
-                          OUT（インターフェース未選択）
-                        </option>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      {Array.from({ length: outChCount }, (_, i) => i + 1).map((ch) => (
-                        <option key={ch} value={`ch:${ch}`}>
-                          OUT {ch}
-                        </option>
-                      ))}
-                      {chNum !== null && chNum > outChCount && (
-                        <option value={node.port} disabled>
-                          OUT {chNum}（チャンネル外）
-                        </option>
-                      )}
-                    </>
-                  )}
-                </select>
+                <PortSelect
+                  kind="output"
+                  port={node.port}
+                  devices={state.devices}
+                  onChange={(port) => onSelectPort(node.id, port)}
+                />
               </label>
 
               {isBrowserOut ? (
@@ -420,11 +419,9 @@ export function InspectorPanel({
                 </div>
               ) : (
                 <p className="note">
-                  {noInterface
-                    ? "オーディオインターフェースが未選択のため、音は出ない。"
-                    : chNum !== null && chNum > outChCount
-                      ? `選んだインターフェースに出力 ${chNum} ch が無いため、音は出ない。`
-                      : `音はオーディオインターフェースの出力 ${chNum ?? ""} ch から出る。`}
+                  {devUnavailable
+                    ? "このインターフェースを開けていないため、音は出ない（つなぎ直したら、サーバーを起動し直す）。"
+                    : `音は ${formatOutputPort(node.port, state.devices)} から出る。`}
                 </p>
               )}
 

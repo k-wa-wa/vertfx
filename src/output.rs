@@ -1,4 +1,5 @@
 //! 音を作る時計と、オーディオインターフェースの選択。
+//! どのインターフェースを使うかは、入出力の箱が選んだチャンネルから決まる（同時に使えるのは 1 台）。
 //! - インターフェースなし（`none`）: 10ms ごとに起きるスレッドがエンジンを回す（サーバーの時計）
 //! - インターフェースあり: そのデバイスの出力のコールバックでエンジンを回す（デバイスの時計）。
 //!   入力を持つデバイスなら、同じデバイスから録音もする
@@ -30,9 +31,12 @@ const DEVICE_PREFIX: &str = "device:";
 pub const FRAME_SAMPLES: usize = 480;
 
 #[derive(Clone, Debug, Serialize)]
-pub struct InterfaceInfo {
+pub struct DeviceInfo {
     pub id: String,
     pub label: String,
+    /// 入力・出力のチャンネル数
+    pub inputs: usize,
+    pub outputs: usize,
 }
 
 /// ブラウザ出力 1 つの 10ms 分の音
@@ -44,12 +48,9 @@ pub struct AudioPacket {
 
 pub type AudioTx = broadcast::Sender<Arc<AudioPacket>>;
 
-/// 選べるインターフェースの一覧（なし ＋ サーバーの出力デバイス）
-pub fn list_interfaces() -> Vec<InterfaceInfo> {
-    let mut list = vec![InterfaceInfo {
-        id: NO_INTERFACE.into(),
-        label: "なし（ブラウザだけ）".into(),
-    }];
+/// 使えるオーディオインターフェースの一覧（サーバーの出力デバイス。入力のチャンネル数は同じ id の入力デバイスから取る）
+pub fn list_devices() -> Vec<DeviceInfo> {
+    let mut list = Vec::new();
     match cpal::default_host().output_devices() {
         Ok(devices) => {
             for d in devices {
@@ -58,7 +59,13 @@ pub fn list_interfaces() -> Vec<InterfaceInfo> {
                     .description()
                     .map(|desc| desc.to_string())
                     .unwrap_or_else(|_| id.to_string());
-                list.push(InterfaceInfo {
+                let outputs = d
+                    .default_output_config()
+                    .map_or(0, |c| (c.channels() as usize).min(MAX_CHANNELS));
+                let id = id.to_string();
+                list.push(DeviceInfo {
+                    inputs: input::input_channels(&id),
+                    outputs,
                     id: format!("{DEVICE_PREFIX}{id}"),
                     label,
                 });

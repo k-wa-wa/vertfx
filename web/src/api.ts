@@ -62,14 +62,13 @@ export interface Graph {
   cables: Cable[];
 }
 
-export interface InterfaceInfo {
+/** サーバーにつないだオーディオインターフェース */
+export interface DeviceInfo {
   id: string;
   label: string;
-}
-
-export interface ChannelsInfo {
-  in: number;
-  out: number;
+  /** 入力・出力のチャンネル数 */
+  inputs: number;
+  outputs: number;
 }
 
 export interface SampleInfo {
@@ -85,9 +84,9 @@ export interface ServerState {
   catalog: Catalog;
   graph: Graph;
   samples: SampleInfo[];
-  interfaces: InterfaceInfo[];
+  devices: DeviceInfo[];
+  /** 今開いているインターフェース（入出力の箱が選んだチャンネルから決まる。使っていなければ none） */
   interface: string;
-  channels: ChannelsInfo;
   audio: {
     sample_rate: number;
     channels: number;
@@ -133,7 +132,6 @@ export type Command =
   | { t: "play"; id?: string; playing: boolean }
   | { t: "loop"; id: string; start: number; end: number }
   | { t: "seek"; id: string; pos: number }
-  | { t: "interface"; id: string }
   | { t: "listen"; on: boolean; out?: string }
   /** タップの記録（?debug のときだけ送る） */
   | { t: "debug"; msg: string };

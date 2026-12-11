@@ -1,7 +1,7 @@
 import { createContext, memo, useContext, useRef } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
-import type { GraphNode, Product, Status } from "./api";
-import { formatInputPort, formatOutputPort, genreToneClass } from "./params";
+import type { DeviceInfo, GraphNode, Product, Status } from "./api";
+import { formatInputPort, formatOutputPort, genreToneClass, parsePort } from "./params";
 
 /** 配線が変わったときだけ変わるもの（React Flow に渡す） */
 export interface PedalNodeData extends Record<string, unknown> {
@@ -19,51 +19,41 @@ export interface PedalNodeData extends Record<string, unknown> {
 export interface NodeLive {
   status: Status | null;
   listeningOutId: string | null;
+  /** 今開いているインターフェース（none は使っていない） */
   iface: string;
-  channelsIn: number;
-  channelsOut: number;
+  devices: DeviceInfo[];
 }
 
 export const NodeLiveContext = createContext<NodeLive>({
   status: null,
   listeningOutId: null,
   iface: "none",
-  channelsIn: 0,
-  channelsOut: 0,
+  devices: [],
 });
 
 /** 入出力の箱に出すもの */
 function ioView(node: GraphNode, live: NodeLive) {
   const meter = live.status?.node_meters?.[node.id];
-  const noInterface = live.iface === "none";
-  const chNum = node.port.startsWith("ch:") ? Number(node.port.slice(3)) : null;
+  const p = parsePort(node.port);
+  // 選んだインターフェースを開けていない（見つからない・開けない）と、無音になる
+  const unavailable = p !== null && p.dev !== live.iface;
   if (node.kind === "input") {
     const isWav = node.port === "wav";
     const playing = Boolean(meter?.playing);
-    const chUnavailable = chNum !== null && (noInterface || chNum > live.channelsIn);
     return {
-      portLabel: formatInputPort(node.port, node.sample),
-      subLabel: isWav
-        ? playing
-          ? "▶ 再生中"
-          : "■ 停止"
-        : chUnavailable
-          ? noInterface
-            ? "IF未選択"
-            : "ch外"
-          : "ライブ",
-      ledActive: isWav ? playing : !chUnavailable,
+      portLabel: formatInputPort(node.port, node.sample, live.devices),
+      subLabel: isWav ? (playing ? "▶ 再生中" : "■ 停止") : unavailable ? "未接続" : "ライブ",
+      ledActive: isWav ? playing : !unavailable,
       peakDb: meter?.peak_db,
       limiterDb: undefined,
       listening: false,
     };
   }
   const isBrowser = node.port === "browser";
-  const chUnavailable = chNum !== null && (noInterface || chNum > live.channelsOut);
   return {
-    portLabel: formatOutputPort(node.port),
-    subLabel: !isBrowser && chUnavailable ? (noInterface ? "IF未選択" : "ch外") : undefined,
-    ledActive: isBrowser || !chUnavailable,
+    portLabel: formatOutputPort(node.port, live.devices),
+    subLabel: unavailable ? "未接続" : undefined,
+    ledActive: isBrowser || !unavailable,
     peakDb: meter?.peak_db,
     limiterDb: meter?.limiter_db,
     listening: isBrowser && live.listeningOutId === node.id,

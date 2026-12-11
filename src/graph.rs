@@ -22,7 +22,7 @@ use crate::wav::Sample;
 
 pub const INPUT: &str = "input";
 pub const OUTPUT: &str = "output";
-/// オーディオインターフェースを選んでいないこと
+/// オーディオインターフェースを使っていないこと
 pub const NO_INTERFACE: &str = "none";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -35,7 +35,7 @@ pub struct NodeDesc {
     pub bypass: bool,
     #[serde(default)]
     pub params: BTreeMap<String, f64>,
-    /// 入出力の port（入力: wav / ch:<n>、出力: browser / ch:<n>）。エフェクトは空
+    /// 入出力の port（入力: wav / ch:<n>@<デバイスの id>、出力: browser / ch:<n>@<デバイスの id>）。エフェクトは空
     #[serde(default)]
     pub port: String,
     /// WAV の入力の音源名。それ以外は空
@@ -64,13 +64,6 @@ pub struct GraphFile {
     pub cables: Vec<Cable>,
     #[serde(default)]
     pub next_id: u64,
-    /// オーディオインターフェースの選択（none か device:<id>）
-    #[serde(default = "default_interface")]
-    pub interface: String,
-}
-
-fn default_interface() -> String {
-    NO_INTERFACE.into()
 }
 
 /// UI へ送る形
@@ -110,16 +103,23 @@ pub struct GraphStore {
     max_block: usize,
 }
 
+/// port の文字列を、チャンネルの番号（1 始まり）とデバイスの id に分ける
+pub fn parse_channel(port: &str) -> Option<(usize, &str)> {
+    let (ch, dev) = port.strip_prefix("ch:")?.split_once('@')?;
+    if dev.is_empty() {
+        return None;
+    }
+    Some((ch.parse().ok()?, dev))
+}
+
 /// port の文字列を数にする（PORT_DEFAULT か、チャンネルの番号 0..）
 fn port_value(kind: &str, port: &str) -> Result<i32> {
     let default = if kind == INPUT { "wav" } else { "browser" };
     if port == default {
         return Ok(PORT_DEFAULT);
     }
-    let n: usize = port
-        .strip_prefix("ch:")
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(|| anyhow!("{kind} の port は {default} か ch:<番号>: {port}"))?;
+    let (n, _) = parse_channel(port)
+        .ok_or_else(|| anyhow!("{kind} の port は {default} か ch:<番号>@<デバイス>: {port}"))?;
     if n == 0 || n > MAX_CHANNELS {
         bail!("チャンネルは 1〜{MAX_CHANNELS}: {port}");
     }
@@ -245,13 +245,20 @@ impl GraphStore {
         .expect("配線は JSON にできる")
     }
 
-    pub fn interface(&self) -> String {
-        self.inner.lock().unwrap().file.interface.clone()
+    /// ノードの種類（kind）
+    pub fn kind_of(&self, id: &str) -> Option<String> {
+        let g = self.inner.lock().unwrap();
+        g.file
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .map(|n| n.kind.clone())
     }
 
-    pub fn set_interface(&self, id: &str) {
-        self.inner.lock().unwrap().file.interface = id.to_string();
-        self.save();
+    /// 入出力の箱が使っているデバイス（同時に使えるのは 1 台なので、多くても 1 つ）
+    pub fn required_device(&self) -> Option<String> {
+        let g = self.inner.lock().unwrap();
+        devices_in_use(&g.file.nodes, None).into_iter().next()
     }
 
     /// ブラウザ出力のノードの id（置いた順）
@@ -431,6 +438,14 @@ impl GraphStore {
             bail!("port を持つのは入力・出力だけ");
         }
         let v = port_value(&n.kind, port)?;
+        if let Some((_, dev)) = parse_channel(port)
+            && let Some(other) = devices_in_use(&g.file.nodes, Some(id))
+                .into_iter()
+                .find(|d| d != dev)
+        {
+            bail!("同時に使えるインターフェースは 1 台である（今は {other} を使っている）");
+        }
+        let n = node_mut(&mut g, id)?;
         n.port = port.to_string();
         g.live[id].shared.port.store(v, Ordering::Relaxed);
         drop(g);
@@ -589,6 +604,15 @@ impl GraphStore {
     }
 }
 
+/// 入出力の箱が使っているデバイス（except の箱を除く）
+fn devices_in_use(nodes: &[NodeDesc], except: Option<&str>) -> std::collections::BTreeSet<String> {
+    nodes
+        .iter()
+        .filter(|n| (n.kind == INPUT || n.kind == OUTPUT) && Some(n.id.as_str()) != except)
+        .filter_map(|n| parse_channel(&n.port).map(|(_, d)| d.to_string()))
+        .collect()
+}
+
 fn make_shared(res: &Resources, samples: &[Arc<Sample>], n: &NodeDesc) -> NodeShared {
     let specs = res.params_of(&n.kind).unwrap_or(&[]);
     let values: Vec<f64> = specs
@@ -729,7 +753,6 @@ fn initial(samples: &[Arc<Sample>]) -> GraphFile {
         nodes: vec![input, output],
         cables: vec![],
         next_id: 2,
-        interface: default_interface(),
     }
 }
 

@@ -5,7 +5,6 @@ interface Props {
   graph: Graph;
   status: Status | null;
   connected: boolean;
-  onSelectInterface: (id: string) => void;
 }
 
 function fmtDb(db: number | undefined): string {
@@ -18,7 +17,6 @@ export function TopBar({
   graph,
   status,
   connected,
-  onSelectInterface,
 }: Props) {
   let inPeakMax: number | undefined;
   let outPeakMax: number | undefined;
@@ -61,19 +59,6 @@ export function TopBar({
         />
         <strong className="topbar-brand">vertfx</strong>
 
-        <select
-          className="topbar-if-select"
-          value={state.interface}
-          onChange={(e) => onSelectInterface(e.target.value)}
-          aria-label="オーディオインターフェース"
-          title="オーディオインターフェース"
-        >
-          {state.interfaces.map((iface) => (
-            <option key={iface.id} value={iface.id}>
-              {iface.label}
-            </option>
-          ))}
-        </select>
       </div>
 
       <div className="topbar-right">
