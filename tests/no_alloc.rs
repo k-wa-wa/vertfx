@@ -79,6 +79,13 @@ fn render_does_not_allocate() {
         shared
             .params
             .set(params::find("bypass").unwrap(), ((i / 50) % 2) as f64);
+        // アンプのつまみと ON/OFF を動かす
+        shared
+            .params
+            .set(params::find("amp_volume").unwrap(), (i % 7) as f64 / 7.0);
+        shared
+            .params
+            .set(params::find("amp").unwrap(), ((i / 70) % 2) as f64);
         // キャビの種類を 簡易 EQ → IR x → IR y と切り替える
         shared
             .params

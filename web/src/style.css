@@ -291,6 +291,44 @@ h2 {
   box-shadow: 0 0 10px var(--led);
 }
 
+/* ---------------------------------------------------------------- アンプ */
+.amp {
+  background: linear-gradient(180deg, #2a2a2a, #161616);
+  border: 2px solid #6b6b6b;
+  border-radius: 10px;
+  padding: 12px 12px 14px;
+  margin-bottom: 14px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  transition: filter 0.15s;
+}
+
+.amp.off {
+  filter: brightness(0.6);
+}
+
+.amp-name {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 0 6px 10px;
+}
+
+.amp-title {
+  font-size: 20px;
+  font-weight: 700;
+  font-style: italic;
+  color: #e6e1d3;
+}
+
+.amp-model {
+  font-size: 12px;
+  opacity: 0.75;
+}
+
+.amp .footswitch {
+  margin-top: 10px;
+}
+
 /* ---------------------------------------------------------------- 改造・出力 */
 .chips {
   display: flex;

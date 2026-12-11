@@ -47,6 +47,8 @@ export interface Status {
   out_peak_db: number;
   limiter_db: number;
   dsp_load: number;
+  /** 前回の配信からの、アンプの回路の解が収束しなかった回数 */
+  amp_failures: number;
   clients: number;
 }
 

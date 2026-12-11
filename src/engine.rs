@@ -58,6 +58,8 @@ pub struct Meters {
     pub limiter_gain: AtomicF32,
     /// 実時間に対する DSP の処理時間の比（最大値）
     pub dsp_load: AtomicF32,
+    /// アンプの回路の解が収束しなかった回数（エンジンを作ってからの累計）
+    pub amp_failures: AtomicU64,
 }
 
 impl Default for Meters {
@@ -67,6 +69,7 @@ impl Default for Meters {
             out_peak: AtomicF32::new(0.0),
             limiter_gain: AtomicF32::new(1.0),
             dsp_load: AtomicF32::new(0.0),
+            amp_failures: AtomicU64::new(0),
         }
     }
 }
@@ -210,5 +213,9 @@ impl Engine {
         if m.limiter_gain < lg {
             shared.meters.limiter_gain.store(m.limiter_gain);
         }
+        shared
+            .meters
+            .amp_failures
+            .store(m.amp_failures, Ordering::Relaxed);
     }
 }

@@ -15,7 +15,7 @@ function fromNorm(p: ParamSpec, n: number): number {
 function fmt(p: ParamSpec, v: number): string {
   if (p.id === "diode_is") return v.toExponential(2) + " A";
   if (p.unit === "dB") return (v > 0 ? "+" : "") + v.toFixed(1) + " dB";
-  if (p.group === "bd2") return (v * 10).toFixed(1); // ペダルの目盛り 0〜10
+  if (p.group === "bd2" || p.group === "amp") return (v * 10).toFixed(1); // つまみの目盛り 0〜10
   if (p.unit === "") return v.toFixed(3);
   const digits = Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 2;
   return v.toFixed(digits) + " " + p.unit;
@@ -138,6 +138,7 @@ export default function App() {
   const sample = state.samples[t.sample];
   const v = (id: string) => values[id] ?? params[id]?.value ?? 0;
   const bypass = v("bypass") >= 0.5;
+  const ampOn = v("amp") >= 0.5;
   const browserOut = state.output === "browser";
   const position = status?.position ?? 0;
 
@@ -288,6 +289,22 @@ export default function App() {
         </button>
       </section>
 
+      <section className={`amp ${ampOn ? "on" : "off"}`}>
+        <div className="amp-name">
+          <span className="amp-title">Deluxe Reverb model</span>
+          <span className="amp-model">AB763 Normal ch · 真空管回路モデル</span>
+        </div>
+        <div className="pedal-knobs">
+          {knob("amp_volume")}
+          {knob("amp_treble")}
+          {knob("amp_bass")}
+        </div>
+        <button className="footswitch" onClick={() => setParam("amp", ampOn ? 0 : 1)}>
+          <span className={`led ${ampOn ? "lit" : ""}`} />
+          {ampOn ? "アンプ ON" : "アンプ OFF（スルー）"}
+        </button>
+      </section>
+
       <section className="card">
         <h2>改造</h2>
         <div className="chips">
@@ -408,6 +425,7 @@ export default function App() {
           <div className="meters">
             入力 {status.in_peak_db.toFixed(1)} dBFS · 出力 {status.out_peak_db.toFixed(1)} dBFS
             {status.limiter_db < -0.1 ? ` · リミッター ${status.limiter_db.toFixed(1)} dB` : ""}
+            {status.amp_failures > 0 ? ` · アンプ未収束 ${status.amp_failures}` : ""}
           </div>
         )}
       </section>

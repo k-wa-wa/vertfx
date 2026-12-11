@@ -9,9 +9,10 @@ use vertfx::params::{self, SharedParams};
 
 const FS: f64 = BASE_RATE as f64;
 
-/// 指定したパラメータでチェーンに通す（キャビ OFF・マスター 0dB）
+/// 指定したパラメータでチェーンに通す（アンプ OFF・キャビ OFF・マスター 0dB）
 fn run(input: &[f32], sets: &[(&str, f64)]) -> Vec<f32> {
     let params = SharedParams::new();
+    params.set(params::find("amp").unwrap(), 0.0);
     params.set(params::find("cab").unwrap(), 0.0);
     params.set(params::find("master_db").unwrap(), 0.0);
     for (id, v) in sets {

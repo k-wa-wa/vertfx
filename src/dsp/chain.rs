@@ -1,19 +1,25 @@
 //! 固定のエフェクトチェーン:
-//! 入力レベル → [BD-2 | バイパス]（クロスフェード）→ キャビ（簡易 EQ か IR。ON/OFF・種類の切替をクロスフェード）
-//! → マスター → リミッター
-//! 入出力はデジタル値（フルスケール ±1.0）。BD-2 の中はボルトで扱う。
+//! 入力レベル → [BD-2 | バイパス]（クロスフェード）→ [アンプ | スルー]（クロスフェード）
+//! → キャビ（簡易 EQ か IR。ON/OFF・種類の切替をクロスフェード）→ マスター → リミッター
+//! 入出力はデジタル値（フルスケール ±1.0）。BD-2 とアンプの中はボルトで扱う。
 
 use std::sync::Arc;
 
 use super::bd2::{BASE_RATE, Bd2};
 use super::convolver::{Convolver, Ir};
+use super::deluxe::{Deluxe, DeluxeKnobs};
 use crate::faust::cab::Cab;
-use crate::params::{PARAMS, SharedParams, Target};
+use crate::params::{AmpKnob, PARAMS, SharedParams, Target};
 
 /// デジタルのフルスケール 1.0 を何ボルトのギター信号とみなすか（入力レベル 0dB のとき）
 pub const VOLTS_PER_FS: f64 = 1.0;
 /// BD-2 の出力電圧をデジタルに戻すときの換算（このボルトがフルスケール 1.0）
 pub const OUT_VOLTS_PER_FS: f64 = 1.0;
+/// アンプのスピーカー端子の電圧をデジタルに戻すときの換算（このボルトがフルスケール 1.0）。
+/// クリーンで 30V 前後、フルアップで 50〜75V のピークになる
+pub const AMP_VOLTS_PER_FS: f64 = 100.0;
+/// 起動時にアンプの電源・結合コンデンサを落ち着かせる時間
+const AMP_PREROLL_SEC: f64 = 0.3;
 /// バイパス・キャビ切替のクロスフェード時間
 const XFADE_SEC: f64 = 0.01;
 /// リミッターのしきい値（-1 dBFS）
@@ -31,10 +37,14 @@ pub struct BlockMeters {
     pub out_peak: f32,
     /// リミッターの最小ゲイン（1.0 = 効いていない）
     pub limiter_gain: f32,
+    /// アンプの回路の解が収束しなかった回数（起動からの累計）
+    pub amp_failures: u64,
 }
 
 pub struct Chain {
     bd2: Bd2,
+    amp: Box<Deluxe>,
+    amp_knobs: DeluxeKnobs,
     cab: Box<Cab>,
     /// IR の畳み込み（IR が 1 つも無ければ None）
     conv: Option<Convolver>,
@@ -42,6 +52,7 @@ pub struct Chain {
     dry: Vec<f64>,
     wet: Vec<f64>,
     mixed: Vec<f64>,
+    amped: Vec<f64>,
     cabbed: Vec<f64>,
     convolved: Vec<f64>,
     applied: Vec<f64>,
@@ -50,6 +61,8 @@ pub struct Chain {
     cab_target: f64,
     master_target: f64,
     bypass_mix: f64,
+    amp_target: f64,
+    amp_mix: f64,
     cab_mix: f64,
     /// 簡易 EQ（0）と IR（1）の混ぜ具合と、その目標
     ir_target: f64,
@@ -69,6 +82,8 @@ impl Chain {
         let fs = BASE_RATE as f64;
         let mut chain = Self {
             bd2: Bd2::new(max_block),
+            amp: Box::new(Deluxe::new(fs, max_block)),
+            amp_knobs: DeluxeKnobs::default(),
             cab,
             conv: if irs.is_empty() {
                 None
@@ -79,6 +94,7 @@ impl Chain {
             dry: vec![0.0; max_block],
             wet: vec![0.0; max_block],
             mixed: vec![0.0; max_block],
+            amped: vec![0.0; max_block],
             cabbed: vec![0.0; max_block],
             convolved: vec![0.0; max_block],
             applied: vec![f64::NAN; PARAMS.len()],
@@ -87,6 +103,8 @@ impl Chain {
             cab_target: 1.0,
             master_target: 0.5,
             bypass_mix: 0.0,
+            amp_target: 1.0,
+            amp_mix: 1.0,
             cab_mix: 1.0,
             ir_target: 0.0,
             ir_mix: 0.0,
@@ -99,6 +117,9 @@ impl Chain {
         // 既定値を反映し、切替系は初めから目標値にしておく
         chain.apply_params(&SharedParams::new());
         chain.bypass_mix = chain.bypass_target;
+        chain.amp_mix = chain.amp_target;
+        // つまみの値で動作点を落ち着かせてから使う
+        chain.amp.preroll(AMP_PREROLL_SEC, fs);
         chain.cab_mix = chain.cab_target;
         chain.ir_mix = chain.ir_target;
         chain.master = chain.master_target;
@@ -121,6 +142,15 @@ impl Chain {
                 Target::Bd2(p) => self.bd2.set(p, v * spec.to_dsp),
                 Target::InputDb => self.in_gain = db_to_lin(v),
                 Target::Bypass => self.bypass_target = v,
+                Target::AmpOn => self.amp_target = v,
+                Target::Amp(k) => {
+                    match k {
+                        AmpKnob::Volume => self.amp_knobs.volume = v,
+                        AmpKnob::Treble => self.amp_knobs.treble = v,
+                        AmpKnob::Bass => self.amp_knobs.bass = v,
+                    }
+                    self.amp.set_knobs(self.amp_knobs);
+                }
                 Target::Cab => self.cab_target = v,
                 Target::CabType => self.set_cab_type(v),
                 Target::MasterDb => self.master_target = db_to_lin(v),
@@ -163,6 +193,17 @@ impl Chain {
             let wet = self.mixed[i] / OUT_VOLTS_PER_FS;
             self.mixed[i] = wet * (1.0 - self.bypass_mix) + self.dry[i] * self.bypass_mix;
         }
+
+        // アンプ。OFF に切り替え終わったら計算しない（戻したときは止めたときの状態から続く）
+        if self.amp_target > 0.0 || self.amp_mix > 0.0 {
+            self.amp.process(&self.mixed[..n], &mut self.amped[..n]);
+            for i in 0..n {
+                self.amp_mix = step_toward(self.amp_mix, self.amp_target, self.ramp_step);
+                let a = self.amped[i] / AMP_VOLTS_PER_FS;
+                self.mixed[i] = a * self.amp_mix + self.mixed[i] * (1.0 - self.amp_mix);
+            }
+        }
+        meters.amp_failures = self.amp.newton_failures();
 
         self.cab
             .compute(n, &[&self.mixed[..n]], &mut [&mut self.cabbed[..n]]);

@@ -154,6 +154,7 @@ async fn api_state(State(app): State<Arc<App>>) -> Json<Value> {
 /// 計測値を 10Hz で全クライアントに配る
 async fn status_loop(app: Arc<App>) {
     let mut tick = tokio::time::interval(Duration::from_millis(100));
+    let mut last_amp_failures = 0u64;
     loop {
         tick.tick().await;
         if app.events_tx.receiver_count() == 0 {
@@ -161,6 +162,10 @@ async fn status_loop(app: Arc<App>) {
         }
         let sh = &app.shared;
         let m = &sh.meters;
+        // 前回の配信からの増分（エンジンが作り直されて累計が減ったときは今の値）
+        let fails = m.amp_failures.load(Ordering::Relaxed);
+        let amp_failures = fails.checked_sub(last_amp_failures).unwrap_or(fails);
+        last_amp_failures = fails;
         let db = |v: f32| if v > 1e-6 { 20.0 * v.log10() } else { -120.0 };
         let msg = json!({
             "t": "status",
@@ -170,6 +175,7 @@ async fn status_loop(app: Arc<App>) {
             "out_peak_db": db(m.out_peak.take(0.0)),
             "limiter_db": db(m.limiter_gain.take(1.0)),
             "dsp_load": m.dsp_load.take(0.0),
+            "amp_failures": amp_failures,
             "clients": app.audio_tx.receiver_count(),
         });
         let _ = app.events_tx.send(msg.to_string());

@@ -16,6 +16,14 @@ pub enum Scale {
     Select,
 }
 
+/// アンプのつまみ
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum AmpKnob {
+    Volume,
+    Treble,
+    Bass,
+}
+
 /// パラメータの行き先
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -23,6 +31,9 @@ pub enum Target {
     Bd2(Bd2Param),
     InputDb,
     Bypass,
+    /// アンプの ON/OFF
+    AmpOn,
+    Amp(AmpKnob),
     Cab,
     /// キャビの種類（0 = 簡易 EQ、1 以降 = 読み込んだ IR）
     CabType,
@@ -195,6 +206,43 @@ pub const PARAMS: &[ParamSpec] = &[
         Toggle,
         1.0,
         Bypass,
+    ),
+    p("amp", "アンプ", "io", "", 0.0, 1.0, 1.0, Toggle, 1.0, AmpOn),
+    p(
+        "amp_volume",
+        "VOLUME",
+        "amp",
+        "",
+        0.0,
+        1.0,
+        0.4,
+        Linear,
+        1.0,
+        Amp(AmpKnob::Volume),
+    ),
+    p(
+        "amp_treble",
+        "TREBLE",
+        "amp",
+        "",
+        0.0,
+        1.0,
+        0.6,
+        Linear,
+        1.0,
+        Amp(AmpKnob::Treble),
+    ),
+    p(
+        "amp_bass",
+        "BASS",
+        "amp",
+        "",
+        0.0,
+        1.0,
+        0.4,
+        Linear,
+        1.0,
+        Amp(AmpKnob::Bass),
     ),
     p("cab", "キャビ", "io", "", 0.0, 1.0, 1.0, Toggle, 1.0, Cab),
     p(
