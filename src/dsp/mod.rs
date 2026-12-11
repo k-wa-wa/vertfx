@@ -8,4 +8,5 @@ pub mod dk;
 pub mod nam;
 pub mod nodes;
 pub mod oversample;
+pub mod ts808;
 pub mod tubes;

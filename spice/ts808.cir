@@ -1,0 +1,60 @@
+* Ibanez TS808 Tube Screamer（vertfx の回路モデル src/dsp/ts808.rs と突き合わせる参照回路）
+*
+* 部品の定数は src/dsp/ts808.rs の part と同じ（ElectroSmash の部品表）。
+* 入出力のエミッタフォロワは副回路 BUF（入力, 出力, 電源 9V）にしてあり、テストが後ろで定義する:
+*   - 実装の確認: 利得 1 の E 素子（モデルと同じ近似）。モデルと厳しく一致するはず
+*   - 近似の確認: 2SC1815 相当のトランジスタ（β = 350、モデル Q2SC1815）。モデルの近似による差を測る
+* モデルと同じにしてあるもの:
+*   - オペアンプは利得 1e5 の電圧制御電圧源（E 素子）
+*   - ダイオードは 1N4148 の Is と n だけ（直列抵抗・容量なし）
+*
+* ポットの抵抗（.param rdrive rtp rtm rlt rlb）・入力源 VIN・副回路 BUF は、テスト（tests/spice_ts808.rs）が後ろに足す。
+
+V9 v9 0 9
+VB vb 0 4.5
+
+* 入力バッファ
+C1 input c1 0.02u
+R1 c1 b1 1k
+R2 b1 vb 510k
+XQ1 b1 e1 v9 BUF
+R3 e1 0 10k
+
+* クリッピング段
+C2 e1 p1 1u
+R5 p1 vb 10k
+E1 clip 0 p1 m1 1e5
+C3 m1 x1 0.047u
+R4 x1 0 4.7k
+R6 m1 fb 51k
+RDRIVE fb clip {rdrive}
+C4 clip m1 51p
+D1 clip m1 DCLIP
+D2 m1 clip DCLIP
+
+* トーン段
+R7 clip p2 1k
+C5 p2 0 0.22u
+R9 p2 vb 10k
+E2 tout 0 p2 m2 1e5
+R11 tout m2 1k
+RTP p2 w {rtp}
+RTM w m2 {rtm}
+R10 w wrc 220
+C6 wrc 0 0.22u
+
+* VOLUME と出力バッファ
+C7 tout c7 1u
+R12 c7 lin 1k
+RLT lin lw {rlt}
+RLB lw 0 {rlb}
+C8 lw b2 1u
+R13 b2 vb 510k
+XQ2 b2 e2 v9 BUF
+R14 e2 0 10k
+RB e2 rb 100
+C9 rb out 10u
+RC out 0 10k
+
+.model DCLIP D(IS=2.52n N=1.752)
+.model Q2SC1815 NPN(IS=1e-14 BF=350 VAF=100)
