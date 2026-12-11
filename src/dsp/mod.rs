@@ -3,5 +3,7 @@
 pub mod bd2;
 pub mod chain;
 pub mod convolver;
+pub mod deluxe;
 pub mod dk;
 pub mod oversample;
+pub mod tubes;
