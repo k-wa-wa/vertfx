@@ -32,6 +32,8 @@ import {
   type PedalNodeData,
 } from "./PedalNode";
 import { TopBar } from "./TopBar";
+import { SettingsModal } from "./SettingsModal";
+import { useSettings } from "./settings";
 import { installTapDebug } from "./tapdebug";
 
 const NODE_TYPES = { pedal: PedalNode };
@@ -114,6 +116,8 @@ function FlowWorkspace({
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [cableTap, setCableTap] = useState<{ x: number; y: number } | null>(null);
   const [browserOpen, setBrowserOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settings, updateSettings] = useSettings();
   const openInspector = useCallback((id: string) => {
     setSelectedNodeId(id);
     setSelectedEdgeId(null);
@@ -329,6 +333,8 @@ function FlowWorkspace({
         graph={graph}
         status={status}
         connected={connected}
+        debug={settings.debug}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
 
       <div className="canvas-wrap" ref={canvasWrapRef}>
@@ -422,6 +428,14 @@ function FlowWorkspace({
           catalog={state.catalog}
           onSelect={handleAddNode}
           onClose={() => setBrowserOpen(false)}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsModal
+          settings={settings}
+          onChange={updateSettings}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
 
