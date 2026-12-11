@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use axum::Router;
-use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path, State};
 use axum::http::{StatusCode, Uri, header};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::get;
@@ -46,6 +46,7 @@ pub async fn serve(app: Arc<App>, addr: SocketAddr) -> Result<()> {
     tokio::spawn(status_loop(app.clone()));
     let router = Router::new()
         .route("/api/state", get(api_state))
+        .route("/api/samples/{id}/original", get(api_sample_original))
         .route("/ws", get(ws_handler))
         .fallback(static_handler)
         .with_state(app);
@@ -129,6 +130,19 @@ fn state_json(app: &App) -> Value {
         "output": app.outputs.current(),
         "audio": { "sample_rate": BASE_RATE, "channels": 1, "frame_samples": FRAME_SAMPLES, "format": "s16le", "header_bytes": 4 },
     })
+}
+
+/// 元の WAV ファイルをそのまま返す（ブラウザの標準プレーヤーで聴き比べるため）
+async fn api_sample_original(State(app): State<Arc<App>>, Path(id): Path<usize>) -> Response {
+    let Some(sample) = app.shared.samples.get(id) else {
+        return (StatusCode::NOT_FOUND, "no such sample").into_response();
+    };
+    let path = sample.path.clone();
+    match tokio::task::spawn_blocking(move || std::fs::read(path)).await {
+        Ok(Ok(bytes)) => ([(header::CONTENT_TYPE, "audio/wav")], bytes).into_response(),
+        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, format!("読めない: {e}")).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
 }
 
 async fn api_state(State(app): State<Arc<App>>) -> Json<Value> {

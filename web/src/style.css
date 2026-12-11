@@ -364,3 +364,14 @@ h2 {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+
+.original {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.original audio {
+  width: 100%;
+  margin-top: 6px;
+}

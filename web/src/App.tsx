@@ -217,6 +217,10 @@ export default function App() {
         </div>
         {sample && (
           <>
+            <details className="original">
+              <summary>元の WAV をそのまま聴く（サーバーを通さない比較用）</summary>
+              <audio controls preload="none" src={`/api/samples/${sample.id}/original`} />
+            </details>
             <div
               className="progress"
               onClick={(e) => {
