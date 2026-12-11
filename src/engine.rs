@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize
 
 use crate::dsp::bd2::BASE_RATE;
 use crate::dsp::chain::Chain;
+use crate::dsp::convolver::Ir;
 use crate::params::SharedParams;
 use crate::wav::Sample;
 
@@ -75,6 +76,8 @@ pub struct Shared {
     pub params: SharedParams,
     /// 起動時に読み込んだ音源。以後は変えない（音声スレッドで解放が起きないようにする）
     pub samples: Vec<Arc<Sample>>,
+    /// 起動時に読み込んだキャビの IR。以後は変えない
+    pub irs: Vec<Arc<Ir>>,
     pub current: AtomicUsize,
     pub playing: AtomicBool,
     /// ループ区間（フレーム）。loop_end が 0 なら最後まで
@@ -88,10 +91,11 @@ pub struct Shared {
 }
 
 impl Shared {
-    pub fn new(samples: Vec<Sample>) -> Self {
+    pub fn new(samples: Vec<Sample>, irs: Vec<Ir>) -> Self {
         Self {
             params: SharedParams::new(),
             samples: samples.into_iter().map(Arc::new).collect(),
+            irs: irs.into_iter().map(Arc::new).collect(),
             current: AtomicUsize::new(0),
             playing: AtomicBool::new(false),
             loop_start: AtomicU64::new(0),
@@ -125,7 +129,7 @@ pub struct Engine {
 impl Engine {
     /// DSP の初期化（空回しを含む）をするので、音声スレッドを始める前に呼ぶ
     pub fn new(shared: Arc<Shared>) -> Self {
-        let chain = Chain::new(MAX_BLOCK);
+        let chain = Chain::new(MAX_BLOCK, &shared.irs);
         let sample_idx = shared.current.load(Ordering::Relaxed);
         Self {
             shared,

@@ -18,7 +18,7 @@ fn run(input: &[f32], sets: &[(&str, f64)]) -> Vec<f32> {
         let i = params::find(id).unwrap_or_else(|| panic!("param {id}"));
         params.set(i, *v);
     }
-    let mut chain = Chain::new(MAX_BLOCK);
+    let mut chain = Chain::new(MAX_BLOCK, &[]);
     chain.apply_params(&params);
     // パラメータのなめらか化が落ち着くまで無音を流す
     let silence = vec![0f32; MAX_BLOCK];

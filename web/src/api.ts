@@ -1,6 +1,6 @@
 // サーバーとの WebSocket。状態（JSON）と音（バイナリ）を受け、操作（JSON）を送る。
 
-export type Scale = "linear" | "log" | "toggle";
+export type Scale = "linear" | "log" | "toggle" | "select";
 
 export interface ParamSpec {
   id: string;
@@ -31,6 +31,8 @@ export interface ServerState {
   t: "state";
   params: ParamSpec[];
   samples: SampleInfo[];
+  /** cab_type の番号に対応する名前（0 は簡易 EQ） */
+  cab_types: string[];
   transport: { sample: number; playing: boolean; loop_start: number; loop_end: number };
   outputs: OutputInfo[];
   output: string;

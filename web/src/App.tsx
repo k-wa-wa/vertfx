@@ -387,10 +387,23 @@ export default function App() {
         )}
         {slider("master_db")}
         {slider("input_db")}
-        <label className="toggle">
-          <input type="checkbox" checked={v("cab") >= 0.5} onChange={(e) => setParam("cab", e.target.checked ? 1 : 0)} />
-          簡易キャビネット
-        </label>
+        <div className="row">
+          <label className="toggle">
+            <input type="checkbox" checked={v("cab") >= 0.5} onChange={(e) => setParam("cab", e.target.checked ? 1 : 0)} />
+            キャビネット
+          </label>
+          <select
+            value={Math.round(v("cab_type"))}
+            disabled={v("cab") < 0.5}
+            onChange={(e) => setParam("cab_type", Number(e.target.value))}
+          >
+            {state.cab_types.map((name, i) => (
+              <option key={i} value={i}>
+                {i === 0 ? name : `IR: ${name}`}
+              </option>
+            ))}
+          </select>
+        </div>
         {status && (
           <div className="meters">
             入力 {status.in_peak_db.toFixed(1)} dBFS · 出力 {status.out_peak_db.toFixed(1)} dBFS

@@ -1,8 +1,12 @@
 //! 固定のエフェクトチェーン:
-//! 入力レベル → [BD-2 | バイパス]（クロスフェード）→ キャビ（ON/OFF をクロスフェード）→ マスター → リミッター
+//! 入力レベル → [BD-2 | バイパス]（クロスフェード）→ キャビ（簡易 EQ か IR。ON/OFF・種類の切替をクロスフェード）
+//! → マスター → リミッター
 //! 入出力はデジタル値（フルスケール ±1.0）。BD-2 の中はボルトで扱う。
 
+use std::sync::Arc;
+
 use super::bd2::{BASE_RATE, Bd2};
+use super::convolver::{Convolver, Ir};
 use crate::faust::cab::Cab;
 use crate::params::{PARAMS, SharedParams, Target};
 
@@ -32,11 +36,14 @@ pub struct BlockMeters {
 pub struct Chain {
     bd2: Bd2,
     cab: Box<Cab>,
+    /// IR の畳み込み（IR が 1 つも無ければ None）
+    conv: Option<Convolver>,
     max_block: usize,
     dry: Vec<f64>,
     wet: Vec<f64>,
     mixed: Vec<f64>,
     cabbed: Vec<f64>,
+    convolved: Vec<f64>,
     applied: Vec<f64>,
     in_gain: f64,
     bypass_target: f64,
@@ -44,6 +51,9 @@ pub struct Chain {
     master_target: f64,
     bypass_mix: f64,
     cab_mix: f64,
+    /// 簡易 EQ（0）と IR（1）の混ぜ具合と、その目標
+    ir_target: f64,
+    ir_mix: f64,
     master: f64,
     ramp_step: f64,
     master_coef: f64,
@@ -52,18 +62,25 @@ pub struct Chain {
 }
 
 impl Chain {
-    pub fn new(max_block: usize) -> Self {
+    /// irs が空なら、キャビは簡易 EQ だけになる
+    pub fn new(max_block: usize, irs: &[Arc<Ir>]) -> Self {
         let mut cab = Box::new(Cab::new());
         cab.init(BASE_RATE as i32);
         let fs = BASE_RATE as f64;
         let mut chain = Self {
             bd2: Bd2::new(max_block),
             cab,
+            conv: if irs.is_empty() {
+                None
+            } else {
+                Some(Convolver::new(irs.to_vec()).expect("IR があるので作れる"))
+            },
             max_block,
             dry: vec![0.0; max_block],
             wet: vec![0.0; max_block],
             mixed: vec![0.0; max_block],
             cabbed: vec![0.0; max_block],
+            convolved: vec![0.0; max_block],
             applied: vec![f64::NAN; PARAMS.len()],
             in_gain: 1.0,
             bypass_target: 0.0,
@@ -71,6 +88,8 @@ impl Chain {
             master_target: 0.5,
             bypass_mix: 0.0,
             cab_mix: 1.0,
+            ir_target: 0.0,
+            ir_mix: 0.0,
             master: 0.5,
             ramp_step: 1.0 / (XFADE_SEC * fs),
             master_coef: (-1.0 / (0.02 * fs)).exp(),
@@ -81,6 +100,7 @@ impl Chain {
         chain.apply_params(&SharedParams::new());
         chain.bypass_mix = chain.bypass_target;
         chain.cab_mix = chain.cab_target;
+        chain.ir_mix = chain.ir_target;
         chain.master = chain.master_target;
         chain
     }
@@ -102,8 +122,21 @@ impl Chain {
                 Target::InputDb => self.in_gain = db_to_lin(v),
                 Target::Bypass => self.bypass_target = v,
                 Target::Cab => self.cab_target = v,
+                Target::CabType => self.set_cab_type(v),
                 Target::MasterDb => self.master_target = db_to_lin(v),
             }
+        }
+    }
+
+    /// 0 は簡易 EQ、1 以降は IR の番号 + 1。IR が無い・範囲外のときは簡易 EQ / 最後の IR になる
+    fn set_cab_type(&mut self, v: f64) {
+        let t = v.round().max(0.0) as usize;
+        match &mut self.conv {
+            Some(conv) if t >= 1 => {
+                conv.select(t - 1);
+                self.ir_target = 1.0;
+            }
+            _ => self.ir_target = 0.0,
         }
     }
 
@@ -133,6 +166,14 @@ impl Chain {
 
         self.cab
             .compute(n, &[&self.mixed[..n]], &mut [&mut self.cabbed[..n]]);
+        if let Some(conv) = &mut self.conv {
+            conv.process(&self.mixed[..n], &mut self.convolved[..n]);
+            for i in 0..n {
+                self.ir_mix = step_toward(self.ir_mix, self.ir_target, self.ramp_step);
+                self.cabbed[i] =
+                    self.cabbed[i] * (1.0 - self.ir_mix) + self.convolved[i] * self.ir_mix;
+            }
+        }
 
         #[allow(clippy::needless_range_loop)] // 複数のバッファを同じ添字で読む
         for i in 0..n {

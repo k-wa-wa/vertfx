@@ -12,6 +12,8 @@ pub enum Scale {
     Linear,
     Log,
     Toggle,
+    /// 一覧から選ぶ（値は 0 始まりの番号。一覧は状態 API で別に渡す）
+    Select,
 }
 
 /// パラメータの行き先
@@ -22,6 +24,8 @@ pub enum Target {
     InputDb,
     Bypass,
     Cab,
+    /// キャビの種類（0 = 簡易 EQ、1 以降 = 読み込んだ IR）
+    CabType,
     MasterDb,
 }
 
@@ -194,6 +198,18 @@ pub const PARAMS: &[ParamSpec] = &[
     ),
     p("cab", "キャビ", "io", "", 0.0, 1.0, 1.0, Toggle, 1.0, Cab),
     p(
+        "cab_type",
+        "キャビの種類",
+        "io",
+        "",
+        0.0,
+        CAB_TYPE_MAX,
+        1.0,
+        Select,
+        1.0,
+        CabType,
+    ),
+    p(
         "master_db",
         "マスター",
         "io",
@@ -206,6 +222,9 @@ pub const PARAMS: &[ParamSpec] = &[
         MasterDb,
     ),
 ];
+
+/// cab_type の上限（読み込める IR の数の上限 + 1）
+pub const CAB_TYPE_MAX: f64 = 64.0;
 
 pub fn find(id: &str) -> Option<usize> {
     PARAMS.iter().position(|p| p.id == id)

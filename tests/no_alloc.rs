@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use vertfx::dsp::convolver::Ir;
 use vertfx::engine::{Engine, Shared};
 use vertfx::params;
 use vertfx::wav::Sample;
@@ -54,7 +55,14 @@ fn sample(name: &str, len: usize) -> Sample {
 
 #[test]
 fn render_does_not_allocate() {
-    let shared = Arc::new(Shared::new(vec![sample("a", 48000), sample("b", 30000)]));
+    let ir = |name: &str, d: usize| {
+        let h: Vec<f64> = (0..600).map(|i| if i == d { 1.0 } else { 0.0 }).collect();
+        Ir::from_samples(name, &h, 48000.0).unwrap()
+    };
+    let shared = Arc::new(Shared::new(
+        vec![sample("a", 48000), sample("b", 30000)],
+        vec![ir("x", 0), ir("y", 5)],
+    ));
     let mut engine = Engine::new(shared.clone());
     let mut out = vec![0f32; 480];
     shared.playing.store(true, Ordering::Relaxed);
@@ -71,6 +79,10 @@ fn render_does_not_allocate() {
         shared
             .params
             .set(params::find("bypass").unwrap(), ((i / 50) % 2) as f64);
+        // キャビの種類を 簡易 EQ → IR x → IR y と切り替える
+        shared
+            .params
+            .set(params::find("cab_type").unwrap(), ((i / 40) % 3) as f64);
         if i == 100 {
             shared.current.store(1, Ordering::Relaxed);
         }

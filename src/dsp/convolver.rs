@@ -146,7 +146,7 @@ fn band_gain(h: &[f64], fs: f64) -> f64 {
 
 /// 畳み込みの実行部。音声スレッドで使い、process はヒープを確保しない
 pub struct Convolver {
-    irs: Vec<Ir>,
+    irs: Vec<Arc<Ir>>,
     fwd: Arc<dyn RealToComplex<f64>>,
     inv: Arc<dyn ComplexToReal<f64>>,
     /// 入力スペクトルの遅延線（リングバッファ）。fdl[(head + p) % len] が p 分割前
@@ -170,7 +170,7 @@ pub struct Convolver {
 }
 
 impl Convolver {
-    pub fn new(irs: Vec<Ir>) -> Result<Self> {
+    pub fn new(irs: Vec<Arc<Ir>>) -> Result<Self> {
         if irs.is_empty() {
             bail!("IR が 1 つも無い");
         }
@@ -303,7 +303,7 @@ mod tests {
             .collect();
         let ir = Ir::from_samples("t", &h, fs).unwrap();
         let gain = band_gain(&h, fs);
-        let mut conv = Convolver::new(vec![ir]).unwrap();
+        let mut conv = Convolver::new(vec![Arc::new(ir)]).unwrap();
         let x: Vec<f64> = (0..2000).map(|i| ((i * 31 % 17) as f64 - 8.0) / 8.0).collect();
         let mut y = vec![0.0; x.len()];
         // 長さがまちまちのブロックで流す
@@ -331,7 +331,7 @@ mod tests {
         let mut h = vec![0.0; 300];
         h[0] = 0.25;
         let ir = Ir::from_samples("t", &h, fs).unwrap();
-        let mut conv = Convolver::new(vec![ir]).unwrap();
+        let mut conv = Convolver::new(vec![Arc::new(ir)]).unwrap();
         let x: Vec<f64> = (0..1024).map(|i| (i as f64 * 0.1).sin()).collect();
         let mut y = vec![0.0; x.len()];
         conv.process(&x, &mut y);
@@ -348,8 +348,8 @@ mod tests {
         let mut b = vec![0.0; 200];
         b[3] = 1.0;
         let mut conv = Convolver::new(vec![
-            Ir::from_samples("a", &a, fs).unwrap(),
-            Ir::from_samples("b", &b, fs).unwrap(),
+            Arc::new(Ir::from_samples("a", &a, fs).unwrap()),
+            Arc::new(Ir::from_samples("b", &b, fs).unwrap()),
         ])
         .unwrap();
         let x = vec![0.5; 4096];
