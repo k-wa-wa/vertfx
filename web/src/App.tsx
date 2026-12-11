@@ -112,6 +112,7 @@ function FlowWorkspace({
   const [rfNodes, setRfNodes] = useState<PedalFlowNode[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [cableTap, setCableTap] = useState<{ x: number; y: number } | null>(null);
   const [browserOpen, setBrowserOpen] = useState(false);
   const openInspector = useCallback((id: string) => {
     setSelectedNodeId(id);
@@ -199,18 +200,12 @@ function FlowWorkspace({
       target: c.to,
       type: "cable",
       selected: c.id === selectedEdgeId,
-      data: {},
+      data:
+        c.id === selectedEdgeId
+          ? { tap: cableTap ?? undefined, onDisconnect: handleDisconnect }
+          : {},
     }));
-  }, [graph.cables, selectedEdgeId]);
-
-  const selectedCable = selectedEdgeId
-    ? graph.cables.find((c) => c.id === selectedEdgeId) ?? null
-    : null;
-  const nodeTitle = (id: string) => {
-    const n = graph.nodes.find((x) => x.id === id);
-    if (!n) return id;
-    return catalogMap.get(n.kind)?.name ?? n.kind;
-  };
+  }, [graph.cables, selectedEdgeId, cableTap, handleDisconnect]);
 
   const onNodesChange = useCallback<OnNodesChange<PedalFlowNode>>((changes) => {
     // 選択・削除は専用操作で扱うため、位置やサイズ変更だけを反映する
@@ -347,7 +342,8 @@ function FlowWorkspace({
             onNodeDragStart={onNodeDragStart}
             onNodeDragStop={onNodeDragStop}
             onNodeClick={(_e, node) => handleNodeTap(node.id)}
-            onEdgeClick={(_e, edge) => {
+            onEdgeClick={(e, edge) => {
+              setCableTap(reactFlow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
               setSelectedEdgeId(edge.id);
               setSelectedNodeId(null);
             }}
@@ -389,29 +385,6 @@ function FlowWorkspace({
         >
           ＋
         </button>
-
-        {selectedCable && (
-          <div className="cable-bar" role="toolbar" aria-label="ケーブル">
-            <span className="cable-bar-name">
-              {nodeTitle(selectedCable.from)} → {nodeTitle(selectedCable.to)}
-            </span>
-            <button
-              type="button"
-              className="cable-bar-remove"
-              onClick={() => handleDisconnect(selectedCable.id)}
-            >
-              ケーブルを外す
-            </button>
-            <button
-              type="button"
-              className="cable-bar-close"
-              onClick={() => setSelectedEdgeId(null)}
-              aria-label="選択をやめる"
-            >
-              ✕
-            </button>
-          </div>
-        )}
 
         {selectedNode && (
           <InspectorPanel

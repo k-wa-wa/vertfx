@@ -76,6 +76,8 @@ export function genreToneClass(genre?: string): string {
       return "tone-cab";
     case "io":
       return "tone-io";
+    case "space":
+      return "tone-other";
     default:
       return "tone-other";
   }
