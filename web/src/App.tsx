@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -7,6 +7,7 @@ import {
   useReactFlow,
   type Connection as FlowConnection,
   type IsValidConnection,
+  type NodeProps,
   type OnNodeDrag,
   type OnNodesChange,
 } from "@xyflow/react";
@@ -32,12 +33,29 @@ import {
   type PedalFlowNode,
   type PedalNodeData,
 } from "./PedalNode";
+import { LOOPS, SwitcherNode, type SwitcherData } from "./SwitcherNode";
 import { TopBar } from "./TopBar";
 import { SettingsModal } from "./SettingsModal";
 import { useSettings } from "./settings";
 import { installTapDebug } from "./tapdebug";
 
-const NODE_TYPES = { pedal: PedalNode };
+/** スイッチャーだけ別の箱で描く（ノードの種類は 1 つのまま、中身で分ける） */
+const AnyNode = memo(function AnyNode(props: NodeProps<PedalFlowNode>) {
+  return props.data.node.kind === "switcher" ? <SwitcherNode {...props} /> : <PedalNode {...props} />;
+});
+
+const NODE_TYPES = { pedal: AnyNode };
+
+/** ケーブルの端子を React Flow の端子の id にする（スイッチャーの普通の端子は in / out という id を持つ） */
+function handleId(kind: string | undefined, port: string | undefined, dflt: "in" | "out") {
+  if (port) return port;
+  return kind === "switcher" ? dflt : undefined;
+}
+
+/** React Flow の端子の id を、ケーブルの端子にする（普通の端子は空） */
+function portOf(handle: string | null | undefined): string {
+  return !handle || handle === "in" || handle === "out" ? "" : handle;
+}
 const EDGE_TYPES = { cable: CableEdge };
 
 /** ドラッグ中のパラメータ更新とサーバー状態を統合してノード一覧を更新する。 */
@@ -131,12 +149,21 @@ function FlowWorkspace({
   }, [state.catalog.products]);
 
   const makeNodeData = useCallback(
-    (gNode: GraphNode): PedalNodeData => ({
-      node: gNode,
-      product: catalogMap.get(gNode.kind),
-      onLongPress: openInspector,
-    }),
-    [catalogMap, openInspector],
+    (gNode: GraphNode): PedalNodeData => {
+      const data: SwitcherData = {
+        node: gNode,
+        product: catalogMap.get(gNode.kind),
+        onLongPress: openInspector,
+      };
+      if (gNode.kind === "switcher") {
+        data.returns = Array.from({ length: LOOPS }, (_, l) =>
+          graph.cables.some((c) => c.to === gNode.id && c.to_port === `ret${l + 1}`),
+        );
+        data.onParam = onChangeParam;
+      }
+      return data;
+    },
+    [catalogMap, openInspector, graph.cables, onChangeParam],
   );
 
   const nodeLive = useMemo<NodeLive>(
@@ -200,10 +227,13 @@ function FlowWorkspace({
   );
 
   const rfEdges = useMemo<CableFlowEdge[]>(() => {
+    const kindOf = new Map(graph.nodes.map((n) => [n.id, n.kind]));
     return graph.cables.map((c) => ({
       id: c.id,
       source: c.from,
       target: c.to,
+      sourceHandle: handleId(kindOf.get(c.from), c.from_port, "out"),
+      targetHandle: handleId(kindOf.get(c.to), c.to_port, "in"),
       type: "cable",
       selected: c.id === selectedEdgeId,
       data:
@@ -211,7 +241,7 @@ function FlowWorkspace({
           ? { tap: cableTap ?? undefined, onDisconnect: handleDisconnect }
           : {},
     }));
-  }, [graph.cables, selectedEdgeId, cableTap, handleDisconnect]);
+  }, [graph.cables, graph.nodes, selectedEdgeId, cableTap, handleDisconnect]);
 
   const onNodesChange = useCallback<OnNodesChange<PedalFlowNode>>((changes) => {
     // 選択・削除は専用操作で扱うため、位置やサイズ変更だけを反映する
@@ -254,12 +284,19 @@ function FlowWorkspace({
   const isValidConnection: IsValidConnection<CableFlowEdge> = useCallback(
     (conn) => {
       if (!conn.source || !conn.target) return false;
-      if (conn.source === conn.target) return false;
       const src = graph.nodes.find((n) => n.id === conn.source);
       const dst = graph.nodes.find((n) => n.id === conn.target);
+      // スイッチャーは、自分の SEND から RETURN へつなげる（ループになるかはサーバーが確かめる）
+      if (conn.source === conn.target && src?.kind !== "switcher") return false;
       if (src?.kind === "output" || dst?.kind === "input") return false;
+      const fromPort = portOf(conn.sourceHandle);
+      const toPort = portOf(conn.targetHandle);
       return !graph.cables.some(
-        (c) => c.from === conn.source && c.to === conn.target,
+        (c) =>
+          c.from === conn.source &&
+          c.to === conn.target &&
+          (c.from_port ?? "") === fromPort &&
+          (c.to_port ?? "") === toPort,
       );
     },
     [graph.cables, graph.nodes],
@@ -268,7 +305,13 @@ function FlowWorkspace({
   const onConnect = useCallback(
     (conn: FlowConnection) => {
       if (!conn.source || !conn.target) return;
-      onSend({ t: "connect", from: conn.source, to: conn.target });
+      onSend({
+        t: "connect",
+        from: conn.source,
+        to: conn.target,
+        from_port: portOf(conn.sourceHandle),
+        to_port: portOf(conn.targetHandle),
+      });
     },
     [onSend],
   );
@@ -321,6 +364,8 @@ function FlowWorkspace({
         if (n.port === "wav") onPlayInput(id, !status?.node_meters?.[id]?.playing);
       } else if (n.kind === "output") {
         if (n.port === "browser") onListenOutput(id);
+      } else if (n.kind === "switcher") {
+        // ループはフットスイッチで切り替える。箱のタップでは何もしない
       } else {
         onSend({ t: "node_bypass", id, on: !n.bypass });
       }

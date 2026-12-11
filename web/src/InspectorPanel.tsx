@@ -127,7 +127,13 @@ export function InspectorPanel({
 
   const valOf = (p: ParamSpec) => paramValues[p.id] ?? node.params[p.id] ?? p.default;
 
-  const normalParams = (product?.params ?? []).filter((p) => !p.advanced);
+  const normalParams = (product?.params ?? []).filter(
+    (p) => !p.advanced && p.display !== "switch",
+  );
+  // ON / OFF の切り替え（スイッチャーのループ）は、つまみでなくフットスイッチで出す
+  const switchParams = (product?.params ?? []).filter((p) => p.display === "switch");
+  // スイッチャーは箱ごとの ON / OFF（バイパス）を持たない
+  const hasBypass = node.kind !== "switcher";
   const advancedParams = (product?.params ?? []).filter((p) => p.advanced);
 
   const renderKnob = (p: ParamSpec) => {
@@ -490,16 +496,37 @@ export function InspectorPanel({
                   </details>
                 )}
 
-                <section className="inspector-section">
-                  <button
-                    type="button"
-                    className={`footswitch ${node.bypass ? "off" : "on"}`}
-                    onClick={() => onToggleBypass(node.id, !node.bypass)}
-                  >
-                    <span className={`led ${node.bypass ? "" : "lit"}`} />
-                    {node.bypass ? "OFF（バイパス）" : "ON"}
-                  </button>
-                </section>
+                {switchParams.length > 0 && (
+                  <section className="inspector-section switch-grid">
+                    {switchParams.map((p) => {
+                      const on = valOf(p) >= 0.5;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className={`footswitch ${on ? "on" : "off"}`}
+                          onClick={() => onChangeParam(node.id, p.id, on ? 0 : 1)}
+                        >
+                          <span className={`led ${on ? "lit" : ""}`} />
+                          {p.label}
+                        </button>
+                      );
+                    })}
+                  </section>
+                )}
+
+                {hasBypass && (
+                  <section className="inspector-section">
+                    <button
+                      type="button"
+                      className={`footswitch ${node.bypass ? "off" : "on"}`}
+                      onClick={() => onToggleBypass(node.id, !node.bypass)}
+                    >
+                      <span className={`led ${node.bypass ? "" : "lit"}`} />
+                      {node.bypass ? "OFF（バイパス）" : "ON"}
+                    </button>
+                  </section>
+                )}
               </>
             )}
 

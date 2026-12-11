@@ -1,0 +1,185 @@
+/* ---------------------------------------------------------------- ループスイッチャー
+ * 小型の 4 ループのルーパーをデフォルメした形。黒いアルミの箱に、ループごとの LED とフットスイッチ。
+ * 立体感（面取り・厚み・影）はペダルの箱（style.css の「ペダル外観」）と同じ作りにする
+ */
+.switcher-node {
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+  position: relative;
+  width: 380px;
+  height: 196px;
+  box-sizing: border-box;
+  padding: 34px 14px 0;
+  border-radius: 12px;
+  color: #e9edf1;
+  background: linear-gradient(165deg, #474d55, #262a30 38%, #15181b);
+  box-shadow:
+    inset 1.5px 1.5px 0 rgba(255, 255, 255, 0.22),
+    inset -1.5px -2px 0 rgba(0, 0, 0, 0.4),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.4),
+    0 5px 0 #0a0b0d,
+    0 6px 0 rgba(0, 0, 0, 0.4),
+    0 16px 22px rgba(0, 0, 0, 0.55);
+}
+
+.switcher-node.is-selected {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* 上の辺の端子（SEND・RETURN）。React Flow の Top の位置に、横の位置だけ足す */
+.react-flow .pedal-handle.switcher-jack {
+  top: 0;
+  transform: translate(-50%, -50%);
+}
+
+.react-flow .pedal-handle.switcher-jack:hover,
+.react-flow .pedal-handle.switcher-jack.connectingfrom,
+.react-flow .pedal-handle.switcher-jack.connectingto {
+  border-color: var(--accent);
+  background: #1f3348;
+  transform: translate(-50%, -50%) scale(1.12);
+}
+
+/* RETURN は戻ってくる口なので、縁の色を変えて SEND と見分ける */
+.react-flow .pedal-handle.switcher-jack.react-flow__handle-top.target {
+  border-color: #d7b46a;
+}
+
+.switcher-jack-labels {
+  position: absolute;
+  top: 16px;
+  left: 0;
+  right: 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  pointer-events: none;
+}
+
+.switcher-jack-label {
+  display: flex;
+  justify-content: center;
+  font-size: 7px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(233, 237, 241, 0.6);
+}
+
+.switcher-jack-label span {
+  width: 46px;
+  text-align: center;
+}
+
+.switcher-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+
+.switcher-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.4);
+}
+
+.switcher-io {
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: rgba(233, 237, 241, 0.6);
+}
+
+.switcher-loops {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin: 10px -14px 0;
+}
+
+.switcher-loop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.switcher-led {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #6a2020, #2a0808);
+  box-shadow:
+    0 0 0 1.5px #b9c0c7,
+    0 0 0 2.5px rgba(0, 0, 0, 0.35);
+}
+
+.switcher-loop.on .switcher-led {
+  background: radial-gradient(circle at 40% 35%, #ffd0c8, #ff3b2e 55%, #b3120a);
+  box-shadow:
+    0 0 0 1.5px #b9c0c7,
+    0 0 0 2.5px rgba(0, 0, 0, 0.35),
+    0 0 10px 3px rgba(255, 60, 46, 0.65);
+}
+
+.switcher-loop-name {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.switcher-open {
+  font-size: 8px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: #ffd0cd;
+  background: rgba(255, 69, 58, 0.35);
+  visibility: hidden;
+}
+
+.switcher-open.show {
+  visibility: visible;
+}
+
+/* フットスイッチ: クロームの六角ナットに丸いスイッチ（ペダルと同じ形） */
+.switcher-foot {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  margin-top: 2px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.switcher-foot::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%);
+  background: linear-gradient(150deg, #f4f6f8, #9aa3ac 45%, #e3e7eb 60%, #6d757d);
+}
+
+.switcher-foot-cap {
+  position: absolute;
+  inset: 11px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 32%, #ffffff, #c4cad0 45%, #7c848c 80%);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  transition: transform 0.08s;
+}
+
+.switcher-foot:active .switcher-foot-cap {
+  transform: scale(0.9);
+}
+
+/* 面板のループの切り替え（2 列） */
+.inspector-section.switch-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}

@@ -1,7 +1,7 @@
 // サーバーとの WebSocket 通信。状態（JSON）と音（バイナリ）を受け、操作（JSON）を送る。
 
 export type Scale = "linear" | "log";
-export type DisplayMode = "dial" | "db" | "value";
+export type DisplayMode = "dial" | "db" | "value" | "switch";
 
 export interface ParamSpec {
   id: string;
@@ -55,6 +55,10 @@ export interface Cable {
   id: string;
   from: string;
   to: string;
+  /** from の出力端子。無い（空）なら普通の出力。スイッチャーのループの SEND は send1..send4 */
+  from_port?: string;
+  /** to の入力端子。無い（空）なら普通の入力。スイッチャーのループの RETURN は ret1..ret4 */
+  to_port?: string;
 }
 
 export interface Graph {
@@ -123,7 +127,7 @@ export type Command =
   | { t: "add_node"; kind: string; x: number; y: number }
   | { t: "remove_node"; id: string }
   | { t: "move_node"; id: string; x: number; y: number }
-  | { t: "connect"; from: string; to: string }
+  | { t: "connect"; from: string; to: string; from_port?: string; to_port?: string }
   | { t: "disconnect"; id: string }
   | { t: "node_param"; id: string; param: string; v: number }
   | { t: "node_bypass"; id: string; on: boolean }
