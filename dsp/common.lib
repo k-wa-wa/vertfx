@@ -1,0 +1,42 @@
+// vertfx の DSP 共通部品。
+// stdfaust の ma.SR は 192kHz で頭打ちになるため（platform.lib）、
+// 8倍オーバーサンプリング（384kHz）で回す回路では、ここの SR と K を使う。
+declare name "vertfx common";
+
+import("stdfaust.lib");
+
+SR = max(1.0, fconstant(int fSamplingFreq, <math.h>));
+// 双一次変換の係数 s = K (1 - z^-1) / (1 + z^-1)
+K = 2.0 * SR;
+// 熱電圧 (300K)
+VT = 0.025852;
+
+// 時定数 tau 秒の1次ローパス（パラメータのジッパーノイズ除去）
+smooth(tau) = si.smooth(exp(-1.0 / (tau * SR)));
+
+// A カーブ（対数）ポットの近似。x=0.5 で約 9%
+ataper(x) = (pow(10.0, 2.0 * x) - 1.0) / 99.0;
+
+// 1次ハイパス H(s) = s tau / (1 + s tau)
+hp1(tau) = fi.tf1(k / (1.0 + k), 0.0 - k / (1.0 + k), (1.0 - k) / (1.0 + k))
+with {
+  k = K * tau;
+};
+
+// 1次ローパス H(s) = 1 / (1 + s tau)
+lp1(tau) = fi.tf1(1.0 / (1.0 + k), 1.0 / (1.0 + k), (1.0 - k) / (1.0 + k))
+with {
+  k = K * tau;
+};
+
+// 2次の伝達関数 H(s) = (n0 + n1 s + n2 s^2) / (d0 + d1 s + d2 s^2) を双一次変換で離散化する
+bq(n0, n1, n2, d0, d1, d2) = fi.tf2(B0 / A0, B1 / A0, B2 / A0, A1 / A0, A2 / A0)
+with {
+  K2 = K * K;
+  B0 = n0 + n1 * K + n2 * K2;
+  B1 = 2.0 * n0 - 2.0 * n2 * K2;
+  B2 = n0 - n1 * K + n2 * K2;
+  A0 = d0 + d1 * K + d2 * K2;
+  A1 = 2.0 * d0 - 2.0 * d2 * K2;
+  A2 = d0 - d1 * K + d2 * K2;
+};
