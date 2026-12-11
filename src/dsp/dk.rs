@@ -112,6 +112,18 @@ pub trait Devices {
     fn eval(&self, v: &[f64], i: &mut [f64], jac: &mut [f64]);
     /// ニュートン法の 1 回の更新でポート電圧を動かしてよい幅（発散を防ぐ）
     fn step_limit(&self, port: usize) -> f64;
+    /// ポートの電流が自分の電圧だけで決まり、電圧について単調増加する（グリッド電流など）とき、
+    /// 電圧 v での電流とその微分を返す。こうしたポートは、ニュートン法で
+    /// 「自分の電流が回路に作る電圧降下を含めた変数」w = v + R i(v) に置き換えて動かす
+    /// （R は回路がそのポートに見せる抵抗）。導通の膝を外側の反復が線形に予測しなくて済む
+    fn self_current(&self, _port: usize, _v: f64) -> Option<(f64, f64)> {
+        None
+    }
+}
+
+#[inline]
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
 /// 小さな密行列の LU 分解（部分ピボット選択）。a は n×n 行優先で上書きする
@@ -174,9 +186,26 @@ fn lu_solve(lu: &[f64], n: usize, piv: &[usize], b: &mut [f64], tmp: &mut [f64])
     b[..n].copy_from_slice(&tmp[..n]);
 }
 
-/// ニュートン法の打ち切り（ボルト）
-const NEWTON_TOL: f64 = 1e-7;
-const NEWTON_MAX_ITER: usize = 16;
+/// ニュートン法の打ち切り: 更新幅が NEWTON_TOL + NEWTON_RTOL × |電圧| を下回ったら止める
+/// （グリッドの数ボルトには 10µV、プレートの 400V には 50µV。どちらも -100dB 以下の誤差）
+const NEWTON_TOL: f64 = 1e-5;
+const NEWTON_RTOL: f64 = 1e-7;
+const NEWTON_MAX_ITER: usize = 12;
+/// 1 回の解で素子を評価する回数の上限（直線探索を含む）。実時間に収めるため
+const NEWTON_MAX_EVALS: u64 = 24;
+/// 評価回数の予算が尽きていても、1 回の解で試す評価の回数
+const MIN_EVALS: u64 = 3;
+/// 置き換えたポートの電圧を解き直すときの反復の上限と許容誤差（ボルト）
+const SELF_MAX_ITER: usize = 30;
+const SELF_TOL: f64 = 1e-10;
+/// 反復を使い切っても、残差（ボルト）がこれ以下なら解けたとみなす
+const ACCEPT_RESIDUAL: f64 = 1e-3;
+/// 立て直しで p を動かす刻みの下限（全体を 1 として）
+const CONTINUATION_MIN_STEP: f64 = 1.0 / 256.0;
+/// 直線探索で更新幅を半分にする回数の上限
+const MAX_HALVINGS: usize = 12;
+/// 離散化の θ（0.5 で台形則、1 で後退オイラー）
+const THETA: f64 = 0.55;
 /// 直流解析でコイルを短絡とみなすときのコンダクタンス
 const DC_SHORT: f64 = 1e4;
 
@@ -196,9 +225,10 @@ pub struct Dk<D: Devices> {
     ny: usize,
     /// 抵抗の現在値
     res: Vec<f64>,
-    /// 状態ごとの台形則コンダクタンスと符号（コンデンサ +1、コイル -1）
+    /// 状態ごとのコンパニオンモデルのコンダクタンスと、状態の更新 x' = upd_a·g·v + upd_b·x の係数
     g: Vec<f64>,
-    sigma: Vec<f64>,
+    upd_a: Vec<f64>,
+    upd_b: Vec<f64>,
     // 組み直し用の作業域
     s: Vec<f64>,
     piv: Vec<usize>,
@@ -222,6 +252,14 @@ pub struct Dk<D: Devices> {
     x: Vec<f64>,
     x_next: Vec<f64>,
     p: Vec<f64>,
+    /// 一つ前と二つ前のサンプルのポート電圧（外挿に使う）
+    p_prev: Vec<f64>,
+    /// 一つ前のサンプルの p と、立て直しのときの目標の p
+    p_last: Vec<f64>,
+    p_target: Vec<f64>,
+    /// 立て直しで最後に解けた点
+    v_good: Vec<f64>,
+    p_prev2: Vec<f64>,
     v: Vec<f64>,
     i: Vec<f64>,
     ji: Vec<f64>,
@@ -229,11 +267,31 @@ pub struct Dk<D: Devices> {
     fv: Vec<f64>,
     piv_n: Vec<usize>,
     tmp_n: Vec<f64>,
+    /// jn に有効な LU 分解が入っていないとき true（次の反復で分解し直す）
+    need_factor: bool,
+    /// ヤコビアンの逆行列（行優先）と作業域
+    jinv: Vec<f64>,
+    tmp_col: Vec<f64>,
+    dv: Vec<f64>,
+    /// self_current を持つポートの、回路が見せる抵抗 R（-K の対角。置き換えないポートは 0）
+    self_r: Vec<f64>,
+    /// 直線探索で試す点と、そこでの電流・ヤコビアン・残差
+    v_try: Vec<f64>,
+    i_t: Vec<f64>,
+    ji_t: Vec<f64>,
+    fv_t: Vec<f64>,
     y: Vec<f64>,
     /// 最後のサンプルでニュートン法が収束しなかった回数の累計
     pub newton_failures: u64,
     /// ニュートン法の反復回数の累計
     pub newton_iters: u64,
+    /// ヤコビアンを分解した回数の累計
+    pub newton_factors: u64,
+    /// 立て直し（continuation）をした回数の累計
+    pub continuations: u64,
+    /// 素子を評価してよい残り回数（呼び出し側がブロックごとに `set_eval_budget` で与える）。
+    /// 尽きると、ニュートン法は MIN_EVALS 回で打ち切り、立て直しはせずに前のサンプルの解を保つ
+    eval_budget: u64,
 }
 
 impl<D: Devices> Dk<D> {
@@ -248,15 +306,21 @@ impl<D: Devices> Dk<D> {
         let ny = circuit.outputs.len();
         let cols = ns + 2 + nn;
         let t_step = 1.0 / fs;
+        // θ 法: θ = 0.5 が台形則。少し大きくして、時定数が 1 サンプルより短い素子が
+        // ナイキスト周波数で振動し続ける（台形則のリンギング）のを抑える
+        let beta = (1.0 - THETA) / THETA;
         let mut g = Vec::with_capacity(ns);
-        let mut sigma = Vec::with_capacity(ns);
+        let mut upd_a = Vec::with_capacity(ns);
+        let mut upd_b = Vec::with_capacity(ns);
         for &(_, _, val, is_l) in &circuit.reactive {
             if is_l {
-                g.push(t_step / (2.0 * val));
-                sigma.push(-1.0);
+                g.push(THETA * t_step / val);
+                upd_a.push(-(1.0 + beta));
+                upd_b.push(1.0);
             } else {
-                g.push(2.0 * val / t_step);
-                sigma.push(1.0);
+                g.push(val / (THETA * t_step));
+                upd_a.push(1.0 + beta);
+                upd_b.push(-beta);
             }
         }
         let res = circuit.resistors.iter().map(|r| r.2).collect();
@@ -272,7 +336,8 @@ impl<D: Devices> Dk<D> {
             ny,
             res,
             g,
-            sigma,
+            upd_a,
+            upd_b,
             s: vec![0.0; size * size],
             piv: vec![0; size],
             t: vec![0.0; cols * size],
@@ -292,6 +357,11 @@ impl<D: Devices> Dk<D> {
             x: vec![0.0; ns],
             x_next: vec![0.0; ns],
             p: vec![0.0; nn],
+            p_prev: vec![0.0; nn],
+            p_last: vec![0.0; nn],
+            p_target: vec![0.0; nn],
+            v_good: vec![0.0; nn],
+            p_prev2: vec![0.0; nn],
             v: vec![0.0; nn],
             i: vec![0.0; nn],
             ji: vec![0.0; nn * nn],
@@ -299,14 +369,31 @@ impl<D: Devices> Dk<D> {
             fv: vec![0.0; nn],
             piv_n: vec![0; nn],
             tmp_n: vec![0.0; nn],
+            need_factor: true,
+            jinv: vec![0.0; nn * nn],
+            tmp_col: vec![0.0; nn],
+            dv: vec![0.0; nn],
+            v_try: vec![0.0; nn],
+            self_r: vec![0.0; nn],
+            i_t: vec![0.0; nn],
+            ji_t: vec![0.0; nn * nn],
+            fv_t: vec![0.0; nn],
             y: vec![0.0; ny],
             newton_failures: 0,
             newton_iters: 0,
+            newton_factors: 0,
+            continuations: 0,
+            eval_budget: u64::MAX,
             circuit,
         };
         dk.rebuild();
         dk.init_dc();
         dk
+    }
+
+    /// 素子を評価してよい回数を決める。実時間の処理ではブロックごとに与え、計算量の上限にする
+    pub fn set_eval_budget(&mut self, n: u64) {
+        self.eval_budget = n;
     }
 
     pub fn sample_rate(&self) -> f64 {
@@ -476,6 +563,7 @@ impl<D: Devices> Dk<D> {
 
     /// 現在の抵抗値で状態空間の行列を組み直す。ヒープを確保しない
     pub fn rebuild(&mut self) {
+        self.need_factor = true;
         self.stamp(false);
         self.fill_rhs(false);
         self.solve_columns();
@@ -483,10 +571,10 @@ impl<D: Devices> Dk<D> {
         let (cu, cc, cn) = (ns, ns + 1, ns + 2);
         for k in 0..ns {
             let (a, b, _, _) = self.circuit.reactive[k];
-            let f = self.sigma[k] * 2.0 * self.g[k];
+            let f = self.upd_a[k] * self.g[k];
             for j in 0..ns {
                 let w = self.tdiff(j, a, b);
-                self.a[k * ns + j] = f * w - if j == k { self.sigma[k] } else { 0.0 };
+                self.a[k * ns + j] = f * w + if j == k { self.upd_b[k] } else { 0.0 };
             }
             self.b[k] = f * self.tdiff(cu, a, b);
             self.bc[k] = f * self.tdiff(cc, a, b);
@@ -505,6 +593,14 @@ impl<D: Devices> Dk<D> {
                 self.k[q * nn + j] = -self.tdiff(cn + j, a, b);
             }
         }
+        for q in 0..nn {
+            let r = -self.k[q * nn + q];
+            self.self_r[q] = if r > 0.0 && self.devices.self_current(q, 0.0).is_some() {
+                r
+            } else {
+                0.0
+            };
+        }
         for o in 0..ny {
             let (a, b) = self.circuit.outputs[o];
             for j in 0..ns {
@@ -518,67 +614,285 @@ impl<D: Devices> Dk<D> {
         }
     }
 
-    /// v = p + K i(v) をニュートン法で解く（v は前回値から始める）。収束したら true
+    /// 今の v で素子を評価し、-F = v - p - K i と残差の 2 乗和を ji_t / i_t / fv_t に入れる
+    fn eval_at(&mut self, k: &[f64], trial: bool) -> f64 {
+        let nn = self.nn;
+        let (v, i, ji, fv) = if trial {
+            (&self.v_try, &mut self.i_t, &mut self.ji_t, &mut self.fv_t)
+        } else {
+            (&self.v, &mut self.i, &mut self.ji, &mut self.fv)
+        };
+        ji.fill(0.0);
+        self.devices.eval(v, i, ji);
+        let mut norm = 0.0;
+        for (r, (fr, krow)) in fv.iter_mut().zip(k.chunks_exact(nn)).enumerate() {
+            *fr = v[r] - self.p[r] - dot(krow, i);
+            norm += *fr * *fr;
+        }
+        self.newton_iters += 1;
+        if norm.is_finite() {
+            norm
+        } else {
+            f64::INFINITY
+        }
+    }
+
+    /// 今の点の ji からヤコビアン J = K ∂i/∂v - I を作り、逆行列を jinv に置く
+    fn factor_jacobian(&mut self, k: &[f64]) -> bool {
+        let nn = self.nn;
+        self.jn.fill(0.0);
+        for r in 0..nn {
+            self.jn[r * nn + r] = -1.0;
+        }
+        for q in 0..nn {
+            for c in 0..nn {
+                let jv = self.ji[q * nn + c];
+                if jv != 0.0 {
+                    for r in 0..nn {
+                        self.jn[r * nn + c] += k[r * nn + q] * jv;
+                    }
+                }
+            }
+        }
+        if !lu_factor(&mut self.jn, nn, &mut self.piv_n) {
+            return false;
+        }
+        for c in 0..nn {
+            self.tmp_col.fill(0.0);
+            self.tmp_col[c] = 1.0;
+            lu_solve(
+                &self.jn,
+                nn,
+                &self.piv_n,
+                &mut self.tmp_col,
+                &mut self.tmp_n,
+            );
+            for r in 0..nn {
+                self.jinv[r * nn + c] = self.tmp_col[r];
+            }
+        }
+        self.need_factor = false;
+        self.newton_factors += 1;
+        true
+    }
+
+    /// v = p + K i(v) を解く（v は予測値から始める）。収束したら true。
+    ///
+    /// 簡略ニュートン法: ヤコビアンの逆行列を前のサンプルから使い回し、うまく進まないときだけ作り直す。
+    /// 更新は残差の 2 乗和が減るときだけ受け入れる（直線探索）。減らなければ、
+    /// まずその点でヤコビアンを作り直し、それでも減らなければ更新幅を半分ずつにする。
     fn newton(&mut self, k_mat_is_dc: bool, kdc: &[f64]) -> bool {
         let nn = self.nn;
-        let k = if k_mat_is_dc { kdc } else { &self.k[..] };
+        if nn == 0 {
+            return true;
+        }
+        let kbuf = std::mem::take(&mut self.k);
+        let k: &[f64] = if k_mat_is_dc { kdc } else { &kbuf };
+        // 直流の解析では K が違うので、変数の置き換えはしない
+        let transform = !k_mat_is_dc;
+        let evals_start = self.newton_iters;
+        // 評価回数の上限。予算が尽きかけていても、最低 MIN_EVALS 回は試す
+        let cap = NEWTON_MAX_EVALS.min(self.eval_budget.max(MIN_EVALS));
+        let mut norm = self.eval_at(k, false);
         let mut converged = false;
-        for _ in 0..NEWTON_MAX_ITER {
-            self.newton_iters += 1;
-            self.ji.fill(0.0);
-            self.devices.eval(&self.v, &mut self.i, &mut self.ji);
-            // F = p + K i - v,  J = K ji - I
-            for r in 0..nn {
-                let mut f = self.p[r] - self.v[r];
-                for c in 0..nn {
-                    f += k[r * nn + c] * self.i[c];
+        let mut prev_step = f64::INFINITY;
+        'outer: for _ in 0..NEWTON_MAX_ITER {
+            let mut fresh = false;
+            if self.need_factor {
+                if !self.factor_jacobian(k) {
+                    break;
                 }
-                self.fv[r] = -f;
+                fresh = true;
             }
-            self.jn.fill(0.0);
-            for r in 0..nn {
-                self.jn[r * nn + r] = -1.0;
-            }
-            for q in 0..nn {
-                for c in 0..nn {
-                    let jv = self.ji[q * nn + c];
-                    if jv != 0.0 {
-                        for r in 0..nn {
-                            self.jn[r * nn + c] += k[r * nn + q] * jv;
-                        }
+            // 方向 Δ = J⁻¹ (-F) と、ポートごとの上限に収まる最大の倍率
+            let mut s = self.direction(transform);
+            let full = s;
+            let mut halvings = 0;
+            loop {
+                let (max_step, small) = self.make_trial(s, transform);
+                if small && s == 1.0 {
+                    // 全幅の更新が十分小さい: 線形近似で反映して終わる（評価を 1 回省く）
+                    self.accept_linear();
+                    converged = true;
+                    break 'outer;
+                }
+                if self.newton_iters - evals_start >= cap {
+                    break 'outer;
+                }
+                let norm_t = self.eval_at(k, true);
+                if norm_t < norm {
+                    self.accept_trial();
+                    norm = norm_t;
+                    if small && s == full {
+                        converged = true;
+                        break 'outer;
                     }
-                }
-            }
-            if !lu_factor(&mut self.jn, nn, &mut self.piv_n) {
-                break;
-            }
-            lu_solve(&self.jn, nn, &self.piv_n, &mut self.fv, &mut self.tmp_n);
-            let mut max_step = 0.0f64;
-            for q in 0..nn {
-                let lim = self.devices.step_limit(q);
-                let dv = self.fv[q].clamp(-lim, lim);
-                self.fv[q] = dv;
-                self.v[q] += dv;
-                max_step = max_step.max(dv.abs());
-            }
-            if max_step < NEWTON_TOL {
-                // 最後の小さな更新は線形近似で電流に反映する
-                for q in 0..nn {
-                    let mut di = 0.0;
-                    for c in 0..nn {
-                        di += self.ji[q * nn + c] * self.fv[c];
+                    // 使い回したヤコビアンで進みが鈍ったら、次は作り直す
+                    if !fresh && max_step > 0.1 * prev_step {
+                        self.need_factor = true;
                     }
-                    self.i[q] += di;
+                    prev_step = max_step;
+                    continue 'outer;
                 }
-                converged = true;
-                break;
+                if !fresh {
+                    // 使い回したヤコビアンが悪かった: 今の点で作り直して方向を決め直す
+                    if !self.factor_jacobian(k) {
+                        break 'outer;
+                    }
+                    fresh = true;
+                    s = self.direction(transform);
+                    continue;
+                }
+                halvings += 1;
+                if halvings > MAX_HALVINGS {
+                    break 'outer;
+                }
+                s *= 0.5;
             }
+        }
+        self.k = kbuf;
+        self.eval_budget = self
+            .eval_budget
+            .saturating_sub(self.newton_iters - evals_start);
+        if !converged && norm.sqrt() < ACCEPT_RESIDUAL {
+            // 更新幅の条件には届かないが、式の食い違いは十分小さい（悪条件で進みが止まっただけ）
+            converged = true;
         }
         if !converged {
-            self.ji.fill(0.0);
-            self.devices.eval(&self.v, &mut self.i, &mut self.ji);
+            // 収束しなかった: いちばん残差の小さい点（いまの v）を使う。次は必ずヤコビアンを作り直す
+            self.need_factor = true;
         }
         converged
+    }
+
+    /// ニュートン方向 dv = J⁻¹ (-F) を作り、ポートごとの上限に収まる最大の倍率（1 以下）を返す。
+    /// 置き換えたポートは導通の膝を自分で越えられるので、上限をかけない
+    fn direction(&mut self, transform: bool) -> f64 {
+        let nn = self.nn;
+        let mut scale = 1.0f64;
+        for q in 0..nn {
+            let d = dot(&self.jinv[q * nn..(q + 1) * nn], &self.fv);
+            self.dv[q] = d;
+            if transform && self.self_r[q] > 0.0 {
+                continue;
+            }
+            let lim = self.devices.step_limit(q);
+            if d.abs() * scale > lim {
+                scale = lim / d.abs();
+            }
+        }
+        scale
+    }
+
+    /// 倍率 s で試す点を v_try に作る。置き換えたポートは w = v + R i(v) を線形に動かし、
+    /// そこから v を解き直す。返り値は（いちばん大きく動いたポートの幅, すべて許容誤差内か）
+    fn make_trial(&mut self, s: f64, transform: bool) -> (f64, bool) {
+        let nn = self.nn;
+        let mut max_step = 0.0f64;
+        let mut small = true;
+        for q in 0..nn {
+            let v = self.v[q];
+            let r = if transform { self.self_r[q] } else { 0.0 };
+            let vt = if r > 0.0 {
+                let gq = self.ji[q * nn + q];
+                let w = v + r * self.i[q];
+                let dw = self.dv[q] * (1.0 + r * gq);
+                self.solve_self(q, r, w + s * dw, v + s * self.dv[q])
+            } else {
+                v + s * self.dv[q]
+            };
+            self.v_try[q] = vt;
+            let step = (vt - v).abs();
+            max_step = max_step.max(step);
+            if step >= NEWTON_TOL + NEWTON_RTOL * v.abs() {
+                small = false;
+            }
+        }
+        (max_step, small)
+    }
+
+    /// v + r i(v) = w を v について解く（左辺は単調増加なので解は 1 つ）
+    fn solve_self(&self, q: usize, r: f64, w: f64, guess: f64) -> f64 {
+        let mut v = guess;
+        for _ in 0..SELF_MAX_ITER {
+            let Some((i, di)) = self.devices.self_current(q, v) else {
+                return guess;
+            };
+            let d = (v + r * i - w) / (1.0 + r * di);
+            v -= d;
+            if d.abs() < SELF_TOL {
+                break;
+            }
+        }
+        v
+    }
+
+    /// 試した点を受け入れる
+    fn accept_trial(&mut self) {
+        std::mem::swap(&mut self.v, &mut self.v_try);
+        std::mem::swap(&mut self.i, &mut self.i_t);
+        std::mem::swap(&mut self.ji, &mut self.ji_t);
+        std::mem::swap(&mut self.fv, &mut self.fv_t);
+    }
+
+    /// 試した点を、素子を評価せずに線形近似で受け入れる（更新が十分小さいとき）
+    fn accept_linear(&mut self) {
+        let nn = self.nn;
+        for q in 0..nn {
+            self.dv[q] = self.v_try[q] - self.v[q];
+            self.v[q] = self.v_try[q];
+        }
+        for (iq, row) in self.i.iter_mut().zip(self.ji.chunks_exact(nn)) {
+            *iq += dot(row, &self.dv);
+        }
+    }
+
+    /// ニュートン法が収束しなかったときの立て直し。前のサンプルの解（p_last で成り立っている）から始め、
+    /// p を今の値へ動かしながら解き直す。解けなければ刻みを半分にし、解ければ倍にする。
+    /// 収束したら true。素子の評価回数が予算を超えたら途中でやめ、最後に解けた途中の点を使う
+    fn continuation(&mut self) -> bool {
+        let nn = self.nn;
+        self.continuations += 1;
+        self.p_target.copy_from_slice(&self.p);
+        self.v_good.copy_from_slice(&self.p_prev);
+        let mut lam = 0.0f64;
+        let mut h = 0.25f64;
+        let mut ok = false;
+        while self.eval_budget > 0 {
+            let next = (lam + h).min(1.0);
+            for q in 0..nn {
+                self.p[q] = self.p_last[q] + next * (self.p_target[q] - self.p_last[q]);
+            }
+            self.v.copy_from_slice(&self.v_good);
+            self.need_factor = true;
+            let solved = self.newton(false, &[]);
+            if solved {
+                lam = next;
+                self.v_good.copy_from_slice(&self.v);
+                if lam >= 1.0 {
+                    ok = true;
+                    break;
+                }
+                h *= 2.0;
+            } else {
+                h *= 0.5;
+                if h < CONTINUATION_MIN_STEP {
+                    break;
+                }
+            }
+        }
+        if !ok {
+            // 解けたところまで（lam）で止める。p もそこに合わせ、状態の更新が式と食い違わないようにする
+            for q in 0..nn {
+                self.p[q] = self.p_last[q] + lam * (self.p_target[q] - self.p_last[q]);
+            }
+            self.v.copy_from_slice(&self.v_good);
+            let k = std::mem::take(&mut self.k);
+            self.eval_at(&k, false);
+            self.k = k;
+            self.need_factor = true;
+        }
+        ok
     }
 
     /// 直流の動作点を解き、状態とポート電圧の初期値にする。起動時にだけ呼ぶ（ヒープを確保する）
@@ -605,6 +919,7 @@ impl<D: Devices> Dk<D> {
             for (p, pd) in self.p.iter_mut().zip(&pdc) {
                 *p = pd * lam;
             }
+            self.need_factor = true;
             let ok = self.newton(true, &kdc);
             assert!(ok || s < steps, "直流の動作点が求まらない");
         }
@@ -617,6 +932,8 @@ impl<D: Devices> Dk<D> {
             }
             *zr = v;
         }
+        self.p_prev.copy_from_slice(&self.v);
+        self.p_prev2.copy_from_slice(&self.v);
         let at = |n: Node| Self::row(n).map_or(0.0, |r| z[r]);
         for k in 0..ns {
             let (a, b, _, is_l) = self.circuit.reactive[k];
@@ -629,6 +946,10 @@ impl<D: Devices> Dk<D> {
             };
         }
         self.rebuild();
+        // 直流の状態で過渡の式の p を求めておく（最初のサンプルの立て直しに使う）
+        for q in 0..nn {
+            self.p_last[q] = self.ec[q] + dot(&self.d[q * ns..(q + 1) * ns], &self.x);
+        }
     }
 
     /// 1 サンプル進める。u は入力信号。出力は `output(k)` で読む。ヒープを確保しない
@@ -636,35 +957,29 @@ impl<D: Devices> Dk<D> {
     pub fn step(&mut self, u: f64) {
         let (ns, nn, ny) = (self.ns, self.nn, self.ny);
         for q in 0..nn {
-            let mut s = self.e[q] * u + self.ec[q];
-            let row = &self.d[q * ns..(q + 1) * ns];
-            for (dv, xv) in row.iter().zip(&self.x) {
-                s += dv * xv;
-            }
+            let s = self.e[q] * u + self.ec[q] + dot(&self.d[q * ns..(q + 1) * ns], &self.x);
             self.p[q] = s;
+            // 初期値: 直前 3 サンプルの解から 2 次式で外挿する
+            let (v1, v2, v3) = (self.v[q], self.p_prev[q], self.p_prev2[q]);
+            self.v[q] = 3.0 * (v1 - v2) + v3;
+            self.p_prev2[q] = v2;
+            self.p_prev[q] = v1;
         }
-        if !self.newton(false, &[]) {
+        if !self.newton(false, &[]) && !self.continuation() {
             self.newton_failures += 1;
         }
+        self.p_last.copy_from_slice(&self.p);
         for o in 0..ny {
-            let mut s = self.ey[o] * u + self.eyc[o];
-            for (dv, xv) in self.dy[o * ns..(o + 1) * ns].iter().zip(&self.x) {
-                s += dv * xv;
-            }
-            for (fv, iv) in self.fy[o * nn..(o + 1) * nn].iter().zip(&self.i) {
-                s += fv * iv;
-            }
-            self.y[o] = s;
+            self.y[o] = self.ey[o] * u
+                + self.eyc[o]
+                + dot(&self.dy[o * ns..(o + 1) * ns], &self.x)
+                + dot(&self.fy[o * nn..(o + 1) * nn], &self.i);
         }
         for k in 0..ns {
-            let mut s = self.b[k] * u + self.bc[k];
-            for (av, xv) in self.a[k * ns..(k + 1) * ns].iter().zip(&self.x) {
-                s += av * xv;
-            }
-            for (cv, iv) in self.c[k * nn..(k + 1) * nn].iter().zip(&self.i) {
-                s += cv * iv;
-            }
-            self.x_next[k] = s;
+            self.x_next[k] = self.b[k] * u
+                + self.bc[k]
+                + dot(&self.a[k * ns..(k + 1) * ns], &self.x)
+                + dot(&self.c[k * nn..(k + 1) * nn], &self.i);
         }
         std::mem::swap(&mut self.x, &mut self.x_next);
     }
