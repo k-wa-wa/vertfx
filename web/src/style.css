@@ -370,81 +370,107 @@ select {
   padding: 2px 7px;
 }
 
-/* ---------------------------------------------------------------- ペダル外観（歪み・空間系） */
+/* ---------------------------------------------------------------- ペダル外観（歪み・空間系）
+ * 実物に寄せ、縁の面取り・箱の厚み・影で立体に見せる。
+ * 色は製品ごとに --c（地）・--hi（光）・--lo（影）・--side（箱の側面）・--ink（文字）で決める
+ */
 .pedal-node.is-pedal {
-  width: 152px;
-  min-height: 226px;
-  padding: 10px 10px 10px;
-  border-radius: 14px;
+  --c: #c4572a;
+  --hi: #e47a48;
+  --lo: #8f3a19;
+  --side: #5e240e;
+  --ink: #fff3ec;
+  width: 132px;
+  height: 200px;
+  padding: 12px 12px 0;
+  border: none;
+  border-radius: 12px;
   display: flex;
   flex-direction: column;
+  color: var(--ink);
+  background: linear-gradient(165deg, var(--hi), var(--c) 40%, var(--lo));
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    inset 0 -3px 0 rgba(0, 0, 0, 0.28),
-    0 10px 22px rgba(0, 0, 0, 0.5);
+    inset 1.5px 1.5px 0 rgba(255, 255, 255, 0.35),
+    inset -1.5px -2px 0 rgba(0, 0, 0, 0.3),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.25),
+    0 5px 0 var(--side),
+    0 6px 0 rgba(0, 0, 0, 0.4),
+    0 16px 22px rgba(0, 0, 0, 0.55);
+}
+
+.pedal-node.is-pedal.tone-other {
+  --c: #5b4a8a;
+  --hi: #8574b8;
+  --lo: #40336a;
+  --side: #2a2147;
+  --ink: #f1ecff;
+}
+
+.pedal-node.is-pedal.is-selected {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 3px;
 }
 
 .pedal-node.is-pedal .pedal-node-head {
+  margin: 0;
   gap: 6px;
-  margin-bottom: 6px;
 }
 
 .pedal-node.is-pedal .pedal-node-title {
-  font-size: 13.5px;
-  letter-spacing: 0.01em;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.25);
 }
 
-/* ペダルのベゼル付き LED */
+/* LED は金属の縁付き */
 .pedal-node.is-pedal .node-led {
-  width: 11px;
-  height: 11px;
-  border: 2px solid rgba(10, 12, 16, 0.75);
-  background: radial-gradient(circle at 35% 32%, #6e201d 0%, #2b0b0a 72%);
+  order: 2;
+  width: 8px;
+  height: 8px;
+  border: none;
+  background: radial-gradient(circle at 40% 35%, #6a2020, #2a0808);
   box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.22),
-    0 1px 0 rgba(255, 255, 255, 0.16);
+    0 0 0 1.5px #b9c0c7,
+    0 0 0 2.5px rgba(0, 0, 0, 0.35);
 }
 
 .pedal-node.is-pedal .node-led.on {
-  background: radial-gradient(circle at 35% 32%, #ffb4ae 0%, #ff3b30 48%, #b3120b 100%);
+  background: radial-gradient(circle at 40% 35%, #ffd0c8, #ff3b2e 55%, #b3120a);
   box-shadow:
-    0 0 8px rgba(255, 59, 48, 0.95),
-    0 0 16px rgba(255, 59, 48, 0.55),
-    inset 0 1px 1px rgba(255, 255, 255, 0.45);
+    0 0 0 1.5px #b9c0c7,
+    0 0 0 2.5px rgba(0, 0, 0, 0.35),
+    0 0 10px 3px rgba(255, 60, 46, 0.65);
+}
+
+.pedal-node.is-pedal .pedal-node-load {
+  order: 3;
 }
 
 .pedal-node.is-pedal .pedal-node-body {
   flex: 1;
   display: flex;
   flex-direction: column;
-  color: inherit;
+  color: var(--ink);
 }
 
 .pedal-stomp {
   flex: 1;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 8px;
   pointer-events: none;
 }
 
 .pedal-face {
-  border-radius: 8px;
-  padding: 6px 4px;
-  background: rgba(0, 0, 0, 0.22);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  display: flex;
-  align-items: center;
-  min-height: 82px;
+  margin-top: 12px;
 }
 
 .pedal-knobs {
   display: grid;
-  align-items: start;
+  gap: 8px 4px;
   justify-items: center;
-  gap: 5px 2px;
-  width: 100%;
 }
 
 .pedal-knobs-1 {
@@ -452,15 +478,17 @@ select {
 }
 
 .pedal-knobs-2 {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(2, 1fr);
 }
 
 .pedal-knobs-3 {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(3, 1fr);
 }
 
+/* TS808: 上に 2 つ、下の真ん中に小さく 1 つ */
 .pedal-knobs-tri {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(2, 1fr);
+  gap: 2px 4px;
 }
 
 .pedal-knobs-tri .pedal-knob:nth-child(3) {
@@ -471,79 +499,66 @@ select {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
-  max-width: 100%;
 }
 
 .pedal-knob-svg {
   width: 28px;
   height: 28px;
   display: block;
-}
-
-.pedal-knobs-3 .pedal-knob-svg {
-  width: 26px;
-  height: 26px;
+  overflow: visible;
+  filter: drop-shadow(0 2.5px 1.5px rgba(0, 0, 0, 0.55));
 }
 
 .pedal-knobs-tri .pedal-knob:nth-child(3) .pedal-knob-svg {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
 }
 
+/* 既定のつまみ: 黒い樹脂 */
 .pedal-knob-skirt {
-  fill: var(--knob-skirt, #0e1217);
-  stroke: var(--knob-ring, rgba(255, 255, 255, 0.26));
-  stroke-width: 1;
+  fill: #0c0d0f;
+  r: 14px;
 }
 
 .pedal-knob-cap {
-  fill: var(--knob-cap, #1e242c);
-  stroke: rgba(0, 0, 0, 0.65);
-  stroke-width: 1;
+  fill: url(#pedal-knob-black);
+  r: 11.5px;
 }
 
 .pedal-knob-pointer {
-  stroke: var(--knob-pointer, #f5f7fa);
-  stroke-width: 2.4;
+  stroke: #f2f2f2;
+  stroke-width: 1.8;
   stroke-linecap: round;
 }
 
 .pedal-knob-label {
-  font-size: 8.5px;
+  font-size: 7px;
   font-weight: 700;
-  letter-spacing: 0.02em;
-  line-height: 1.1;
-  text-align: center;
+  letter-spacing: 0.1em;
+  opacity: 0.85;
   white-space: nowrap;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  opacity: 0.92;
 }
 
-/* フットスイッチ（既定: 丸型メタルスイッチ） */
+/* フットスイッチ: 既定はクロームの六角ナットに丸いスイッチ */
 .pedal-footswitch {
-  flex: 1;
-  min-height: 68px;
+  margin-top: auto;
+  height: 66px;
   display: flex;
   align-items: center;
   justify-content: center;
-  position: relative;
 }
 
 .pedal-footswitch-cap {
   position: relative;
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 38% 35%, #f0f4f8 0%, #aeb8c4 48%, #67717d 82%, #474f59 100%);
-  border: 1.5px solid #2b3138;
-  box-shadow:
-    0 0 0 4px rgba(196, 206, 218, 0.36),
-    0 0 0 6px rgba(0, 0, 0, 0.42),
-    0 4px 8px rgba(0, 0, 0, 0.45);
+  width: 36px;
+  height: 36px;
+  clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%);
+  background: linear-gradient(150deg, #f4f6f8, #9aa3ac 45%, #e3e7eb 60%, #6d757d);
 }
 
 .pedal-footswitch-cap::after {
@@ -551,142 +566,183 @@ select {
   position: absolute;
   inset: 7px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 32%, #ffffff 0%, #c6cfd9 55%, #7c8794 100%);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  background: radial-gradient(circle at 38% 32%, #ffffff, #c4cad0 45%, #7c848c 80%);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
 }
 
-/* BD-2: 青い BOSS コンパクトペダル型 */
+/* BD-2: 青。下 4 割がペダル型の踏み板（ゴムの溝付き） */
 .pedal-node.is-pedal.product-bd2 {
-  background: linear-gradient(180deg, #215ec4 0%, #174492 56%, #133878 100%);
-  border-color: #5292f2;
-  color: #f4f8ff;
-  --knob-skirt: #10141a;
-  --knob-cap: #1d222b;
-  --knob-ring: rgba(215, 228, 248, 0.44);
-  --knob-pointer: #f7f9fc;
+  --c: #2a60d2;
+  --hi: #5a8ff2;
+  --lo: #1c46a4;
+  --side: #10296a;
+  --ink: #eaf1ff;
 }
 
-.pedal-node.is-pedal.product-bd2 .pedal-face {
-  background: rgba(11, 14, 19, 0.78);
-  border-color: rgba(255, 255, 255, 0.14);
-  min-height: 70px;
+.pedal-node.is-pedal.product-bd2 .pedal-knob-skirt {
+  fill: #0e0f11;
+  r: 13px;
+}
+
+.pedal-node.is-pedal.product-bd2 .pedal-knob-cap {
+  fill: url(#pedal-knob-black);
+  stroke: #9aa1a9;
+  stroke-width: 0.8;
+  r: 8.5px;
 }
 
 .pedal-node.is-pedal.product-bd2 .pedal-footswitch {
-  min-height: 84px;
-  padding: 13px 6px 6px;
-  border-radius: 6px 6px 10px 10px;
-  background: linear-gradient(180deg, #2867ce 0%, #1a4999 100%);
-  border: 1.5px solid #5b99f5;
+  height: 84px;
+  margin: auto -12px 0;
+  border-radius: 0 0 12px 12px;
+  background: linear-gradient(180deg, #4f84ea, var(--c) 30%, var(--lo));
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    0 2px 5px rgba(0, 0, 0, 0.45);
-}
-
-.pedal-node.is-pedal.product-bd2 .pedal-footswitch::before {
-  content: "";
-  position: absolute;
-  top: 2px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #eef2f7, #7c8794);
-  border: 1px solid rgba(0, 0, 0, 0.6);
-  z-index: 1;
+    0 -1px 0 rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.25);
 }
 
 .pedal-node.is-pedal.product-bd2 .pedal-footswitch-cap {
-  width: 100%;
-  height: auto;
-  align-self: stretch;
-  min-height: 62px;
-  border-radius: 4px 4px 7px 7px;
-  background: repeating-linear-gradient(
-    180deg,
-    #1c2129 0px,
-    #1c2129 4px,
-    #11151b 4px,
-    #11151b 7px
-  );
-  border: 1px solid rgba(0, 0, 0, 0.85);
+  width: 78%;
+  height: 46px;
+  border-radius: 5px;
+  clip-path: none;
+  background:
+    repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0 1px, transparent 1px 4px),
+    linear-gradient(#2b3038, #121418);
   box-shadow:
-    inset 0 2px 5px rgba(0, 0, 0, 0.65),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 1px 0 rgba(255, 255, 255, 0.2);
 }
 
 .pedal-node.is-pedal.product-bd2 .pedal-footswitch-cap::after {
-  display: none;
+  content: none;
 }
 
-/* TS808: 緑の筐体・逆三角 3 つまみ・横長四角スイッチ */
+/* TS808: 緑。横長の四角いスイッチ */
 .pedal-node.is-pedal.product-ts808 {
-  background: linear-gradient(180deg, #288f60 0%, #1c6b47 60%, #155336 100%);
-  border-color: #49ba86;
-  color: #f3fff8;
-  --knob-skirt: #0e1310;
-  --knob-cap: #1a211d;
-  --knob-ring: rgba(255, 255, 255, 0.3);
-  --knob-pointer: #f4faf6;
-}
-
-.pedal-node.is-pedal.product-ts808 .pedal-face {
-  background: rgba(12, 16, 14, 0.74);
-  border-color: rgba(255, 255, 255, 0.14);
-}
-
-.pedal-node.is-pedal.product-ts808 .pedal-footswitch {
-  min-height: 66px;
-  padding: 10px;
-  border-radius: 6px 6px 10px 10px;
-  background: linear-gradient(180deg, #161b18 0%, #0e1210 100%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.65);
+  --c: #2b9356;
+  --hi: #52bd7e;
+  --lo: #1d6e3f;
+  --side: #0f4426;
+  --ink: #effff4;
 }
 
 .pedal-node.is-pedal.product-ts808 .pedal-footswitch-cap {
-  width: 72px;
-  height: 28px;
+  width: 66px;
+  height: 26px;
   border-radius: 4px;
-  background: linear-gradient(180deg, #dce2e6 0%, #a5afb6 55%, #7c868e 100%);
-  border: 1.5px solid #2e363b;
+  clip-path: none;
+  background: linear-gradient(#f3f5f7, #c3c9ce 50%, #9199a0);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.75),
-    0 3px 6px rgba(0, 0, 0, 0.55);
+    0 3px 0 #5c6369,
+    0 5px 6px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 #fff;
 }
 
 .pedal-node.is-pedal.product-ts808 .pedal-footswitch-cap::after {
-  inset: 4px 10px;
-  border-radius: 2px;
-  background: linear-gradient(180deg, #eef2f5 0%, #b5bfc6 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  content: none;
 }
 
-/* Jan Ray: 真鍮色・2x2 つまみ・丸型メタルスイッチ */
+/* Jan Ray: 鏡面の真鍮（中は濃い琥珀、縁が金に光る）。クリーム色のつまみに金のギザギザ、名前は筆記体 */
 .pedal-node.is-pedal.product-janray {
-  background: linear-gradient(180deg, #bd984f 0%, #927132 58%, #765923 100%);
-  border-color: #dab975;
-  color: #1c1406;
-  --knob-skirt: #140f09;
-  --knob-cap: #261e14;
-  --knob-ring: rgba(0, 0, 0, 0.45);
-  --knob-pointer: #f7eed6;
+  --ink: #f3dc9a;
+  --side: #6a4a0e;
+  background:
+    linear-gradient(90deg, #ffe066 0, #d19a1c 3%, transparent 9%, transparent 91%, #cf961a 97%, #ffe066 100%),
+    linear-gradient(180deg, #ffe066 0, #c48b1a 2.5%, transparent 7%, transparent 94%, #b97f15 98%, #f7d24c 100%),
+    linear-gradient(100deg, transparent 30%, rgba(255, 220, 140, 0.1) 45%, transparent 60%),
+    radial-gradient(ellipse at 50% 50%, #4a2207, #6a340c 55%, #93581a);
+  /* 実物は縦長（約 63×115mm） */
+  height: 236px;
 }
 
-.pedal-node.is-pedal.product-janray .pedal-node-load {
-  background: rgba(20, 14, 6, 0.78);
-  color: #f6ead0;
+.pedal-node.is-pedal.product-janray .pedal-node-head {
+  justify-content: center;
 }
 
-.pedal-node.is-pedal.product-janray .pedal-node-load.warn {
-  background: rgba(168, 28, 22, 0.9);
-  color: #ffe3e0;
+.pedal-node.is-pedal.product-janray .pedal-node-title {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 9px;
+  text-align: center;
+  text-transform: none;
+  letter-spacing: 0.02em;
+  font-family: "Snell Roundhand", "Apple Chancery", "URW Chancery L", cursive;
+  font-style: italic;
+  font-size: 15px;
+  font-weight: 700;
+  color: #f5dd92;
+}
+
+.pedal-node.is-pedal.product-janray .node-led {
+  order: 0;
+}
+
+.pedal-node.is-pedal.product-janray .node-led.on {
+  background: radial-gradient(circle at 40% 35%, #d8f0ff, #2f9bff 55%, #0b4fa8);
+  box-shadow:
+    0 0 0 1.5px #b9c0c7,
+    0 0 0 2.5px rgba(0, 0, 0, 0.35),
+    0 0 10px 3px rgba(47, 155, 255, 0.6);
 }
 
 .pedal-node.is-pedal.product-janray .pedal-face {
-  background: transparent;
-  border-color: rgba(28, 20, 6, 0.22);
+  margin-top: 6px;
+}
+
+.pedal-node.is-pedal.product-janray .pedal-knobs {
+  gap: 4px 4px;
+}
+
+.pedal-node.is-pedal.product-janray .pedal-knob-svg {
+  width: 40px;
+  height: 40px;
+}
+
+.pedal-node.is-pedal.product-janray .pedal-knob-skirt {
+  fill: url(#pedal-knob-gold);
+  r: 16.5px;
+  stroke: #7a5512;
+  stroke-width: 1.6;
+  stroke-dasharray: 1.2 1.2;
+}
+
+.pedal-node.is-pedal.product-janray .pedal-knob-cap {
+  fill: url(#pedal-knob-cream);
+  r: 14.5px;
+}
+
+.pedal-node.is-pedal.product-janray .pedal-knob-pointer {
+  stroke: #15110a;
+  stroke-width: 1.4;
+}
+
+/* 実物のつまみには文字が無い。読めるよう小さく残す */
+.pedal-node.is-pedal.product-janray .pedal-knob-label {
+  font-size: 6.5px;
+  opacity: 0.7;
+}
+
+.pedal-node.is-pedal.product-janray .pedal-footswitch {
+  height: 100px;
+  align-items: flex-start;
+  padding-top: 18px;
+}
+
+.pedal-node.is-pedal.product-janray .pedal-node-load {
+  background: rgba(28, 20, 6, 0.75);
+  color: #f6e6b4;
+}
+
+/* リバーブ: 藍 */
+.pedal-node.is-pedal.product-reverb {
+  --c: #3d3f86;
+  --hi: #6466b4;
+  --lo: #2a2c63;
+  --side: #191a40;
+  --ink: #eef0ff;
 }
 
 .pedal-io-info {

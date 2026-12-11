@@ -105,6 +105,33 @@ function pedalKnobGridClass(productId: string, count: number): string {
   return "pedal-knobs-3";
 }
 
+/**
+ * ペダルのつまみの立体感に使うグラデーション。文書に 1 つだけ置き、CSS の fill: url(#…) で指す
+ */
+export function PedalDefs() {
+  return (
+    <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true">
+      <defs>
+        <radialGradient id="pedal-knob-black" cx="38%" cy="32%" r="75%">
+          <stop offset="0" stopColor="#5a6069" />
+          <stop offset="0.45" stopColor="#1d2024" />
+          <stop offset="1" stopColor="#08090a" />
+        </radialGradient>
+        <radialGradient id="pedal-knob-cream" cx="38%" cy="32%" r="75%">
+          <stop offset="0" stopColor="#fffdf6" />
+          <stop offset="0.55" stopColor="#efe8d4" />
+          <stop offset="1" stopColor="#cdbf9c" />
+        </radialGradient>
+        <linearGradient id="pedal-knob-gold" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#fff1b8" />
+          <stop offset="0.5" stopColor="#c99a2e" />
+          <stop offset="1" stopColor="#7a5512" />
+        </linearGradient>
+      </defs>
+    </svg>
+  );
+}
+
 /** キャンバス上のペダルに描く表示専用の小さなつまみ（Knob.tsx と同じ 270 度回転） */
 function PedalKnob({ label, norm }: { label: string; norm: number }) {
   const angle = -135 + norm * 270;

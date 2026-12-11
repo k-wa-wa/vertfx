@@ -26,6 +26,7 @@ import { GearBrowser } from "./GearBrowser";
 import { InspectorPanel } from "./InspectorPanel";
 import {
   NodeLiveContext,
+  PedalDefs,
   PedalNode,
   type NodeLive,
   type PedalFlowNode,
@@ -340,6 +341,7 @@ function FlowWorkspace({
 
       <div className="canvas-wrap" ref={canvasWrapRef}>
         <NodeLiveContext.Provider value={nodeLive}>
+          <PedalDefs />
           <ReactFlow
             nodes={rfNodes}
             edges={rfEdges}
