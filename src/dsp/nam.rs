@@ -274,7 +274,7 @@ impl Activation {
     #[inline]
     fn apply(self, x: f32) -> f32 {
         match self {
-            Self::Tanh => x.tanh(),
+            Self::Tanh => tanh_approx(x),
             Self::Hardtanh => x.clamp(-1.0, 1.0),
             Self::Relu => x.max(0.0),
             Self::LeakyRelu => {
@@ -289,27 +289,80 @@ impl Activation {
     }
 }
 
+/// tanh の有理式の近似（Eigen の ptanh_float と同じ係数。誤差は f32 の数 ulp）。
+/// 標準の tanh より速く、ループの中で SIMD にできる
+#[inline]
+fn tanh_approx(x: f32) -> f32 {
+    const CLAMP: f32 = 7.905_311;
+    const A1: f32 = 4.893_524_6e-3;
+    const A3: f32 = 6.372_619_3e-4;
+    const A5: f32 = 1.485_722_4e-5;
+    const A7: f32 = 5.122_297e-8;
+    const A9: f32 = -8.604_672e-11;
+    const A11: f32 = 2.000_188e-13;
+    const A13: f32 = -2.760_768_5e-16;
+    const B0: f32 = 4.893_525e-3;
+    const B2: f32 = 2.268_434_6e-3;
+    const B4: f32 = 1.185_347e-4;
+    const B6: f32 = 1.198_258_4e-6;
+    let x = x.clamp(-CLAMP, CLAMP);
+    let x2 = x * x;
+    let p = ((((((A13 * x2 + A11) * x2 + A9) * x2 + A7) * x2 + A5) * x2 + A3) * x2 + A1) * x;
+    let q = ((B6 * x2 + B4) * x2 + B2) * x2 + B0;
+    p / q
+}
+
 #[inline]
 fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }
 
-/// 行列（行優先、out × in）とベクトルの積を out に足す
+/// 行列（列優先: 入力ごとに out 個並ぶ）とベクトルの積を out に足す。
+/// 内積の形だと足す順を変えられず SIMD にならないため、列を x の各要素倍して足し込む形にする
 #[inline]
 fn matvec_add(w: &[f32], x: &[f32], out: &mut [f32]) {
-    let n_in = x.len();
-    for (o, row) in out.iter_mut().zip(w.chunks_exact(n_in)) {
-        let mut s = 0.0f32;
-        for (a, b) in row.iter().zip(x) {
-            s += a * b;
+    let n_out = out.len();
+    for (xi, col) in x.iter().zip(w.chunks_exact(n_out)) {
+        for (o, c) in out.iter_mut().zip(col) {
+            *o += c * xi;
         }
-        *o += s;
+    }
+}
+
+/// 行優先（out × in）で並んだ重みを、列優先（in × out）に並べ替える
+fn transpose(raw: &[f32], n_out: usize, n_in: usize) -> Vec<f32> {
+    let mut w = vec![0.0; n_out * n_in];
+    for o in 0..n_out {
+        for i in 0..n_in {
+            w[i * n_out + o] = raw[o * n_in + i];
+        }
+    }
+    w
+}
+
+/// out の各行（行の間隔 os）の先頭 n 個に W x を足す。W は行優先（n_out × n_in）、x の行の間隔は xs。
+/// 内側のループがフレーム方向の長い積和になるので SIMD にしやすい
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn gemm_add(w: &[f32], n_in: usize, x: &[f32], xs: usize, out: &mut [f32], os: usize, n: usize) {
+    let n_out = w.len() / n_in;
+    for o in 0..n_out {
+        let orow = &mut out[o * os..o * os + n];
+        for i in 0..n_in {
+            let wv = w[o * n_in + i];
+            let xrow = &x[i * xs..i * xs + n];
+            for (a, b) in orow.iter_mut().zip(xrow) {
+                *a += wv * b;
+            }
+        }
     }
 }
 
 /// 1x1 の畳み込み（線形変換）
 #[derive(Clone)]
 struct Conv1x1 {
+    n_in: usize,
+    n_out: usize,
     /// out × in（行優先）
     w: Vec<f32>,
     bias: Option<Vec<f32>>,
@@ -319,21 +372,26 @@ impl Conv1x1 {
     fn new(n_in: usize, n_out: usize, bias: bool, ws: &mut Weights) -> Result<Self> {
         let w = ws.take(n_in * n_out)?;
         let bias = if bias { Some(ws.take(n_out)?) } else { None };
-        Ok(Self { w, bias })
+        Ok(Self {
+            n_in,
+            n_out,
+            w,
+            bias,
+        })
     }
 
-    /// out = W x + b
-    #[inline]
-    fn apply(&self, x: &[f32], out: &mut [f32]) {
-        match &self.bias {
-            Some(b) => out.copy_from_slice(b),
-            None => out.fill(0.0),
+    /// out = W x + b（どちらも行ごとにフレームが並ぶ。行の間隔は xs・os）
+    fn apply(&self, x: &[f32], xs: usize, out: &mut [f32], os: usize, n: usize) {
+        for o in 0..self.n_out {
+            let b = self.bias.as_ref().map_or(0.0, |b| b[o]);
+            out[o * os..o * os + n].fill(b);
         }
-        matvec_add(&self.w, x, out);
+        gemm_add(&self.w, self.n_in, x, xs, out, os, n);
     }
 }
 
-/// WaveNet の 1 層: 膨張畳み込み + 条件の混ぜ込み → 活性化 → ヘッドへ足す・1x1 で残差に足す
+/// WaveNet の 1 層: 膨張畳み込み + 条件の混ぜ込み → 活性化 → ヘッドへ足す・1x1 で残差に足す。
+/// 信号はチャンネルごとに時系列を並べて持つ（行 = チャンネル）
 #[derive(Clone)]
 struct Layer {
     channels: usize,
@@ -348,14 +406,15 @@ struct Layer {
     mixin: Vec<f32>,
     cond_size: usize,
     layer1x1: Conv1x1,
-    /// この層への入力の履歴（フレームごとに channels 個並ぶ）
+    /// この層への入力の履歴（channels 行 × capacity）
     hist: Vec<f32>,
     /// 次に書くフレームの位置
     pos: usize,
     lookback: usize,
     capacity: usize,
+    /// 畳み込みの結果（zc 行 × max_block）
     z: Vec<f32>,
-    tmp: Vec<f32>,
+    max_block: usize,
 }
 
 impl Layer {
@@ -381,7 +440,7 @@ impl Layer {
         let mixin = ws.take(zc * p.cond_size)?;
         let layer1x1 = Conv1x1::new(ch, ch, true, ws)?;
         let lookback = dilation * (p.kernel - 1);
-        let capacity = lookback + REWIND_FACTOR * max_block.max(1);
+        let capacity = lookback + REWIND_FACTOR * max_block;
         Ok(Self {
             channels: ch,
             kernel: p.kernel,
@@ -397,28 +456,32 @@ impl Layer {
             pos: lookback,
             lookback,
             capacity,
-            z: vec![0.0; zc],
-            tmp: vec![0.0; ch],
+            z: vec![0.0; zc * max_block],
+            max_block,
         })
     }
 
-    /// 直近の lookback フレームを先頭へ移す
+    /// 直近の lookback フレームを各行の先頭へ移す
     fn compact(&mut self) {
-        let ch = self.channels;
-        let src = (self.pos - self.lookback) * ch;
-        self.hist.copy_within(src..src + self.lookback * ch, 0);
-        self.pos = self.lookback;
+        let (cap, lb, pos) = (self.capacity, self.lookback, self.pos);
+        for r in 0..self.channels {
+            self.hist
+                .copy_within(r * cap + pos - lb..r * cap + pos, r * cap);
+        }
+        self.pos = lb;
     }
 
     /// 先頭に寄せた src の履歴を写す
     fn restore(&mut self, src: &Layer) {
         debug_assert_eq!(src.pos, src.lookback);
-        let k = self.lookback * self.channels;
-        self.hist[..k].copy_from_slice(&src.hist[..k]);
-        self.pos = self.lookback;
+        let (cap, lb) = (self.capacity, self.lookback);
+        for r in 0..self.channels {
+            self.hist[r * cap..r * cap + lb].copy_from_slice(&src.hist[r * cap..r * cap + lb]);
+        }
+        self.pos = lb;
     }
 
-    /// n フレームを書く場所を空ける（足りなければ直近の lookback フレームを先頭へ移す）。書き始めの位置を返す
+    /// n フレームを書く場所を空ける（足りなければ先頭に寄せる）。書き始めの位置を返す
     fn prepare(&mut self, n: usize) -> usize {
         if self.pos + n > self.capacity {
             self.compact();
@@ -426,43 +489,68 @@ impl Layer {
         self.pos
     }
 
-    /// 履歴の start から n フレームを処理する。cond は条件（入力）、head は n × channels に足し込む。
-    /// 次の層への出力（残差）を out（n × channels）に書く
-    fn process(&mut self, start: usize, n: usize, cond: &[f32], head: &mut [f32], out: &mut [f32]) {
-        let ch = self.channels;
-        let zc = self.z.len();
-        for t in 0..n {
-            let frame = start + t;
-            // 畳み込み: z = b + Σ_k W_k x[t - d (K-1-k)] + mixin · cond
-            self.z.copy_from_slice(&self.conv_b);
-            for k in 0..self.kernel {
-                let f = frame - self.dilation * (self.kernel - 1 - k);
-                let x = &self.hist[f * ch..(f + 1) * ch];
-                matvec_add(&self.conv_w[k * zc * ch..(k + 1) * zc * ch], x, &mut self.z);
-            }
-            matvec_add(
-                &self.mixin,
-                &cond[t * self.cond_size..(t + 1) * self.cond_size],
+    /// 履歴の start から n フレームを処理する。cond は条件（cond_size 行、行の間隔 max_block）、
+    /// head は channels 行（行の間隔 max_block）に足し込む。
+    /// 次の層への出力（残差）を out（channels 行、行の間隔 os）に書く
+    fn process(
+        &mut self,
+        start: usize,
+        n: usize,
+        cond: &[f32],
+        head: &mut [f32],
+        out: &mut [f32],
+        os: usize,
+    ) {
+        let (ch, cap, mb) = (self.channels, self.capacity, self.max_block);
+        let zc = self.conv_b.len();
+        // 畳み込み: z = b + Σ_k W_k x[t - d (K-1-k)] + mixin · cond
+        for (o, b) in self.conv_b.iter().enumerate() {
+            self.z[o * mb..o * mb + n].fill(*b);
+        }
+        for k in 0..self.kernel {
+            let off = start - self.dilation * (self.kernel - 1 - k);
+            gemm_add(
+                &self.conv_w[k * zc * ch..(k + 1) * zc * ch],
+                ch,
+                &self.hist[off..],
+                cap,
                 &mut self.z,
+                mb,
+                n,
             );
-            // 活性化（gated なら上半分を act、下半分を sigmoid にして掛ける）
-            if self.gated {
-                for c in 0..ch {
-                    self.z[c] = self.act.apply(self.z[c]) * sigmoid(self.z[c + ch]);
-                }
-            } else {
-                for v in &mut self.z {
-                    *v = self.act.apply(*v);
+        }
+        gemm_add(&self.mixin, self.cond_size, cond, mb, &mut self.z, mb, n);
+        // 活性化（gated なら上半分を act、下半分を sigmoid にして掛ける）
+        let act = self.act;
+        if self.gated {
+            let (top, bottom) = self.z.split_at_mut(ch * mb);
+            for c in 0..ch {
+                let a = &mut top[c * mb..c * mb + n];
+                let g = &bottom[c * mb..c * mb + n];
+                for (x, y) in a.iter_mut().zip(g) {
+                    *x = act.apply(*x) * sigmoid(*y);
                 }
             }
-            let zt = &self.z[..ch];
-            for (h, v) in head[t * ch..(t + 1) * ch].iter_mut().zip(zt) {
-                *h += v;
+        } else {
+            for c in 0..ch {
+                for x in &mut self.z[c * mb..c * mb + n] {
+                    *x = act.apply(*x);
+                }
             }
-            self.layer1x1.apply(zt, &mut self.tmp);
-            let x = &self.hist[frame * ch..(frame + 1) * ch];
-            for ((o, a), b) in out[t * ch..(t + 1) * ch].iter_mut().zip(x).zip(&self.tmp) {
-                *o = a + b;
+        }
+        for c in 0..ch {
+            let h = &mut head[c * mb..c * mb + n];
+            for (a, b) in h.iter_mut().zip(&self.z[c * mb..c * mb + n]) {
+                *a += b;
+            }
+        }
+        // 残差: 次の層の入力 = この層の入力 + 1x1(z)
+        self.layer1x1.apply(&self.z, mb, out, os, n);
+        for c in 0..ch {
+            let o = &mut out[c * os..c * os + n];
+            let x = &self.hist[c * cap + start..c * cap + start + n];
+            for (a, b) in o.iter_mut().zip(x) {
+                *a += b;
             }
         }
         self.pos = start + n;
@@ -539,14 +627,13 @@ struct LayerArray {
     rechannel: Conv1x1,
     layers: Vec<Layer>,
     head_rechannel: Conv1x1,
-    /// 最後の層の出力（n × channels）
+    /// 最後の層の出力（channels 行 × max_block）
     out: Vec<f32>,
-    /// ヘッドへの入力の積算（n × channels）
+    /// ヘッドへの入力の積算（channels 行 × max_block）
     head_acc: Vec<f32>,
-    /// ヘッドの出力（n × head_size）
+    /// ヘッドの出力（head_size 行 × max_block）
     head_out: Vec<f32>,
-    /// 層の間の受け渡し（n × channels）
-    buf: Vec<f32>,
+    max_block: usize,
 }
 
 impl LayerArray {
@@ -563,11 +650,11 @@ impl LayerArray {
             out: vec![0.0; max_block * ch],
             head_acc: vec![0.0; max_block * ch],
             head_out: vec![0.0; max_block * p.head_size],
-            buf: vec![0.0; max_block * ch],
             rechannel,
             layers,
             head_rechannel,
             p,
+            max_block,
         })
     }
 
@@ -575,51 +662,36 @@ impl LayerArray {
         self.layers.iter().map(|l| l.lookback).sum()
     }
 
-    /// input: n × input_size、cond: n × cond_size、head_in: 前の並びのヘッドの出力（n × channels）。
-    /// 結果は self.out と self.head_out に入る
+    /// input: input_size 行、cond: cond_size 行、head_in: 前の並びのヘッドの出力（channels 行）。
+    /// どれも行の間隔は max_block。結果は self.out と self.head_out に入る
     fn process(&mut self, n: usize, input: &[f32], cond: &[f32], head_in: Option<&[f32]>) {
-        let ch = self.p.channels;
+        let (ch, mb) = (self.p.channels, self.max_block);
         match head_in {
-            Some(h) => self.head_acc[..n * ch].copy_from_slice(&h[..n * ch]),
-            None => self.head_acc[..n * ch].fill(0.0),
+            Some(h) => self.head_acc[..ch * mb].copy_from_slice(&h[..ch * mb]),
+            None => self.head_acc.fill(0.0),
         }
         // 入力の 1x1 を最初の層の履歴へ書く
-        let start = self.layers[0].prepare(n);
+        let mut start = self.layers[0].prepare(n);
         {
             let l0 = &mut self.layers[0];
-            for t in 0..n {
-                let f = start + t;
-                self.rechannel.apply(
-                    &input[t * self.p.input_size..(t + 1) * self.p.input_size],
-                    &mut l0.hist[f * ch..(f + 1) * ch],
-                );
-            }
+            self.rechannel
+                .apply(input, mb, &mut l0.hist[start..], l0.capacity, n);
         }
         let count = self.layers.len();
-        let mut start = start;
         for i in 0..count {
-            let next_start = if i + 1 < count {
-                Some(self.layers[i + 1].prepare(n))
+            if i + 1 < count {
+                let (a, b) = self.layers.split_at_mut(i + 1);
+                let next = &mut b[0];
+                let s = next.prepare(n);
+                let cap = next.capacity;
+                a[i].process(start, n, cond, &mut self.head_acc, &mut next.hist[s..], cap);
+                start = s;
             } else {
-                None
-            };
-            self.layers[i].process(start, n, cond, &mut self.head_acc, &mut self.buf);
-            match next_start {
-                Some(s) => {
-                    let next = &mut self.layers[i + 1];
-                    next.hist[s * ch..(s + n) * ch].copy_from_slice(&self.buf[..n * ch]);
-                    start = s;
-                }
-                None => self.out[..n * ch].copy_from_slice(&self.buf[..n * ch]),
+                self.layers[i].process(start, n, cond, &mut self.head_acc, &mut self.out, mb);
             }
         }
-        let hs = self.p.head_size;
-        for t in 0..n {
-            self.head_rechannel.apply(
-                &self.head_acc[t * ch..(t + 1) * ch],
-                &mut self.head_out[t * hs..(t + 1) * hs],
-            );
-        }
+        self.head_rechannel
+            .apply(&self.head_acc, mb, &mut self.head_out, mb, n);
     }
 }
 
@@ -628,9 +700,6 @@ struct WaveNet {
     arrays: Vec<LayerArray>,
     head_scale: f32,
     cond: Vec<f32>,
-    /// 並びの間の受け渡し（入力とヘッド）
-    xfer_in: Vec<f32>,
-    xfer_head: Vec<f32>,
     max_block: usize,
 }
 
@@ -660,6 +729,7 @@ impl WaveNet {
         if params.last().is_some_and(|p| p.head_size != 1) {
             bail!("出力が 1 チャンネルでないモデルは未対応");
         }
+        let max_block = max_block.max(1);
         let mut ws = Weights { w: weights, pos: 0 };
         let arrays = params
             .into_iter()
@@ -667,17 +737,10 @@ impl WaveNet {
             .collect::<Result<Vec<_>>>()?;
         let head_scale = ws.take(1)?[0];
         ws.finish()?;
-        let widest = arrays
-            .iter()
-            .map(|a| a.p.channels.max(a.p.head_size))
-            .max()
-            .unwrap_or(1);
         Ok(Self {
             arrays,
             head_scale,
             cond: vec![0.0; max_block],
-            xfer_in: vec![0.0; max_block * widest],
-            xfer_head: vec![0.0; max_block * widest],
             max_block,
         })
     }
@@ -699,25 +762,10 @@ impl WaveNet {
         let n = input.len();
         self.cond[..n].copy_from_slice(input);
         for i in 0..self.arrays.len() {
-            if i == 0 {
-                let a = &mut self.arrays[0];
-                a.process(n, &self.cond[..n], &self.cond[..n], None);
-            } else {
-                // 前の並びの出力とヘッドを受け渡す（借用を分けるため一度写す）
-                let (prev_ch, prev_hs) = {
-                    let p = &self.arrays[i - 1];
-                    (p.p.channels, p.p.head_size)
-                };
-                self.xfer_in[..n * prev_ch].copy_from_slice(&self.arrays[i - 1].out[..n * prev_ch]);
-                self.xfer_head[..n * prev_hs]
-                    .copy_from_slice(&self.arrays[i - 1].head_out[..n * prev_hs]);
-                let a = &mut self.arrays[i];
-                a.process(
-                    n,
-                    &self.xfer_in[..n * prev_ch],
-                    &self.cond[..n],
-                    Some(&self.xfer_head[..n * prev_hs]),
-                );
+            let (done, rest) = self.arrays.split_at_mut(i);
+            match done.last() {
+                None => rest[0].process(n, &self.cond, &self.cond, None),
+                Some(prev) => rest[0].process(n, &prev.out, &self.cond, Some(&prev.head_out)),
             }
         }
         let last = self.arrays.last().expect("層の並びがある");
@@ -732,7 +780,7 @@ impl WaveNet {
 struct LstmCell {
     input_size: usize,
     hidden: usize,
-    /// (4 hidden) × (input + hidden)、行優先
+    /// (input + hidden) × (4 hidden)、列優先
     w: Vec<f32>,
     b: Vec<f32>,
     /// [x; h]
@@ -743,7 +791,8 @@ struct LstmCell {
 
 impl LstmCell {
     fn new(input_size: usize, hidden: usize, ws: &mut Weights) -> Result<Self> {
-        let w = ws.take(4 * hidden * (input_size + hidden))?;
+        let n_in = input_size + hidden;
+        let w = transpose(&ws.take(4 * hidden * n_in)?, 4 * hidden, n_in);
         let b = ws.take(4 * hidden)?;
         let h0 = ws.take(hidden)?;
         let c = ws.take(hidden)?;
@@ -929,6 +978,17 @@ mod tests {
             "標準 WaveNet: 実時間の {:.1} 倍",
             10.0 / t.elapsed().as_secs_f64()
         );
+    }
+
+    #[test]
+    fn tanh_approx_is_accurate() {
+        let mut worst = 0f64;
+        for i in -20000..=20000 {
+            let x = i as f64 * 0.001;
+            let e = (tanh_approx(x as f32) as f64 - x.tanh()).abs();
+            worst = worst.max(e);
+        }
+        assert!(worst < 1e-6, "tanh の近似の誤差 {worst}");
     }
 
     #[test]
