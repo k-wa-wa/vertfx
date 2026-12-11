@@ -4,7 +4,7 @@ vertfx で作業するエージェント向けのルールである。
 
 ## 環境
 
-- すべてのコマンドは `nix develop` の中で実行する（faust・cargo・node・python(sympy/numpy/scipy) が入る）。
+- すべてのコマンドは `nix develop` の中で実行する（faust・cargo・node・python(sympy/numpy/scipy)・ngspice が入る）。
 - サーバーは atelier（x86_64-linux）で動かす。開発機の M1 Mac と、本番に予定している Raspberry Pi 5（aarch64-linux）でもビルドできるようにしておく（flake の対象システム）。
 
 ## コマンド
@@ -15,6 +15,9 @@ vertfx で作業するエージェント向けのルールである。
 | キャビの IR の取得 | `./scripts/fetch_irs.sh` |
 | NAM の速さ（標準 WaveNet の単体） | `cargo test --release --lib bench_standard -- --ignored --nocapture` |
 | アンプの測定（出力・THD・速さ・未収束） | `cargo test --release --test amp_probe -- --ignored --nocapture` |
+| TS808 と SPICE の突き合わせ（表を出す） | `cargo test --release --test spice_ts808 -- --nocapture` |
+| TS808 の速さ | `cargo test --release --lib bench_ts808 -- --ignored --nocapture` |
+| LTspice の回路図から接続を読み起こす | `python3 scripts/asc_netlist.py <回路図.asc>` |
 | 全体のビルド | `./scripts/build.sh` |
 | Web UI だけビルド | `npm --prefix web run build` |
 | テスト | `cargo test --release`（DSP のテストは release でないと遅い） |
@@ -39,7 +42,9 @@ vertfx で作業するエージェント向けのルールである。
   計測値で要素を出し入れするのも同じ理由で避ける。確かめるときは、URL に `?debug` を付けて開くと、
   タップの前後に届いたイベントと画面の変化がサーバーのログ（`タップ:`）に出る。
 - `src/dsp/chain.rs` と `src/params.rs` は、`vertfx render` / `bench` と `tests/dsp.rs` が使う固定の連結である。サーバーは使わない。
-- 回路の定数や近似を変えたら、`docs/bd2-model.md`（BD-2）・`docs/deluxe-model.md`（アンプ）を合わせて直す。参照した資料と、近似した理由を必ず残す。
+- 回路の定数や近似を変えたら、`docs/bd2-model.md`（BD-2）・`docs/deluxe-model.md`（アンプ）・`docs/ts808-model.md`（TS808）を合わせて直す。参照した資料と、近似した理由を必ず残す。
+- 回路図からペダルを足すときは、スキル `.agents/skills/circuit-pedal/SKILL.md` の手順に従う。参照回路（`spice/<id>.cir`）との突き合わせのテストを通すまでを一つの仕事とする。
+- TS808 の部品の定数を変えたら、`spice/ts808.cir` も合わせて直す（突き合わせのテストが外れる）。
 - アンプのソルバー（`src/dsp/dk.rs`）を変えたら、`amp_probe` の `probe` と `real_riffs` で、出力・THD・未収束の回数・速さが悪くなっていないことを確かめる。
 - NAM の計算（`src/dsp/nam.rs`）を変えたら、公式の実装との一致のテスト（`cargo test --release --lib nam`）を通し、`docs/nam.md` の速さを測り直す。
   参照の出力（`tests/fixtures/nam/out_*.wav`）は、NeuralAmpModelerCore の `tools/render` で `in.wav` を処理して作り直せる。
