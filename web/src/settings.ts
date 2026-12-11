@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 
 /** 端末ごとの表示の設定（localStorage に残す。サーバーには送らない） */
 export interface Settings {
-  /** 上のバーに計測値（入出力の音量・リミッター・DSP 負荷・未収束・入力途切）を出す */
+  /** 上のバーに計測値（リミッター・DSP 負荷・未収束・入力途切）を出す */
   debug: boolean;
 }
 

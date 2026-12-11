@@ -78,7 +78,7 @@ select {
 /* ---------------------------------------------------------------- 上の細いバー */
 .topbar {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px 12px;
@@ -155,11 +155,19 @@ select {
   white-space: nowrap;
 }
 
-.topbar-meters {
+/* デバッグモードの計測値の行。1 行のまま、はみ出したら横に送る */
+.debug-bar {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding: 4px calc(12px + env(safe-area-inset-right)) 4px calc(12px + env(safe-area-inset-left));
+  background: rgba(18, 23, 29, 0.96);
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+  z-index: 30;
+  scrollbar-width: none;
 }
 
 .meter-chip {
