@@ -3,6 +3,8 @@
 Fender Deluxe Reverb（AB763）の Normal チャンネルを、入力ジャックからスピーカーまで 1 つの非線形回路として解く。
 コードは `src/dsp/deluxe.rs`（回路）、`src/dsp/tubes.rs`（真空管）、`src/dsp/dk.rs`（ソルバー）にある。
 
+アンプの段の既定は NAM になり、このモデルは「回路モデル Deluxe（実験的）」として選んだときだけ動く（[nam.md](nam.md)）。
+
 ## 信号の流れ
 
 ```
@@ -13,7 +15,7 @@ Fender Deluxe Reverb（AB763）の Normal チャンネルを、入力ジャッ�
 ```
 
 整流管・平滑の電源（B+1〜B+4）も回路に含めるので、音量に応じて電源電圧が下がる（サグ）。
-連結の中では BD-2 の後ろ、キャビの前に入る（`src/dsp/chain.rs`）。
+連結の中では BD-2 の後ろ、キャビの前に入る（`src/dsp/chain.rs`。`amp_type` で選んだとき）。
 スピーカー端子の電圧を 100V = フルスケールとしてデジタルに戻す。
 
 ## 解き方
