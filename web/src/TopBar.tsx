@@ -1,14 +1,15 @@
-import type { ServerState, Status } from "./api";
+import type { Graph, ServerState, Status } from "./api";
 import type { PlayerStats } from "./audio";
-import { fmtTime } from "./params";
 
 interface Props {
   state: ServerState;
+  graph: Graph;
   status: Status | null;
   connected: boolean;
-  listening: boolean;
+  listeningOutId: string | null;
   stats: PlayerStats | null;
-  onTogglePlay: () => void;
+  onTogglePlayAll: () => void;
+  onSelectInterface: (id: string) => void;
   onToggleListen: () => void;
 }
 
@@ -19,23 +20,50 @@ function fmtDb(db: number | undefined): string {
 
 export function TopBar({
   state,
+  graph,
   status,
   connected,
-  listening,
+  listeningOutId,
   stats,
-  onTogglePlay,
+  onTogglePlayAll,
+  onSelectInterface,
   onToggleListen,
 }: Props) {
-  const isWav = state.input === "wav";
-  const sample = state.samples.find((s) => s.id === state.transport.sample);
-  const inputInfo = state.inputs.find((i) => i.id === state.input);
-  const outputInfo = state.outputs.find((o) => o.id === state.output);
-  const isBrowserOut = state.output === "browser";
+  const wavInputs = graph.nodes.filter((n) => n.kind === "input" && n.port === "wav");
+  const hasWav = wavInputs.length > 0;
+  const anyWavPlaying = wavInputs.some((n) => Boolean(status?.node_meters?.[n.id]?.playing));
 
-  const playing = status?.playing ?? state.transport.playing;
-  const position = status?.position ?? 0;
+  let inPeakMax: number | undefined;
+  let outPeakMax: number | undefined;
+  let limiterMin: number | undefined;
+
+  if (status?.node_meters) {
+    for (const n of graph.nodes) {
+      const m = status.node_meters[n.id];
+      if (!m) continue;
+      if (n.kind === "input" && Number.isFinite(m.peak_db)) {
+        inPeakMax = inPeakMax === undefined ? m.peak_db : Math.max(inPeakMax, m.peak_db);
+      } else if (n.kind === "output") {
+        if (Number.isFinite(m.peak_db)) {
+          outPeakMax = outPeakMax === undefined ? m.peak_db : Math.max(outPeakMax, m.peak_db);
+        }
+        if (m.limiter_db !== undefined && Number.isFinite(m.limiter_db)) {
+          limiterMin =
+            limiterMin === undefined ? m.limiter_db : Math.min(limiterMin, m.limiter_db);
+        }
+      }
+    }
+  }
+
+  const browserOutputs = graph.nodes.filter(
+    (n) => n.kind === "output" && n.port === "browser",
+  );
+  const listeningNode = listeningOutId
+    ? browserOutputs.find((n) => n.id === listeningOutId)
+    : undefined;
+
   const dspPct = status ? Math.round(status.dsp_load * 100) : 0;
-  const limiting = status !== null && status.limiter_db < -0.1;
+  const limiting = limiterMin !== undefined && limiterMin < -0.1;
 
   return (
     <header className="topbar">
@@ -46,39 +74,43 @@ export function TopBar({
         />
         <strong className="topbar-brand">vertfx</strong>
 
-        {isWav && (
+        {hasWav && (
           <button
             type="button"
-            className={`topbar-play ${playing ? "on" : ""}`}
-            onClick={onTogglePlay}
-            aria-label={playing ? "停止" : "再生"}
+            className={`topbar-play ${anyWavPlaying ? "on" : ""}`}
+            onClick={onTogglePlayAll}
+            aria-label={anyWavPlaying ? "すべての WAV を停止" : "すべての WAV を再生"}
+            title={anyWavPlaying ? "すべての WAV を停止" : "すべての WAV を再生"}
           >
-            {playing ? "■" : "▶"}
+            {anyWavPlaying ? "■" : "▶"}
           </button>
         )}
 
-        <div className="topbar-source">
-          <span className="topbar-source-name">
-            {isWav ? (sample?.name ?? "WAV") : (inputInfo?.label ?? state.input)}
-          </span>
-          {isWav && sample && (
-            <span className="topbar-source-time">
-              {fmtTime(position)} / {fmtTime(sample.duration)}
-            </span>
-          )}
-        </div>
+        <select
+          className="topbar-if-select"
+          value={state.interface}
+          onChange={(e) => onSelectInterface(e.target.value)}
+          aria-label="オーディオインターフェース"
+          title="オーディオインターフェース"
+        >
+          {state.interfaces.map((iface) => (
+            <option key={iface.id} value={iface.id}>
+              {iface.label}
+            </option>
+          ))}
+        </select>
       </div>
 
       <div className="topbar-right">
         <div className="topbar-meters" title="入力 / 出力ピーク (dBFS)">
           <span className="meter-chip">
-            IN <b>{fmtDb(status?.in_peak_db)}</b>
+            IN <b>{fmtDb(inPeakMax)}</b>
           </span>
           <span className="meter-chip">
-            OUT <b>{fmtDb(status?.out_peak_db)}</b>
+            OUT <b>{fmtDb(outPeakMax)}</b>
           </span>
           <span className={`meter-chip ${limiting ? "lim-active" : ""}`}>
-            LIM <b>{limiting ? `${status!.limiter_db.toFixed(1)}` : "0"}</b>
+            LIM <b>{limiting ? `${limiterMin!.toFixed(1)}` : "0"}</b>
           </span>
           <span className={`meter-chip ${dspPct >= 80 ? "warn" : ""}`}>
             DSP <b>{dspPct}%</b>
@@ -91,20 +123,33 @@ export function TopBar({
           )}
         </div>
 
-        {isBrowserOut ? (
-          <button
-            type="button"
-            className={`topbar-listen ${listening ? "on" : ""}`}
-            onClick={onToggleListen}
-          >
-            {listening
-              ? `🔊 聴取中${stats ? ` ${Math.round(stats.bufferMs)}ms` : ""}`
-              : "🔈 聴く"}
-          </button>
+        {browserOutputs.length > 0 ? (
+          <div className="topbar-listen-group">
+            {listeningNode && (
+              <span
+                className="topbar-listen-name"
+                title={`聴いている出力: ブラウザ (${listeningNode.id})`}
+              >
+                🎧 ブラウザ ({listeningNode.id})
+              </span>
+            )}
+            <button
+              type="button"
+              className={`topbar-listen ${listeningNode ? "on" : ""}`}
+              onClick={onToggleListen}
+              title={
+                listeningNode
+                  ? "ブラウザの聴取を止める"
+                  : `ブラウザ (${browserOutputs[0].id}) を聴く`
+              }
+            >
+              {listeningNode
+                ? `止める${stats ? ` ${Math.round(stats.bufferMs)}ms` : ""}`
+                : "🔈 聴く"}
+            </button>
+          </div>
         ) : (
-          <span className="topbar-out-badge" title={outputInfo?.label}>
-            出力: {outputInfo?.label ?? state.output}
-          </span>
+          <span className="topbar-out-badge">ブラウザ出力なし</span>
         )}
       </div>
     </header>

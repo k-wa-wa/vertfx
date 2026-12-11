@@ -80,3 +80,25 @@ export function genreToneClass(genre?: string): string {
       return "tone-other";
   }
 }
+
+/** 入力ノードの port 表示文字列を返す。 */
+export function formatInputPort(port: string, sample?: string): string {
+  if (port === "wav") {
+    return sample ? `WAV: ${sample}` : "WAV";
+  }
+  if (port.startsWith("ch:")) {
+    return `IN ${port.slice(3)}`;
+  }
+  return port || "入力未設定";
+}
+
+/** 出力ノードの port 表示文字列を返す。 */
+export function formatOutputPort(port: string): string {
+  if (port === "browser") {
+    return "ブラウザ";
+  }
+  if (port.startsWith("ch:")) {
+    return `OUT ${port.slice(3)}`;
+  }
+  return port || "出力未設定";
+}

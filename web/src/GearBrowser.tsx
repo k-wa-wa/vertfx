@@ -9,14 +9,18 @@ interface Props {
 }
 
 export function GearBrowser({ catalog, onSelect, onClose }: Props) {
-  const genres = useMemo(
-    () => catalog.genres.filter((g) => g.id !== "io"),
-    [catalog.genres],
-  );
-  const products = useMemo(
-    () => catalog.products.filter((p) => p.genre !== "io"),
-    [catalog.products],
-  );
+  // 入出力（io）を先頭に並べる
+  const genres = useMemo(() => {
+    const io = catalog.genres.filter((g) => g.id === "io");
+    const rest = catalog.genres.filter((g) => g.id !== "io");
+    return [...io, ...rest];
+  }, [catalog.genres]);
+
+  const products = useMemo(() => {
+    const io = catalog.products.filter((p) => p.genre === "io");
+    const rest = catalog.products.filter((p) => p.genre !== "io");
+    return [...io, ...rest];
+  }, [catalog.products]);
 
   const [selectedGenre, setSelectedGenre] = useState<string>("all");
   const [query, setQuery] = useState("");
@@ -59,7 +63,7 @@ export function GearBrowser({ catalog, onSelect, onClose }: Props) {
       >
         <div className="browser-head">
           <div className="browser-title-row">
-            <h2>エフェクトを追加</h2>
+            <h2>機材を追加</h2>
             <button type="button" className="icon-close" onClick={onClose} aria-label="閉じる">
               ✕
             </button>

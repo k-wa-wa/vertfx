@@ -25,6 +25,7 @@ import { PcmPlayer, type PlayerStats } from "./audio";
 import { CableEdge, type CableFlowEdge } from "./CableEdge";
 import { GearBrowser } from "./GearBrowser";
 import { InspectorPanel } from "./InspectorPanel";
+import { formatInputPort, formatOutputPort } from "./params";
 import { PedalNode, type PedalFlowNode, type PedalNodeData } from "./PedalNode";
 import { TopBar } from "./TopBar";
 
@@ -61,7 +62,7 @@ interface WorkspaceProps {
   graph: Graph;
   status: Status | null;
   connected: boolean;
-  listening: boolean;
+  listeningOutId: string | null;
   bufferMs: number;
   stats: PlayerStats | null;
   player: PcmPlayer;
@@ -71,7 +72,8 @@ interface WorkspaceProps {
   onChangeParam: (nodeId: string, paramId: string, v: number) => void;
   onDraggingParam: (nodeId: string, paramId: string, dragging: boolean) => void;
   onApplyPreset: (nodeId: string, values: Record<string, number>) => void;
-  onToggleListen: () => void;
+  onToggleTopListen: () => void;
+  onListenOutput: (nodeId: string) => void;
   onChangeBufferMs: (ms: number) => void;
   onDismissError: () => void;
 }
@@ -81,7 +83,7 @@ function FlowWorkspace({
   graph,
   status,
   connected,
-  listening,
+  listeningOutId,
   bufferMs,
   stats,
   player,
@@ -91,7 +93,8 @@ function FlowWorkspace({
   onChangeParam,
   onDraggingParam,
   onApplyPreset,
-  onToggleListen,
+  onToggleTopListen,
+  onListenOutput,
   onChangeBufferMs,
   onDismissError,
 }: WorkspaceProps) {
@@ -112,45 +115,67 @@ function FlowWorkspace({
     return m;
   }, [state.catalog.products]);
 
-  const inputLabel = useMemo(() => {
-    if (state.input === "wav") {
-      const sample = state.samples.find((s) => s.id === state.transport.sample);
-      return sample?.name ?? "WAV";
-    }
-    return state.inputs.find((i) => i.id === state.input)?.label ?? state.input;
-  }, [state.input, state.inputs, state.samples, state.transport.sample]);
-
-  const outputLabel = useMemo(() => {
-    return state.outputs.find((o) => o.id === state.output)?.label ?? state.output;
-  }, [state.output, state.outputs]);
-
   const makeNodeData = useCallback(
     (gNode: GraphNode): PedalNodeData => {
       const product = catalogMap.get(gNode.kind);
-      const isInput = gNode.id === "in" || gNode.kind === "input";
-      const isOutput = gNode.id === "out" || gNode.kind === "output";
+      const meter = status?.node_meters?.[gNode.id];
+      const noInterface = state.interface === "none";
+
+      if (gNode.kind === "input") {
+        const isWav = gNode.port === "wav";
+        const playing = Boolean(meter?.playing);
+        const chNum = gNode.port.startsWith("ch:") ? Number(gNode.port.slice(3)) : null;
+        const chUnavailable =
+          chNum !== null && (noInterface || chNum > state.channels.in);
+        return {
+          node: gNode,
+          product,
+          load: status?.node_loads?.[gNode.id],
+          portLabel: formatInputPort(gNode.port, gNode.sample),
+          subLabel: isWav
+            ? playing
+              ? "▶ 再生中"
+              : "■ 停止"
+            : chUnavailable
+              ? noInterface
+                ? "IF未選択"
+                : "ch外"
+              : "ライブ",
+          ledActive: isWav ? playing : !chUnavailable,
+          peakDb: meter?.peak_db,
+        };
+      }
+
+      if (gNode.kind === "output") {
+        const isBrowser = gNode.port === "browser";
+        const chNum = gNode.port.startsWith("ch:") ? Number(gNode.port.slice(3)) : null;
+        const chUnavailable =
+          chNum !== null && (noInterface || chNum > state.channels.out);
+        return {
+          node: gNode,
+          product,
+          load: status?.node_loads?.[gNode.id],
+          portLabel: formatOutputPort(gNode.port),
+          subLabel: !isBrowser && chUnavailable ? (noInterface ? "IF未選択" : "ch外") : undefined,
+          ledActive: isBrowser || !chUnavailable,
+          peakDb: meter?.peak_db,
+          limiterDb: meter?.limiter_db,
+          listening: isBrowser && listeningOutId === gNode.id,
+        };
+      }
+
       return {
         node: gNode,
         product,
         load: status?.node_loads?.[gNode.id],
-        inputLabel: isInput ? inputLabel : undefined,
-        isWavInput: isInput ? state.input === "wav" : undefined,
-        playing: isInput ? (status?.playing ?? state.transport.playing) : undefined,
-        outputLabel: isOutput ? outputLabel : undefined,
-        outPeakDb: isOutput ? status?.out_peak_db : undefined,
-        limiterDb: isOutput ? status?.limiter_db : undefined,
-        listening: isOutput ? listening : undefined,
-        isBrowserOutput: isOutput ? state.output === "browser" : undefined,
       };
     },
     [
       catalogMap,
-      inputLabel,
-      listening,
-      outputLabel,
-      state.input,
-      state.output,
-      state.transport.playing,
+      listeningOutId,
+      state.channels.in,
+      state.channels.out,
+      state.interface,
       status,
     ],
   );
@@ -180,7 +205,8 @@ function FlowWorkspace({
     if (!didFitViewRef.current && graph.nodes.length > 0) {
       didFitViewRef.current = true;
       requestAnimationFrame(() => {
-        void reactFlow.fitView({ padding: 0.25, duration: 0 });
+        // 箱が少ないときに大きくなりすぎないよう、等倍までにする
+        void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: 0 });
       });
     }
   }, [graph, makeNodeData, selectedNodeId, draggingNodeIdsRef, reactFlow]);
@@ -256,11 +282,14 @@ function FlowWorkspace({
     (conn) => {
       if (!conn.source || !conn.target) return false;
       if (conn.source === conn.target) return false;
+      const src = graph.nodes.find((n) => n.id === conn.source);
+      const dst = graph.nodes.find((n) => n.id === conn.target);
+      if (src?.kind === "output" || dst?.kind === "input") return false;
       return !graph.cables.some(
         (c) => c.from === conn.source && c.to === conn.target,
       );
     },
-    [graph.cables],
+    [graph.cables, graph.nodes],
   );
 
   const onConnect = useCallback(
@@ -309,18 +338,25 @@ function FlowWorkspace({
   );
 
   const selectedProduct = selectedNode ? catalogMap.get(selectedNode.kind) : undefined;
-  const playing = status?.playing ?? state.transport.playing;
+  const anyWavPlaying = graph.nodes.some(
+    (n) =>
+      n.kind === "input" &&
+      n.port === "wav" &&
+      Boolean(status?.node_meters?.[n.id]?.playing),
+  );
 
   return (
     <div className="app-shell" data-theme="dark">
       <TopBar
         state={state}
+        graph={graph}
         status={status}
         connected={connected}
-        listening={listening}
+        listeningOutId={listeningOutId}
         stats={stats}
-        onTogglePlay={() => onSend({ t: "play", playing: !playing })}
-        onToggleListen={onToggleListen}
+        onTogglePlayAll={() => onSend({ t: "play", playing: !anyWavPlaying })}
+        onSelectInterface={(id) => onSend({ t: "interface", id })}
+        onToggleListen={onToggleTopListen}
       />
 
       <div className="canvas-wrap" ref={canvasWrapRef}>
@@ -364,7 +400,7 @@ function FlowWorkspace({
           type="button"
           className="fab-add"
           onClick={() => setBrowserOpen(true)}
-          aria-label="エフェクトを追加"
+          aria-label="機材を追加"
         >
           ＋
         </button>
@@ -376,7 +412,7 @@ function FlowWorkspace({
             state={state}
             status={status}
             paramValues={selectedNode.params}
-            listening={listening}
+            listeningOutId={listeningOutId}
             bufferMs={bufferMs}
             stats={stats}
             player={player}
@@ -389,13 +425,12 @@ function FlowWorkspace({
               onSend({ t: "remove_node", id });
               setSelectedNodeId(null);
             }}
-            onSelectInput={(id) => onSend({ t: "input", id })}
-            onTogglePlay={() => onSend({ t: "play", playing: !playing })}
-            onSelectSample={(id) => onSend({ t: "sample", id })}
-            onSeek={(pos) => onSend({ t: "seek", pos })}
-            onLoop={(start, end) => onSend({ t: "loop", start, end })}
-            onSelectOutput={(id) => onSend({ t: "output", id })}
-            onToggleListen={onToggleListen}
+            onSelectPort={(id, port) => onSend({ t: "node_port", id, port })}
+            onTogglePlay={(id, playing) => onSend({ t: "play", id, playing })}
+            onSelectSample={(id, sample) => onSend({ t: "node_sample", id, sample })}
+            onSeek={(id, pos) => onSend({ t: "seek", id, pos })}
+            onLoop={(id, start, end) => onSend({ t: "loop", id, start, end })}
+            onListenOutput={onListenOutput}
             onChangeBufferMs={onChangeBufferMs}
           />
         )}
@@ -425,7 +460,7 @@ export default function App() {
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<PlayerStats | null>(null);
-  const [listening, setListening] = useState(false);
+  const [listeningOutId, setListeningOutId] = useState<string | null>(null);
   const [bufferMs, setBufferMs] = useState(150);
 
   const conn = useRef<Connection | null>(null);
@@ -539,22 +574,60 @@ export default function App() {
     }
   }, []);
 
-  const toggleListen = useCallback(async () => {
-    if (listening) {
-      conn.current?.listen(false);
-      await player.current.suspend();
-      setListening(false);
-    } else {
+  const startListen = useCallback(
+    async (outId: string) => {
       try {
         await player.current.start(bufferMs);
         player.current.reset();
-        conn.current?.listen(true);
-        setListening(true);
+        conn.current?.listen(true, outId);
+        setListeningOutId(outId);
       } catch (e) {
         showError(`音を出せない: ${e}`);
       }
+    },
+    [bufferMs, showError],
+  );
+
+  const stopListen = useCallback(async () => {
+    conn.current?.listen(false);
+    await player.current.suspend();
+    setListeningOutId(null);
+  }, []);
+
+  const toggleListenOutput = useCallback(
+    async (outId: string) => {
+      if (listeningOutId === outId) {
+        await stopListen();
+      } else {
+        await startListen(outId);
+      }
+    },
+    [listeningOutId, startListen, stopListen],
+  );
+
+  const toggleTopListen = useCallback(async () => {
+    if (listeningOutId) {
+      await stopListen();
+      return;
     }
-  }, [bufferMs, listening, showError]);
+    const firstBrowser = graph?.nodes.find(
+      (n) => n.kind === "output" && n.port === "browser",
+    );
+    if (firstBrowser) {
+      await startListen(firstBrowser.id);
+    }
+  }, [graph, listeningOutId, startListen, stopListen]);
+
+  // 聴いている出力ノードが消えたりブラウザ出力でなくなったりしたら聴取を止める
+  useEffect(() => {
+    if (!listeningOutId || !graph) return;
+    const target = graph.nodes.find((n) => n.id === listeningOutId);
+    if (!target || target.kind !== "output" || target.port !== "browser") {
+      conn.current?.listen(false);
+      void player.current.suspend();
+      setListeningOutId(null);
+    }
+  }, [graph, listeningOutId]);
 
   const handleChangeBufferMs = useCallback((ms: number) => {
     setBufferMs(ms);
@@ -576,7 +649,7 @@ export default function App() {
         graph={graph}
         status={status}
         connected={connected}
-        listening={listening}
+        listeningOutId={listeningOutId}
         bufferMs={bufferMs}
         stats={stats}
         player={player.current}
@@ -586,7 +659,8 @@ export default function App() {
         onChangeParam={handleChangeParam}
         onDraggingParam={handleDraggingParam}
         onApplyPreset={handleApplyPreset}
-        onToggleListen={() => void toggleListen()}
+        onToggleTopListen={() => void toggleTopListen()}
+        onListenOutput={(id) => void toggleListenOutput(id)}
         onChangeBufferMs={handleChangeBufferMs}
         onDismissError={() => setError(null)}
       />

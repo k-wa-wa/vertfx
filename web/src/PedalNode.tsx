@@ -7,14 +7,12 @@ export interface PedalNodeData extends Record<string, unknown> {
   node: GraphNode;
   product?: Product;
   load?: number;
-  inputLabel?: string;
-  isWavInput?: boolean;
-  playing?: boolean;
-  outputLabel?: string;
-  outPeakDb?: number;
+  portLabel?: string;
+  subLabel?: string;
+  ledActive?: boolean;
+  peakDb?: number;
   limiterDb?: number;
   listening?: boolean;
-  isBrowserOutput?: boolean;
 }
 
 export type PedalFlowNode = Node<PedalNodeData, "pedal">;
@@ -32,8 +30,8 @@ function formatLoad(load: number): string {
 
 export const PedalNode = memo(function PedalNode({ data, selected }: NodeProps<PedalFlowNode>) {
   const { node, product, load } = data;
-  const isInput = node.id === "in" || node.kind === "input";
-  const isOutput = node.id === "out" || node.kind === "output";
+  const isInput = node.kind === "input";
+  const isOutput = node.kind === "output";
   const isEffect = !isInput && !isOutput;
   const isMissing = Boolean(node.missing);
 
@@ -45,15 +43,15 @@ export const PedalNode = memo(function PedalNode({ data, selected }: NodeProps<P
 
   const ledOn = isMissing
     ? false
-    : isInput
-      ? !data.isWavInput || Boolean(data.playing)
-      : isOutput
-        ? !node.bypass
-        : !node.bypass;
+    : isEffect
+      ? !node.bypass
+      : Boolean(data.ledActive);
 
-  const peakDb = data.outPeakDb ?? -120;
+  const peakDb = data.peakDb ?? -120;
   const limiterDb = data.limiterDb ?? 0;
   const limiting = limiterDb < -0.1;
+
+  const ledTitle = isEffect ? (node.bypass ? "OFF" : "ON") : ledOn ? "有効" : "停止";
 
   return (
     <div
@@ -79,7 +77,7 @@ export const PedalNode = memo(function PedalNode({ data, selected }: NodeProps<P
       <div className="pedal-node-head">
         <span
           className={`node-led ${ledOn ? "on" : ""} ${isInput || isOutput ? "io" : ""}`}
-          title={node.bypass ? "OFF" : "ON"}
+          title={ledTitle}
         />
         <span className="pedal-node-title">{title}</span>
         {load !== undefined && (
@@ -94,21 +92,37 @@ export const PedalNode = memo(function PedalNode({ data, selected }: NodeProps<P
           <div className="pedal-missing-tag">見つからない</div>
         ) : isInput ? (
           <div className="pedal-io-info">
-            <div className="pedal-io-value" title={data.inputLabel}>
-              {data.inputLabel ?? "入力未選択"}
+            <div className="pedal-io-value" title={data.portLabel}>
+              <span className="pedal-io-port">{data.portLabel ?? "入力未設定"}</span>
+              {data.subLabel && (
+                <span className={`io-state-pill ${ledOn ? "on" : ""}`}>
+                  {data.subLabel}
+                </span>
+              )}
             </div>
-            <div className="pedal-io-sub">
-              {data.isWavInput ? (data.playing ? "▶ 再生中" : "■ 停止中") : "ライブ入力"}
+            <div className="node-meter">
+              <div className="node-meter-bar">
+                <div
+                  className={`node-meter-fill ${peakDb > -3 ? "hot" : ""}`}
+                  style={{ width: `${dbToPercent(peakDb)}%` }}
+                />
+              </div>
+              <div className="node-meter-text">
+                <span>{peakDb > -90 ? `${peakDb.toFixed(1)} dB` : "-∞ dB"}</span>
+              </div>
             </div>
           </div>
         ) : isOutput ? (
           <div className="pedal-io-info">
-            <div className="pedal-io-value" title={data.outputLabel}>
-              {data.outputLabel ?? "出力未選択"}
-              {data.isBrowserOutput && (
-                <span className={`listen-pill ${data.listening ? "on" : ""}`}>
-                  {data.listening ? "聴取中" : "待機"}
+            <div className="pedal-io-value" title={data.portLabel}>
+              <span className="pedal-io-port">{data.portLabel ?? "出力未設定"}</span>
+              {data.listening && (
+                <span className="listen-pill on" title="この端末で聴いている">
+                  🎧
                 </span>
+              )}
+              {!data.listening && data.subLabel && (
+                <span className="io-state-pill">{data.subLabel}</span>
               )}
             </div>
             <div className="node-meter">

@@ -46,6 +46,8 @@ export interface GraphNode {
   y: number;
   bypass: boolean;
   params: Record<string, number>;
+  port: string;
+  sample: string;
   missing?: boolean;
 }
 
@@ -60,9 +62,14 @@ export interface Graph {
   cables: Cable[];
 }
 
-export interface InputInfo {
+export interface InterfaceInfo {
   id: string;
   label: string;
+}
+
+export interface ChannelsInfo {
+  in: number;
+  out: number;
 }
 
 export interface SampleInfo {
@@ -73,28 +80,14 @@ export interface SampleInfo {
   source_channels: number;
 }
 
-export interface OutputInfo {
-  id: string;
-  label: string;
-}
-
-export interface Transport {
-  sample: number;
-  playing: boolean;
-  loop_start: number;
-  loop_end: number;
-}
-
 export interface ServerState {
   t: "state";
   catalog: Catalog;
   graph: Graph;
-  inputs: InputInfo[];
-  input: string;
   samples: SampleInfo[];
-  transport: Transport;
-  outputs: OutputInfo[];
-  output: string;
+  interfaces: InterfaceInfo[];
+  interface: string;
+  channels: ChannelsInfo;
   audio: {
     sample_rate: number;
     channels: number;
@@ -104,21 +97,27 @@ export interface ServerState {
   };
 }
 
+export interface NodeMeter {
+  peak_db: number;
+  limiter_db?: number;
+  playing?: boolean;
+  position?: number;
+  loop_start?: number;
+  loop_end?: number;
+}
+
 export interface Status {
   t: "status";
-  position: number;
-  playing: boolean;
-  in_peak_db: number;
-  out_peak_db: number;
-  limiter_db: number;
   dsp_load: number;
   /** 前回の配信からの、アンプの回路の解が収束しなかった回数 */
   amp_failures: number;
+  /** インターフェースの入力が足りなかったサンプル数（直近 100ms） */
+  input_underruns?: number;
   clients: number;
   /** 各ノードの処理時間の、実時間に対する比（直近 100ms の最大） */
   node_loads?: Record<string, number>;
-  /** USB 入力が足りなかった回数（直近 100ms） */
-  input_underruns?: number;
+  /** 各入出力ノードの計測値 */
+  node_meters?: Record<string, NodeMeter>;
 }
 
 export type Command =
@@ -129,13 +128,13 @@ export type Command =
   | { t: "disconnect"; id: string }
   | { t: "node_param"; id: string; param: string; v: number }
   | { t: "node_bypass"; id: string; on: boolean }
-  | { t: "input"; id: string }
-  | { t: "play"; playing: boolean }
-  | { t: "sample"; id: number }
-  | { t: "loop"; start: number; end: number }
-  | { t: "seek"; pos: number }
-  | { t: "output"; id: string }
-  | { t: "listen"; on: boolean };
+  | { t: "node_port"; id: string; port: string }
+  | { t: "node_sample"; id: string; sample: number }
+  | { t: "play"; id?: string; playing: boolean }
+  | { t: "loop"; id: string; start: number; end: number }
+  | { t: "seek"; id: string; pos: number }
+  | { t: "interface"; id: string }
+  | { t: "listen"; on: boolean; out?: string };
 
 export interface Handlers {
   onState: (s: ServerState) => void;
@@ -152,6 +151,7 @@ export class Connection {
   private retry = 0;
   private closed = false;
   private listening = false;
+  private listeningOut: string | undefined = undefined;
 
   constructor(private h: Handlers) {
     this.open();
@@ -164,7 +164,13 @@ export class Connection {
     ws.onopen = () => {
       this.retry = 0;
       this.h.onConnection(true);
-      if (this.listening) this.send({ t: "listen", on: true });
+      if (this.listening) {
+        this.send(
+          this.listeningOut
+            ? { t: "listen", on: true, out: this.listeningOut }
+            : { t: "listen", on: true },
+        );
+      }
     };
     ws.onmessage = (e) => {
       if (typeof e.data !== "string") {
@@ -206,9 +212,10 @@ export class Connection {
     }
   }
 
-  listen(on: boolean) {
+  listen(on: boolean, out?: string) {
     this.listening = on;
-    this.send({ t: "listen", on });
+    this.listeningOut = on ? out : undefined;
+    this.send(on && out ? { t: "listen", on: true, out } : { t: "listen", on });
   }
 
   close() {
