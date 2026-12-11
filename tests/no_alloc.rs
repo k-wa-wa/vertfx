@@ -11,6 +11,7 @@ use vertfx::dsp::nam::NamModel;
 use vertfx::dsp::nodes::Resources;
 use vertfx::engine::{Engine, MAX_BLOCK, Shared};
 use vertfx::graph::GraphStore;
+use vertfx::rig::Capture;
 use vertfx::wav::Sample;
 
 struct CountingAlloc;
@@ -72,44 +73,61 @@ fn render_does_not_allocate() {
         nams: vec![nam("wavenet_a1_standard"), nam("lstm")],
         irs: vec![ir("x", 0), ir("y", 5)],
     });
-    let graph = GraphStore::load(None, res, MAX_BLOCK).unwrap();
-    // in → BD-2 → NAM → IR → out と、in → 簡易キャビ → out の並列
+    let samples = Arc::new(vec![
+        Arc::new(sample("a", 48000)),
+        Arc::new(sample("b", 30000)),
+    ]);
+    let graph = GraphStore::load(None, res, samples, MAX_BLOCK).unwrap();
+    let (input, out) = ("n1", "n2");
+    // WAV → BD-2 → NAM → IR → ブラウザ出力 と、WAV → 簡易キャビ → ブラウザ出力 の並列。
+    // インターフェースの入力 2 → インターフェースの出力 1
     let bd2 = graph.add_node("bd2", 0.0, 0.0).unwrap();
     let amp = graph.add_node("nam:wavenet_a1_standard", 0.0, 0.0).unwrap();
     let cab = graph.add_node("ir:x", 0.0, 0.0).unwrap();
     let eq = graph.add_node("cab_eq", 0.0, 0.0).unwrap();
-    graph.connect("in", &bd2).unwrap();
+    graph.connect(input, &bd2).unwrap();
     graph.connect(&bd2, &amp).unwrap();
     graph.connect(&amp, &cab).unwrap();
-    graph.connect(&cab, "out").unwrap();
-    graph.connect("in", &eq).unwrap();
-    graph.connect(&eq, "out").unwrap();
+    graph.connect(&cab, out).unwrap();
+    graph.connect(input, &eq).unwrap();
+    graph.connect(&eq, out).unwrap();
+    let dev_in = graph.add_node("input", 0.0, 0.0).unwrap();
+    graph.set_port(&dev_in, "ch:2").unwrap();
+    let dev_out = graph.add_node("output", 0.0, 0.0).unwrap();
+    graph.set_port(&dev_out, "ch:1").unwrap();
+    graph.connect(&dev_in, &dev_out).unwrap();
 
-    let shared = Arc::new(Shared::new(
-        vec![sample("a", 48000), sample("b", 30000)],
-        graph,
-    ));
-    let mut engine = Engine::new(shared.clone());
-    let mut out = vec![0f32; 480];
-    shared.playing.store(true, Ordering::Relaxed);
-
+    let (mut rec, cons) = rtrb::RingBuffer::new(48000 * 2);
+    let shared = Arc::new(Shared::new(graph));
+    let mut engine = Engine::new(
+        shared.clone(),
+        Some(Capture {
+            ring: cons,
+            channels: 2,
+        }),
+    );
+    let mut buf = vec![0f32; 480 * 2];
     let g = &shared.graph;
+    g.play(None, true).unwrap();
+
     let mut extra: Option<String> = None;
     let mut cable: Option<String> = None;
+    let mut heard = 0f32;
+    let mut browser_peak = -120f64;
     for i in 0..300 {
-        // 制御スレッドの操作（ヒープを使ってよい）: つまみ・ON/OFF・配線・ノードの追加と削除
+        // 制御スレッドの操作（ヒープを使ってよい）: つまみ・ON/OFF・配線・ノードの追加と削除・再生の操作
         g.set_param(&bd2, "gain", (i % 10) as f64 / 10.0).unwrap();
         g.set_param(&bd2, "tone_cap_nf", 18.0 + i as f64 * 0.2)
             .unwrap();
         g.set_param(&amp, "input_db", (i % 5) as f64).unwrap();
-        g.set_param("out", "master_db", -((i % 6) as f64)).unwrap();
+        g.set_param(out, "master_db", -((i % 6) as f64)).unwrap();
         g.set_bypass(&bd2, (i / 50) % 2 == 1).unwrap();
         if i % 40 == 10 {
             let id = g.add_node("lstm_missing_check", 0.0, 0.0);
             assert!(id.is_err(), "知らない製品は置けない");
             let n = g.add_node("nam:lstm", 0.0, 0.0).unwrap();
             cable = Some(g.connect(&bd2, &n).unwrap());
-            g.connect(&n, "out").unwrap();
+            g.connect(&n, out).unwrap();
             extra = Some(n);
         }
         if i % 40 == 25 {
@@ -120,20 +138,39 @@ fn render_does_not_allocate() {
                 g.remove_node(&n).unwrap();
             }
         }
+        if i % 60 == 30 {
+            // 出力ノードの追加と削除（ブラウザへの受け口も増減する）
+            let o = g.add_node("output", 0.0, 0.0).unwrap();
+            g.connect(&eq, &o).unwrap();
+            g.remove_node(&o).unwrap();
+        }
         if i == 100 {
-            shared.current.store(1, Ordering::Relaxed);
+            g.set_sample(input, 1).unwrap();
         }
         if i == 150 {
-            shared.loop_start.store(1000, Ordering::Relaxed);
-            shared.loop_end.store(9000, Ordering::Relaxed);
+            g.set_loop(input, 0.02, 0.2).unwrap();
         }
         if i == 200 {
-            shared.seek.store(5000, Ordering::Relaxed);
+            g.seek(input, 0.1).unwrap();
+            g.set_port(&dev_out, "ch:2").unwrap();
         }
+        for k in 0..480 {
+            let _ = rec.push(0.0);
+            let _ = rec.push(((k as f32) * 0.07).sin() * 0.2);
+        }
+        buf.fill(0.0);
         COUNTING.with(|c| c.set(true));
-        engine.render(&mut out);
+        engine.render(480, Some((&mut buf, 2)));
         COUNTING.with(|c| c.set(false));
+        heard = heard.max(buf.iter().fold(0f32, |m, v| m.max(v.abs())));
+        // ブラウザへ配る係の代わりに読み捨てる
+        for t in g.taps().iter_mut() {
+            let n = t.ring.slots();
+            t.ring.read_chunk(n).unwrap().commit_all();
+        }
         let _ = g.take_loads();
+        let m = g.take_meters();
+        browser_peak = browser_peak.max(m[out]["peak_db"].as_f64().unwrap());
     }
 
     assert_eq!(
@@ -141,6 +178,7 @@ fn render_does_not_allocate() {
         0,
         "Engine::render がヒープを確保・解放した"
     );
-    assert!(out.iter().all(|v| v.is_finite()));
-    assert!(out.iter().any(|v| v.abs() > 1e-4), "音が出ていない");
+    assert!(buf.iter().all(|v| v.is_finite()));
+    assert!(heard > 0.1, "インターフェースへ音が出ていない");
+    assert!(browser_peak > -60.0, "ブラウザ出力に音が出ていない");
 }

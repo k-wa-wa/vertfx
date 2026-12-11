@@ -1,21 +1,29 @@
 //! 配線（グラフ）の管理。制御スレッドで動く。
 //!
-//! ノード・ケーブル・置き場所・つまみの値を持ち、ファイルに保存する。
+//! ノード（入力・エフェクト・出力）・ケーブル・置き場所・つまみの値を持ち、ファイルに保存する。
 //! 変更は、走っている Rig へ命令（`rig::Cmd`）で渡す。仕様は docs/graph.md にある。
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
+use crate::dsp::bd2::BASE_RATE;
 use crate::dsp::nodes::{Missing, NodeDsp, Resources};
-use crate::rig::{Cmd, IN, Link, MAX_NODES, NodeShared, Rig, Slot, Topo};
+use crate::rig::{
+    BROWSER_RING, Capture, Cmd, Link, MAX_CHANNELS, MAX_NODES, NodeShared, PORT_DEFAULT, Rig, Slot,
+    Topo,
+};
+use crate::wav::Sample;
 
-pub const IN_ID: &str = "in";
-pub const OUT_ID: &str = "out";
+pub const INPUT: &str = "input";
+pub const OUTPUT: &str = "output";
+/// オーディオインターフェースを選んでいないこと
+pub const NO_INTERFACE: &str = "none";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NodeDesc {
@@ -27,9 +35,19 @@ pub struct NodeDesc {
     pub bypass: bool,
     #[serde(default)]
     pub params: BTreeMap<String, f64>,
+    /// 入出力の port（入力: wav / ch:<n>、出力: browser / ch:<n>）。エフェクトは空
+    #[serde(default)]
+    pub port: String,
+    /// WAV の入力の音源名。それ以外は空
+    #[serde(default)]
+    pub sample: String,
     /// 製品が見つからない（保存はしない）
-    #[serde(default, skip_deserializing)]
+    #[serde(default, skip_serializing_if = "is_false", skip_deserializing)]
     pub missing: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -46,13 +64,13 @@ pub struct GraphFile {
     pub cables: Vec<Cable>,
     #[serde(default)]
     pub next_id: u64,
-    /// 入力の選択（"wav" か "device:<id>"）
-    #[serde(default = "default_input")]
-    pub input: String,
+    /// オーディオインターフェースの選択（none か device:<id>）
+    #[serde(default = "default_interface")]
+    pub interface: String,
 }
 
-fn default_input() -> String {
-    "wav".into()
+fn default_interface() -> String {
+    NO_INTERFACE.into()
 }
 
 /// UI へ送る形
@@ -63,9 +81,15 @@ pub struct GraphView<'a> {
 }
 
 struct Live {
-    /// エフェクトの番号（入出力は None）
-    slot: Option<u16>,
+    slot: u16,
     shared: Arc<NodeShared>,
+}
+
+/// ブラウザ出力から配る音の受け口
+pub struct Tap {
+    pub id: String,
+    pub ring: rtrb::Consumer<f32>,
+    pub seq: u32,
 }
 
 struct Inner {
@@ -78,15 +102,39 @@ struct Inner {
 pub struct GraphStore {
     inner: Mutex<Inner>,
     res: Arc<Resources>,
+    samples: Arc<Vec<Arc<Sample>>>,
+    /// ブラウザ出力の受け口（配る係が読む）
+    taps: Mutex<Vec<Tap>>,
     path: Option<PathBuf>,
     dirty: AtomicBool,
     max_block: usize,
 }
 
+/// port の文字列を数にする（PORT_DEFAULT か、チャンネルの番号 0..）
+fn port_value(kind: &str, port: &str) -> Result<i32> {
+    let default = if kind == INPUT { "wav" } else { "browser" };
+    if port == default {
+        return Ok(PORT_DEFAULT);
+    }
+    let n: usize = port
+        .strip_prefix("ch:")
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| anyhow!("{kind} の port は {default} か ch:<番号>: {port}"))?;
+    if n == 0 || n > MAX_CHANNELS {
+        bail!("チャンネルは 1〜{MAX_CHANNELS}: {port}");
+    }
+    Ok(n as i32 - 1)
+}
+
 impl GraphStore {
-    /// path のファイルがあれば読み込む。無ければ入力と出力だけの配線から始める。
+    /// path のファイルがあれば読み込む。無ければ WAV の入力 1 つとブラウザの出力 1 つから始める。
     /// path が None なら保存しない（テスト用）
-    pub fn load(path: Option<&Path>, res: Arc<Resources>, max_block: usize) -> Result<Self> {
+    pub fn load(
+        path: Option<&Path>,
+        res: Arc<Resources>,
+        samples: Arc<Vec<Arc<Sample>>>,
+        max_block: usize,
+    ) -> Result<Self> {
         let mut file = match path {
             Some(p) if p.exists() => {
                 let text = std::fs::read_to_string(p)
@@ -94,27 +142,18 @@ impl GraphStore {
                 serde_json::from_str::<GraphFile>(&text)
                     .with_context(|| format!("配線のファイルを解釈できない: {}", p.display()))?
             }
-            _ => GraphFile {
-                input: default_input(),
-                ..Default::default()
-            },
+            _ => initial(&samples),
         };
-        normalize(&mut file, &res);
+        normalize(&mut file, &res, &samples);
         let mut live = HashMap::new();
         let mut free: Vec<u16> = (0..MAX_NODES as u16).rev().collect();
         for n in &file.nodes {
-            let specs = res.params_of(&n.kind).unwrap_or(&[]);
-            let values: Vec<f64> = specs.iter().map(|s| n.params[s.id]).collect();
-            let slot = if n.id == IN_ID || n.id == OUT_ID {
-                None
-            } else {
-                Some(free.pop().ok_or_else(|| anyhow!("ノードが多すぎる"))?)
-            };
+            let slot = free.pop().ok_or_else(|| anyhow!("ノードが多すぎる"))?;
             live.insert(
                 n.id.clone(),
                 Live {
                     slot,
-                    shared: Arc::new(NodeShared::new(&values, n.bypass)),
+                    shared: Arc::new(make_shared(&res, &samples, n)),
                 },
             );
         }
@@ -126,6 +165,8 @@ impl GraphStore {
                 link: None,
             }),
             res,
+            samples,
+            taps: Mutex::new(Vec::new()),
             path: path.map(Path::to_path_buf),
             dirty: AtomicBool::new(false),
             max_block,
@@ -136,38 +177,66 @@ impl GraphStore {
         &self.res
     }
 
-    /// 今の配線で Rig を作る（部品を全部作るので重い）。走っている Rig への口を差し替える
-    pub fn build_rig(&self, input_ring: Option<rtrb::Consumer<f32>>) -> Rig {
+    pub fn samples(&self) -> &Arc<Vec<Arc<Sample>>> {
+        &self.samples
+    }
+
+    /// ブラウザ出力の受け口（配る係が、ロックしたまま読む）
+    pub fn taps(&self) -> MutexGuard<'_, Vec<Tap>> {
+        self.taps.lock().unwrap()
+    }
+
+    /// 今の配線で Rig を作る（部品を全部作るので重い）。走っている Rig への口と、ブラウザ出力の受け口を差し替える
+    pub fn build_rig(&self, capture: Option<Capture>) -> Rig {
         let mut g = self.inner.lock().unwrap();
         let mut slots: Vec<Option<Box<Slot>>> = (0..MAX_NODES).map(|_| None).collect();
+        let mut taps = Vec::new();
         for n in &g.file.nodes {
             let l = &g.live[&n.id];
-            if let Some(i) = l.slot {
-                let dsp = self.create(&n.kind);
-                slots[i as usize] = Some(Slot::new(dsp, l.shared.clone(), self.max_block));
-            }
+            let (slot, tap) = self.make_slot(&n.kind, &n.id, l.shared.clone());
+            slots[l.slot as usize] = Some(slot);
+            taps.extend(tap);
         }
         let topo = compile(&g);
         let (rig, link) = Rig::new(
             slots,
             Box::new(topo),
-            g.live[IN_ID].shared.clone(),
-            g.live[OUT_ID].shared.clone(),
-            input_ring,
+            self.samples.clone(),
+            capture,
             self.max_block,
         );
         g.link = Some(link);
+        *self.taps.lock().unwrap() = taps;
         rig
     }
 
-    fn create(&self, kind: &str) -> Box<dyn NodeDsp> {
-        self.res
-            .create(kind, self.max_block)
-            .unwrap_or_else(|| Box::new(Missing))
+    /// ノードの部品を作る（重いこともある）。出力ならブラウザへ配る受け口も返す
+    fn make_slot(&self, kind: &str, id: &str, shared: Arc<NodeShared>) -> (Box<Slot>, Option<Tap>) {
+        match kind {
+            INPUT => (Slot::input(shared, self.max_block), None),
+            OUTPUT => {
+                let (prod, cons) = rtrb::RingBuffer::new(BROWSER_RING);
+                (
+                    Slot::output(shared, prod, self.max_block),
+                    Some(Tap {
+                        id: id.to_string(),
+                        ring: cons,
+                        seq: 0,
+                    }),
+                )
+            }
+            _ => {
+                let dsp: Box<dyn NodeDsp> = self
+                    .res
+                    .create(kind, self.max_block)
+                    .unwrap_or_else(|| Box::new(Missing));
+                (Slot::effect(dsp, shared, self.max_block), None)
+            }
+        }
     }
 
     /// UI へ送る配線（JSON）
-    pub fn view(&self) -> serde_json::Value {
+    pub fn view(&self) -> Value {
         let g = self.inner.lock().unwrap();
         serde_json::to_value(GraphView {
             nodes: &g.file.nodes,
@@ -176,33 +245,45 @@ impl GraphStore {
         .expect("配線は JSON にできる")
     }
 
-    pub fn input(&self) -> String {
-        self.inner.lock().unwrap().file.input.clone()
+    pub fn interface(&self) -> String {
+        self.inner.lock().unwrap().file.interface.clone()
     }
 
-    pub fn set_input(&self, id: &str) {
-        let mut g = self.inner.lock().unwrap();
-        g.file.input = id.to_string();
-        drop(g);
+    pub fn set_interface(&self, id: &str) {
+        self.inner.lock().unwrap().file.interface = id.to_string();
         self.save();
     }
 
-    /// USB 入力の受け口を走っている Rig へ渡す
-    pub fn send_input(&self, ring: Option<rtrb::Consumer<f32>>) -> Result<()> {
-        let mut g = self.inner.lock().unwrap();
-        send(&mut g, Cmd::Input(ring))
+    /// ブラウザ出力のノードの id（置いた順）
+    pub fn browser_outputs(&self) -> Vec<String> {
+        let g = self.inner.lock().unwrap();
+        g.file
+            .nodes
+            .iter()
+            .filter(|n| n.kind == OUTPUT && n.port == "browser")
+            .map(|n| n.id.clone())
+            .collect()
     }
 
     pub fn add_node(&self, kind: &str, x: f64, y: f64) -> Result<String> {
-        if kind == "input" || kind == "output" {
-            bail!("入力・出力は増やせない");
+        if self.res.params_of(kind).is_none() {
+            bail!("知らない製品: {kind}");
         }
-        let specs = self
-            .res
-            .params_of(kind)
-            .ok_or_else(|| anyhow!("知らない製品: {kind}"))?;
+        let mut desc = NodeDesc {
+            id: String::new(),
+            kind: kind.to_string(),
+            x,
+            y,
+            bypass: false,
+            params: BTreeMap::new(),
+            port: String::new(),
+            sample: String::new(),
+            missing: false,
+        };
+        fill_node(&mut desc, &self.res, &self.samples);
+        let shared = Arc::new(make_shared(&self.res, &self.samples, &desc));
         // 部品は重いことがあるので、ロックの外で作る
-        let dsp = self.create(kind);
+        let (slot_box, tap) = self.make_slot(kind, "", shared.clone());
         let mut g = self.inner.lock().unwrap();
         let slot = g
             .free
@@ -210,41 +291,26 @@ impl GraphStore {
             .ok_or_else(|| anyhow!("置けるのは {MAX_NODES} 個まで"))?;
         g.file.next_id += 1;
         let id = format!("n{}", g.file.next_id);
-        let params: BTreeMap<String, f64> = specs
-            .iter()
-            .map(|s| (s.id.to_string(), s.default))
-            .collect();
-        let values: Vec<f64> = specs.iter().map(|s| s.default).collect();
-        let shared = Arc::new(NodeShared::new(&values, false));
-        g.file.nodes.push(NodeDesc {
-            id: id.clone(),
-            kind: kind.to_string(),
-            x,
-            y,
-            bypass: false,
-            params,
-            missing: false,
-        });
-        g.live.insert(
-            id.clone(),
-            Live {
-                slot: Some(slot),
-                shared: shared.clone(),
-            },
-        );
-        let r = send(
-            &mut g,
-            Cmd::Install(slot, Slot::new(dsp, shared, self.max_block)),
-        );
+        desc.id = id.clone();
+        g.file.nodes.push(desc);
+        g.live.insert(id.clone(), Live { slot, shared });
+        let running = g.link.is_some();
+        let mut r = send(&mut g, Cmd::Install(slot, slot_box));
+        if r.is_ok() && running && (kind == INPUT || kind == OUTPUT) {
+            // 入出力は、つないでいなくても計算する順番に載る（エフェクトは、つなぐまで載らない）
+            let topo = compile(&g);
+            r = send(&mut g, Cmd::Topo(Box::new(topo)));
+            if let Some(mut t) = tap {
+                t.id = id.clone();
+                self.taps.lock().unwrap().push(t);
+            }
+        }
         drop(g);
         self.save();
         r.map(|_| id)
     }
 
     pub fn remove_node(&self, id: &str) -> Result<()> {
-        if id == IN_ID || id == OUT_ID {
-            bail!("入力・出力は消せない");
-        }
         let mut g = self.inner.lock().unwrap();
         let pos = g
             .file
@@ -256,11 +322,10 @@ impl GraphStore {
         g.file.cables.retain(|c| c.from != id && c.to != id);
         let live = g.live.remove(id).expect("ノードがある");
         let topo = compile(&g);
-        let mut r = send(&mut g, Cmd::Topo(Box::new(topo)));
-        if let Some(slot) = live.slot {
-            r = r.and(send(&mut g, Cmd::Remove(slot)));
-            g.free.push(slot);
-        }
+        let r = send(&mut g, Cmd::Topo(Box::new(topo)))
+            .and_then(|_| send(&mut g, Cmd::Remove(live.slot)));
+        g.free.push(live.slot);
+        self.taps.lock().unwrap().retain(|t| t.id != id);
         drop(g);
         self.save();
         r
@@ -278,11 +343,18 @@ impl GraphStore {
 
     pub fn connect(&self, from: &str, to: &str) -> Result<String> {
         let mut g = self.inner.lock().unwrap();
-        if !g.live.contains_key(from) || !g.live.contains_key(to) {
+        let kind = |id: &str| {
+            g.file
+                .nodes
+                .iter()
+                .find(|n| n.id == id)
+                .map(|n| n.kind.clone())
+        };
+        let (Some(fk), Some(tk)) = (kind(from), kind(to)) else {
             bail!("知らないノードをつなごうとした");
-        }
-        if from == OUT_ID || to == IN_ID {
-            bail!("出力から出す・入力へ入れることはできない");
+        };
+        if fk == OUTPUT || tk == INPUT {
+            bail!("出力ノードから出す・入力ノードへ入れることはできない");
         }
         if from == to {
             bail!("自分自身にはつなげない");
@@ -340,15 +412,110 @@ impl GraphStore {
     }
 
     pub fn set_bypass(&self, id: &str, on: bool) -> Result<()> {
-        if id == IN_ID || id == OUT_ID {
+        let mut g = self.inner.lock().unwrap();
+        let n = node_mut(&mut g, id)?;
+        if n.kind == INPUT || n.kind == OUTPUT {
             bail!("入力・出力は OFF にできない");
         }
-        let mut g = self.inner.lock().unwrap();
-        node_mut(&mut g, id)?.bypass = on;
+        n.bypass = on;
         g.live[id].shared.bypass.store(on, Ordering::Relaxed);
         drop(g);
         self.save();
         Ok(())
+    }
+
+    pub fn set_port(&self, id: &str, port: &str) -> Result<()> {
+        let mut g = self.inner.lock().unwrap();
+        let n = node_mut(&mut g, id)?;
+        if n.kind != INPUT && n.kind != OUTPUT {
+            bail!("port を持つのは入力・出力だけ");
+        }
+        let v = port_value(&n.kind, port)?;
+        n.port = port.to_string();
+        g.live[id].shared.port.store(v, Ordering::Relaxed);
+        drop(g);
+        self.save();
+        Ok(())
+    }
+
+    /// WAV の入力の音源を変える（ループ区間は全体に戻す）
+    pub fn set_sample(&self, id: &str, sample: usize) -> Result<()> {
+        let name = self
+            .samples
+            .get(sample)
+            .map(|s| s.name.clone())
+            .ok_or_else(|| anyhow!("知らない音源: {sample}"))?;
+        let mut g = self.inner.lock().unwrap();
+        let n = node_mut(&mut g, id)?;
+        if n.kind != INPUT {
+            bail!("音源を持つのは入力だけ");
+        }
+        n.sample = name;
+        let w = &g.live[id].shared.wav;
+        w.loop_start.store(0, Ordering::Relaxed);
+        w.loop_end.store(0, Ordering::Relaxed);
+        w.sample.store(sample, Ordering::Relaxed);
+        drop(g);
+        self.save();
+        Ok(())
+    }
+
+    /// WAV の入力を再生・停止する。id が None なら WAV の入力すべて
+    pub fn play(&self, id: Option<&str>, playing: bool) -> Result<()> {
+        let g = self.inner.lock().unwrap();
+        let mut found = false;
+        for n in g.file.nodes.iter().filter(|n| n.kind == INPUT) {
+            if id.is_none_or(|i| i == n.id) {
+                g.live[&n.id]
+                    .shared
+                    .wav
+                    .playing
+                    .store(playing, Ordering::Relaxed);
+                found = true;
+            }
+        }
+        if let Some(i) = id
+            && !found
+        {
+            bail!("入力ではない: {i}");
+        }
+        Ok(())
+    }
+
+    /// ループ区間（秒）。end が 0 なら最後まで
+    pub fn set_loop(&self, id: &str, start: f64, end: f64) -> Result<()> {
+        let rate = BASE_RATE as f64;
+        let s = (start.max(0.0) * rate) as u64;
+        let e = (end.max(0.0) * rate) as u64;
+        if e != 0 && e <= s {
+            bail!("ループの終わりが始まりより前にある");
+        }
+        let sh = self.input_shared(id)?;
+        sh.wav.loop_start.store(s, Ordering::Relaxed);
+        sh.wav.loop_end.store(e, Ordering::Relaxed);
+        Ok(())
+    }
+
+    pub fn seek(&self, id: &str, pos: f64) -> Result<()> {
+        let sh = self.input_shared(id)?;
+        sh.wav
+            .seek
+            .store((pos.max(0.0) * BASE_RATE as f64) as i64, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn input_shared(&self, id: &str) -> Result<Arc<NodeShared>> {
+        let g = self.inner.lock().unwrap();
+        let n = g
+            .file
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .ok_or_else(|| anyhow!("知らないノード: {id}"))?;
+        if n.kind != INPUT {
+            bail!("入力ではない: {id}");
+        }
+        Ok(g.live[id].shared.clone())
     }
 
     /// 各ノードの処理の重さ（直近の最大）を読んで 0 に戻す。0 のものは載せない
@@ -364,6 +531,42 @@ impl GraphStore {
                 (v > 0.0).then(|| (id.clone(), v))
             })
             .collect()
+    }
+
+    /// 入出力の計測値（ピーク・リミッター・WAV の再生の状態）を読んで戻す
+    pub fn take_meters(&self) -> BTreeMap<String, Value> {
+        let g = self.inner.lock().unwrap();
+        let rate = BASE_RATE as f64;
+        let db = |v: f32| if v > 1e-6 { 20.0 * v.log10() } else { -120.0 };
+        let mut out = BTreeMap::new();
+        for n in &g.file.nodes {
+            let s = &g.live[&n.id].shared;
+            let v = match n.kind.as_str() {
+                INPUT => {
+                    let mut v = json!({ "peak_db": db(s.peak.take(0.0)) });
+                    if n.port == "wav" {
+                        let w = &s.wav;
+                        let len = self
+                            .samples
+                            .get(w.sample.load(Ordering::Relaxed))
+                            .map_or(0, |x| x.frames.len());
+                        let (ls, le) = w.loop_range(len);
+                        v["playing"] = json!(w.playing.load(Ordering::Relaxed));
+                        v["position"] = json!(w.position.load(Ordering::Relaxed) as f64 / rate);
+                        v["loop_start"] = json!(ls as f64 / rate);
+                        v["loop_end"] = json!(le as f64 / rate);
+                    }
+                    v
+                }
+                OUTPUT => json!({
+                    "peak_db": db(s.peak.take(0.0)),
+                    "limiter_db": db(s.limiter.take(1.0)),
+                }),
+                _ => continue,
+            };
+            out.insert(n.id.clone(), v);
+        }
+        out
     }
 
     /// つまみの変更がたまっていればファイルに書く
@@ -384,6 +587,21 @@ impl GraphStore {
             tracing::warn!("配線を保存できない（{}）: {e}", path.display());
         }
     }
+}
+
+fn make_shared(res: &Resources, samples: &[Arc<Sample>], n: &NodeDesc) -> NodeShared {
+    let specs = res.params_of(&n.kind).unwrap_or(&[]);
+    let values: Vec<f64> = specs
+        .iter()
+        .map(|s| n.params.get(s.id).copied().unwrap_or(s.default))
+        .collect();
+    let port = if n.kind == INPUT || n.kind == OUTPUT {
+        port_value(&n.kind, &n.port).unwrap_or(PORT_DEFAULT)
+    } else {
+        PORT_DEFAULT
+    };
+    let sample = samples.iter().position(|s| s.name == n.sample).unwrap_or(0);
+    NodeShared::new(&values, n.bypass, port, sample)
 }
 
 fn node_mut<'a>(g: &'a mut Inner, id: &str) -> Result<&'a mut NodeDesc> {
@@ -421,26 +639,34 @@ fn reaches(cables: &[Cable], from: &str, to: &str) -> bool {
     false
 }
 
-/// 出力ノードまでつながっているノードを、上流から順に並べる
+/// 計算するノード（出力ノードと、そこまでつながっているノード、それに入力ノード）を、上流から順に並べる。
+/// 入力ノードは、どこにもつないでいなくてもメーターと再生位置が動くよう、いつも計算する（軽い）
 fn compile(g: &Inner) -> Topo {
     let cables = &g.file.cables;
-    // 出力から上流へたどって、要るノードを集める
     let mut need: HashSet<&str> = HashSet::new();
-    let mut stack = vec![OUT_ID];
+    let mut stack: Vec<&str> = g
+        .file
+        .nodes
+        .iter()
+        .filter(|n| n.kind == OUTPUT)
+        .map(|n| n.id.as_str())
+        .collect();
+    need.extend(stack.iter().copied());
+    need.extend(
+        g.file
+            .nodes
+            .iter()
+            .filter(|n| n.kind == INPUT)
+            .map(|n| n.id.as_str()),
+    );
     while let Some(n) = stack.pop() {
         for c in cables.iter().filter(|c| c.to == n) {
-            if c.from != IN_ID && need.insert(c.from.as_str()) {
+            if need.insert(c.from.as_str()) {
                 stack.push(c.from.as_str());
             }
         }
     }
-    let src = |id: &str| -> Option<u16> {
-        if id == IN_ID {
-            Some(IN)
-        } else {
-            g.live.get(id).and_then(|l| l.slot)
-        }
-    };
+    let slot = |id: &str| g.live.get(id).map(|l| l.slot);
     let mut topo = Topo::empty();
     // 上流が全部並んだものから並べる（ループはつなぐときに断っている）
     let mut placed: HashSet<&str> = HashSet::new();
@@ -456,15 +682,15 @@ fn compile(g: &Inner) -> Topo {
         left.retain(|&id| {
             let ready = cables
                 .iter()
-                .filter(|c| c.to == id && c.from != IN_ID)
+                .filter(|c| c.to == id && need.contains(c.from.as_str()))
                 .all(|c| placed.contains(c.from.as_str()));
             if ready {
-                let slot = src(id).expect("エフェクトは番号を持つ");
-                topo.order.push(slot);
-                topo.inputs[slot as usize] = cables
+                let s = slot(id).expect("ノードは番号を持つ");
+                topo.order.push(s);
+                topo.inputs[s as usize] = cables
                     .iter()
-                    .filter(|c| c.to == id)
-                    .filter_map(|c| src(&c.from))
+                    .filter(|c| c.to == id && need.contains(c.from.as_str()))
+                    .filter_map(|c| slot(&c.from))
                     .collect();
                 placed.insert(id);
             }
@@ -475,23 +701,77 @@ fn compile(g: &Inner) -> Topo {
             break;
         }
     }
-    topo.out_inputs = cables
-        .iter()
-        .filter(|c| c.to == OUT_ID)
-        .filter_map(|c| src(&c.from))
-        .collect();
     topo
 }
 
-/// 読み込んだ配線を整える: 入出力を必ず置く、つまみの値を範囲に収めて足りない分を既定値で埋める、
-/// 知らないノードへのケーブル・ループを外す
-fn normalize(file: &mut GraphFile, res: &Resources) {
-    if !file.nodes.iter().any(|n| n.id == IN_ID) {
-        file.nodes.insert(0, io_node(IN_ID, "input", 40.0, 240.0));
+/// ファイルが無いときの配線: WAV の入力 1 つとブラウザの出力 1 つ（つながっていない）
+fn initial(samples: &[Arc<Sample>]) -> GraphFile {
+    let input = NodeDesc {
+        id: "n1".into(),
+        kind: INPUT.into(),
+        x: 40.0,
+        y: 240.0,
+        bypass: false,
+        params: BTreeMap::new(),
+        port: "wav".into(),
+        sample: samples.first().map(|s| s.name.clone()).unwrap_or_default(),
+        missing: false,
+    };
+    let output = NodeDesc {
+        id: "n2".into(),
+        kind: OUTPUT.into(),
+        x: 420.0,
+        port: "browser".into(),
+        sample: String::new(),
+        ..input.clone()
+    };
+    GraphFile {
+        nodes: vec![input, output],
+        cables: vec![],
+        next_id: 2,
+        interface: default_interface(),
     }
-    if !file.nodes.iter().any(|n| n.id == OUT_ID) {
-        file.nodes.push(io_node(OUT_ID, "output", 900.0, 240.0));
+}
+
+/// つまみの値を範囲に収めて足りない分を既定値で埋め、入出力の port と音源を整える
+fn fill_node(n: &mut NodeDesc, res: &Resources, samples: &[Arc<Sample>]) {
+    let Some(specs) = res.params_of(&n.kind) else {
+        tracing::warn!(
+            "製品が見つからないノードがある（{} の {}）。無音を出す",
+            n.id,
+            n.kind
+        );
+        // 製品が戻ってきたときのために値は残す
+        n.missing = true;
+        return;
+    };
+    let old = std::mem::take(&mut n.params);
+    for s in specs {
+        let v = old.get(s.id).map_or(s.default, |v| s.clamp(*v));
+        n.params.insert(s.id.to_string(), v);
     }
+    match n.kind.as_str() {
+        INPUT | OUTPUT => {
+            if port_value(&n.kind, &n.port).is_err() {
+                n.port = if n.kind == INPUT { "wav" } else { "browser" }.into();
+            }
+            if n.kind == INPUT {
+                if !samples.iter().any(|s| s.name == n.sample) {
+                    n.sample = samples.first().map(|s| s.name.clone()).unwrap_or_default();
+                }
+            } else {
+                n.sample.clear();
+            }
+        }
+        _ => {
+            n.port.clear();
+            n.sample.clear();
+        }
+    }
+}
+
+/// 読み込んだ配線を整える: ノードを整え、知らないノードへのケーブル・ループを外す
+fn normalize(file: &mut GraphFile, res: &Resources, samples: &[Arc<Sample>]) {
     let mut seen = HashSet::new();
     file.nodes.retain(|n| {
         let ok = seen.insert(n.id.clone());
@@ -500,41 +780,25 @@ fn normalize(file: &mut GraphFile, res: &Resources) {
         }
         ok
     });
-    for n in &mut file.nodes {
-        if n.id == IN_ID {
-            n.kind = "input".into();
-        } else if n.id == OUT_ID {
-            n.kind = "output".into();
-        }
-        let specs = match res.params_of(&n.kind) {
-            Some(s) => s,
-            None => {
-                tracing::warn!(
-                    "製品が見つからないノードがある（{} の {}）。無音を出す",
-                    n.id,
-                    n.kind
-                );
-                n.missing = true;
-                &[]
-            }
-        };
-        let old = std::mem::take(&mut n.params);
-        for s in specs {
-            let v = old.get(s.id).map_or(s.default, |v| s.clamp(*v));
-            n.params.insert(s.id.to_string(), v);
-        }
-        if n.missing {
-            // 製品が戻ってきたときのために値は残す
-            n.params = old;
-        }
+    if file.nodes.len() > MAX_NODES {
+        tracing::warn!("ノードが {MAX_NODES} 個を超えている。超えた分を外す");
+        file.nodes.truncate(MAX_NODES);
     }
-    let ids: HashSet<String> = file.nodes.iter().map(|n| n.id.clone()).collect();
+    for n in &mut file.nodes {
+        fill_node(n, res, samples);
+    }
+    let kinds: HashMap<String, String> = file
+        .nodes
+        .iter()
+        .map(|n| (n.id.clone(), n.kind.clone()))
+        .collect();
     let mut kept: Vec<Cable> = Vec::new();
     for c in std::mem::take(&mut file.cables) {
-        let ok = ids.contains(&c.from)
-            && ids.contains(&c.to)
-            && c.from != OUT_ID
-            && c.to != IN_ID
+        let ends_ok = matches!(
+            (kinds.get(&c.from), kinds.get(&c.to)),
+            (Some(f), Some(t)) if f != OUTPUT && t != INPUT
+        );
+        let ok = ends_ok
             && c.from != c.to
             && !kept.iter().any(|k| k.from == c.from && k.to == c.to)
             && !reaches(&kept, &c.to, &c.from);
@@ -555,16 +819,4 @@ fn normalize(file: &mut GraphFile, res: &Resources) {
         .max()
         .unwrap_or(0);
     file.next_id = file.next_id.max(max_id);
-}
-
-fn io_node(id: &str, kind: &str, x: f64, y: f64) -> NodeDesc {
-    NodeDesc {
-        id: id.into(),
-        kind: kind.into(),
-        x,
-        y,
-        bypass: false,
-        params: BTreeMap::new(),
-        missing: false,
-    }
 }

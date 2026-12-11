@@ -14,8 +14,7 @@ use vertfx::dsp::nam::{self, NamModel};
 use vertfx::dsp::nodes::Resources;
 use vertfx::engine::{MAX_BLOCK, Shared};
 use vertfx::graph::GraphStore;
-use vertfx::input;
-use vertfx::output::{self, OutputManager};
+use vertfx::output::{self, AudioManager};
 use vertfx::params::{self, PARAMS, SharedParams};
 use vertfx::server::{self, App};
 use vertfx::wav;
@@ -43,12 +42,12 @@ enum Cmd {
         /// NAM のモデル（.nam）を置いたディレクトリ
         #[arg(long, env = "VERTFX_NAMS", default_value = "nams")]
         nams: PathBuf,
-        /// 配線を保存するファイル（無ければ入力と出力だけから始める）
+        /// 配線を保存するファイル（無ければ WAV の入力とブラウザの出力だけから始める）
         #[arg(long, env = "VERTFX_GRAPH", default_value = "graph.json")]
         graph: PathBuf,
-        /// 起動時の出し先（browser か、devices で表示される id）
-        #[arg(long, default_value = output::BROWSER_ID)]
-        output: String,
+        /// 起動時のオーディオインターフェース（none か、devices で表示される id）。省くと前回のもの
+        #[arg(long)]
+        interface: Option<String>,
     },
     /// WAV をオフラインで処理する（48kHz・モノラル・32bit float で書き出す）
     Render {
@@ -74,7 +73,7 @@ enum Cmd {
         #[arg(long = "set", value_name = "ID=VALUE")]
         sets: Vec<String>,
     },
-    /// 出し先の一覧を表示する
+    /// オーディオインターフェースの一覧を表示する
     Devices,
     /// パラメータの一覧を表示する
     Params,
@@ -90,8 +89,8 @@ fn main() -> Result<()> {
             irs,
             nams,
             graph,
-            output,
-        } => serve(listen, samples, irs, nams, graph, output),
+            interface,
+        } => serve(listen, samples, irs, nams, graph, interface),
         Cmd::Render {
             input,
             output,
@@ -106,7 +105,7 @@ fn main() -> Result<()> {
             sets,
         } => bench(seconds, irs, nams, sets),
         Cmd::Devices => {
-            for o in output::list_outputs() {
+            for o in output::list_interfaces() {
                 println!("{}\t{}", o.id, o.label);
             }
             Ok(())
@@ -245,7 +244,7 @@ fn serve(
     irs_dir: PathBuf,
     nams_dir: PathBuf,
     graph_path: PathBuf,
-    output_id: String,
+    interface: Option<String>,
 ) -> Result<()> {
     let t0 = Instant::now();
     let samples = wav::load_dir(&samples_dir)?;
@@ -272,33 +271,24 @@ fn serve(
         nams,
         irs: irs.into_iter().map(Arc::new).collect(),
     });
-    let graph = GraphStore::load(Some(&graph_path), res, MAX_BLOCK)?;
+    let samples = Arc::new(samples.into_iter().map(Arc::new).collect());
+    let graph = GraphStore::load(Some(&graph_path), res, samples, MAX_BLOCK)?;
     tracing::info!("配線: {}", graph_path.display());
-    let input_list = input::list_inputs();
-    let saved_input = graph.input();
-    let shared = Arc::new(Shared::new(samples, graph));
-    if saved_input != input::WAV_ID {
-        // 前回の入力デバイスを開く。開けなければ WAV のままにして知らせる
-        match shared.input.select(&saved_input) {
-            Ok(ring) => shared.graph.send_input(ring)?,
-            Err(e) => {
-                tracing::warn!("前回の入力 {saved_input} を開けない。WAV にする: {e:#}");
-                shared.input.select(input::WAV_ID)?;
-                shared.graph.set_input(input::WAV_ID);
-            }
-        }
-    }
-    let (audio_tx, _) = broadcast::channel(64);
+    let interface = interface.unwrap_or_else(|| graph.interface());
+    let shared = Arc::new(Shared::new(graph));
+    let (audio_tx, _) = broadcast::channel(256);
     let (events_tx, _) = broadcast::channel(256);
     let app = Arc::new(App {
         shared: shared.clone(),
-        outputs: OutputManager::new(shared, audio_tx.clone()),
+        audio: AudioManager::new(shared, audio_tx.clone()),
         audio_tx,
         events_tx,
-        output_list: output::list_outputs(),
-        input_list,
+        interface_list: output::list_interfaces(),
     });
-    app.outputs.select(&output_id)?;
+    // 開けなければ「なし」で回して知らせる（保存した選択は書き換えない。挿し直して選び直せばよい）
+    if let Err(e) = app.audio.select(&interface) {
+        tracing::warn!("{e:#}");
+    }
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

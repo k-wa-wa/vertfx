@@ -16,7 +16,6 @@ use axum::extract::{Path, State};
 use axum::http::{StatusCode, Uri, header};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::get;
-use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use rust_embed::RustEmbed;
 use serde::Deserialize;
@@ -26,8 +25,7 @@ use tokio::sync::broadcast;
 use crate::dsp::bd2::BASE_RATE;
 use crate::dsp::nodes::GENRES;
 use crate::engine::Shared;
-use crate::input::InputInfo;
-use crate::output::{self, FRAME_SAMPLES, OutputManager};
+use crate::output::{AudioManager, AudioPacket, FRAME_SAMPLES, InterfaceInfo};
 
 #[derive(RustEmbed)]
 #[folder = "web/dist"]
@@ -35,14 +33,12 @@ struct Assets;
 
 pub struct App {
     pub shared: Arc<Shared>,
-    pub outputs: OutputManager,
-    pub audio_tx: broadcast::Sender<Bytes>,
+    pub audio: AudioManager,
+    pub audio_tx: broadcast::Sender<Arc<AudioPacket>>,
     /// 全クライアントへ配る JSON（状態の変化と、定期的な計測値）
     pub events_tx: broadcast::Sender<String>,
-    /// 起動時に列挙した出し先（ALSA の列挙は遅く、ログも出すので毎回はしない）
-    pub output_list: Vec<output::OutputInfo>,
-    /// 起動時に列挙した入力（WAV ＋ 入力デバイス）
-    pub input_list: Vec<InputInfo>,
+    /// 起動時に列挙したインターフェース（ALSA の列挙は遅く、ログも出すので毎回はしない）
+    pub interface_list: Vec<InterfaceInfo>,
 }
 
 pub async fn serve(app: Arc<App>, addr: SocketAddr) -> Result<()> {
@@ -93,7 +89,8 @@ async fn static_handler(uri: Uri) -> Response {
 fn state_json(app: &App) -> Value {
     let sh = &app.shared;
     let samples: Vec<Value> = sh
-        .samples
+        .graph
+        .samples()
         .iter()
         .enumerate()
         .map(|(i, s)| {
@@ -106,10 +103,7 @@ fn state_json(app: &App) -> Value {
             })
         })
         .collect();
-    let cur = sh.current.load(Ordering::Relaxed);
-    let len = sh.samples.get(cur).map(|s| s.frames.len()).unwrap_or(0);
-    let (ls, le) = sh.loop_range(len);
-    let rate = BASE_RATE as f64;
+    let (ch_in, ch_out) = app.audio.channels();
     json!({
         "t": "state",
         "catalog": {
@@ -117,24 +111,17 @@ fn state_json(app: &App) -> Value {
             "products": sh.graph.resources().catalog(),
         },
         "graph": sh.graph.view(),
-        "inputs": app.input_list,
-        "input": sh.input.current(),
         "samples": samples,
-        "transport": {
-            "sample": cur,
-            "playing": sh.playing.load(Ordering::Relaxed),
-            "loop_start": ls as f64 / rate,
-            "loop_end": le as f64 / rate,
-        },
-        "outputs": app.output_list,
-        "output": app.outputs.current(),
+        "interfaces": app.interface_list,
+        "interface": app.audio.current(),
+        "channels": { "in": ch_in, "out": ch_out },
         "audio": { "sample_rate": BASE_RATE, "channels": 1, "frame_samples": FRAME_SAMPLES, "format": "s16le", "header_bytes": 4 },
     })
 }
 
 /// 元の WAV ファイルをそのまま返す（ブラウザの標準プレーヤーで聴き比べるため）
 async fn api_sample_original(State(app): State<Arc<App>>, Path(id): Path<usize>) -> Response {
-    let Some(sample) = app.shared.samples.get(id) else {
+    let Some(sample) = app.shared.graph.samples().get(id) else {
         return (StatusCode::NOT_FOUND, "no such sample").into_response();
     };
     let path = sample.path.clone();
@@ -166,26 +153,22 @@ async fn status_loop(app: Arc<App>) {
         let fails = m.amp_failures.load(Ordering::Relaxed);
         let amp_failures = fails.checked_sub(last_amp_failures).unwrap_or(fails);
         last_amp_failures = fails;
-        let db = |v: f32| if v > 1e-6 { 20.0 * v.log10() } else { -120.0 };
         let underruns = m.input_underruns.load(Ordering::Relaxed);
         let input_underruns = underruns.saturating_sub(last_underruns);
         last_underruns = underruns;
         let node_loads = sh.graph.take_loads();
+        let node_meters = sh.graph.take_meters();
         tick_count += 1;
         if tick_count.is_multiple_of(10) {
             sh.graph.save_if_dirty();
         }
         let msg = json!({
             "t": "status",
-            "position": sh.position.load(Ordering::Relaxed) as f64 / BASE_RATE as f64,
-            "playing": sh.playing.load(Ordering::Relaxed),
-            "in_peak_db": db(m.in_peak.take(0.0)),
-            "out_peak_db": db(m.out_peak.take(0.0)),
-            "limiter_db": db(m.limiter_gain.take(1.0)),
             "dsp_load": m.dsp_load.take(0.0),
             "amp_failures": amp_failures,
             "input_underruns": input_underruns,
             "node_loads": node_loads,
+            "node_meters": node_meters,
             "clients": app.audio_tx.receiver_count(),
         });
         let _ = app.events_tx.send(msg.to_string());
@@ -228,28 +211,34 @@ enum Command {
         id: String,
         on: bool,
     },
-    Input {
+    NodePort {
         id: String,
+        port: String,
+    },
+    NodeSample {
+        id: String,
+        sample: usize,
     },
     Play {
+        id: Option<String>,
         playing: bool,
     },
-    Sample {
-        id: usize,
-    },
     Loop {
+        id: String,
         start: f64,
         end: f64,
     },
     Seek {
+        id: String,
         pos: f64,
     },
-    Output {
+    Interface {
         id: String,
     },
-    /// 音を受け取るかどうか（出し先がブラウザでも、聴かない端末は受け取らない）
+    /// 音を受け取るかどうかと、どのブラウザ出力を聴くか（省くと最初のブラウザ出力）
     Listen {
         on: bool,
+        out: Option<String>,
     },
 }
 
@@ -305,25 +294,26 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
             }
         };
         match cmd {
-            Command::Listen { on } => {
+            Command::Listen { on, out } => {
                 if let Some(t) = audio_task.take() {
                     t.abort();
                 }
-                if on {
+                let out = out.or_else(|| app.shared.graph.browser_outputs().into_iter().next());
+                if on && let Some(out) = out {
                     let mut rx = app.audio_tx.subscribe();
                     let tx = out_tx.clone();
                     audio_task = Some(tokio::spawn(async move {
                         loop {
                             match rx.recv().await {
-                                Ok(b) => {
+                                Ok(p) if p.out == out => {
                                     // 送信が詰まっているときは捨てる（ブラウザ側でアンダーランとして数える）
                                     if let Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) =
-                                        tx.try_send(Message::Binary(b))
+                                        tx.try_send(Message::Binary(p.bytes.clone()))
                                     {
                                         break;
                                     }
                                 }
-                                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
                                 Err(_) => break,
                             }
                         }
@@ -361,7 +351,6 @@ fn send_graph(app: &App) {
 
 fn apply_command(app: &App, cmd: Command) -> Result<()> {
     let sh = &app.shared;
-    let rate = BASE_RATE as f64;
     match cmd {
         Command::AddNode { kind, x, y } => {
             let r = sh.graph.add_node(&kind, x, y);
@@ -397,42 +386,25 @@ fn apply_command(app: &App, cmd: Command) -> Result<()> {
             sh.graph.set_bypass(&id, on)?;
             send_graph(app);
         }
-        Command::Input { id } => {
-            let r = sh.input.select(&id).and_then(|ring| {
-                sh.graph.set_input(&id);
-                sh.graph.send_input(ring)
-            });
-            let _ = app.events_tx.send(state_json(app).to_string());
-            return r;
+        Command::NodePort { id, port } => {
+            sh.graph.set_port(&id, &port)?;
+            send_graph(app);
         }
-        Command::Play { playing } => sh.playing.store(playing, Ordering::Relaxed),
-        Command::Sample { id } => {
-            if id >= sh.samples.len() {
-                anyhow::bail!("知らない音源: {id}");
-            }
-            sh.loop_start.store(0, Ordering::Relaxed);
-            sh.loop_end.store(0, Ordering::Relaxed);
-            sh.current.store(id, Ordering::Relaxed);
+        Command::NodeSample { id, sample } => {
+            sh.graph.set_sample(&id, sample)?;
+            send_graph(app);
         }
-        Command::Loop { start, end } => {
-            let s = (start.max(0.0) * rate) as u64;
-            let e = (end.max(0.0) * rate) as u64;
-            if e != 0 && e <= s {
-                anyhow::bail!("ループの終わりが始まりより前にある");
-            }
-            sh.loop_start.store(s, Ordering::Relaxed);
-            sh.loop_end.store(e, Ordering::Relaxed);
-        }
-        Command::Seek { pos } => sh
-            .seek
-            .store((pos.max(0.0) * rate) as i64, Ordering::Relaxed),
-        Command::Output { id } => {
-            let r = app.outputs.select(&id);
+        Command::Play { id, playing } => sh.graph.play(id.as_deref(), playing)?,
+        Command::Loop { id, start, end } => sh.graph.set_loop(&id, start, end)?,
+        Command::Seek { id, pos } => sh.graph.seek(&id, pos)?,
+        Command::Interface { id } => {
+            // エンジンを作り直すので重い
+            let r = app.audio.select(&id);
+            sh.graph.set_interface(&app.audio.current());
             let _ = app.events_tx.send(state_json(app).to_string());
             return r;
         }
         Command::Listen { .. } => unreachable!(),
     }
-    let _ = app.events_tx.send(state_json(app).to_string());
     Ok(())
 }

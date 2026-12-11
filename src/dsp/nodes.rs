@@ -199,8 +199,12 @@ pub struct Genre {
     pub name: &'static str,
 }
 
-/// 追加の一覧に出すジャンル（並び順）。io は一覧に出さない
+/// 追加の一覧に出すジャンル（並び順）
 pub const GENRES: &[Genre] = &[
+    Genre {
+        id: "io",
+        name: "入出力",
+    },
     Genre {
         id: "drive",
         name: "歪み",
@@ -212,10 +216,6 @@ pub const GENRES: &[Genre] = &[
     Genre {
         id: "cab",
         name: "キャビネット",
-    },
-    Genre {
-        id: "io",
-        name: "入出力",
     },
 ];
 
@@ -250,7 +250,7 @@ impl Resources {
                 id: "input".into(),
                 genre: "io",
                 name: "入力".into(),
-                subtitle: "WAV か オーディオインターフェース".into(),
+                subtitle: "WAV の音源か、オーディオインターフェースの入力チャンネル".into(),
                 params: INPUT_PARAMS,
                 presets: vec![],
             },
@@ -258,7 +258,9 @@ impl Resources {
                 id: "output".into(),
                 genre: "io",
                 name: "出力".into(),
-                subtitle: "マスター・リミッター".into(),
+                subtitle:
+                    "ブラウザか、オーディオインターフェースの出力チャンネル · マスター・リミッター"
+                        .into(),
                 params: OUTPUT_PARAMS,
                 presets: vec![],
             },

@@ -1,8 +1,11 @@
-//! 音の出し先。
-//! - ブラウザ: 10ms ごとに音を作り、WebSocket の購読者へ PCM (int16, 48kHz, モノラル) を配る
-//! - サーバーのデバイス: cpal のコールバックでエンジンを回す
+//! 音を作る時計と、オーディオインターフェースの選択。
+//! - インターフェースなし（`none`）: 10ms ごとに起きるスレッドがエンジンを回す（サーバーの時計）
+//! - インターフェースあり: そのデバイスの出力のコールバックでエンジンを回す（デバイスの時計）。
+//!   入力を持つデバイスなら、同じデバイスから録音もする
 //!
-//! 出し先を切り替えるときは、今の出し先を止めてから、新しいエンジンで次の出し先を始める。
+//! どちらでも、ブラウザ出力の音は出力ノードごとのリングバッファから 480 サンプルずつ取り出し、
+//! WebSocket の購読者へ PCM (int16, 48kHz, モノラル) を配る。
+//! インターフェースを切り替えるときは、今の時計を止めてから、新しいエンジンで次の時計を始める。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -12,28 +15,40 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use bytes::Bytes;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, SizedSample};
 use serde::Serialize;
 use tokio::sync::broadcast;
 
 use crate::dsp::bd2::BASE_RATE;
 use crate::engine::{Engine, MAX_BLOCK, Shared};
+use crate::graph::NO_INTERFACE;
+use crate::input::{self, CaptureStream};
+use crate::rig::MAX_CHANNELS;
 
-pub const BROWSER_ID: &str = "browser";
-const CPAL_PREFIX: &str = "device:";
+const DEVICE_PREFIX: &str = "device:";
 /// ブラウザへ送る1フレームのサンプル数（10ms）
 pub const FRAME_SAMPLES: usize = 480;
 
 #[derive(Clone, Debug, Serialize)]
-pub struct OutputInfo {
+pub struct InterfaceInfo {
     pub id: String,
     pub label: String,
 }
 
-/// 選べる出し先の一覧（ブラウザ＋サーバーの出力デバイス）
-pub fn list_outputs() -> Vec<OutputInfo> {
-    let mut list = vec![OutputInfo {
-        id: BROWSER_ID.into(),
-        label: "ブラウザ（この端末で再生）".into(),
+/// ブラウザ出力 1 つの 10ms 分の音
+pub struct AudioPacket {
+    /// 出力ノードの id
+    pub out: String,
+    pub bytes: Bytes,
+}
+
+pub type AudioTx = broadcast::Sender<Arc<AudioPacket>>;
+
+/// 選べるインターフェースの一覧（なし ＋ サーバーの出力デバイス）
+pub fn list_interfaces() -> Vec<InterfaceInfo> {
+    let mut list = vec![InterfaceInfo {
+        id: NO_INTERFACE.into(),
+        label: "なし（ブラウザだけ）".into(),
     }];
     match cpal::default_host().output_devices() {
         Ok(devices) => {
@@ -43,9 +58,9 @@ pub fn list_outputs() -> Vec<OutputInfo> {
                     .description()
                     .map(|desc| desc.to_string())
                     .unwrap_or_else(|_| id.to_string());
-                list.push(OutputInfo {
-                    id: format!("{CPAL_PREFIX}{id}"),
-                    label: format!("サーバー: {label}"),
+                list.push(InterfaceInfo {
+                    id: format!("{DEVICE_PREFIX}{id}"),
+                    label,
                 });
             }
         }
@@ -55,95 +70,158 @@ pub fn list_outputs() -> Vec<OutputInfo> {
 }
 
 enum Running {
-    Browser {
+    Clock {
         stop: Arc<AtomicBool>,
         join: JoinHandle<()>,
     },
     Device {
         stop: mpsc::Sender<()>,
         join: JoinHandle<()>,
+        dist_stop: Arc<AtomicBool>,
+        dist: JoinHandle<()>,
+        /// 録音（入力を持つデバイスのとき）。出力より後に止める
+        _capture: Option<CaptureStream>,
     },
 }
 
 impl Running {
     fn stop(self) {
         match self {
-            Running::Browser { stop, join } => {
+            Running::Clock { stop, join } => {
                 stop.store(true, Ordering::Relaxed);
                 let _ = join.join();
             }
-            Running::Device { stop, join } => {
+            Running::Device {
+                stop,
+                join,
+                dist_stop,
+                dist,
+                _capture,
+            } => {
                 let _ = stop.send(());
                 let _ = join.join();
+                dist_stop.store(true, Ordering::Relaxed);
+                let _ = dist.join();
+                drop(_capture);
             }
         }
     }
 }
 
-pub struct OutputManager {
-    shared: Arc<Shared>,
-    audio_tx: broadcast::Sender<Bytes>,
-    state: Mutex<(String, Option<Running>)>,
+struct State {
+    id: String,
+    channels_in: usize,
+    channels_out: usize,
+    running: Option<Running>,
 }
 
-impl OutputManager {
-    pub fn new(shared: Arc<Shared>, audio_tx: broadcast::Sender<Bytes>) -> Self {
+pub struct AudioManager {
+    shared: Arc<Shared>,
+    audio_tx: AudioTx,
+    state: Mutex<State>,
+}
+
+impl AudioManager {
+    pub fn new(shared: Arc<Shared>, audio_tx: AudioTx) -> Self {
         Self {
             shared,
             audio_tx,
-            state: Mutex::new((String::new(), None)),
+            state: Mutex::new(State {
+                id: NO_INTERFACE.into(),
+                channels_in: 0,
+                channels_out: 0,
+                running: None,
+            }),
         }
     }
 
+    /// 今のインターフェースの id
     pub fn current(&self) -> String {
-        self.state.lock().unwrap().0.clone()
+        self.state.lock().unwrap().id.clone()
     }
 
-    /// 出し先を切り替える。失敗したら元の出し先には戻さず、エラーを返す（無音のまま気づけるようにする）
+    /// 今のインターフェースの (入力, 出力) のチャンネル数
+    pub fn channels(&self) -> (usize, usize) {
+        let st = self.state.lock().unwrap();
+        (st.channels_in, st.channels_out)
+    }
+
+    /// インターフェースを切り替える。開けなければ「なし」（サーバーの時計）で回し、エラーを返す
     pub fn select(&self, id: &str) -> Result<()> {
         let mut st = self.state.lock().unwrap();
-        if st.0 == id && st.1.is_some() {
-            return Ok(());
-        }
-        if let Some(r) = st.1.take() {
+        if let Some(r) = st.running.take() {
             r.stop();
         }
-        st.0 = id.to_string();
-        let running = if id == BROWSER_ID {
-            self.start_browser()
-        } else if let Some(dev) = id.strip_prefix(CPAL_PREFIX) {
-            self.start_device(dev)?
+        let r = if id == NO_INTERFACE {
+            Ok(None)
+        } else if let Some(dev) = id.strip_prefix(DEVICE_PREFIX) {
+            self.start_device(dev).map(Some)
         } else {
-            bail!("知らない出し先: {id}");
+            Err(anyhow!("知らないインターフェース: {id}"))
         };
-        st.1 = Some(running);
-        tracing::info!("出し先: {id}");
-        Ok(())
+        match r {
+            Ok(Some((running, ch_in, ch_out))) => {
+                *st = State {
+                    id: id.to_string(),
+                    channels_in: ch_in,
+                    channels_out: ch_out,
+                    running: Some(running),
+                };
+                tracing::info!("インターフェース: {id}（入力 {ch_in}・出力 {ch_out} チャンネル）");
+                Ok(())
+            }
+            Ok(None) => {
+                *st = self.clock_state();
+                tracing::info!("インターフェース: なし");
+                Ok(())
+            }
+            Err(e) => {
+                *st = self.clock_state();
+                Err(e.context(format!("インターフェース {id} を開けない。なしにした")))
+            }
+        }
     }
 
-    fn start_browser(&self) -> Running {
+    fn clock_state(&self) -> State {
         let stop = Arc::new(AtomicBool::new(false));
         let shared = self.shared.clone();
         let tx = self.audio_tx.clone();
         let stop2 = stop.clone();
         let join = std::thread::Builder::new()
-            .name("audio-browser".into())
-            .spawn(move || browser_loop(shared, tx, stop2))
+            .name("audio-clock".into())
+            .spawn(move || clock_loop(shared, tx, stop2))
             .expect("spawn audio thread");
-        Running::Browser { stop, join }
+        State {
+            id: NO_INTERFACE.into(),
+            channels_in: 0,
+            channels_out: 0,
+            running: Some(Running::Clock { stop, join }),
+        }
     }
 
-    fn start_device(&self, dev_id: &str) -> Result<Running> {
+    fn start_device(&self, dev_id: &str) -> Result<(Running, usize, usize)> {
+        // 入力を持つデバイスなら録音を先に始める
+        let (capture, ch_in) = if input::input_channels(dev_id) > 0 {
+            let (stream, cap) = input::start_capture(dev_id)?;
+            let ch = cap.channels;
+            (Some((stream, cap)), ch)
+        } else {
+            (None, 0)
+        };
+        let (capture_stream, cap) = match capture {
+            Some((s, c)) => (Some(s), Some(c)),
+            None => (None, None),
+        };
         let shared = self.shared.clone();
-        let dev_id = dev_id.to_string();
+        let dev = dev_id.to_string();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
-        let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<usize>>();
         // cpal の Stream は Send でない環境があるので、専用スレッドで持ち続ける
         let join = std::thread::Builder::new()
             .name("audio-device".into())
-            .spawn(move || match open_device_stream(shared, &dev_id) {
-                Ok(stream) => {
-                    let _ = ready_tx.send(Ok(()));
+            .spawn(move || match open_output(shared, &dev, cap) {
+                Ok((stream, ch_out)) => {
+                    let _ = ready_tx.send(Ok(ch_out));
                     let _ = stop_rx.recv();
                     drop(stream);
                 }
@@ -151,47 +229,88 @@ impl OutputManager {
                     let _ = ready_tx.send(Err(e));
                 }
             })?;
-        match ready_rx.recv() {
-            Ok(Ok(())) => Ok(Running::Device {
-                stop: stop_tx,
-                join,
-            }),
+        let ch_out = match ready_rx.recv() {
+            Ok(Ok(ch)) => ch,
             Ok(Err(e)) => {
                 let _ = join.join();
-                Err(e)
+                return Err(e);
             }
-            Err(_) => Err(anyhow!("出力デバイスのスレッドが応答しない")),
+            Err(_) => bail!("出力デバイスのスレッドが応答しない"),
+        };
+        // ブラウザ出力を配る係（デバイスの時計で作った音を 10ms ごとに取り出す）
+        let dist_stop = Arc::new(AtomicBool::new(false));
+        let (shared, tx, ds) = (
+            self.shared.clone(),
+            self.audio_tx.clone(),
+            dist_stop.clone(),
+        );
+        let dist = std::thread::Builder::new()
+            .name("audio-dist".into())
+            .spawn(move || {
+                while !ds.load(Ordering::Relaxed) {
+                    distribute(&shared, &tx);
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            })?;
+        Ok((
+            Running::Device {
+                stop: stop_tx,
+                join,
+                dist_stop,
+                dist,
+                _capture: capture_stream,
+            },
+            ch_in,
+            ch_out,
+        ))
+    }
+}
+
+/// ブラウザ出力のリングバッファから 480 サンプルずつ取り出して配る。聴いている人がいなくても読み捨てる
+pub fn distribute(shared: &Shared, tx: &AudioTx) {
+    let mut taps = shared.graph.taps();
+    let listening = tx.receiver_count() > 0;
+    for t in taps.iter_mut() {
+        while t.ring.slots() >= FRAME_SAMPLES {
+            let Ok(c) = t.ring.read_chunk(FRAME_SAMPLES) else {
+                break;
+            };
+            if listening {
+                let mut bytes = Vec::with_capacity(4 + FRAME_SAMPLES * 2);
+                bytes.extend_from_slice(&t.seq.to_le_bytes());
+                let (a, b) = c.as_slices();
+                for s in a.iter().chain(b) {
+                    let v = (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+                    bytes.extend_from_slice(&v.to_le_bytes());
+                }
+                let _ = tx.send(Arc::new(AudioPacket {
+                    out: t.id.clone(),
+                    bytes: Bytes::from(bytes),
+                }));
+            }
+            c.commit_all();
+            t.seq = t.seq.wrapping_add(1);
         }
     }
 }
 
-/// ブラウザ向け: 実時間に合わせて 10ms ごとにフレームを作って配る
-fn browser_loop(shared: Arc<Shared>, tx: broadcast::Sender<Bytes>, stop: Arc<AtomicBool>) {
-    let mut engine = Engine::new(shared.clone());
+/// インターフェースなし: 実時間に合わせて 10ms ごとに音を作って配る
+fn clock_loop(shared: Arc<Shared>, tx: AudioTx, stop: Arc<AtomicBool>) {
+    let mut engine = Engine::new(shared.clone(), None);
     let frame_dur = Duration::from_secs_f64(FRAME_SAMPLES as f64 / BASE_RATE as f64);
-    let mut buf = vec![0f32; FRAME_SAMPLES];
-    let mut seq: u32 = 0;
     let mut deadline = Instant::now();
     while !stop.load(Ordering::Relaxed) {
         if tx.receiver_count() == 0 {
-            // 聴いている人がいなければ DSP を回さない
+            // 聴いている人がいなければ DSP を回さない（出せる先が無い）
             std::thread::sleep(Duration::from_millis(20));
             deadline = Instant::now();
             continue;
         }
         let t0 = Instant::now();
-        engine.render(&mut buf);
+        engine.render(FRAME_SAMPLES, None);
         let load = t0.elapsed().as_secs_f32() / frame_dur.as_secs_f32();
         shared.meters.dsp_load.fetch_max(load);
-
-        let mut bytes = Vec::with_capacity(4 + FRAME_SAMPLES * 2);
-        bytes.extend_from_slice(&seq.to_le_bytes());
-        for s in &buf {
-            let v = (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
-            bytes.extend_from_slice(&v.to_le_bytes());
-        }
-        let _ = tx.send(Bytes::from(bytes));
-        seq = seq.wrapping_add(1);
+        distribute(&shared, &tx);
 
         deadline += frame_dur;
         let now = Instant::now();
@@ -205,7 +324,11 @@ fn browser_loop(shared: Arc<Shared>, tx: broadcast::Sender<Bytes>, stop: Arc<Ato
     }
 }
 
-fn open_device_stream(shared: Arc<Shared>, dev_id: &str) -> Result<cpal::Stream> {
+fn open_output(
+    shared: Arc<Shared>,
+    dev_id: &str,
+    capture: Option<crate::rig::Capture>,
+) -> Result<(cpal::Stream, usize)> {
     let host = cpal::default_host();
     let device = host
         .output_devices()?
@@ -215,39 +338,62 @@ fn open_device_stream(shared: Arc<Shared>, dev_id: &str) -> Result<cpal::Stream>
         .default_output_config()
         .context("出力デバイスの既定設定を取れない")?;
     let channels = default.channels() as usize;
+    if channels == 0 || channels > MAX_CHANNELS {
+        bail!("出力のチャンネル数 {channels} は扱えない（1〜{MAX_CHANNELS}）");
+    }
     let config = cpal::StreamConfig {
         channels: default.channels(),
         sample_rate: BASE_RATE,
         buffer_size: cpal::BufferSize::Default,
     };
-    let mut engine = Engine::new(shared.clone());
-    let mut mono = vec![0f32; MAX_BLOCK * 16];
-    let err_fn = |e: cpal::Error| tracing::warn!("出力ストリームのエラー: {e}");
+    let engine = Engine::new(shared.clone(), capture);
     let stream = match default.sample_format() {
-        cpal::SampleFormat::F32 => device.build_output_stream(
-            config,
-            move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                let t0 = Instant::now();
-                let frames = data.len() / channels;
-                let mut done = 0;
-                while done < frames {
-                    let n = (frames - done).min(mono.len());
-                    engine.render(&mut mono[..n]);
-                    for (i, s) in mono[..n].iter().enumerate() {
-                        for c in 0..channels {
-                            data[(done + i) * channels + c] = *s;
-                        }
-                    }
-                    done += n;
-                }
-                let load = t0.elapsed().as_secs_f32() / (frames as f32 / BASE_RATE as f32);
-                shared.meters.dsp_load.fetch_max(load);
-            },
-            err_fn,
-            None,
-        )?,
-        other => bail!("このデバイスのサンプル形式 {other} には対応していない（f32 のみ）"),
+        cpal::SampleFormat::F32 => build::<f32>(&device, config, channels, engine, shared)?,
+        cpal::SampleFormat::I16 => build::<i16>(&device, config, channels, engine, shared)?,
+        cpal::SampleFormat::I32 => build::<i32>(&device, config, channels, engine, shared)?,
+        other => bail!("この出力デバイスのサンプル形式 {other} には対応していない"),
     };
     stream.play()?;
-    Ok(stream)
+    Ok((stream, channels))
+}
+
+fn build<T>(
+    device: &cpal::Device,
+    config: cpal::StreamConfig,
+    channels: usize,
+    mut engine: Engine,
+    shared: Arc<Shared>,
+) -> Result<cpal::Stream>
+where
+    T: SizedSample + FromSample<f32>,
+{
+    // コールバックの中で確保しないよう、先に取っておく（長いコールバックは分けて回す）
+    let mut buf = vec![0f32; MAX_BLOCK * 8 * channels];
+    let err_fn = |e: cpal::Error| tracing::warn!("出力ストリームのエラー: {e}");
+    Ok(device.build_output_stream(
+        config,
+        move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+            let t0 = Instant::now();
+            let frames = data.len() / channels;
+            let step = buf.len() / channels;
+            let mut done = 0;
+            while done < frames {
+                let n = (frames - done).min(step);
+                let b = &mut buf[..n * channels];
+                b.fill(0.0);
+                engine.render(n, Some((b, channels)));
+                for (d, s) in data[done * channels..(done + n) * channels]
+                    .iter_mut()
+                    .zip(b.iter())
+                {
+                    *d = T::from_sample(*s);
+                }
+                done += n;
+            }
+            let load = t0.elapsed().as_secs_f32() / (frames.max(1) as f32 / BASE_RATE as f32);
+            shared.meters.dsp_load.fetch_max(load);
+        },
+        err_fn,
+        None,
+    )?)
 }

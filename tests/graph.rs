@@ -1,80 +1,200 @@
 //! 配線（グラフ）の操作と、それに沿った音の流れを確かめる。
 
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use vertfx::dsp::convolver::Ir;
 use vertfx::dsp::nodes::Resources;
 use vertfx::engine::MAX_BLOCK;
 use vertfx::graph::GraphStore;
-use vertfx::rig::Rig;
+use vertfx::rig::{Capture, Rig};
+use vertfx::wav::Sample;
+
+const FS: f64 = 48000.0;
+/// 0.1V の正弦波の RMS
+const SINE_RMS: f64 = 0.0707;
+
+/// 375Hz の正弦波（周期が IR の遅れ 128 サンプルと同じで、並列に足しても打ち消し合わない）
+fn sine(amp: f64, i: usize) -> f32 {
+    (amp * (2.0 * std::f64::consts::PI * 375.0 * i as f64 / FS).sin()) as f32
+}
 
 fn store(path: Option<&std::path::Path>) -> GraphStore {
     let h: Vec<f64> = (0..300).map(|i| if i == 0 { 1.0 } else { 0.0 }).collect();
     let res = Arc::new(Resources {
         nams: vec![],
-        irs: vec![Arc::new(Ir::from_samples("x", &h, 48000.0).unwrap())],
+        irs: vec![Arc::new(Ir::from_samples("x", &h, FS).unwrap())],
     });
-    GraphStore::load(path, res, MAX_BLOCK).unwrap()
+    // 0.1V と 0.05V の正弦波（10 秒。テストの間にループの継ぎ目に来ない）
+    let samples = [("loud", 0.1), ("soft", 0.05)]
+        .iter()
+        .map(|(name, amp)| {
+            Arc::new(Sample {
+                name: name.to_string(),
+                path: PathBuf::from(name),
+                frames: (0..480_000).map(|i| sine(*amp, i)).collect(),
+                source_rate: 48000,
+                source_channels: 1,
+            })
+        })
+        .collect();
+    GraphStore::load(path, res, Arc::new(samples), MAX_BLOCK).unwrap()
 }
 
-/// 375Hz の正弦波（0.1V。周期が IR の遅れ 128 サンプルと同じで、並列に足しても打ち消し合わない）を secs 秒流し、最後の 0.1 秒の出力を返す
-fn run(rig: &mut Rig, secs: f64) -> Vec<f32> {
-    let n = (secs * 48000.0) as usize;
-    let x: Vec<f32> = (0..n)
-        .map(|i| (0.1 * (2.0 * std::f64::consts::PI * 375.0 * i as f64 / 48000.0).sin()) as f32)
-        .collect();
-    let mut y = vec![0f32; n];
-    for (xi, yi) in x.chunks(256).zip(y.chunks_mut(256)) {
-        rig.process(Some(xi), yi);
+/// secs 秒回し、ブラウザ出力ごとに最後の 0.1 秒の音を返す
+fn run(g: &GraphStore, rig: &mut Rig, secs: f64) -> HashMap<String, Vec<f32>> {
+    let n = (secs * FS) as usize;
+    let mut got: HashMap<String, Vec<f32>> = HashMap::new();
+    for _ in 0..n / 256 {
+        rig.process(256, None);
+        for t in g.taps().iter_mut() {
+            let k = t.ring.slots();
+            let c = t.ring.read_chunk(k).unwrap();
+            let (a, b) = c.as_slices();
+            got.entry(t.id.clone())
+                .or_default()
+                .extend(a.iter().chain(b));
+            c.commit_all();
+        }
     }
-    y[n - 4800..].to_vec()
+    got.into_iter()
+        .map(|(id, v)| (id, v[v.len() - 4800..].to_vec()))
+        .collect()
 }
 
 fn rms(v: &[f32]) -> f64 {
     (v.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / v.len() as f64).sqrt()
 }
 
+/// 最初の配線の、WAV の入力とブラウザの出力
+const IN: &str = "n1";
+const OUT: &str = "n2";
+
 #[test]
-fn starts_with_only_input_and_output_and_is_silent() {
+fn starts_with_unconnected_input_and_output_and_is_silent() {
     let g = store(None);
     let v = g.view();
-    assert_eq!(v["nodes"].as_array().unwrap().len(), 2);
+    let nodes = v["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 2);
+    assert_eq!(nodes[0]["kind"], "input");
+    assert_eq!(nodes[0]["port"], "wav");
+    assert_eq!(nodes[0]["sample"], "loud");
+    assert_eq!(nodes[1]["kind"], "output");
+    assert_eq!(nodes[1]["port"], "browser");
     assert_eq!(v["cables"].as_array().unwrap().len(), 0);
     let mut rig = g.build_rig(None);
-    assert!(rms(&run(&mut rig, 0.3)) < 1e-9);
+    g.play(None, true).unwrap();
+    assert!(rms(&run(&g, &mut rig, 0.3)[OUT]) < 1e-9);
+    // つないでいなくても、入力のメーターと再生位置は動く
+    let m = g.take_meters();
+    assert!(m[IN]["peak_db"].as_f64().unwrap() > -21.0);
+    assert!(m[IN]["position"].as_f64().unwrap() > 0.2);
 }
 
 #[test]
 fn cables_route_the_signal() {
     let g = store(None);
     let mut rig = g.build_rig(None);
-    // 入力から出力へ直結すると、入力がそのまま出る（0.1V の正弦波の RMS は 0.0707）
-    let c = g.connect("in", "out").unwrap();
-    let direct = rms(&run(&mut rig, 0.3));
-    assert!((direct - 0.0707).abs() < 0.001, "直結 {direct}");
+    g.play(None, true).unwrap();
+    // 入力から出力へ直結すると、入力がそのまま出る
+    let c = g.connect(IN, OUT).unwrap();
+    let direct = rms(&run(&g, &mut rig, 0.3)[OUT]);
+    assert!((direct - SINE_RMS).abs() < 0.001, "直結 {direct}");
     // 同じ信号を IR（素通しのインパルス）経由でも足すと、2 倍になる
     let ir = g.add_node("ir:x", 100.0, 0.0).unwrap();
-    g.connect("in", &ir).unwrap();
-    g.connect(&ir, "out").unwrap();
-    let both = rms(&run(&mut rig, 0.3));
+    g.connect(IN, &ir).unwrap();
+    g.connect(&ir, OUT).unwrap();
+    let both = rms(&run(&g, &mut rig, 0.3)[OUT]);
     assert!(both > 1.5 * direct, "並列 {both}");
     // 直結を外し、IR を OFF（バイパス）にすると、また 1 倍に戻る
     g.disconnect(&c).unwrap();
     g.set_bypass(&ir, true).unwrap();
-    let bypassed = rms(&run(&mut rig, 0.3));
+    let bypassed = rms(&run(&g, &mut rig, 0.3)[OUT]);
     assert!((bypassed - direct).abs() < 0.002, "バイパス {bypassed}");
     // ノードを消すと無音になる
     g.remove_node(&ir).unwrap();
-    assert!(rms(&run(&mut rig, 0.3)) < 1e-9);
+    assert!(rms(&run(&g, &mut rig, 0.3)[OUT]) < 1e-9);
     // マスターで絞れる
-    g.connect("in", "out").unwrap();
-    g.set_param("out", "master_db", -6.0).unwrap();
-    let quiet = rms(&run(&mut rig, 0.3));
+    g.connect(IN, OUT).unwrap();
+    g.set_param(OUT, "master_db", -6.0).unwrap();
+    let quiet = rms(&run(&g, &mut rig, 0.3)[OUT]);
     assert!((quiet / direct - 0.501).abs() < 0.01, "マスター {quiet}");
+    // 止めると無音になる
+    g.play(Some(IN), false).unwrap();
+    assert!(rms(&run(&g, &mut rig, 0.3)[OUT]) < 1e-9);
 }
 
 #[test]
-fn rejects_bad_cables() {
+fn several_inputs_and_outputs() {
+    let g = store(None);
+    let mut rig = g.build_rig(None);
+    // 2 つ目の WAV の入力（0.05V）と、2 つ目のブラウザ出力を置く
+    let in2 = g.add_node("input", 0.0, 300.0).unwrap();
+    g.set_sample(&in2, 1).unwrap();
+    let out2 = g.add_node("output", 900.0, 300.0).unwrap();
+    g.play(None, true).unwrap();
+    // 1 つ目の出力には両方を足し、2 つ目の出力には 2 つ目の入力だけを送る
+    g.connect(IN, OUT).unwrap();
+    g.connect(&in2, OUT).unwrap();
+    g.connect(&in2, &out2).unwrap();
+    let got = run(&g, &mut rig, 0.3);
+    let (a, b) = (rms(&got[OUT]), rms(&got[&out2]));
+    assert!((a - SINE_RMS * 1.5).abs() < 0.002, "足した出力 {a}");
+    assert!((b - SINE_RMS * 0.5).abs() < 0.002, "2 つ目の出力 {b}");
+    assert_eq!(g.browser_outputs(), vec![OUT.to_string(), out2.clone()]);
+    // 片方だけ止められる
+    g.play(Some(IN), false).unwrap();
+    let a = rms(&run(&g, &mut rig, 0.3)[OUT]);
+    assert!((a - SINE_RMS * 0.5).abs() < 0.002, "片方を止めた {a}");
+    // 出力ノードを消すと、その受け口も無くなる
+    g.remove_node(&out2).unwrap();
+    assert!(g.taps().iter().all(|t| t.id != out2));
+}
+
+#[test]
+fn interface_channels() {
+    let g = store(None);
+    // 2 チャンネルのインターフェース。入力 2 に 0.1V の正弦波、入力 1 は無音
+    let (mut prod, cons) = rtrb::RingBuffer::new(48000 * 2);
+    let mut rig = g.build_rig(Some(Capture {
+        ring: cons,
+        channels: 2,
+    }));
+    let dev_in = g.add_node("input", 0.0, 300.0).unwrap();
+    g.set_port(&dev_in, "ch:2").unwrap();
+    g.set_port(OUT, "ch:1").unwrap();
+    g.connect(&dev_in, OUT).unwrap();
+    let mut out = vec![0f32; 256 * 2];
+    let mut last = Vec::new();
+    for b in 0..60 {
+        for i in 0..256 {
+            prod.push(0.0).unwrap();
+            prod.push(sine(0.1, b * 256 + i)).unwrap();
+        }
+        out.fill(0.0);
+        let m = rig.process(256, Some((&mut out, 2)));
+        assert_eq!(m.input_underruns, 0);
+        last.extend_from_slice(&out);
+    }
+    let tail = &last[last.len() - 9600..];
+    let ch1: Vec<f32> = tail.iter().step_by(2).copied().collect();
+    let ch2: Vec<f32> = tail.iter().skip(1).step_by(2).copied().collect();
+    assert!((rms(&ch1) - SINE_RMS).abs() < 0.001, "出力 1 {}", rms(&ch1));
+    assert!(rms(&ch2) < 1e-9, "出力 2 は無音");
+    // ブラウザへは配らない
+    assert!(g.taps().iter().all(|t| t.ring.slots() == 0));
+    // 録音が足りなければ数える
+    out.fill(0.0);
+    assert_eq!(rig.process(256, Some((&mut out, 2))).input_underruns, 256);
+    // 範囲外の port は断る
+    assert!(g.set_port(&dev_in, "ch:0").is_err());
+    assert!(g.set_port(&dev_in, "browser").is_err());
+    assert!(g.set_port(OUT, "wav").is_err());
+}
+
+#[test]
+fn rejects_bad_operations() {
     let g = store(None);
     let a = g.add_node("bd2", 0.0, 0.0).unwrap();
     let b = g.add_node("cab_eq", 0.0, 0.0).unwrap();
@@ -82,13 +202,23 @@ fn rejects_bad_cables() {
     assert!(g.connect(&b, &a).is_err(), "ループ");
     assert!(g.connect(&a, &a).is_err(), "自分自身");
     assert!(g.connect(&a, &b).is_err(), "重複");
-    assert!(g.connect("out", &a).is_err(), "出力から出す");
-    assert!(g.connect(&a, "in").is_err(), "入力へ入れる");
-    assert!(g.remove_node("in").is_err());
-    assert!(g.add_node("output", 0.0, 0.0).is_err());
+    assert!(g.connect(OUT, &a).is_err(), "出力から出す");
+    assert!(g.connect(&a, IN).is_err(), "入力へ入れる");
     assert!(g.add_node("nam:none", 0.0, 0.0).is_err());
     assert!(g.set_param(&a, "nope", 1.0).is_err());
     assert_eq!(g.set_param(&a, "gain", 5.0).unwrap(), 1.0, "範囲に丸める");
+    assert!(g.set_bypass(IN, true).is_err(), "入出力は OFF にできない");
+    assert!(
+        g.set_port(&a, "ch:1").is_err(),
+        "エフェクトは port を持たない"
+    );
+    assert!(g.set_sample(OUT, 0).is_err(), "出力は音源を持たない");
+    assert!(g.set_sample(IN, 5).is_err(), "知らない音源");
+    assert!(g.play(Some(&a), true).is_err());
+    // 入出力も消せる
+    g.remove_node(IN).unwrap();
+    g.remove_node(OUT).unwrap();
+    assert_eq!(g.view()["nodes"].as_array().unwrap().len(), 2);
 }
 
 #[test]
@@ -100,11 +230,14 @@ fn saves_and_loads() {
     {
         let g = store(Some(&path));
         let a = g.add_node("bd2", 120.0, 80.0).unwrap();
-        g.connect("in", &a).unwrap();
-        g.connect(&a, "out").unwrap();
+        g.connect(IN, &a).unwrap();
+        g.connect(&a, OUT).unwrap();
         g.set_param(&a, "gain", 0.8).unwrap();
         g.set_bypass(&a, true).unwrap();
-        g.move_node("out", 700.0, 90.0).unwrap();
+        g.move_node(OUT, 700.0, 90.0).unwrap();
+        g.set_sample(IN, 1).unwrap();
+        g.set_port(OUT, "ch:2").unwrap();
+        g.set_interface("device:x");
     }
     let g = store(Some(&path));
     let v = g.view();
@@ -114,9 +247,13 @@ fn saves_and_loads() {
     assert_eq!(bd2["params"]["gain"], 0.8);
     assert_eq!(bd2["bypass"], true);
     assert_eq!(bd2["x"], 120.0);
-    let out = nodes.iter().find(|n| n["id"] == "out").unwrap();
+    let input = nodes.iter().find(|n| n["id"] == IN).unwrap();
+    assert_eq!(input["sample"], "soft");
+    let out = nodes.iter().find(|n| n["id"] == OUT).unwrap();
     assert_eq!(out["x"], 700.0);
+    assert_eq!(out["port"], "ch:2");
     assert_eq!(v["cables"].as_array().unwrap().len(), 2);
+    assert_eq!(g.interface(), "device:x");
     // 新しく置くノードの id が、読み込んだものと重ならない
     let b = g.add_node("cab_eq", 0.0, 0.0).unwrap();
     assert!(nodes.iter().all(|n| n["id"] != b.as_str()));
