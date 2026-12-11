@@ -2,5 +2,6 @@
 
 pub mod bd2;
 pub mod chain;
+pub mod convolver;
 pub mod dk;
 pub mod oversample;
