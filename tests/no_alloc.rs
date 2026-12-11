@@ -91,12 +91,14 @@ fn render_does_not_allocate() {
     graph.connect(&cab, out).unwrap();
     graph.connect(input, &eq).unwrap();
     // 簡易キャビの後ろにディレイとリバーブを直列に挟む
-    // ディレイの前に TS808 を挟む
+    // ディレイの前に TS808 と Jan Ray を挟む
     let ts = graph.add_node("ts808", 0.0, 0.0).unwrap();
+    let janray = graph.add_node("janray", 0.0, 0.0).unwrap();
     let delay = graph.add_node("delay", 0.0, 0.0).unwrap();
     let reverb = graph.add_node("reverb", 0.0, 0.0).unwrap();
     graph.connect(&eq, &ts).unwrap();
-    graph.connect(&ts, &delay).unwrap();
+    graph.connect(&ts, &janray).unwrap();
+    graph.connect(&janray, &delay).unwrap();
     graph.connect(&delay, &reverb).unwrap();
     graph.connect(&reverb, out).unwrap();
     let dev_in = graph.add_node("input", 0.0, 0.0).unwrap();
@@ -133,6 +135,8 @@ fn render_does_not_allocate() {
         g.set_param(&delay, "time", 100.0 + i as f64).unwrap();
         // ポットを動かして行列を組み直しても確保しない
         g.set_param(&ts, "drive", (i % 10) as f64 / 10.0).unwrap();
+        g.set_param(&janray, "gain", (i % 10) as f64 / 10.0)
+            .unwrap();
         g.set_param(&reverb, "decay", 0.5 + (i % 7) as f64).unwrap();
         if i % 40 == 10 {
             let id = g.add_node("lstm_missing_check", 0.0, 0.0);
