@@ -1,6 +1,6 @@
 use std::f64::consts::PI;
-use std::time::Instant;
-use vertfx::dsp::deluxe::{Deluxe, DeluxeKnobs};
+use std::time::{Duration, Instant};
+use vertfx::dsp::deluxe::{AMP_FACTOR, Deluxe, DeluxeKnobs};
 
 #[test]
 #[ignore]
@@ -40,10 +40,10 @@ fn probe() {
         };
         let f1 = h(1.0);
         let thd = ((2..10).map(|k| h(k as f64).powi(2)).sum::<f64>()).sqrt() / f1;
-        let iters = (a.newton_iters() - it0) as f64 / (n * 4) as f64;
-        let factors = (a.newton_factors() - f0) as f64 / (n * 4) as f64;
+        let iters = (a.newton_iters() - it0) as f64 / (n * AMP_FACTOR) as f64;
+        let factors = (a.newton_factors() - f0) as f64 / (n * AMP_FACTOR) as f64;
         eprintln!(
-            "vol {vol} in {amp_in}V: out {rms:.2}Vrms ({:.1}W), THD {:.1}%, H2/H3 {:.1}/{:.1} dB, iters {iters:.2}, LU {factors:.2}, fail {}, x{:.1} realtime",
+            "vol {vol} in {amp_in}V: out {rms:.5}Vrms ({:.1}W), THD {:.5}%, H2/H3 {:.4}/{:.4} dB, iters {iters:.2}, LU {factors:.2}, fail {}, x{:.1} realtime",
             rms * rms / 8.0,
             thd * 100.0,
             20.0 * (h(2.0) / f1).log10(),
@@ -136,6 +136,36 @@ fn dump() {
     );
 }
 
+/// BD-2 全開に近い両極性の矩形波で、録音ファイルを使わずに導通の切り替わりを試す。
+#[test]
+fn overdriven_square_converges() {
+    const BLOCK: usize = 256;
+    const BLOCKS: usize = 24;
+    let fs = 48000.0;
+    let mut amp = Deluxe::new(fs, BLOCK);
+    amp.set_knobs(DeluxeKnobs {
+        volume: 1.0,
+        ..DeluxeKnobs::default()
+    });
+    amp.preroll(0.3, fs);
+    let before = amp.newton_failures();
+    let mut y = [0.0; BLOCK];
+    for block in 0..BLOCKS {
+        let x: [f64; BLOCK] = std::array::from_fn(|i| {
+            if (block * BLOCK + i) % 330 < 165 {
+                3.0
+            } else {
+                -3.0
+            }
+        });
+        amp.process(&x, &mut y);
+        assert!(y.iter().all(|v| v.is_finite()));
+    }
+    let failures = amp.newton_failures() - before;
+    let internal = (BLOCKS * BLOCK * AMP_FACTOR) as u64;
+    assert!(failures * 1000 < internal, "未収束 {failures}/{internal}");
+}
+
 /// 実際のギター録音を BD-2 → アンプに通して、収束の失敗と処理速度を見る
 #[test]
 #[ignore]
@@ -171,6 +201,11 @@ fn real_riffs() {
             let mut mid = vec![0.0; 256];
             let mut y = vec![0.0; x.len()];
             let mut ped_peak = 0.0f64;
+            let it0 = amp.newton_iters();
+            let f0 = amp.newton_factors();
+            let failures0 = amp.newton_failures();
+            let cont0 = amp.continuations();
+            let mut amp_time = Duration::ZERO;
             let t = Instant::now();
             for (xi, yi) in x.chunks(256).zip(y.chunks_mut(256)) {
                 let n = xi.len();
@@ -180,15 +215,27 @@ fn real_riffs() {
                     mid[..n].copy_from_slice(xi);
                 }
                 ped_peak = mid[..n].iter().fold(ped_peak, |m, v| m.max(v.abs()));
+                let start = Instant::now();
                 amp.process(&mid[..n], yi);
+                amp_time += start.elapsed();
             }
             let el = t.elapsed().as_secs_f64();
             let peak = y.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            let internal = (x.len() * AMP_FACTOR) as f64;
+            let failures = amp.newton_failures() - failures0;
+            assert!(y.iter().all(|v| v.is_finite()));
             eprintln!(
-                "{f} {name}: 入力ピーク {ped_peak:.2}V 出力ピーク {peak:.1}V 失敗 {} 立て直し {} x{:.1}",
-                amp.newton_failures(),
-                amp.continuations(),
+                "{f} {name}: 入力ピーク {ped_peak:.2}V 出力ピーク {peak:.1}V 失敗 {failures} ({:.5}%) 立て直し {} 評価 {:.2} LU {:.2} アンプ x{:.3} 全体 x{:.3}",
+                100.0 * failures as f64 / internal,
+                amp.continuations() - cont0,
+                (amp.newton_iters() - it0) as f64 / internal,
+                (amp.newton_factors() - f0) as f64 / internal,
+                x.len() as f64 / fs / amp_time.as_secs_f64(),
                 x.len() as f64 / fs / el
+            );
+            assert!(
+                (failures as f64) < 0.001 * internal,
+                "{f} {name} の未収束率が 0.1% 以上である"
             );
         }
     }
