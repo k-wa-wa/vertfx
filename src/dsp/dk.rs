@@ -1,6 +1,6 @@
 //! 回路図をそのまま解く汎用のソルバ。DK 法（Holters & Zölzer の非線形状態空間モデル）による。
 //!
-//! 線形の素子（抵抗・コンデンサ・コイル・電源・理想トランス）は修正節点解析（MNA）で組み、
+//! 線形の素子（抵抗・コンデンサ・コイル・電源・電圧制御電圧源・理想トランス）は修正節点解析（MNA）で組み、
 //! コンデンサとコイルを台形則で離散化して状態空間の行列にする。
 //! 真空管などの非線形素子は「ポート」（2 端子間の電圧と、そこを流れる電流）として外に出し、
 //! サンプルごとにニュートン法で解く。
@@ -33,6 +33,8 @@ pub struct Circuit {
     /// コンデンサとコイル: (a, b, 値, コイルなら true)
     reactive: Vec<(Node, Node, f64, bool)>,
     vsources: Vec<(Node, Node, Source)>,
+    /// 電圧制御電圧源: v(a) - v(b) = 利得 × (v(c) - v(d))
+    vcvs: Vec<(Node, Node, Node, Node, f64)>,
     /// 電流源: a から外部を通って b へ流す（b に流れ込む）
     isources: Vec<(Node, Node, Source)>,
     /// 理想トランス: 巻線ごとに (a, b, 巻数)
@@ -75,6 +77,12 @@ impl Circuit {
     /// v(a) - v(b) = 値 にする電圧源
     pub fn vsource(&mut self, a: Node, b: Node, src: Source) {
         self.vsources.push((a, b, src));
+    }
+
+    /// 電圧制御電圧源。v(a) - v(b) = gain × (v(c) - v(d)) にする。
+    /// オペアンプ（出力 a、接地 b、+ 入力 c、− 入力 d、大きな利得）やバッファ（利得 1）に使う
+    pub fn vcvs(&mut self, a: Node, b: Node, c: Node, d: Node, gain: f64) {
+        self.vcvs.push((a, b, c, d, gain));
     }
 
     /// b に流れ込む電流源
@@ -225,7 +233,7 @@ pub struct Dk<D: Devices> {
     pub devices: D,
     circuit: Circuit,
     fs: f64,
-    /// 接地を除いた節点数・電圧源数・トランス巻線数・MNA の大きさ
+    /// 接地を除いた節点数・電圧源数（電圧制御電圧源を含む）・トランス巻線数・MNA の大きさ
     n: usize,
     nv: usize,
     nw: usize,
@@ -306,7 +314,7 @@ impl<D: Devices> Dk<D> {
     /// fs: サンプリング周波数。直流の動作点を解いて状態を初期化する
     pub fn new(circuit: Circuit, devices: D, fs: f64) -> Self {
         let n = circuit.names.len() - 1;
-        let nv = circuit.vsources.len();
+        let nv = circuit.vsources.len() + circuit.vcvs.len();
         let nw: usize = circuit.transformers.iter().map(|t| t.len()).sum();
         let size = n + nv + nw;
         let ns = circuit.reactive.len();
@@ -462,6 +470,25 @@ impl<D: Devices> Dk<D> {
             if let Some(j) = Self::row(b) {
                 s[j * size + col] -= 1.0;
                 s[col * size + j] -= 1.0;
+            }
+        }
+        // 電圧制御電圧源: 電圧源の後ろに電流の未知数を足し、v(a) - v(b) - 利得 (v(c) - v(d)) = 0 の行を足す
+        let nsrc = self.circuit.vsources.len();
+        for (k, &(a, b, c, d, gain)) in self.circuit.vcvs.iter().enumerate() {
+            let col = n + nsrc + k;
+            if let Some(i) = Self::row(a) {
+                s[i * size + col] += 1.0;
+                s[col * size + i] += 1.0;
+            }
+            if let Some(j) = Self::row(b) {
+                s[j * size + col] -= 1.0;
+                s[col * size + j] -= 1.0;
+            }
+            if let Some(i) = Self::row(c) {
+                s[col * size + i] -= gain;
+            }
+            if let Some(j) = Self::row(d) {
+                s[col * size + j] += gain;
             }
         }
         // 理想トランス: 巻線ごとに電流の未知数を足す。
@@ -1062,6 +1089,23 @@ mod tests {
             let got = sine_gain(&mut dk, f);
             assert!((got - want).abs() < 0.01, "f={f} want={want} got={got}");
         }
+    }
+
+    #[test]
+    fn vcvs_makes_a_non_inverting_amplifier() {
+        // 利得 1e5 のオペアンプで 1 + 9k/1k = 10 倍の非反転増幅
+        let mut c = Circuit::new();
+        let i = c.node("in");
+        let o = c.node("out");
+        let m = c.node("minus");
+        c.vsource(i, GND, Source::Input);
+        c.vcvs(o, GND, i, m, 1e5);
+        c.resistor(o, m, 9e3);
+        c.resistor(m, GND, 1e3);
+        c.output(o, GND);
+        let mut dk = Dk::new(c, NoDevices, 48000.0);
+        let got = sine_gain(&mut dk, 1000.0);
+        assert!((got - 10.0).abs() < 1e-2, "{got}");
     }
 
     #[test]
