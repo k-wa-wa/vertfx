@@ -19,8 +19,10 @@ const REWIND_FACTOR: usize = 8;
 /// 既定のサンプリング周波数（古い形式のモデルには書かれていない）
 pub const DEFAULT_SAMPLE_RATE: f64 = 48000.0;
 
-/// 出力の大きさをそろえる目標（dB。公式のプラグインの「Normalize」と同じ）
-pub const TARGET_LOUDNESS_DB: f64 = -18.0;
+/// 音量を測る試験信号のピーク（ボルト）。既定の BD-2 の出力（ギターの単音・和音で 0.2V 前後）に合わせる
+pub const PROBE_PEAK_VOLTS: f64 = 0.25;
+/// 音量をそろえる倍率の上下限（dB）。無音に近いモデルで倍率が暴れないようにする
+const NORM_LIMIT_DB: f64 = 30.0;
 
 /// モデルに書かれた付加情報
 #[derive(Clone, Debug, Default)]
@@ -29,7 +31,7 @@ pub struct NamInfo {
     pub input_level_dbu: Option<f64>,
     /// フルスケールの正弦波に当たる出力のレベル（dBu RMS）
     pub output_level_dbu: Option<f64>,
-    /// 出力の大きさ（dB。公式のプラグインが音量をそろえるのに使う）
+    /// 出力の大きさ（dB。学習ツールが書く。ここでは使わず、読み込み時に測り直す）
     pub loudness: Option<f64>,
     /// 学習したサンプリング周波数（書かれていなければ None）
     pub sample_rate: Option<f64>,
@@ -45,6 +47,8 @@ pub struct NamModel {
     /// 落ち着かせた直後の状態（reset で戻す）
     pristine: Box<Net>,
     prewarm: usize,
+    /// 試験信号で測った、出力の大きさを入力（アンプ OFF）にそろえる倍率
+    norm_gain: f64,
 }
 
 #[derive(Clone)]
@@ -111,10 +115,13 @@ impl NamModel {
             pristine: Box::new(net.clone()),
             net,
             prewarm,
+            norm_gain: 1.0,
         };
         m.prewarm(max_block);
         m.net.compact();
         m.pristine = Box::new(m.net.clone());
+        m.norm_gain = m.measure_norm_gain(max_block);
+        m.reset();
         Ok(m)
     }
 
@@ -140,12 +147,36 @@ impl NamModel {
         }
     }
 
-    /// 出力の大きさを TARGET_LOUDNESS_DB にそろえる倍率（loudness が無ければ 1）
+    /// 出力の大きさを、アンプ OFF（入力のボルトをそのままデジタルの値にしたもの）にそろえる倍率
     pub fn loudness_gain(&self) -> f64 {
-        match self.info.loudness {
-            Some(l) => 10f64.powf((TARGET_LOUDNESS_DB - l) / 20.0),
-            None => 1.0,
+        self.norm_gain
+    }
+
+    /// 試験信号（probe_signal）を通し、出力の RMS が入力の RMS（ボルト）と同じになる倍率を求める。
+    /// 状態は変わるので、呼んだ後に reset する
+    fn measure_norm_gain(&mut self, max_block: usize) -> f64 {
+        let fs = self.info.sample_rate.unwrap_or(DEFAULT_SAMPLE_RATE);
+        let volts = probe_signal(fs);
+        let g = 1.0 / self.volts_per_fs();
+        let x: Vec<f32> = volts.iter().map(|v| (v * g) as f32).collect();
+        let mut y = vec![0f32; x.len()];
+        for (xi, yi) in x
+            .chunks(max_block.max(1))
+            .zip(y.chunks_mut(max_block.max(1)))
+        {
+            self.process(xi, yi);
         }
+        let rms = |v: &mut dyn Iterator<Item = f64>| {
+            let (s, n) = v.fold((0.0, 0usize), |(s, n), a| (s + a * a, n + 1));
+            (s / n.max(1) as f64).sqrt()
+        };
+        let rin = rms(&mut volts.iter().copied());
+        let rout = rms(&mut y.iter().map(|a| *a as f64));
+        let lim = 10f64.powf(NORM_LIMIT_DB / 20.0);
+        if !(rout.is_finite() && rout > 0.0) {
+            return lim;
+        }
+        (rin / rout).clamp(1.0 / lim, lim)
     }
 
     /// 読み込んだ直後（無音で落ち着かせた状態）に戻す。ヒープを確保しない
@@ -196,6 +227,29 @@ impl Net {
             _ => unreachable!("同じモデルの状態どうしで写す"),
         }
     }
+}
+
+/// 音量を測る試験信号（ボルト）。ギターの撥弦に近い、倍音を持ち減衰する音を 6 つ鳴らす（約 1.2 秒）
+pub fn probe_signal(fs: f64) -> Vec<f64> {
+    const NOTES: [f64; 6] = [82.41, 110.0, 146.83, 196.0, 246.94, 329.63];
+    let per = (0.2 * fs) as usize;
+    let mut x = vec![0.0; per * NOTES.len()];
+    for (k, f) in NOTES.iter().enumerate() {
+        for i in 0..per {
+            let t = i as f64 / fs;
+            let env = (-6.0 * t).exp() * (1.0 - (-t * 400.0).exp());
+            let mut v = 0.0;
+            for h in 1..=8 {
+                v += (2.0 * std::f64::consts::PI * f * h as f64 * t).sin() / h as f64;
+            }
+            x[k * per + i] = env * v;
+        }
+    }
+    let peak = x.iter().fold(0f64, |a, v| a.max(v.abs()));
+    for v in &mut x {
+        *v *= PROBE_PEAK_VOLTS / peak;
+    }
+    x
 }
 
 /// 重みを先頭から順に取り出す
@@ -953,6 +1007,37 @@ mod tests {
                 m.process(xi, yi);
             }
             assert_eq!(first, again, "{model}");
+        }
+    }
+
+    /// 音量をそろえると、試験信号での出力の RMS が入力と同じになる
+    #[test]
+    fn loudness_is_normalized() {
+        let volts = probe_signal(48000.0);
+        let rin = (volts.iter().map(|v| v * v).sum::<f64>() / volts.len() as f64).sqrt();
+        for model in ["wavenet", "wavenet_a1_standard", "lstm"] {
+            let text = std::fs::read_to_string(format!("{DIR}/{model}.nam")).unwrap();
+            let mut m = NamModel::from_json(model, &text, 256).unwrap();
+            let g = 1.0 / m.volts_per_fs();
+            let x: Vec<f32> = volts.iter().map(|v| (v * g) as f32).collect();
+            let mut y = vec![0f32; x.len()];
+            for (xi, yi) in x.chunks(256).zip(y.chunks_mut(256)) {
+                m.process(xi, yi);
+            }
+            let rout = (y
+                .iter()
+                .map(|v| (*v as f64 * m.loudness_gain()).powi(2))
+                .sum::<f64>()
+                / y.len() as f64)
+                .sqrt();
+            let db = 20.0 * (rout / rin).log10();
+            let gain_db = 20.0 * m.loudness_gain().log10();
+            if gain_db.abs() >= NORM_LIMIT_DB - 1e-9 {
+                // 倍率が上下限で止まったモデルは、そろえきれない（試験用の極小の LSTM がそう）
+                assert!((db < 0.0) == (gain_db > 0.0), "{model}: 上下限の向きが逆");
+                continue;
+            }
+            assert!(db.abs() < 0.01, "{model}: {db:.3} dB ずれる");
         }
     }
 
