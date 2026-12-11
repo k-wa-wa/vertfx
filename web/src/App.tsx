@@ -373,6 +373,9 @@ export default function App() {
               {player.current.contextRate && player.current.contextRate !== 48000
                 ? ` この端末は ${player.current.contextRate}Hz で再生している（補間して合わせている）。`
                 : ""}
+              {player.current.mode === "script"
+                ? " http:// で開いているため AudioWorklet が使えず、互換の方式（ScriptProcessor）で再生している。"
+                : ""}
             </p>
           </>
         ) : (
