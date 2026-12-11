@@ -24,9 +24,15 @@ import { PcmPlayer, type PlayerStats } from "./audio";
 import { CableEdge, type CableFlowEdge } from "./CableEdge";
 import { GearBrowser } from "./GearBrowser";
 import { InspectorPanel } from "./InspectorPanel";
-import { formatInputPort, formatOutputPort } from "./params";
-import { PedalNode, type PedalFlowNode, type PedalNodeData } from "./PedalNode";
+import {
+  NodeLiveContext,
+  PedalNode,
+  type NodeLive,
+  type PedalFlowNode,
+  type PedalNodeData,
+} from "./PedalNode";
 import { TopBar } from "./TopBar";
+import { installTapDebug } from "./tapdebug";
 
 const NODE_TYPES = { pedal: PedalNode };
 const EDGE_TYPES = { cable: CableEdge };
@@ -119,72 +125,23 @@ function FlowWorkspace({
   }, [state.catalog.products]);
 
   const makeNodeData = useCallback(
-    (gNode: GraphNode): PedalNodeData => {
-      const product = catalogMap.get(gNode.kind);
-      const meter = status?.node_meters?.[gNode.id];
-      const noInterface = state.interface === "none";
+    (gNode: GraphNode): PedalNodeData => ({
+      node: gNode,
+      product: catalogMap.get(gNode.kind),
+      onLongPress: openInspector,
+    }),
+    [catalogMap, openInspector],
+  );
 
-      if (gNode.kind === "input") {
-        const isWav = gNode.port === "wav";
-        const playing = Boolean(meter?.playing);
-        const chNum = gNode.port.startsWith("ch:") ? Number(gNode.port.slice(3)) : null;
-        const chUnavailable =
-          chNum !== null && (noInterface || chNum > state.channels.in);
-        return {
-          node: gNode,
-          product,
-          load: status?.node_loads?.[gNode.id],
-          portLabel: formatInputPort(gNode.port, gNode.sample),
-          subLabel: isWav
-            ? playing
-              ? "▶ 再生中"
-              : "■ 停止"
-            : chUnavailable
-              ? noInterface
-                ? "IF未選択"
-                : "ch外"
-              : "ライブ",
-          ledActive: isWav ? playing : !chUnavailable,
-          peakDb: meter?.peak_db,
-          onLongPress: openInspector,
-        };
-      }
-
-      if (gNode.kind === "output") {
-        const isBrowser = gNode.port === "browser";
-        const chNum = gNode.port.startsWith("ch:") ? Number(gNode.port.slice(3)) : null;
-        const chUnavailable =
-          chNum !== null && (noInterface || chNum > state.channels.out);
-        return {
-          node: gNode,
-          product,
-          load: status?.node_loads?.[gNode.id],
-          portLabel: formatOutputPort(gNode.port),
-          subLabel: !isBrowser && chUnavailable ? (noInterface ? "IF未選択" : "ch外") : undefined,
-          ledActive: isBrowser || !chUnavailable,
-          peakDb: meter?.peak_db,
-          limiterDb: meter?.limiter_db,
-          listening: isBrowser && listeningOutId === gNode.id,
-          onLongPress: openInspector,
-        };
-      }
-
-      return {
-        node: gNode,
-        product,
-        load: status?.node_loads?.[gNode.id],
-        onLongPress: openInspector,
-      };
-    },
-    [
-      catalogMap,
-      openInspector,
-      listeningOutId,
-      state.channels.in,
-      state.channels.out,
-      state.interface,
+  const nodeLive = useMemo<NodeLive>(
+    () => ({
       status,
-    ],
+      listeningOutId,
+      iface: state.interface,
+      channelsIn: state.channels.in,
+      channelsOut: state.channels.out,
+    }),
+    [listeningOutId, state.channels.in, state.channels.out, state.interface, status],
   );
 
   // サーバーから新しい graph が届いたときは座標もサーバーを正として描き直す（ドラッグ中のみ手元を優先）
@@ -373,38 +330,40 @@ function FlowWorkspace({
       />
 
       <div className="canvas-wrap" ref={canvasWrapRef}>
-        <ReactFlow
-          nodes={rfNodes}
-          edges={rfEdges}
-          nodeTypes={NODE_TYPES}
-          edgeTypes={EDGE_TYPES}
-          onNodesChange={onNodesChange}
-          onNodeDragStart={onNodeDragStart}
-          onNodeDragStop={onNodeDragStop}
-          onNodeClick={(_e, node) => handleNodeTap(node.id)}
-          onEdgeClick={(_e, edge) => {
-            setSelectedEdgeId(edge.id);
-            setSelectedNodeId(null);
-          }}
-          onPaneClick={() => {
-            setSelectedNodeId(null);
-            setSelectedEdgeId(null);
-          }}
-          onConnect={onConnect}
-          isValidConnection={isValidConnection}
-          connectionRadius={32}
-          nodeDragThreshold={6}
-          panOnDrag
-          zoomOnPinch
-          zoomOnDoubleClick={false}
-          deleteKeyCode={null}
-          minZoom={0.35}
-          maxZoom={2.5}
-          className="dark"
-          proOptions={{ hideAttribution: true }}
-        >
-          <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#26303b" />
-        </ReactFlow>
+        <NodeLiveContext.Provider value={nodeLive}>
+          <ReactFlow
+            nodes={rfNodes}
+            edges={rfEdges}
+            nodeTypes={NODE_TYPES}
+            edgeTypes={EDGE_TYPES}
+            onNodesChange={onNodesChange}
+            onNodeDragStart={onNodeDragStart}
+            onNodeDragStop={onNodeDragStop}
+            onNodeClick={(_e, node) => handleNodeTap(node.id)}
+            onEdgeClick={(_e, edge) => {
+              setSelectedEdgeId(edge.id);
+              setSelectedNodeId(null);
+            }}
+            onPaneClick={() => {
+              setSelectedNodeId(null);
+              setSelectedEdgeId(null);
+            }}
+            onConnect={onConnect}
+            isValidConnection={isValidConnection}
+            connectionRadius={32}
+            nodeDragThreshold={6}
+            panOnDrag
+            zoomOnPinch
+            zoomOnDoubleClick={false}
+            deleteKeyCode={null}
+            minZoom={0.35}
+            maxZoom={2.5}
+            className="dark"
+            proOptions={{ hideAttribution: true }}
+          >
+            <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#26303b" />
+          </ReactFlow>
+        </NodeLiveContext.Provider>
 
         <button
           type="button"
@@ -535,6 +494,7 @@ export default function App() {
       onConnection: setConnected,
     });
     conn.current = c;
+    installTapDebug((msg) => c.send({ t: "debug", msg }));
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       if (errorTimerRef.current !== null) clearTimeout(errorTimerRef.current);

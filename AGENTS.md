@@ -34,6 +34,10 @@ vertfx で作業するエージェント向けのルールである。
   配線の変更は `src/graph.rs`（制御スレッド）で部品と順番を作り、命令の列で `src/rig.rs` へ渡す。要らなくなったものは、ごみの列で制御スレッドへ返して解放する。
 - 新しいエフェクトは `src/dsp/nodes.rs` に部品（`NodeDsp`）と製品（カタログ・`params_of`・`create`）を足す。UI は ParamSpec からつまみを作るので、普通は変えなくてよい。
 - サーバーと UI の取り決め（状態・操作・計測値）を変えたら、`docs/graph.md` と `web/src/api.ts` を合わせて直す。
+- UI では、1 秒に 10 回変わる計測値を React Flow のノード・ケーブルのデータに入れない（`NodeLiveContext` から読む）。
+  入れると更新のたびにケーブルの要素が作り直され、iOS の Safari がタップを押したことにしなくなる。
+  計測値で要素を出し入れするのも同じ理由で避ける。確かめるときは、URL に `?debug` を付けて開くと、
+  タップの前後に届いたイベントと画面の変化がサーバーのログ（`タップ:`）に出る。
 - `src/dsp/chain.rs` と `src/params.rs` は、`vertfx render` / `bench` と `tests/dsp.rs` が使う固定の連結である。サーバーは使わない。
 - 回路の定数や近似を変えたら、`docs/bd2-model.md`（BD-2）・`docs/deluxe-model.md`（アンプ）を合わせて直す。参照した資料と、近似した理由を必ず残す。
 - アンプのソルバー（`src/dsp/dk.rs`）を変えたら、`amp_probe` の `probe` と `real_riffs` で、出力・THD・未収束の回数・速さが悪くなっていないことを確かめる。

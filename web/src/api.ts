@@ -134,7 +134,9 @@ export type Command =
   | { t: "loop"; id: string; start: number; end: number }
   | { t: "seek"; id: string; pos: number }
   | { t: "interface"; id: string }
-  | { t: "listen"; on: boolean; out?: string };
+  | { t: "listen"; on: boolean; out?: string }
+  /** タップの記録（?debug のときだけ送る） */
+  | { t: "debug"; msg: string };
 
 export interface Handlers {
   onState: (s: ServerState) => void;

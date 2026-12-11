@@ -235,6 +235,10 @@ enum Command {
     Interface {
         id: String,
     },
+    /// UI のタップの記録（?debug のときだけ届く）。ログに書くだけ
+    Debug {
+        msg: String,
+    },
     /// 音を受け取るかどうかと、どのブラウザ出力を聴くか（省くと最初のブラウザ出力）
     Listen {
         on: bool,
@@ -294,6 +298,7 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
             }
         };
         match cmd {
+            Command::Debug { msg } => tracing::info!("タップ: {msg}"),
             Command::Listen { on, out } => {
                 if let Some(t) = audio_task.take() {
                     t.abort();
@@ -404,7 +409,7 @@ fn apply_command(app: &App, cmd: Command) -> Result<()> {
             let _ = app.events_tx.send(state_json(app).to_string());
             return r;
         }
-        Command::Listen { .. } => unreachable!(),
+        Command::Listen { .. } | Command::Debug { .. } => unreachable!(),
     }
     Ok(())
 }

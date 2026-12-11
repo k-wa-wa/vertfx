@@ -1,20 +1,73 @@
-import { memo, useRef } from "react";
+import { createContext, memo, useContext, useRef } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
-import type { GraphNode, Product } from "./api";
-import { genreToneClass } from "./params";
+import type { GraphNode, Product, Status } from "./api";
+import { formatInputPort, formatOutputPort, genreToneClass } from "./params";
 
+/** 配線が変わったときだけ変わるもの（React Flow に渡す） */
 export interface PedalNodeData extends Record<string, unknown> {
   node: GraphNode;
   product?: Product;
-  load?: number;
-  portLabel?: string;
-  subLabel?: string;
-  ledActive?: boolean;
-  peakDb?: number;
-  limiterDb?: number;
-  listening?: boolean;
   /** 長押しで面板を開く */
   onLongPress?: (id: string) => void;
+}
+
+/**
+ * 1 秒に 10 回変わる計測値と、聴いている出力。
+ * React Flow のノードのデータに入れると、更新のたびに配線全体が描き直されてケーブルの要素が作り直される。
+ * iOS の Safari はタップの直後に要素が現れるとタップを押したことにしないので、箱の中身だけがここから読む
+ */
+export interface NodeLive {
+  status: Status | null;
+  listeningOutId: string | null;
+  iface: string;
+  channelsIn: number;
+  channelsOut: number;
+}
+
+export const NodeLiveContext = createContext<NodeLive>({
+  status: null,
+  listeningOutId: null,
+  iface: "none",
+  channelsIn: 0,
+  channelsOut: 0,
+});
+
+/** 入出力の箱に出すもの */
+function ioView(node: GraphNode, live: NodeLive) {
+  const meter = live.status?.node_meters?.[node.id];
+  const noInterface = live.iface === "none";
+  const chNum = node.port.startsWith("ch:") ? Number(node.port.slice(3)) : null;
+  if (node.kind === "input") {
+    const isWav = node.port === "wav";
+    const playing = Boolean(meter?.playing);
+    const chUnavailable = chNum !== null && (noInterface || chNum > live.channelsIn);
+    return {
+      portLabel: formatInputPort(node.port, node.sample),
+      subLabel: isWav
+        ? playing
+          ? "▶ 再生中"
+          : "■ 停止"
+        : chUnavailable
+          ? noInterface
+            ? "IF未選択"
+            : "ch外"
+          : "ライブ",
+      ledActive: isWav ? playing : !chUnavailable,
+      peakDb: meter?.peak_db,
+      limiterDb: undefined,
+      listening: false,
+    };
+  }
+  const isBrowser = node.port === "browser";
+  const chUnavailable = chNum !== null && (noInterface || chNum > live.channelsOut);
+  return {
+    portLabel: formatOutputPort(node.port),
+    subLabel: !isBrowser && chUnavailable ? (noInterface ? "IF未選択" : "ch外") : undefined,
+    ledActive: isBrowser || !chUnavailable,
+    peakDb: meter?.peak_db,
+    limiterDb: meter?.limiter_db,
+    listening: isBrowser && live.listeningOutId === node.id,
+  };
 }
 
 /** 長押しとみなす時間と、指が動いてもよい距離 */
@@ -34,11 +87,14 @@ function formatLoad(load: number): string {
   return `${Math.round(pct)}%`;
 }
 
-export const PedalNode = memo(function PedalNode({ data, selected }: NodeProps<PedalFlowNode>) {
-  const { node, product, load } = data;
+export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProps<PedalFlowNode>) {
+  const live = useContext(NodeLiveContext);
+  const { node, product } = d;
   const isInput = node.kind === "input";
   const isOutput = node.kind === "output";
   const isEffect = !isInput && !isOutput;
+  const load = live.status?.node_loads?.[node.id];
+  const data = { ...d, ...(isEffect ? {} : ioView(node, live)) };
   const isMissing = Boolean(node.missing);
 
   const genre = isInput || isOutput ? "io" : product?.genre;
