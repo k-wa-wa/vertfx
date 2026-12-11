@@ -43,7 +43,10 @@ export function TopBar({
   // 計測値で出し入れせず、要る場面（インターフェース・回路モデルのアンプがある）ではいつも置いておく。
   // タップの直後に要素が現れると、iOS の Safari がタップを押したことにしないため
   const showUnderruns = state.interface !== "none";
-  const showAmpFailures = graph.nodes.some((n) => n.kind === "deluxe");
+  // 回路を毎サンプル解く部品（DK 法）だけが未収束を数える
+  const showAmpFailures = graph.nodes.some(
+    (n) => n.kind === "deluxe" || n.kind === "ts808",
+  );
   const underruns = status?.input_underruns ?? 0;
   const ampFailures = status?.amp_failures ?? 0;
 

@@ -13,6 +13,7 @@ use super::bd2::{BASE_RATE, Bd2, Bd2Param};
 use super::convolver::{Convolver, Ir};
 use super::deluxe::{Deluxe, DeluxeKnobs};
 use super::nam::NamModel;
+use super::ts808::{Ts808, Ts808Knobs};
 use crate::faust::cab::Cab;
 use crate::faust::delay::Delay;
 use crate::faust::reverb::Reverb;
@@ -190,6 +191,13 @@ pub const DELUXE_PARAMS: &[ParamSpec] = &[
     dial("bass", "BASS", 0.4),
 ];
 
+/// TS808 のつまみ。並びは Ts808Node::set_param の番号と合わせる
+pub const TS808_PARAMS: &[ParamSpec] = &[
+    dial("drive", "OVERDRIVE", 0.5),
+    dial("tone", "TONE", 0.5),
+    dial("level", "LEVEL", 0.7),
+];
+
 /// リバーブのつまみ。並びは ReverbNode::set_param の番号と合わせる
 pub const REVERB_PARAMS: &[ParamSpec] = &[
     spec(
@@ -327,6 +335,14 @@ impl Resources {
                     preset("2N5457", &[("jfet_idss", 3.0), ("jfet_vp", 1.8)]),
                 ],
             },
+            Product {
+                id: "ts808".into(),
+                genre: "drive",
+                name: "TS808".into(),
+                subtitle: "Ibanez Tube Screamer · DK 法の回路モデル".into(),
+                params: TS808_PARAMS,
+                presets: vec![],
+            },
         ];
         for m in &self.nams {
             list.push(Product {
@@ -390,6 +406,7 @@ impl Resources {
             "output" => OUTPUT_PARAMS,
             "bd2" => BD2_PARAMS,
             "deluxe" => DELUXE_PARAMS,
+            "ts808" => TS808_PARAMS,
             "cab_eq" => &[],
             "reverb" => REVERB_PARAMS,
             "delay" => DELAY_PARAMS,
@@ -423,6 +440,17 @@ impl Resources {
                 amp.set_knobs(knobs);
                 amp.preroll(AMP_PREROLL_SEC, fs);
                 Box::new(DeluxeNode { amp, knobs })
+            }
+            "ts808" => {
+                let mut ts = Box::new(Ts808::new(BASE_RATE as f64, max_block));
+                let knobs = Ts808Knobs {
+                    drive: TS808_PARAMS[0].default,
+                    tone: TS808_PARAMS[1].default,
+                    level: TS808_PARAMS[2].default,
+                };
+                ts.set_knobs(knobs);
+                ts.jump_to_target();
+                Box::new(Ts808Node { ts, knobs })
             }
             "cab_eq" => {
                 let mut cab = Box::new(Cab::new());
@@ -567,6 +595,31 @@ impl NodeDsp for DeluxeNode {
 
     fn failures(&self) -> u64 {
         self.amp.newton_failures()
+    }
+}
+
+struct Ts808Node {
+    ts: Box<Ts808>,
+    knobs: Ts808Knobs,
+}
+
+impl NodeDsp for Ts808Node {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        match idx {
+            0 => self.knobs.drive = v,
+            1 => self.knobs.tone = v,
+            2 => self.knobs.level = v,
+            _ => return,
+        }
+        self.ts.set_knobs(self.knobs);
+    }
+
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.ts.process(input, output);
+    }
+
+    fn failures(&self) -> u64 {
+        self.ts.newton_failures()
     }
 }
 
