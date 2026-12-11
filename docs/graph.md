@@ -50,7 +50,7 @@
         "params": [ /* ParamSpec */ ],
         "presets": [ { "label": "C15 86nF（Phat）", "values": { "tone_cap_nf": 86 } } ]
       }
-      // "nam:<モデル名>", "deluxe", "ir:<IR 名>", "cab_eq"
+      // "nam:<モデル名>", "deluxe", "ir:<IR 名>", "cab_eq", "reverb", "delay"
     ]
   },
   "graph": { /* Graph。下記 */ },

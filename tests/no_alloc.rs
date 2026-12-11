@@ -90,7 +90,12 @@ fn render_does_not_allocate() {
     graph.connect(&amp, &cab).unwrap();
     graph.connect(&cab, out).unwrap();
     graph.connect(input, &eq).unwrap();
-    graph.connect(&eq, out).unwrap();
+    // 簡易キャビの後ろにディレイとリバーブを直列に挟む
+    let delay = graph.add_node("delay", 0.0, 0.0).unwrap();
+    let reverb = graph.add_node("reverb", 0.0, 0.0).unwrap();
+    graph.connect(&eq, &delay).unwrap();
+    graph.connect(&delay, &reverb).unwrap();
+    graph.connect(&reverb, out).unwrap();
     let dev_in = graph.add_node("input", 0.0, 0.0).unwrap();
     graph.set_port(&dev_in, "ch:2@device:x").unwrap();
     let dev_out = graph.add_node("output", 0.0, 0.0).unwrap();
@@ -122,6 +127,8 @@ fn render_does_not_allocate() {
         g.set_param(&amp, "input_db", (i % 5) as f64).unwrap();
         g.set_param(out, "master_db", -((i % 6) as f64)).unwrap();
         g.set_bypass(&bd2, (i / 50) % 2 == 1).unwrap();
+        g.set_param(&delay, "time", 100.0 + i as f64).unwrap();
+        g.set_param(&reverb, "decay", 0.5 + (i % 7) as f64).unwrap();
         if i % 40 == 10 {
             let id = g.add_node("lstm_missing_check", 0.0, 0.0);
             assert!(id.is_err(), "知らない製品は置けない");

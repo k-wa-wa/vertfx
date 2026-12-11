@@ -139,3 +139,16 @@ macro_rules! faust_module {
 faust_module!(bd2_core, "bd2_core.rs");
 faust_module!(bd2_post, "bd2_post.rs");
 faust_module!(cab, "cab.rs");
+faust_module!(reverb, "reverb.rs");
+faust_module!(delay, "delay.rs");
+
+/// Faust が生成した部品を、0 で埋めた状態でヒープに直接作る。
+/// 遅延線の配列が大きい（ディレイは約 1MB）ので、`Box::new(T::new())` だとスタックで組み立てるときにあふれることがある。
+///
+/// # Safety
+/// T は Faust が生成した構造体（数値と数値の配列だけを持つ）に限る。0 のビット列がどの欄にも正しい値になる。
+/// 作った後に `init` を呼んで、全部の欄を設定し直す。
+pub unsafe fn boxed_zeroed<T>() -> Box<T> {
+    // SAFETY: 呼ぶ側が、T が数値だけからなる構造体であることを保証する
+    unsafe { Box::<T>::new_zeroed().assume_init() }
+}

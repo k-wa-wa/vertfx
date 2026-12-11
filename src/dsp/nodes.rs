@@ -14,6 +14,9 @@ use super::convolver::{Convolver, Ir};
 use super::deluxe::{Deluxe, DeluxeKnobs};
 use super::nam::NamModel;
 use crate::faust::cab::Cab;
+use crate::faust::delay::Delay;
+use crate::faust::reverb::Reverb;
+use crate::faust::{ParamIndex, ParamMap, boxed_zeroed};
 
 /// 回路モデルのアンプのスピーカー端子の電圧を、デジタルに戻すときの換算（このボルトがフルスケール 1.0）
 pub const AMP_VOLTS_PER_FS: f64 = 100.0;
@@ -187,6 +190,37 @@ pub const DELUXE_PARAMS: &[ParamSpec] = &[
     dial("bass", "BASS", 0.4),
 ];
 
+/// リバーブのつまみ。並びは ReverbNode::set_param の番号と合わせる
+pub const REVERB_PARAMS: &[ParamSpec] = &[
+    spec(
+        "decay",
+        "長さ",
+        "s",
+        (0.3, 10.0, 2.5),
+        Scale::Log,
+        Display::Value,
+        false,
+    ),
+    dial("tone", "明るさ", 0.5),
+    dial("mix", "ミックス", 0.25),
+];
+
+/// ディレイのつまみ。並びは DelayNode::set_param の番号と合わせる
+pub const DELAY_PARAMS: &[ParamSpec] = &[
+    spec(
+        "time",
+        "時間",
+        "ms",
+        (20.0, 2000.0, 400.0),
+        Scale::Log,
+        Display::Value,
+        false,
+    ),
+    dial("feedback", "繰り返し", 0.37),
+    dial("tone", "トーン", 0.5),
+    dial("mix", "ミックス", 0.3),
+];
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Preset {
     pub label: String,
@@ -216,6 +250,10 @@ pub const GENRES: &[Genre] = &[
     Genre {
         id: "cab",
         name: "キャビネット",
+    },
+    Genre {
+        id: "space",
+        name: "空間系",
     },
 ];
 
@@ -326,6 +364,22 @@ impl Resources {
             params: &[],
             presets: vec![],
         });
+        list.push(Product {
+            id: "reverb".into(),
+            genre: "space",
+            name: "リバーブ".into(),
+            subtitle: "zita-rev1 · 8 本の遅延線の FDN".into(),
+            params: REVERB_PARAMS,
+            presets: vec![],
+        });
+        list.push(Product {
+            id: "delay".into(),
+            genre: "space",
+            name: "ディレイ".into(),
+            subtitle: "最大 2 秒 · 繰り返すたびに高域が落ちる".into(),
+            params: DELAY_PARAMS,
+            presets: vec![],
+        });
         list
     }
 
@@ -337,6 +391,8 @@ impl Resources {
             "bd2" => BD2_PARAMS,
             "deluxe" => DELUXE_PARAMS,
             "cab_eq" => &[],
+            "reverb" => REVERB_PARAMS,
+            "delay" => DELAY_PARAMS,
             k => {
                 if let Some(name) = k.strip_prefix("nam:") {
                     self.nams.iter().find(|m| m.name == name)?;
@@ -372,6 +428,28 @@ impl Resources {
                 let mut cab = Box::new(Cab::new());
                 cab.init(BASE_RATE as i32);
                 Box::new(CabEqNode { cab })
+            }
+            "reverb" => {
+                // SAFETY: Reverb は Faust が生成した数値だけの構造体。init で全部の欄を設定する
+                let mut dsp: Box<Reverb> = unsafe { boxed_zeroed() };
+                dsp.init(BASE_RATE as i32);
+                let mut map = ParamMap::default();
+                Reverb::build_user_interface_static(&mut map);
+                Box::new(ReverbNode {
+                    idx: ["decay", "tone", "mix"].map(|n| map.index(n)),
+                    dsp,
+                })
+            }
+            "delay" => {
+                // SAFETY: Delay は Faust が生成した数値だけの構造体。init で全部の欄を設定する
+                let mut dsp: Box<Delay> = unsafe { boxed_zeroed() };
+                dsp.init(BASE_RATE as i32);
+                let mut map = ParamMap::default();
+                Delay::build_user_interface_static(&mut map);
+                Box::new(DelayNode {
+                    idx: ["time", "feedback", "tone", "mix"].map(|n| map.index(n)),
+                    dsp,
+                })
             }
             k => {
                 if let Some(name) = k.strip_prefix("nam:") {
@@ -511,5 +589,40 @@ impl NodeDsp for CabEqNode {
     fn set_param(&mut self, _: usize, _: f64) {}
     fn process(&mut self, input: &[f64], output: &mut [f64]) {
         self.cab.compute(input.len(), &[input], &mut [output]);
+    }
+}
+
+struct ReverbNode {
+    dsp: Box<Reverb>,
+    /// REVERB_PARAMS の並びに対応する Faust のつまみ
+    idx: [ParamIndex; 3],
+}
+
+impl NodeDsp for ReverbNode {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        if let Some(p) = self.idx.get(idx) {
+            self.dsp.set_param(*p, v);
+        }
+    }
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.dsp.compute(input.len(), &[input], &mut [output]);
+    }
+}
+
+struct DelayNode {
+    dsp: Box<Delay>,
+    /// DELAY_PARAMS の並びに対応する Faust のつまみ
+    idx: [ParamIndex; 4],
+}
+
+impl NodeDsp for DelayNode {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        let Some(p) = self.idx.get(idx) else { return };
+        // 繰り返しは 0〜1 のつまみを 0〜0.95 にする（1 にすると止まらなくなる）
+        let v = if idx == 1 { v * 0.95 } else { v };
+        self.dsp.set_param(*p, v);
+    }
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.dsp.compute(input.len(), &[input], &mut [output]);
     }
 }

@@ -11,6 +11,8 @@ const MODULES: &[(&str, &str)] = &[
     ("dsp/bd2_core.dsp", "Bd2Core"),
     ("dsp/bd2_post.dsp", "Bd2Post"),
     ("dsp/cab.dsp", "Cab"),
+    ("dsp/reverb.dsp", "Reverb"),
+    ("dsp/delay.dsp", "Delay"),
 ];
 
 fn main() {

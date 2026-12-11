@@ -14,7 +14,7 @@ Fender Deluxe Reverb（AB763 Normal チャンネル）を DK 法の状態空間�
   サーバーにつないだオーディオインターフェース（USB など）の入力チャンネルを選ぶ。
 - 出力: 出力の箱をいくつでも置ける。箱ごとに、ブラウザへの配信（端末がどの出力を聴くか選ぶ）か、インターフェースの出力チャンネルを選ぶ。
 - 最初は WAV の入力とブラウザの出力が 1 つずつ、つながずに置いてある。
-- 置けるもの: BD-2（改造つき）、NAM の各モデル、回路モデル Deluxe（実験的）、IR の各キャビ、簡易キャビ（EQ）。
+- 置けるもの: BD-2（改造つき）、NAM の各モデル、回路モデル Deluxe（実験的）、IR の各キャビ、簡易キャビ（EQ）、リバーブ（zita-rev1）、ディレイ。
 
 回路のモデルと近似の説明は [docs/bd2-model.md](docs/bd2-model.md)（BD-2）と [docs/deluxe-model.md](docs/deluxe-model.md)（回路モデルのアンプ）、
 NAM の扱いは [docs/nam.md](docs/nam.md) にある。
