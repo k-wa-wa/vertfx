@@ -200,7 +200,7 @@ pub const PARAMS: &[ParamSpec] = &[
         "dB",
         -40.0,
         6.0,
-        -6.0,
+        0.0,
         Linear,
         1.0,
         MasterDb,
