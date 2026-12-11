@@ -1,16 +1,11 @@
 import type { Graph, ServerState, Status } from "./api";
-import type { PlayerStats } from "./audio";
 
 interface Props {
   state: ServerState;
   graph: Graph;
   status: Status | null;
   connected: boolean;
-  listeningOutId: string | null;
-  stats: PlayerStats | null;
-  onTogglePlayAll: () => void;
   onSelectInterface: (id: string) => void;
-  onToggleListen: () => void;
 }
 
 function fmtDb(db: number | undefined): string {
@@ -23,16 +18,8 @@ export function TopBar({
   graph,
   status,
   connected,
-  listeningOutId,
-  stats,
-  onTogglePlayAll,
   onSelectInterface,
-  onToggleListen,
 }: Props) {
-  const wavInputs = graph.nodes.filter((n) => n.kind === "input" && n.port === "wav");
-  const hasWav = wavInputs.length > 0;
-  const anyWavPlaying = wavInputs.some((n) => Boolean(status?.node_meters?.[n.id]?.playing));
-
   let inPeakMax: number | undefined;
   let outPeakMax: number | undefined;
   let limiterMin: number | undefined;
@@ -55,12 +42,12 @@ export function TopBar({
     }
   }
 
-  const browserOutputs = graph.nodes.filter(
-    (n) => n.kind === "output" && n.port === "browser",
-  );
-  const listeningNode = listeningOutId
-    ? browserOutputs.find((n) => n.id === listeningOutId)
-    : undefined;
+  // 計測値で出し入れせず、要る場面（インターフェース・回路モデルのアンプがある）ではいつも置いておく。
+  // タップの直後に要素が現れると、iOS の Safari がタップを押したことにしないため
+  const showUnderruns = state.interface !== "none";
+  const showAmpFailures = graph.nodes.some((n) => n.kind === "deluxe");
+  const underruns = status?.input_underruns ?? 0;
+  const ampFailures = status?.amp_failures ?? 0;
 
   const dspPct = status ? Math.round(status.dsp_load * 100) : 0;
   const limiting = limiterMin !== undefined && limiterMin < -0.1;
@@ -73,18 +60,6 @@ export function TopBar({
           title={connected ? "サーバーに接続中" : "接続待ち"}
         />
         <strong className="topbar-brand">vertfx</strong>
-
-        {hasWav && (
-          <button
-            type="button"
-            className={`topbar-play ${anyWavPlaying ? "on" : ""}`}
-            onClick={onTogglePlayAll}
-            aria-label={anyWavPlaying ? "すべての WAV を停止" : "すべての WAV を再生"}
-            title={anyWavPlaying ? "すべての WAV を停止" : "すべての WAV を再生"}
-          >
-            {anyWavPlaying ? "■" : "▶"}
-          </button>
-        )}
 
         <select
           className="topbar-if-select"
@@ -115,42 +90,17 @@ export function TopBar({
           <span className={`meter-chip ${dspPct >= 80 ? "warn" : ""}`}>
             DSP <b>{dspPct}%</b>
           </span>
-          {status && status.amp_failures > 0 && (
-            <span className="meter-chip warn">未収束 {status.amp_failures}</span>
+          {showAmpFailures && (
+            <span className={`meter-chip ${ampFailures > 0 ? "warn" : ""}`}>
+              未収束 <b>{ampFailures}</b>
+            </span>
           )}
-          {status && (status.input_underruns ?? 0) > 0 && (
-            <span className="meter-chip warn">入力途切 {status.input_underruns}</span>
+          {showUnderruns && (
+            <span className={`meter-chip ${underruns > 0 ? "warn" : ""}`}>
+              入力途切 <b>{underruns}</b>
+            </span>
           )}
         </div>
-
-        {browserOutputs.length > 0 ? (
-          <div className="topbar-listen-group">
-            {listeningNode && (
-              <span
-                className="topbar-listen-name"
-                title={`聴いている出力: ブラウザ (${listeningNode.id})`}
-              >
-                🎧 ブラウザ ({listeningNode.id})
-              </span>
-            )}
-            <button
-              type="button"
-              className={`topbar-listen ${listeningNode ? "on" : ""}`}
-              onClick={onToggleListen}
-              title={
-                listeningNode
-                  ? "ブラウザの聴取を止める"
-                  : `ブラウザ (${browserOutputs[0].id}) を聴く`
-              }
-            >
-              {listeningNode
-                ? `止める${stats ? ` ${Math.round(stats.bufferMs)}ms` : ""}`
-                : "🔈 聴く"}
-            </button>
-          </div>
-        ) : (
-          <span className="topbar-out-badge">ブラウザ出力なし</span>
-        )}
       </div>
     </header>
   );

@@ -123,19 +123,6 @@ select {
   flex-shrink: 0;
 }
 
-.topbar-play {
-  min-height: 32px;
-  min-width: 36px;
-  padding: 4px 10px;
-  font-size: 13px;
-  border-radius: 8px;
-}
-
-.topbar-play.on {
-  background: var(--accent);
-  color: #001326;
-}
-
 .topbar-if-select {
   width: auto;
   min-width: 110px;
@@ -144,23 +131,6 @@ select {
   padding: 4px 8px;
   font-size: 12px;
   border-radius: 8px;
-}
-
-.topbar-listen-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.topbar-listen-name {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--green);
-  background: rgba(52, 199, 89, 0.14);
-  border: 1px solid rgba(52, 199, 89, 0.4);
-  border-radius: 6px;
-  padding: 3px 7px;
-  white-space: nowrap;
 }
 
 .topbar-source {
@@ -226,33 +196,6 @@ select {
   color: #ff8982;
 }
 
-.topbar-listen {
-  min-height: 32px;
-  padding: 4px 10px;
-  font-size: 12px;
-  font-weight: 600;
-  border-radius: 8px;
-  white-space: nowrap;
-}
-
-.topbar-listen.on {
-  background: var(--green);
-  color: #04210d;
-}
-
-.topbar-out-badge {
-  font-size: 11px;
-  color: var(--muted);
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 3px 8px;
-  max-width: 160px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 /* ---------------------------------------------------------------- キャンバス */
 .canvas-wrap {
   position: relative;
@@ -266,24 +209,21 @@ select {
   --xy-background-color: transparent;
 }
 
-.react-flow__controls {
-  margin-bottom: calc(12px + env(safe-area-inset-bottom));
-  margin-left: calc(12px + env(safe-area-inset-left));
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  overflow: hidden;
-}
-
-.react-flow__controls-button {
+/* 置いた箱が全部見えるところへ戻る */
+.fit-view-button {
+  position: absolute;
+  left: calc(16px + env(safe-area-inset-left));
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  z-index: 15;
   background: var(--surface);
-  border-bottom: 1px solid var(--line);
-  fill: var(--text);
-  width: 34px;
-  height: 34px;
+  border: 1px solid var(--line);
+  font-size: 14px;
+  font-weight: 600;
 }
 
 /* ---------------------------------------------------------------- ペダルノード */
 .pedal-node {
+  -webkit-touch-callout: none;
   position: relative;
   width: 184px;
   min-height: 76px;
@@ -489,10 +429,13 @@ select {
   overflow: hidden;
 }
 
+/* 幅ではなく拡大率で伸ばす。長さ 0 から現れる要素があると、iOS の Safari がタップを「なぞった」扱いにして押したことにしないため */
 .node-meter-fill {
+  width: 100%;
   height: 100%;
   background: linear-gradient(90deg, #34c759, #ffd60a);
-  transition: width 0.08s linear;
+  transform-origin: left center;
+  transition: transform 0.08s linear;
 }
 
 .node-meter-fill.hot {
@@ -508,8 +451,13 @@ select {
 }
 
 .node-limiter-badge {
+  opacity: 0.45;
+}
+
+.node-limiter-badge.on {
   color: var(--amber);
   font-weight: 700;
+  opacity: 1;
 }
 
 /* 24px 以上の掴みやすい入出力端子 */

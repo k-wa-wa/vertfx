@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
-  Controls,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
@@ -72,7 +71,7 @@ interface WorkspaceProps {
   onChangeParam: (nodeId: string, paramId: string, v: number) => void;
   onDraggingParam: (nodeId: string, paramId: string, dragging: boolean) => void;
   onApplyPreset: (nodeId: string, values: Record<string, number>) => void;
-  onToggleTopListen: () => void;
+  onPlayInput: (nodeId: string, playing: boolean) => void;
   onListenOutput: (nodeId: string) => void;
   onChangeBufferMs: (ms: number) => void;
   onDismissError: () => void;
@@ -93,7 +92,7 @@ function FlowWorkspace({
   onChangeParam,
   onDraggingParam,
   onApplyPreset,
-  onToggleTopListen,
+  onPlayInput,
   onListenOutput,
   onChangeBufferMs,
   onDismissError,
@@ -108,6 +107,10 @@ function FlowWorkspace({
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [browserOpen, setBrowserOpen] = useState(false);
+  const openInspector = useCallback((id: string) => {
+    setSelectedNodeId(id);
+    setSelectedEdgeId(null);
+  }, []);
 
   const catalogMap = useMemo(() => {
     const m = new Map<string, Product>();
@@ -143,6 +146,7 @@ function FlowWorkspace({
               : "ライブ",
           ledActive: isWav ? playing : !chUnavailable,
           peakDb: meter?.peak_db,
+          onLongPress: openInspector,
         };
       }
 
@@ -161,6 +165,7 @@ function FlowWorkspace({
           peakDb: meter?.peak_db,
           limiterDb: meter?.limiter_db,
           listening: isBrowser && listeningOutId === gNode.id,
+          onLongPress: openInspector,
         };
       }
 
@@ -168,10 +173,12 @@ function FlowWorkspace({
         node: gNode,
         product,
         load: status?.node_loads?.[gNode.id],
+        onLongPress: openInspector,
       };
     },
     [
       catalogMap,
+      openInspector,
       listeningOutId,
       state.channels.in,
       state.channels.out,
@@ -338,11 +345,21 @@ function FlowWorkspace({
   );
 
   const selectedProduct = selectedNode ? catalogMap.get(selectedNode.kind) : undefined;
-  const anyWavPlaying = graph.nodes.some(
-    (n) =>
-      n.kind === "input" &&
-      n.port === "wav" &&
-      Boolean(status?.node_meters?.[n.id]?.playing),
+
+  // タップ: エフェクトは ON/OFF、WAV の入力は再生/停止、ブラウザ出力は「この端末で聴く」の切り替え
+  const handleNodeTap = useCallback(
+    (id: string) => {
+      const n = graph.nodes.find((x) => x.id === id);
+      if (!n) return;
+      if (n.kind === "input") {
+        if (n.port === "wav") onPlayInput(id, !status?.node_meters?.[id]?.playing);
+      } else if (n.kind === "output") {
+        if (n.port === "browser") onListenOutput(id);
+      } else {
+        onSend({ t: "node_bypass", id, on: !n.bypass });
+      }
+    },
+    [graph.nodes, onListenOutput, onPlayInput, onSend, status],
   );
 
   return (
@@ -352,11 +369,7 @@ function FlowWorkspace({
         graph={graph}
         status={status}
         connected={connected}
-        listeningOutId={listeningOutId}
-        stats={stats}
-        onTogglePlayAll={() => onSend({ t: "play", playing: !anyWavPlaying })}
         onSelectInterface={(id) => onSend({ t: "interface", id })}
-        onToggleListen={onToggleTopListen}
       />
 
       <div className="canvas-wrap" ref={canvasWrapRef}>
@@ -368,10 +381,7 @@ function FlowWorkspace({
           onNodesChange={onNodesChange}
           onNodeDragStart={onNodeDragStart}
           onNodeDragStop={onNodeDragStop}
-          onNodeClick={(_e, node) => {
-            setSelectedNodeId(node.id);
-            setSelectedEdgeId(null);
-          }}
+          onNodeClick={(_e, node) => handleNodeTap(node.id)}
           onEdgeClick={(_e, edge) => {
             setSelectedEdgeId(edge.id);
             setSelectedNodeId(null);
@@ -391,10 +401,19 @@ function FlowWorkspace({
           minZoom={0.35}
           maxZoom={2.5}
           className="dark"
+          proOptions={{ hideAttribution: true }}
         >
           <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#26303b" />
-          <Controls showInteractive={false} position="bottom-left" />
         </ReactFlow>
+
+        <button
+          type="button"
+          className="fit-view-button"
+          onClick={() => void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: 250 })}
+          aria-label="置いた機材が全部見えるところへ戻る"
+        >
+          ◎ 中心へ
+        </button>
 
         <button
           type="button"
@@ -426,7 +445,7 @@ function FlowWorkspace({
               setSelectedNodeId(null);
             }}
             onSelectPort={(id, port) => onSend({ t: "node_port", id, port })}
-            onTogglePlay={(id, playing) => onSend({ t: "play", id, playing })}
+            onTogglePlay={onPlayInput}
             onSelectSample={(id, sample) => onSend({ t: "node_sample", id, sample })}
             onSeek={(id, pos) => onSend({ t: "seek", id, pos })}
             onLoop={(id, start, end) => onSend({ t: "loop", id, start, end })}
@@ -605,18 +624,23 @@ export default function App() {
     [listeningOutId, startListen, stopListen],
   );
 
-  const toggleTopListen = useCallback(async () => {
-    if (listeningOutId) {
-      await stopListen();
-      return;
-    }
-    const firstBrowser = graph?.nodes.find(
-      (n) => n.kind === "output" && n.port === "browser",
-    );
-    if (firstBrowser) {
-      await startListen(firstBrowser.id);
-    }
-  }, [graph, listeningOutId, startListen, stopListen]);
+  // 最後に聴いた出力。再生を始めたときに、聴いていなければここ（無ければ最初のブラウザ出力）を聴き始める
+  const lastOutRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (listeningOutId) lastOutRef.current = listeningOutId;
+  }, [listeningOutId]);
+
+  const playInput = useCallback(
+    (id: string, playing: boolean) => {
+      conn.current?.send({ t: "play", id, playing });
+      if (!playing || listeningOutId || !graph) return;
+      const outs = graph.nodes.filter((n) => n.kind === "output" && n.port === "browser");
+      const target = outs.find((n) => n.id === lastOutRef.current) ?? outs[0];
+      // タップの中で呼ぶ（iOS は、画面に触れたときでないと音を鳴らし始められない）
+      if (target) void startListen(target.id);
+    },
+    [graph, listeningOutId, startListen],
+  );
 
   // 聴いている出力ノードが消えたりブラウザ出力でなくなったりしたら聴取を止める
   useEffect(() => {
@@ -659,7 +683,7 @@ export default function App() {
         onChangeParam={handleChangeParam}
         onDraggingParam={handleDraggingParam}
         onApplyPreset={handleApplyPreset}
-        onToggleTopListen={() => void toggleTopListen()}
+        onPlayInput={playInput}
         onListenOutput={(id) => void toggleListenOutput(id)}
         onChangeBufferMs={handleChangeBufferMs}
         onDismissError={() => setError(null)}

@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useRef } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type { GraphNode, Product } from "./api";
 import { genreToneClass } from "./params";
@@ -13,7 +13,13 @@ export interface PedalNodeData extends Record<string, unknown> {
   peakDb?: number;
   limiterDb?: number;
   listening?: boolean;
+  /** 長押しで面板を開く */
+  onLongPress?: (id: string) => void;
 }
+
+/** 長押しとみなす時間と、指が動いてもよい距離 */
+const LONG_PRESS_MS = 450;
+const LONG_PRESS_SLOP_PX = 8;
 
 export type PedalFlowNode = Node<PedalNodeData, "pedal">;
 
@@ -53,8 +59,44 @@ export const PedalNode = memo(function PedalNode({ data, selected }: NodeProps<P
 
   const ledTitle = isEffect ? (node.bypass ? "OFF" : "ON") : ledOn ? "有効" : "停止";
 
+  // 長押し: 指を置いたまま動かさなければ面板を開く（動かしたらドラッグとして扱い、開かない）
+  const press = useRef<{ timer: number; x: number; y: number } | null>(null);
+  // 長押しで面板を開いたら、指を離したときのクリックをタップ（ON/OFF など）として扱わない
+  const longPressed = useRef(false);
+  const cancelPress = () => {
+    if (press.current) clearTimeout(press.current.timer);
+    press.current = null;
+  };
+
   return (
     <div
+      onPointerDown={(e) => {
+        if (!e.isPrimary || (e.target as Element).closest(".react-flow__handle")) return;
+        cancelPress();
+        longPressed.current = false;
+        press.current = {
+          x: e.clientX,
+          y: e.clientY,
+          timer: window.setTimeout(() => {
+            press.current = null;
+            longPressed.current = true;
+            data.onLongPress?.(node.id);
+          }, LONG_PRESS_MS),
+        };
+      }}
+      onPointerMove={(e) => {
+        const p = press.current;
+        if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > LONG_PRESS_SLOP_PX) cancelPress();
+      }}
+      onPointerUp={cancelPress}
+      onPointerCancel={cancelPress}
+      onClickCapture={(e) => {
+        if (longPressed.current) {
+          longPressed.current = false;
+          e.stopPropagation();
+        }
+      }}
+      onContextMenu={(e) => e.preventDefault()}
       className={[
         "pedal-node",
         toneClass,
@@ -80,9 +122,10 @@ export const PedalNode = memo(function PedalNode({ data, selected }: NodeProps<P
           title={ledTitle}
         />
         <span className="pedal-node-title">{title}</span>
-        {load !== undefined && (
-          <span className={`pedal-node-load ${load >= 0.3 ? "warn" : ""}`}>
-            {formatLoad(load)}
+        {/* 計測値で出し入れせず、いつも置いておく（iOS でタップが効かなくなるのを防ぐ） */}
+        {isEffect && (
+          <span className={`pedal-node-load ${load !== undefined && load >= 0.3 ? "warn" : ""}`}>
+            {load !== undefined ? formatLoad(load) : "—"}
           </span>
         )}
       </div>
@@ -104,7 +147,7 @@ export const PedalNode = memo(function PedalNode({ data, selected }: NodeProps<P
               <div className="node-meter-bar">
                 <div
                   className={`node-meter-fill ${peakDb > -3 ? "hot" : ""}`}
-                  style={{ width: `${dbToPercent(peakDb)}%` }}
+                  style={{ transform: `scaleX(${dbToPercent(peakDb) / 100})` }}
                 />
               </div>
               <div className="node-meter-text">
@@ -129,12 +172,14 @@ export const PedalNode = memo(function PedalNode({ data, selected }: NodeProps<P
               <div className="node-meter-bar">
                 <div
                   className={`node-meter-fill ${peakDb > -3 ? "hot" : ""}`}
-                  style={{ width: `${dbToPercent(peakDb)}%` }}
+                  style={{ transform: `scaleX(${dbToPercent(peakDb) / 100})` }}
                 />
               </div>
               <div className="node-meter-text">
                 <span>{peakDb > -90 ? `${peakDb.toFixed(1)} dB` : "-∞ dB"}</span>
-                {limiting && <span className="node-limiter-badge">LIM {limiterDb.toFixed(1)}</span>}
+                <span className={`node-limiter-badge ${limiting ? "on" : ""}`}>
+                  LIM {limiting ? limiterDb.toFixed(1) : "0"}
+                </span>
               </div>
             </div>
           </div>

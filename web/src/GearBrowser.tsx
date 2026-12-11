@@ -79,7 +79,6 @@ export function GearBrowser({ catalog, onSelect, onClose }: Props) {
                 setQuery(next);
                 if (next.trim() !== "") setSelectedGenre("all");
               }}
-              autoFocus
             />
           </div>
         </div>
