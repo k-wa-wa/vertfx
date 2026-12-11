@@ -33,6 +33,8 @@ export interface ServerState {
   samples: SampleInfo[];
   /** cab_type の番号に対応する名前（0 は簡易 EQ） */
   cab_types: string[];
+  /** amp_type の番号に対応する名前と種類（0 は OFF、最後は回路モデル） */
+  amp_types: { name: string; kind: "off" | "nam" | "circuit" }[];
   transport: { sample: number; playing: boolean; loop_start: number; loop_end: number };
   outputs: OutputInfo[];
   output: string;

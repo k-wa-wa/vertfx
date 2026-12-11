@@ -138,7 +138,8 @@ export default function App() {
   const sample = state.samples[t.sample];
   const v = (id: string) => values[id] ?? params[id]?.value ?? 0;
   const bypass = v("bypass") >= 0.5;
-  const ampOn = v("amp") >= 0.5;
+  const ampIdx = Math.min(Math.round(v("amp_type")), state.amp_types.length - 1);
+  const amp = state.amp_types[ampIdx];
   const browserOut = state.output === "browser";
   const position = status?.position ?? 0;
 
@@ -289,20 +290,40 @@ export default function App() {
         </button>
       </section>
 
-      <section className={`amp ${ampOn ? "on" : "off"}`}>
+      <section className={`amp ${amp.kind === "off" ? "off" : "on"}`}>
         <div className="amp-name">
-          <span className="amp-title">Deluxe Reverb model</span>
-          <span className="amp-model">AB763 Normal ch · 真空管回路モデル</span>
+          <span className="amp-title">{amp.kind === "off" ? "アンプ OFF" : amp.name}</span>
+          <span className="amp-model">
+            {amp.kind === "nam"
+              ? "NAM（学習したモデル）"
+              : amp.kind === "circuit"
+                ? "AB763 Normal ch · 真空管回路モデル"
+                : "スルー"}
+          </span>
         </div>
-        <div className="pedal-knobs">
-          {knob("amp_volume")}
-          {knob("amp_treble")}
-          {knob("amp_bass")}
+        <div className="chips">
+          {state.amp_types.map((a, i) => (
+            <button key={i} className={`chip ${i === ampIdx ? "sel" : ""}`} onClick={() => setParam("amp_type", i)}>
+              {a.name}
+            </button>
+          ))}
         </div>
-        <button className="footswitch" onClick={() => setParam("amp", ampOn ? 0 : 1)}>
-          <span className={`led ${ampOn ? "lit" : ""}`} />
-          {ampOn ? "アンプ ON" : "アンプ OFF（スルー）"}
-        </button>
+        {amp.kind === "nam" && (
+          <div className="pedal-knobs">
+            {knob("nam_input_db")}
+            {knob("nam_output_db")}
+          </div>
+        )}
+        {amp.kind === "circuit" && (
+          <div className="pedal-knobs">
+            {knob("amp_volume")}
+            {knob("amp_treble")}
+            {knob("amp_bass")}
+          </div>
+        )}
+        {state.amp_types.length <= 2 && (
+          <p className="note">nams/ に .nam を置いて起動し直すと、NAM のアンプを選べる。</p>
+        )}
       </section>
 
       <section className="card">
