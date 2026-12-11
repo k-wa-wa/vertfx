@@ -1,0 +1,194 @@
+//! BD-2 のモデルが、つまみや改造に対して回路として筋の通った動きをするかを数値で確かめる。
+
+use std::f64::consts::PI;
+
+use vertfx::dsp::bd2::BASE_RATE;
+use vertfx::dsp::chain::Chain;
+use vertfx::engine::MAX_BLOCK;
+use vertfx::params::{self, SharedParams};
+
+const FS: f64 = BASE_RATE as f64;
+
+/// 指定したパラメータでチェーンに通す（キャビ OFF・マスター 0dB）
+fn run(input: &[f32], sets: &[(&str, f64)]) -> Vec<f32> {
+    let params = SharedParams::new();
+    params.set(params::find("cab").unwrap(), 0.0);
+    params.set(params::find("master_db").unwrap(), 0.0);
+    for (id, v) in sets {
+        let i = params::find(id).unwrap_or_else(|| panic!("param {id}"));
+        params.set(i, *v);
+    }
+    let mut chain = Chain::new(MAX_BLOCK);
+    chain.apply_params(&params);
+    // パラメータのなめらか化が落ち着くまで無音を流す
+    let silence = vec![0f32; MAX_BLOCK];
+    let mut sink = vec![0f32; MAX_BLOCK];
+    for _ in 0..200 {
+        chain.process(&silence, &mut sink);
+    }
+    let mut out = vec![0f32; input.len()];
+    for (i, o) in input.chunks(MAX_BLOCK).zip(out.chunks_mut(MAX_BLOCK)) {
+        chain.process(i, o);
+    }
+    out
+}
+
+fn sine(freq: f64, amp: f64, secs: f64) -> Vec<f32> {
+    (0..(secs * FS) as usize)
+        .map(|i| (amp * (2.0 * PI * freq * i as f64 / FS).sin()) as f32)
+        .collect()
+}
+
+/// 周波数 f の成分の振幅（Goertzel、ハン窓）
+fn amplitude(x: &[f32], f: f64) -> f64 {
+    let n = x.len();
+    let w = 2.0 * PI * f / FS;
+    let (mut re, mut im, mut wsum) = (0.0, 0.0, 0.0);
+    for (i, v) in x.iter().enumerate() {
+        let win = 0.5 - 0.5 * (2.0 * PI * i as f64 / (n - 1) as f64).cos();
+        re += *v as f64 * win * (w * i as f64).cos();
+        im -= *v as f64 * win * (w * i as f64).sin();
+        wsum += win;
+    }
+    2.0 * (re * re + im * im).sqrt() / wsum
+}
+
+/// 後半 1 秒で測る全高調波歪み率
+fn thd(y: &[f32], f0: f64) -> f64 {
+    let seg = &y[y.len() - FS as usize..];
+    let fund = amplitude(seg, f0);
+    let harm: f64 = (2..=8).map(|k| amplitude(seg, f0 * k as f64).powi(2)).sum();
+    harm.sqrt() / fund
+}
+
+fn rms(x: &[f32]) -> f64 {
+    (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt()
+}
+
+fn db(x: f64) -> f64 {
+    20.0 * x.log10()
+}
+
+#[test]
+fn silence_stays_silent() {
+    let out = run(&vec![0.0; 3 * BASE_RATE as usize], &[("gain", 1.0)]);
+    assert!(out.iter().all(|v| v.is_finite()));
+    let peak = out.iter().fold(0f32, |a, v| a.max(v.abs()));
+    let mean = out.iter().map(|v| *v as f64).sum::<f64>() / out.len() as f64;
+    assert!(peak < 1e-4, "peak={peak}");
+    assert!(mean.abs() < 1e-6, "mean={mean}");
+}
+
+#[test]
+fn gain_raises_level_and_distortion() {
+    let x = sine(220.0, 0.1, 2.0);
+    let results: Vec<(f64, f64)> = [0.0, 0.5, 1.0]
+        .iter()
+        .map(|g| {
+            let y = run(&x, &[("gain", *g)]);
+            (rms(&y[BASE_RATE as usize..]), thd(&y, 220.0))
+        })
+        .collect();
+    for w in results.windows(2) {
+        assert!(w[1].0 > w[0].0, "level must rise with gain: {results:?}");
+        assert!(w[1].1 > w[0].1, "THD must rise with gain: {results:?}");
+    }
+    assert!(
+        results[2].1 > 0.2,
+        "full gain should be clearly distorted: {results:?}"
+    );
+}
+
+#[test]
+fn second_harmonic_dominates_at_moderate_drive() {
+    // BD-2 は 2 次の偶数次が主になる（非対称なディスクリートオペアンプのため）
+    let y = run(&sine(220.0, 0.1, 2.0), &[("gain", 0.5)]);
+    let seg = &y[y.len() - BASE_RATE as usize..];
+    let h2 = amplitude(seg, 440.0);
+    let h3 = amplitude(seg, 660.0);
+    assert!(h2 > h3, "h2={h2} h3={h3}");
+}
+
+#[test]
+fn bigger_tone_cap_passes_more_lows() {
+    // C15 は LEVEL ポットの負荷とでハイパスを作る。大きくすると低域が通る（Phat Mod の狙い）
+    let x = sine(100.0, 0.002, 1.5);
+    let level = |cap: f64| {
+        let y = run(&x, &[("gain", 0.3), ("tone", 1.0), ("tone_cap_nf", cap)]);
+        db(amplitude(&y[BASE_RATE as usize / 2..], 100.0))
+    };
+    let stock = level(18.0);
+    let phat = level(100.0);
+    assert!(phat - stock > 3.0, "stock={stock:.1}dB phat={phat:.1}dB");
+}
+
+#[test]
+fn tone_knob_controls_treble() {
+    let x = sine(4000.0, 0.002, 1.5);
+    let level = |t: f64| {
+        let y = run(&x, &[("gain", 0.3), ("tone", t)]);
+        db(amplitude(&y[BASE_RATE as usize / 2..], 4000.0))
+    };
+    let dark = level(0.0);
+    let bright = level(1.0);
+    assert!(
+        bright - dark > 10.0,
+        "dark={dark:.1}dB bright={bright:.1}dB"
+    );
+}
+
+#[test]
+fn diode_type_changes_clipping() {
+    let x = sine(220.0, 0.3, 2.0);
+    let si = run(
+        &x,
+        &[("gain", 0.3), ("diode_is", 2.52e-9), ("diode_n", 1.752)],
+    );
+    let ge = run(&x, &[("gain", 0.3), ("diode_is", 1.4e-7), ("diode_n", 1.3)]);
+    let led = run(&x, &[("gain", 0.3), ("diode_is", 5e-18), ("diode_n", 2.0)]);
+    let (r_si, r_ge, r_led) = (rms(&si), rms(&ge), rms(&led));
+    // しきい電圧が低いほど早く・低い電圧で頭打ちになる
+    assert!(
+        r_ge < r_si && r_si < r_led,
+        "ge={r_ge} si={r_si} led={r_led}"
+    );
+}
+
+#[test]
+fn jfet_parameters_change_output() {
+    let x = sine(220.0, 0.1, 2.0);
+    let a = run(&x, &[("gain", 0.7), ("jfet_idss", 0.6), ("jfet_vp", 0.8)]);
+    let b = run(&x, &[("gain", 0.7), ("jfet_idss", 4.0), ("jfet_vp", 0.7)]);
+    let (ta, tb) = (thd(&a, 220.0), thd(&b, 220.0));
+    assert!((ta - tb).abs() > 0.005, "thd J201={ta} 2SK184={tb}");
+}
+
+#[test]
+fn bypass_passes_the_dry_signal() {
+    let x = sine(440.0, 0.25, 1.0);
+    let y = run(&x, &[("bypass", 1.0)]);
+    let err = x
+        .iter()
+        .zip(&y)
+        .skip(1000)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0f32, f32::max);
+    assert!(err < 1e-4, "err={err}");
+}
+
+#[test]
+fn extreme_settings_stay_finite_and_bounded() {
+    let x = sine(110.0, 3.0, 1.0);
+    let y = run(
+        &x,
+        &[
+            ("gain", 1.0),
+            ("diode_is", 1e-20),
+            ("diode_n", 4.0),
+            ("jfet_idss", 10.0),
+            ("jfet_vp", 0.2),
+            ("input_db", 18.0),
+        ],
+    );
+    assert!(y.iter().all(|v| v.is_finite() && v.abs() <= 1.0));
+}
