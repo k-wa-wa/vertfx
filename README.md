@@ -7,9 +7,11 @@ Fender Deluxe Reverb（AB763 Normal チャンネル）を DK 法の状態空間�
 サーバーで DSP を回し、ブラウザ（iPad・iPhone の Safari など）から操作して音を聴く。
 
 - 画面: エフェクトを床に自由に置き、パッチケーブルでつなぐキャンバスである。決まった順番は無い（[docs/graph.md](docs/graph.md)）。
-  「＋」からジャンル（歪み・アンプ・キャビネット）と製品を選んで置き、箱をタップしてつまみを回す。
-- 入力: サーバーに置いた WAV（ドライのギター音）のループ再生か、サーバーにつないだオーディオインターフェース（USB など）。
-- 出力: ブラウザへ PCM を配信して端末で鳴らす。または、サーバーにつないだオーディオデバイスから鳴らす。
+  「＋」からジャンル（入出力・歪み・アンプ・キャビネット）と製品を選んで置き、箱をタップしてつまみを回す。
+- 入力: 入力の箱をいくつでも置ける。箱ごとに、サーバーに置いた WAV（ドライのギター音）のループ再生か、
+  サーバーにつないだオーディオインターフェース（USB など）の入力チャンネルを選ぶ。
+- 出力: 出力の箱をいくつでも置ける。箱ごとに、ブラウザへの配信（端末がどの出力を聴くか選ぶ）か、インターフェースの出力チャンネルを選ぶ。
+- 最初は WAV の入力とブラウザの出力が 1 つずつ、つながずに置いてある。
 - 置けるもの: BD-2（改造つき）、NAM の各モデル、回路モデル Deluxe（実験的）、IR の各キャビ、簡易キャビ（EQ）。
 
 回路のモデルと近似の説明は [docs/bd2-model.md](docs/bd2-model.md)（BD-2）と [docs/deluxe-model.md](docs/deluxe-model.md)（回路モデルのアンプ）、
@@ -26,9 +28,10 @@ nix develop                    # faust・cargo・node が入った環境に入�
 ./target/release/vertfx serve  # 0.0.0.0:8787 で待ち受ける
 ```
 
-ブラウザで `http://<サーバーのアドレス>:8787/` を開き、「この端末で聴く」をタップしてから再生する。
+ブラウザで `http://<サーバーのアドレス>:8787/` を開き、入力と出力をケーブルでつなぎ、「聴く」をタップしてから再生する。
 
 - 待ち受けアドレスは `--listen`（環境変数 `VERTFX_LISTEN`）で変える。音源のディレクトリは `--samples`（`VERTFX_SAMPLES`）、IR のディレクトリは `--irs`（`VERTFX_IRS`）、NAM のディレクトリは `--nams`（`VERTFX_NAMS`）、配線を保存するファイルは `--graph`（`VERTFX_GRAPH`、既定 `graph.json`）で変える。
+- オーディオインターフェースは画面の上で選ぶ（選んだものは配線のファイルに残る）。起動時に変えるときは `--interface <id>`（id は `vertfx devices` で見る。`none` で使わない）。
 - 認証は無い。信頼できるネットワーク（Tailscale など）の中だけで使う。
 - サーバーのファイアウォールで TCP 8787 を通しておく。
 
@@ -38,7 +41,7 @@ nix develop                    # faust・cargo・node が入った環境に入�
 vertfx render in.wav out.wav --set gain=0.7 --set tone_cap_nf=68   # オフライン処理（固定の連結 BD-2 → アンプ → キャビ）
 vertfx bench --seconds 10                                          # 処理速度（実時間の何倍か）
 vertfx params                                                      # パラメータの一覧
-vertfx devices                                                     # 出し先の一覧
+vertfx devices                                                     # オーディオインターフェースの一覧
 ```
 
 ## 構成
@@ -51,8 +54,8 @@ vertfx devices                                                     # 出し先�
 | `src/engine.rs` | 入力（音源の再生か USB 入力）と配線を回すエンジン（音声スレッド側） |
 | `src/graph.rs`・`src/rig.rs` | 配線の管理（制御スレッド）と、配線を音声スレッドで回す部分 |
 | `src/dsp/nodes.rs` | 配線に置ける部品（ノード）と製品の一覧 |
-| `src/input.rs` | 入力の選択（WAV か オーディオインターフェース） |
-| `src/output.rs` | 出し先（ブラウザ配信 / cpal のデバイス） |
+| `src/input.rs` | オーディオインターフェースの録音 |
+| `src/output.rs` | 音を作る時計（サーバーの時計か、インターフェースのコールバック）と、ブラウザ出力の配信 |
 | `src/server.rs` | HTTP・WebSocket（axum） |
 | `web/` | 操作画面（React + TypeScript、Vite） |
 | `samples/` | サンプル音源（WAV は取得スクリプトで置く） |
