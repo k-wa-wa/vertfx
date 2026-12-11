@@ -1,17 +1,68 @@
-// サーバーとの WebSocket。状態（JSON）と音（バイナリ）を受け、操作（JSON）を送る。
+// サーバーとの WebSocket 通信。状態（JSON）と音（バイナリ）を受け、操作（JSON）を送る。
 
-export type Scale = "linear" | "log" | "toggle" | "select";
+export type Scale = "linear" | "log";
+export type DisplayMode = "dial" | "db" | "value";
 
 export interface ParamSpec {
   id: string;
   label: string;
-  group: string;
   unit: string;
   min: number;
   max: number;
   default: number;
   scale: Scale;
-  value: number;
+  display: DisplayMode;
+  advanced: boolean;
+}
+
+export interface Preset {
+  label: string;
+  values: Record<string, number>;
+}
+
+export interface Genre {
+  id: string;
+  name: string;
+}
+
+export interface Product {
+  id: string;
+  genre: string;
+  name: string;
+  subtitle: string;
+  params: ParamSpec[];
+  presets?: Preset[];
+}
+
+export interface Catalog {
+  genres: Genre[];
+  products: Product[];
+}
+
+export interface GraphNode {
+  id: string;
+  kind: string;
+  x: number;
+  y: number;
+  bypass: boolean;
+  params: Record<string, number>;
+  missing?: boolean;
+}
+
+export interface Cable {
+  id: string;
+  from: string;
+  to: string;
+}
+
+export interface Graph {
+  nodes: GraphNode[];
+  cables: Cable[];
+}
+
+export interface InputInfo {
+  id: string;
+  label: string;
 }
 
 export interface SampleInfo {
@@ -27,18 +78,30 @@ export interface OutputInfo {
   label: string;
 }
 
+export interface Transport {
+  sample: number;
+  playing: boolean;
+  loop_start: number;
+  loop_end: number;
+}
+
 export interface ServerState {
   t: "state";
-  params: ParamSpec[];
+  catalog: Catalog;
+  graph: Graph;
+  inputs: InputInfo[];
+  input: string;
   samples: SampleInfo[];
-  /** cab_type の番号に対応する名前（0 は簡易 EQ） */
-  cab_types: string[];
-  /** amp_type の番号に対応する名前と種類（0 は OFF、最後は回路モデル） */
-  amp_types: { name: string; kind: "off" | "nam" | "circuit" }[];
-  transport: { sample: number; playing: boolean; loop_start: number; loop_end: number };
+  transport: Transport;
   outputs: OutputInfo[];
   output: string;
-  audio: { sample_rate: number; channels: number; frame_samples: number; format: string; header_bytes: number };
+  audio: {
+    sample_rate: number;
+    channels: number;
+    frame_samples: number;
+    format: string;
+    header_bytes: number;
+  };
 }
 
 export interface Status {
@@ -52,10 +115,21 @@ export interface Status {
   /** 前回の配信からの、アンプの回路の解が収束しなかった回数 */
   amp_failures: number;
   clients: number;
+  /** 各ノードの処理時間の、実時間に対する比（直近 100ms の最大） */
+  node_loads?: Record<string, number>;
+  /** USB 入力が足りなかった回数（直近 100ms） */
+  input_underruns?: number;
 }
 
 export type Command =
-  | { t: "param"; id: string; v: number }
+  | { t: "add_node"; kind: string; x: number; y: number }
+  | { t: "remove_node"; id: string }
+  | { t: "move_node"; id: string; x: number; y: number }
+  | { t: "connect"; from: string; to: string }
+  | { t: "disconnect"; id: string }
+  | { t: "node_param"; id: string; param: string; v: number }
+  | { t: "node_bypass"; id: string; on: boolean }
+  | { t: "input"; id: string }
   | { t: "play"; playing: boolean }
   | { t: "sample"; id: number }
   | { t: "loop"; start: number; end: number }
@@ -65,7 +139,8 @@ export type Command =
 
 export interface Handlers {
   onState: (s: ServerState) => void;
-  onParam: (id: string, v: number) => void;
+  onGraph: (g: Graph) => void;
+  onNodeParam: (id: string, param: string, v: number) => void;
   onStatus: (s: Status) => void;
   onAudio: (buf: ArrayBuffer) => void;
   onError: (message: string) => void;
@@ -101,8 +176,11 @@ export class Connection {
         case "state":
           this.h.onState(msg as ServerState);
           break;
-        case "param":
-          this.h.onParam(msg.id, msg.v);
+        case "graph":
+          this.h.onGraph(msg.graph as Graph);
+          break;
+        case "node_param":
+          this.h.onNodeParam(msg.id, msg.param, msg.v);
           break;
         case "status":
           this.h.onStatus(msg as Status);

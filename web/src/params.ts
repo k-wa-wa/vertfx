@@ -1,0 +1,82 @@
+import type { ParamSpec, Preset } from "./api";
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v));
+}
+
+/** パラメータの実数値を 0..1 の正規化値に変換する。 */
+export function toNorm(p: ParamSpec, v: number): number {
+  if (p.max <= p.min) return 0;
+  if (p.scale === "log" && p.min > 0 && p.max > 0) {
+    const safe = clamp(v, p.min, p.max);
+    return clamp(Math.log(safe / p.min) / Math.log(p.max / p.min), 0, 1);
+  }
+  return clamp((v - p.min) / (p.max - p.min), 0, 1);
+}
+
+/** 0..1 の正規化値をパラメータの実数値に変換する。 */
+export function fromNorm(p: ParamSpec, n: number): number {
+  const c = clamp(n, 0, 1);
+  if (p.max <= p.min) return p.min;
+  if (p.scale === "log" && p.min > 0 && p.max > 0) {
+    return p.min * Math.pow(p.max / p.min, c);
+  }
+  return p.min + c * (p.max - p.min);
+}
+
+/** display 指定（dial / db / value）に合わせて値を整形する。 */
+export function fmtParamValue(p: ParamSpec, v: number): string {
+  if (p.display === "dial") {
+    return (toNorm(p, v) * 10).toFixed(1);
+  }
+  if (p.display === "db") {
+    return `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`;
+  }
+  if (v !== 0 && Math.abs(v) < 1e-3) {
+    return p.unit ? `${v.toExponential(2)} ${p.unit}` : v.toExponential(2);
+  }
+  if (p.unit === "") {
+    return v.toFixed(3);
+  }
+  const digits = Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 2;
+  return `${v.toFixed(digits)} ${p.unit}`;
+}
+
+/** 秒数を m:ss.d 形式に整形する。 */
+export function fmtTime(seconds: number): string {
+  const s = Math.max(0, seconds);
+  const m = Math.floor(s / 60);
+  return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`;
+}
+
+/** 現在のノード値がプリセットとほぼ一致しているかを判定する。 */
+export function presetMatches(
+  preset: Preset,
+  values: Record<string, number>,
+  specMap: Record<string, ParamSpec>,
+): boolean {
+  const entries = Object.entries(preset.values);
+  if (entries.length === 0) return false;
+  return entries.every(([id, target]) => {
+    const current = values[id] ?? specMap[id]?.default;
+    if (current === undefined) return false;
+    if (target === 0) return Math.abs(current) < 1e-6;
+    return Math.abs(current - target) / Math.max(Math.abs(target), 1e-30) < 0.02;
+  });
+}
+
+/** ジャンル ID に対応するスタイル識別子を返す。 */
+export function genreToneClass(genre?: string): string {
+  switch (genre) {
+    case "drive":
+      return "tone-drive";
+    case "amp":
+      return "tone-amp";
+    case "cab":
+      return "tone-cab";
+    case "io":
+      return "tone-io";
+    default:
+      return "tone-other";
+  }
+}
