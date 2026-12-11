@@ -82,11 +82,7 @@ fn main() -> Result<()> {
             irs,
             sets,
         } => render(input, output, irs, sets),
-        Cmd::Bench {
-            seconds,
-            irs,
-            sets,
-        } => bench(seconds, irs, sets),
+        Cmd::Bench { seconds, irs, sets } => bench(seconds, irs, sets),
         Cmd::Devices => {
             for o in output::list_outputs() {
                 println!("{}\t{}", o.id, o.label);

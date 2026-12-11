@@ -243,9 +243,11 @@ impl Convolver {
         self.time.copy_from_slice(&self.in_buf);
         // FFT は入力を書き換えるので time を使う
         let head = self.head;
-        let _ = self
-            .fwd
-            .process_with_scratch(&mut self.time, &mut self.fdl[head], &mut self.fft_scratch);
+        let _ = self.fwd.process_with_scratch(
+            &mut self.time,
+            &mut self.fdl[head],
+            &mut self.fft_scratch,
+        );
         // 次の分割のために、後半を前半へずらす
         self.in_buf.copy_within(PART.., 0);
 
@@ -276,9 +278,11 @@ impl Convolver {
         // 実信号の逆変換では、直流とナイキストの虚部は 0 でなければならない
         self.spec_tmp[0].im = 0.0;
         self.spec_tmp[BINS - 1].im = 0.0;
-        let _ = self
-            .inv
-            .process_with_scratch(&mut self.spec_tmp, &mut self.time, &mut self.fft_scratch);
+        let _ = self.inv.process_with_scratch(
+            &mut self.spec_tmp,
+            &mut self.time,
+            &mut self.fft_scratch,
+        );
         // overlap-save: 後半が有効な出力
         self.tmp_out.copy_from_slice(&self.time[PART..]);
     }
@@ -290,7 +294,12 @@ mod tests {
 
     fn direct(x: &[f64], h: &[f64]) -> Vec<f64> {
         (0..x.len())
-            .map(|n| (0..h.len()).filter(|&k| k <= n).map(|k| h[k] * x[n - k]).sum())
+            .map(|n| {
+                (0..h.len())
+                    .filter(|&k| k <= n)
+                    .map(|k| h[k] * x[n - k])
+                    .sum()
+            })
             .collect()
     }
 
@@ -304,7 +313,9 @@ mod tests {
         let ir = Ir::from_samples("t", &h, fs).unwrap();
         let gain = band_gain(&h, fs);
         let mut conv = Convolver::new(vec![Arc::new(ir)]).unwrap();
-        let x: Vec<f64> = (0..2000).map(|i| ((i * 31 % 17) as f64 - 8.0) / 8.0).collect();
+        let x: Vec<f64> = (0..2000)
+            .map(|i| ((i * 31 % 17) as f64 - 8.0) / 8.0)
+            .collect();
         let mut y = vec![0.0; x.len()];
         // 長さがまちまちのブロックで流す
         let mut pos = 0;
