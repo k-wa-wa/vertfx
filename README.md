@@ -20,6 +20,7 @@ Fender Deluxe Reverb（AB763 Normal チャンネル）を DK 法の状態空間�
 - 最初は WAV の入力とブラウザの出力が 1 つずつ、つながずに置いてある。
 - 置けるもの: BD-2（改造つき）、TS808（回路モデル、[docs/ts808-model.md](docs/ts808-model.md)）、Jan Ray（回路モデル、[docs/janray-model.md](docs/janray-model.md)）、AC Booster・RC Booster・BB Preamp（Xotic 3 兄弟の回路モデル、[docs/xotic-model.md](docs/xotic-model.md)）、Stella（推定回路モデル、[docs/stella-model.md](docs/stella-model.md)）、monica（推定回路モデル、[docs/monica-model.md](docs/monica-model.md)）、NAM の各モデル、回路モデル Deluxe（実験的）、IR の各キャビ、簡易キャビ（EQ）、リバーブ（zita-rev1）、ディレイ。
 - 置けるもの: BD-2（改造つき）、TS808（回路モデル、[docs/ts808-model.md](docs/ts808-model.md)）、Jan Ray（回路モデル、[docs/janray-model.md](docs/janray-model.md)）、AC Booster・RC Booster・BB Preamp（Xotic 3 兄弟の回路モデル、[docs/xotic-model.md](docs/xotic-model.md)）、Stella（推定回路モデル、[docs/stella-model.md](docs/stella-model.md)）、Zendrive（回路モデル、[docs/zendrive-model.md](docs/zendrive-model.md)）、NAM の各モデル、回路モデル Deluxe（実験的）、IR の各キャビ、簡易キャビ（EQ）、リバーブ（zita-rev1）、ディレイ。
+- 置けるもの: BD-2（改造つき）、TS808（回路モデル、[docs/ts808-model.md](docs/ts808-model.md)）、Jan Ray（回路モデル、[docs/janray-model.md](docs/janray-model.md)）、AC Booster・RC Booster・BB Preamp（Xotic 3 兄弟の回路モデル、[docs/xotic-model.md](docs/xotic-model.md)）、Stella（推定回路モデル、[docs/stella-model.md](docs/stella-model.md)）、NAM の各モデル、回路モデル Deluxe（実験的）、IR の各キャビ、簡易キャビ（EQ）、リバーブ（zita-rev1）、ディレイ、DM-2（BBD アナログディレイの回路モデル、[docs/dm2-model.md](docs/dm2-model.md)）。
 
 回路のモデルと近似の説明は [docs/bd2-model.md](docs/bd2-model.md)（BD-2）と [docs/deluxe-model.md](docs/deluxe-model.md)（回路モデルのアンプ）、
 NAM の扱いは [docs/nam.md](docs/nam.md) にある。
@@ -60,6 +61,7 @@ vertfx devices                                                     # オーデ�
 | `dsp/gen/` | `scripts/gen_networks.py` が生成する状態空間（固定トーンスタック＋クリッパー） |
 | `src/dsp/` | オーバーサンプリング、BD-2 のつなぎ、NAM（`nam.rs`）、アンプの回路（`deluxe.rs`・`tubes.rs`・`dk.rs`）、TS808（`ts808.rs`）、Jan Ray（`janray.rs`）、Xotic 3 兄弟（`xotic.rs`）、Stella 推定回路（`stella.rs`）、monica 推定回路（`monica.rs`）、IR の畳み込み、エフェクトチェーン |
 | `src/dsp/` | オーバーサンプリング、BD-2 のつなぎ、NAM（`nam.rs`）、アンプの回路（`deluxe.rs`・`tubes.rs`・`dk.rs`）、TS808（`ts808.rs`）、Jan Ray（`janray.rs`）、Xotic 3 兄弟（`xotic.rs`）、Stella 推定回路（`stella.rs`）、Zendrive（`zendrive.rs`）、IR の畳み込み、エフェクトチェーン |
+| `src/dsp/` | オーバーサンプリング、BD-2 のつなぎ、NAM（`nam.rs`）、アンプの回路（`deluxe.rs`・`tubes.rs`・`dk.rs`）、TS808（`ts808.rs`）、Jan Ray（`janray.rs`）、Xotic 3 兄弟（`xotic.rs`）、Stella 推定回路（`stella.rs`）、DM-2（`dm2.rs`）、IR の畳み込み、エフェクトチェーン |
 | `src/engine.rs` | 入力（音源の再生か USB 入力）と配線を回すエンジン（音声スレッド側） |
 | `src/graph.rs`・`src/rig.rs` | 配線の管理（制御スレッド）と、配線を音声スレッドで回す部分 |
 | `src/dsp/nodes.rs` | 配線に置ける部品（ノード）と製品の一覧 |
@@ -75,3 +77,4 @@ vertfx devices                                                     # オーデ�
 | `tests/fixtures/nam/` | NAM の計算が公式の実装と一致するかを確かめるモデルと参照の出力（MIT） |
 | `docs/` | 仕様（`spec.md`）、自由配線（`graph.md`）、回路モデルの説明（`bd2-model.md`・`deluxe-model.md`・`ts808-model.md`・`janray-model.md`・`xotic-model.md`・`stella-model.md`・`monica-model.md`）、NAM の扱い（`nam.md`） |
 | `docs/` | 仕様（`spec.md`）、自由配線（`graph.md`）、回路モデルの説明（`bd2-model.md`・`deluxe-model.md`・`ts808-model.md`・`janray-model.md`・`xotic-model.md`・`stella-model.md`・`zendrive-model.md`）、NAM の扱い（`nam.md`） |
+| `docs/` | 仕様（`spec.md`）、自由配線（`graph.md`）、回路モデルの説明（`bd2-model.md`・`deluxe-model.md`・`ts808-model.md`・`janray-model.md`・`xotic-model.md`・`stella-model.md`・`dm2-model.md`）、NAM の扱い（`nam.md`） |

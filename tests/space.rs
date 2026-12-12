@@ -294,3 +294,47 @@ fn spring_knobs_and_silence_decay() {
     eprintln!("spring decay 10s: head={head_e:e}, tail(9-10s)={tail_e:e}");
     assert!(tail_e < 1e-6 && tail_e < head_e * 1e-6);
 }
+#[test]
+fn dm2_echoes_at_clock_delay_and_decays() {
+    let r = res();
+    let mut d = r.create("dm2", 256).unwrap();
+    // repeat_rate = 0.5 -> (0.300 - 0.140) = 160ms, echo = 1.0, intensity = 0.45
+    settle(&mut *d, &[(0, 0.5), (1, 1.0), (2, 0.45)]);
+    let y = impulse_response(&mut *d, 0.6);
+    assert!(y.iter().all(|v| v.is_finite()));
+    let peak_at = |from: usize, to: usize| {
+        (from..to)
+            .max_by(|a, b| y[*a].abs().total_cmp(&y[*b].abs()))
+            .unwrap()
+    };
+    let expected = (0.160 * FS as f64) as usize;
+    let t1 = peak_at(expected - 400, expected + 400);
+    let t2 = peak_at(expected * 2 - 600, expected * 2 + 600);
+    assert!(
+        (t1 as i64 - expected as i64).abs() <= 100,
+        "1 回目は約 160ms（{t1}, expected {expected}）"
+    );
+    assert!(
+        (t2 as i64 - 2 * expected as i64).abs() <= 200,
+        "2 回目は約 320ms（{t2}）"
+    );
+    assert!(y[t2].abs() < y[t1].abs() * 0.85, "2 回目は減衰する");
+
+    // echo = 0.0 は原音だけ（残響が出ず、intensity を上げても出力がまったく変わらない）
+    let mut d0 = r.create("dm2", 256).unwrap();
+    settle(&mut *d0, &[(0, 0.5), (1, 0.0), (2, 0.0)]);
+    let y0 = impulse_response(&mut *d0, 0.4);
+    let mut d0_fb = r.create("dm2", 256).unwrap();
+    settle(&mut *d0_fb, &[(0, 0.5), (1, 0.0), (2, 0.8)]);
+    let y0_fb = impulse_response(&mut *d0_fb, 0.4);
+    let diff: f64 = y0.iter().zip(&y0_fb).map(|(a, b)| (a - b).powi(2)).sum();
+    assert!(
+        diff < 1e-24,
+        "ECHO 0 でエコーや帰還が漏れない（diff={diff}）"
+    );
+    assert!(
+        energy(&y0[expected - 400..expected + 400])
+            < energy(&y[expected - 400..expected + 400]) * 1e-6,
+        "ECHO 0 で 160ms のエコーが出ない"
+    );
+}

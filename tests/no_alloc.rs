@@ -100,6 +100,7 @@ fn render_does_not_allocate() {
     let stella = graph.add_node("stella", 0.0, 0.0).unwrap();
     let monica = graph.add_node("monica", 0.0, 0.0).unwrap();
     let zendrive = graph.add_node("zendrive", 0.0, 0.0).unwrap();
+    let dm2 = graph.add_node("dm2", 0.0, 0.0).unwrap();
     let delay = graph.add_node("delay", 0.0, 0.0).unwrap();
     let reverb = graph.add_node("reverb", 0.0, 0.0).unwrap();
     let spring = graph.add_node("spring", 0.0, 0.0).unwrap();
@@ -113,6 +114,8 @@ fn render_does_not_allocate() {
     graph.connect(&monica, &delay).unwrap();
     graph.connect(&stella, &zendrive).unwrap();
     graph.connect(&zendrive, &delay).unwrap();
+    graph.connect(&stella, &dm2).unwrap();
+    graph.connect(&dm2, &delay).unwrap();
     graph.connect(&delay, &reverb).unwrap();
     graph.connect(&reverb, &spring).unwrap();
     graph.connect(&spring, out).unwrap();
@@ -156,6 +159,10 @@ fn render_does_not_allocate() {
         g.set_param(out, "master_db", -((i % 6) as f64)).unwrap();
         g.set_bypass(&bd2, (i / 50) % 2 == 1).unwrap();
         g.set_param(&delay, "time", 100.0 + i as f64).unwrap();
+        g.set_param(&dm2, "repeat_rate", (i % 10) as f64 / 10.0)
+            .unwrap();
+        g.set_param(&dm2, "echo", 0.5).unwrap();
+        g.set_param(&dm2, "intensity", 0.4).unwrap();
         // ポットを動かして行列を組み直しても確保しない
         g.set_param(&ts, "drive", (i % 10) as f64 / 10.0).unwrap();
         g.set_param(&janray, "gain", (i % 10) as f64 / 10.0)
