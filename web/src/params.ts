@@ -49,6 +49,18 @@ export function fmtTime(seconds: number): string {
   return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`;
 }
 
+/** 値の現在値と目標値が許容誤差内で一致しているかを判定する。 */
+function approxMatches(current: number, target: number, relTol: number): boolean {
+  if (target === 0) return Math.abs(current) < 1e-6;
+  return Math.abs(current - target) / Math.max(Math.abs(target), 1e-30) < relTol;
+}
+
+/** パラメータが純正値（default）と一致しているかを判定する。 */
+export function isParamDefault(p: ParamSpec, value: number | undefined): boolean {
+  const current = value ?? p.default;
+  return approxMatches(current, p.default, 1e-4);
+}
+
 /** 現在のノード値がプリセットとほぼ一致しているかを判定する。 */
 export function presetMatches(
   preset: Preset,
@@ -60,9 +72,28 @@ export function presetMatches(
   return entries.every(([id, target]) => {
     const current = values[id] ?? specMap[id]?.default;
     if (current === undefined) return false;
-    if (target === 0) return Math.abs(current) < 1e-6;
-    return Math.abs(current - target) / Math.max(Math.abs(target), 1e-30) < 0.02;
+    return approxMatches(current, target, 0.02);
   });
+}
+
+/**
+ * プリセットを「通常（パネルに出す）」と「改造用（advanced パラメータのみに触れる）」に分ける。
+ */
+export function partitionPresets(
+  presets: Preset[] | undefined,
+  specMap: Record<string, ParamSpec>,
+): { normalPresets: Preset[]; modPresets: Preset[] } {
+  const normalPresets: Preset[] = [];
+  const modPresets: Preset[] = [];
+  for (const preset of presets ?? []) {
+    const keys = Object.keys(preset.values);
+    if (keys.length > 0 && keys.every((k) => specMap[k]?.advanced === true)) {
+      modPresets.push(preset);
+    } else {
+      normalPresets.push(preset);
+    }
+  }
+  return { normalPresets, modPresets };
 }
 
 /** ジャンル ID に対応するスタイル識別子を返す。 */

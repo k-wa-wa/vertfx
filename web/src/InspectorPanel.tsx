@@ -10,9 +10,11 @@ import {
   fromNorm,
   genreToneClass,
   parsePort,
+  partitionPresets,
   presetMatches,
   toNorm,
 } from "./params";
+import { countModifiedParts } from "./schematics";
 
 const BUFFERS = [80, 150, 300, 600];
 
@@ -39,6 +41,7 @@ interface Props {
   onLoop: (nodeId: string, start: number, end: number) => void;
   onListenOutput: (nodeId: string) => void;
   onChangeBufferMs: (ms: number) => void;
+  onOpenMod: (nodeId: string) => void;
 }
 
 /** 入出力のポートの選択欄。既定（WAV・ブラウザ）と、インターフェースごとのチャンネルを並べる */
@@ -114,6 +117,7 @@ export function InspectorPanel({
   onLoop,
   onListenOutput,
   onChangeBufferMs,
+  onOpenMod,
 }: Props) {
   const isInput = node.kind === "input";
   const isOutput = node.kind === "output";
@@ -135,6 +139,14 @@ export function InspectorPanel({
   // スイッチャーは箱ごとの ON / OFF（バイパス）を持たない
   const hasBypass = node.kind !== "switcher";
   const advancedParams = (product?.params ?? []).filter((p) => p.advanced);
+  const { normalPresets } = useMemo(
+    () => partitionPresets(product?.presets, specMap),
+    [product?.presets, specMap],
+  );
+  const modCount = useMemo(
+    () => countModifiedParts(product, { ...node.params, ...paramValues }),
+    [product, node.params, paramValues],
+  );
 
   const renderKnob = (p: ParamSpec) => {
     const cur = valOf(p);
@@ -148,27 +160,6 @@ export function InspectorPanel({
         onChange={(n) => onChangeParam(node.id, p.id, fromNorm(p, n))}
         onDragging={(d) => onDraggingParam(node.id, p.id, d)}
       />
-    );
-  };
-
-  const renderSlider = (p: ParamSpec) => {
-    const cur = valOf(p);
-    return (
-      <label className="slider" key={p.id}>
-        <span className="slider-label">{p.label}</span>
-        <input
-          type="range"
-          min={0}
-          max={1000}
-          value={Math.round(toNorm(p, cur) * 1000)}
-          onPointerDown={() => onDraggingParam(node.id, p.id, true)}
-          onPointerUp={() => onDraggingParam(node.id, p.id, false)}
-          onPointerCancel={() => onDraggingParam(node.id, p.id, false)}
-          onChange={(e) => onChangeParam(node.id, p.id, fromNorm(p, Number(e.target.value) / 1000))}
-          onDoubleClick={() => onChangeParam(node.id, p.id, p.default)}
-        />
-        <span className="slider-value">{fmtParamValue(p, cur)}</span>
-      </label>
     );
   };
 
@@ -456,7 +447,7 @@ export function InspectorPanel({
           </>
         )}
 
-        {/* エフェクトノードのつまみ・プリセット・改造・フットスイッチ */}
+        {/* エフェクトノードのつまみ・通常プリセット・スイッチ・ON/OFF・モディファイ */}
         {isEffect && (
           <>
             {!node.missing && (
@@ -467,11 +458,11 @@ export function InspectorPanel({
                   </section>
                 )}
 
-                {product?.presets && product.presets.length > 0 && (
+                {normalPresets.length > 0 && (
                   <section className="inspector-section">
                     <div className="section-caption">プリセット</div>
                     <div className="chips">
-                      {product.presets.map((preset) => (
+                      {normalPresets.map((preset) => (
                         <button
                           key={preset.label}
                           type="button"
@@ -487,13 +478,6 @@ export function InspectorPanel({
                       ))}
                     </div>
                   </section>
-                )}
-
-                {advancedParams.length > 0 && (
-                  <details className="mod-details">
-                    <summary>改造</summary>
-                    <div className="mod-sliders">{advancedParams.map(renderSlider)}</div>
-                  </details>
                 )}
 
                 {switchParams.length > 0 && (
@@ -524,6 +508,19 @@ export function InspectorPanel({
                     >
                       <span className={`led ${node.bypass ? "" : "lit"}`} />
                       {node.bypass ? "OFF（バイパス）" : "ON"}
+                    </button>
+                  </section>
+                )}
+
+                {advancedParams.length > 0 && (
+                  <section className="inspector-section">
+                    <button
+                      type="button"
+                      className={`mod-open-btn ${modCount > 0 ? "has-mod" : ""}`}
+                      onClick={() => onOpenMod(node.id)}
+                    >
+                      <span>モディファイ</span>
+                      {modCount > 0 && <span className="mod-badge">MOD {modCount}</span>}
                     </button>
                   </section>
                 )}

@@ -39,6 +39,7 @@ import {
 } from "./cableGeometry";
 import { GearBrowser } from "./GearBrowser";
 import { InspectorPanel } from "./InspectorPanel";
+import { ModifyModal } from "./ModifyModal";
 import {
   ConnectGuideContext,
   NodeLiveContext,
@@ -171,6 +172,7 @@ function FlowWorkspace({
   const [pendingDropLink, setPendingDropLink] = useState<PendingDropLink | null>(null);
   const [browserOpen, setBrowserOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [modNodeId, setModNodeId] = useState<string | null>(null);
   const [settings, updateSettings] = useSettings();
 
   const dragFrom = useConnection((c) =>
@@ -289,10 +291,13 @@ function FlowWorkspace({
     if (selectedNodeId && !graph.nodes.some((n) => n.id === selectedNodeId)) {
       setSelectedNodeId(null);
     }
+    if (modNodeId && !graph.nodes.some((n) => n.id === modNodeId)) {
+      setModNodeId(null);
+    }
     if (selectedEdgeId && !graph.cables.some((c) => c.id === selectedEdgeId)) {
       setSelectedEdgeId(null);
     }
-  }, [graph, selectedNodeId, selectedEdgeId]);
+  }, [graph, selectedNodeId, modNodeId, selectedEdgeId]);
 
   const handleDisconnect = useCallback(
     (id: string) => {
@@ -737,6 +742,13 @@ function FlowWorkspace({
 
   const selectedProduct = selectedNode ? catalogMap.get(selectedNode.kind) : undefined;
 
+  const modNode = useMemo(
+    () => (modNodeId ? graph.nodes.find((n) => n.id === modNodeId) ?? null : null),
+    [graph.nodes, modNodeId],
+  );
+  const modProduct = modNode ? catalogMap.get(modNode.kind) : undefined;
+  const modHasAdvanced = Boolean(modProduct?.params.some((p) => p.advanced));
+
   // タップ: エフェクトは ON/OFF、WAV の入力は再生/停止、ブラウザ出力は「この端末で聴く」の切り替え
   const handleNodeTap = useCallback(
     (id: string) => {
@@ -928,6 +940,7 @@ function FlowWorkspace({
             onLoop={(id, start, end) => onSend({ t: "loop", id, start, end })}
             onListenOutput={onListenOutput}
             onChangeBufferMs={onChangeBufferMs}
+            onOpenMod={(id) => setModNodeId(id)}
           />
         )}
       </div>
@@ -955,6 +968,18 @@ function FlowWorkspace({
           settings={settings}
           onChange={updateSettings}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {modNode && !modNode.missing && modProduct && modHasAdvanced && (
+        <ModifyModal
+          node={modNode}
+          product={modProduct}
+          paramValues={modNode.params}
+          onClose={() => setModNodeId(null)}
+          onChangeParam={onChangeParam}
+          onDraggingParam={onDraggingParam}
+          onApplyPreset={onApplyPreset}
         />
       )}
 
