@@ -91,7 +91,7 @@ fn render_does_not_allocate() {
     graph.connect(&cab, out).unwrap();
     graph.connect(input, &eq).unwrap();
     // 簡易キャビの後ろにディレイとリバーブを直列に挟む
-    // ディレイの前に TS808 と Jan Ray と Xotic 3 兄弟と Stella（推定）と monica（推定）と Zendrive と DM-2 と Octavia を挟む
+    // ディレイの前に TS808 と Jan Ray と Xotic 3 兄弟と Stella（推定）と monica（推定）と Zendrive と Dumbloid と DM-2 と Octavia を挟む
     let ts = graph.add_node("ts808", 0.0, 0.0).unwrap();
     let janray = graph.add_node("janray", 0.0, 0.0).unwrap();
     let ac = graph.add_node("acbooster", 0.0, 0.0).unwrap();
@@ -100,6 +100,7 @@ fn render_does_not_allocate() {
     let stella = graph.add_node("stella", 0.0, 0.0).unwrap();
     let monica = graph.add_node("monica", 0.0, 0.0).unwrap();
     let zendrive = graph.add_node("zendrive", 0.0, 0.0).unwrap();
+    let dumbloid = graph.add_node("dumbloid", 0.0, 0.0).unwrap();
     let dm2 = graph.add_node("dm2", 0.0, 0.0).unwrap();
     let octavia = graph.add_node("octavia", 0.0, 0.0).unwrap();
     let delay = graph.add_node("delay", 0.0, 0.0).unwrap();
@@ -113,7 +114,8 @@ fn render_does_not_allocate() {
     graph.connect(&bb, &stella).unwrap();
     graph.connect(&stella, &monica).unwrap();
     graph.connect(&monica, &zendrive).unwrap();
-    graph.connect(&zendrive, &dm2).unwrap();
+    graph.connect(&zendrive, &dumbloid).unwrap();
+    graph.connect(&dumbloid, &dm2).unwrap();
     graph.connect(&dm2, &octavia).unwrap();
     graph.connect(&octavia, &delay).unwrap();
     graph.connect(&delay, &reverb).unwrap();
@@ -181,6 +183,12 @@ fn render_does_not_allocate() {
         g.set_param(&zendrive, "gain", (i % 10) as f64 / 10.0)
             .unwrap();
         g.set_param(&zendrive, "voice", (i % 10) as f64 / 10.0)
+            .unwrap();
+        g.set_param(&dumbloid, "drive", (i % 10) as f64 / 10.0)
+            .unwrap();
+        g.set_param(&dumbloid, "accent", ((i + 4) % 10) as f64 / 10.0)
+            .unwrap();
+        g.set_param(&dumbloid, "jazz", ((i / 15) % 2) as f64)
             .unwrap();
         g.set_param(&octavia, "boost", (i % 10) as f64 / 10.0)
             .unwrap();

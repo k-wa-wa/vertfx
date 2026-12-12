@@ -13,6 +13,7 @@ use super::bd2::{BASE_RATE, Bd2, Bd2Param};
 use super::convolver::{Convolver, Ir};
 use super::deluxe::{Deluxe, DeluxeKnobs};
 use super::dm2::{Dm2, Dm2Knobs};
+use super::dumbloid::{Dumbloid, DumbloidKnobs};
 use super::janray::{JanRay, JanRayKnobs};
 use super::monica::{Monica, MonicaKnobs};
 use super::nam::NamModel;
@@ -288,6 +289,15 @@ pub const ZENDRIVE_PARAMS: &[ParamSpec] = &[
     dial("voice", "Voice", 0.5),
 ];
 
+/// Dumbloid Special のつまみとスイッチ。並びは DumbloidNode::set_param の番号と合わせる
+pub const DUMBLOID_PARAMS: &[ParamSpec] = &[
+    dial("volume", "Volume", 0.025),
+    dial("drive", "Drive", 0.5),
+    dial("tone", "Tone", 0.5),
+    dial("accent", "Accent", 0.5),
+    switch("jazz", "JAZZ"),
+];
+
 /// Octavia のつまみ。並びは OctaviaNode::set_param の番号と合わせる（実機表記・左から BOOST・VOLUME）
 pub const OCTAVIA_PARAMS: &[ParamSpec] =
     &[dial("boost", "BOOST", 0.5), dial("volume", "VOLUME", 0.5)];
@@ -513,6 +523,14 @@ impl Resources {
                 presets: vec![],
             },
             Product {
+                id: "dumbloid".into(),
+                genre: "drive",
+                name: "Dumbloid Special".into(),
+                subtitle: "Shin's Music · 互換基板の回路モデル".into(),
+                params: DUMBLOID_PARAMS,
+                presets: vec![],
+            },
+            Product {
                 id: "octavia".into(),
                 genre: "drive",
                 name: "Octavia".into(),
@@ -615,6 +633,7 @@ impl Resources {
             "stella" => STELLA_PARAMS,
             "monica" => MONICA_PARAMS,
             "zendrive" => ZENDRIVE_PARAMS,
+            "dumbloid" => DUMBLOID_PARAMS,
             "octavia" => OCTAVIA_PARAMS,
             "cab_eq" => &[],
             "reverb" => REVERB_PARAMS,
@@ -714,6 +733,19 @@ impl Resources {
                 zd.set_knobs(knobs);
                 zd.jump_to_target();
                 Box::new(ZendriveNode { zd, knobs })
+            }
+            "dumbloid" => {
+                let mut dm = Box::new(Dumbloid::new(BASE_RATE as f64, max_block));
+                let knobs = DumbloidKnobs {
+                    volume: DUMBLOID_PARAMS[0].default,
+                    drive: DUMBLOID_PARAMS[1].default,
+                    tone: DUMBLOID_PARAMS[2].default,
+                    accent: DUMBLOID_PARAMS[3].default,
+                    jazz: DUMBLOID_PARAMS[4].default >= 0.5,
+                };
+                dm.set_knobs(knobs);
+                dm.jump_to_target();
+                Box::new(DumbloidNode { dm, knobs })
             }
             "octavia" => {
                 let mut oct = Box::new(Octavia::new(BASE_RATE as f64, max_block));
@@ -1045,6 +1077,33 @@ impl NodeDsp for ZendriveNode {
 
     fn failures(&self) -> u64 {
         self.zd.newton_failures()
+    }
+}
+
+struct DumbloidNode {
+    dm: Box<Dumbloid>,
+    knobs: DumbloidKnobs,
+}
+
+impl NodeDsp for DumbloidNode {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        match idx {
+            0 => self.knobs.volume = v,
+            1 => self.knobs.drive = v,
+            2 => self.knobs.tone = v,
+            3 => self.knobs.accent = v,
+            4 => self.knobs.jazz = v >= 0.5,
+            _ => return,
+        }
+        self.dm.set_knobs(self.knobs);
+    }
+
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.dm.process(input, output);
+    }
+
+    fn failures(&self) -> u64 {
+        self.dm.newton_failures()
     }
 }
 

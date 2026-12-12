@@ -26,6 +26,8 @@ vertfx で作業するエージェント向けのルールである。
 | DM-2 の速さ | `cargo test --release --lib bench_dm2 -- --ignored --nocapture` |
 | Octavia と SPICE の突き合わせ（表を出す） | `cargo test --release --test spice_octavia -- --nocapture` |
 | Octavia の速さ | `cargo test --release --lib bench_octavia -- --ignored --nocapture` |
+| Dumbloid と SPICE の突き合わせ（表を出す） | `cargo test --release --test spice_dumbloid -- --nocapture` |
+| Dumbloid の速さ | `cargo test --release --lib bench_dumbloid -- --ignored --nocapture` |
 | LTspice の回路図から接続を読み起こす | `python3 scripts/asc_netlist.py <回路図.asc>` |
 | 全体のビルド | `./scripts/build.sh` |
 | Web UI だけビルド | `npm --prefix web run build` |

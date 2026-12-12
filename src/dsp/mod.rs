@@ -6,6 +6,7 @@ pub mod convolver;
 pub mod deluxe;
 pub mod dk;
 pub mod dm2;
+pub mod dumbloid;
 pub mod janray;
 pub mod monica;
 pub mod nam;

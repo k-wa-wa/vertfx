@@ -119,13 +119,14 @@ const PEDAL_KNOB_ORDER: Record<string, readonly string[]> = {
   spring: ["dwell", "mix", "tone"],
   monica: ["volume", "gain", "tone"],
   zendrive: ["volume", "gain", "tone", "voice"],
+  dumbloid: ["drive", "accent", "tone", "volume"],
   dm2: ["repeat_rate", "intensity", "echo"],
   octavia: ["boost", "volume"],
 };
 
 function visiblePedalParams(product: Product | undefined): ParamSpec[] {
   if (!product) return [];
-  const visible = product.params.filter((p) => !p.advanced);
+  const visible = product.params.filter((p) => !p.advanced && p.display !== "switch");
   const order = PEDAL_KNOB_ORDER[product.id];
   if (!order) return visible;
   const rank = new Map(order.map((id, i) => [id, i]));
@@ -312,6 +313,9 @@ function PedalBox({
       ? `product-${productId.replace(/[^a-z0-9_-]/gi, "-")}`
       : "";
   const knobParams = isPedal || isAmp ? visiblePedalParams(product) : [];
+  const switchParams = isPedal
+    ? (product?.params ?? []).filter((p) => !p.advanced && p.display === "switch")
+    : [];
   const knobTicks: KnobTicks =
     productId === "ts808" ? "dots" : ampSkin === "fender" ? "numbers" : "none";
 
@@ -512,6 +516,22 @@ function PedalBox({
                   />
                 ))}
               </div>
+              {switchParams.length > 0 && (
+                <div className="pedal-switches">
+                  {switchParams.map((p) => {
+                    const on = (node.params[p.id] ?? p.default) >= 0.5;
+                    return (
+                      <div key={p.id} className={`pedal-toggle ${on ? "on" : ""}`}>
+                        <span className={`pedal-toggle-end ${!on ? "active" : ""}`}>ROCK</span>
+                        <span className="pedal-toggle-body" aria-hidden="true">
+                          <span className="pedal-toggle-bat" />
+                        </span>
+                        <span className={`pedal-toggle-end ${on ? "active" : ""}`}>JAZZ</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
             <div className="pedal-footswitch" aria-hidden="true">
               <div className="pedal-footswitch-cap" />

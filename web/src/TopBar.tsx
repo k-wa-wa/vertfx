@@ -49,6 +49,7 @@ export function TopBar({
       n.kind === "stella" ||
       n.kind === "monica" ||
       n.kind === "zendrive" ||
+      n.kind === "dumbloid" ||
       n.kind === "octavia",
   );
   const underruns = status?.input_underruns ?? 0;
