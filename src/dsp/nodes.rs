@@ -14,6 +14,7 @@ use super::convolver::{Convolver, Ir};
 use super::deluxe::{Deluxe, DeluxeKnobs};
 use super::janray::{JanRay, JanRayKnobs};
 use super::nam::NamModel;
+use super::octavia::{Octavia, OctaviaKnobs};
 use super::stella::{Stella, StellaKnobs};
 use super::ts808::{Ts808, Ts808Knobs};
 use super::xotic::{XoticKnobs, XoticPedal, XoticVariant};
@@ -252,6 +253,10 @@ pub const STELLA_PARAMS: &[ParamSpec] = &[
     dial("bass", "Bass", 0.5),
 ];
 
+/// Octavia のつまみ。並びは OctaviaNode::set_param の番号と合わせる（実機表記・左から BOOST・VOLUME）
+pub const OCTAVIA_PARAMS: &[ParamSpec] =
+    &[dial("boost", "BOOST", 0.5), dial("volume", "VOLUME", 0.5)];
+
 /// リバーブのつまみ。並びは ReverbNode::set_param の番号と合わせる
 pub const REVERB_PARAMS: &[ParamSpec] = &[
     spec(
@@ -449,6 +454,14 @@ impl Resources {
                 params: STELLA_PARAMS,
                 presets: vec![],
             },
+            Product {
+                id: "octavia".into(),
+                genre: "drive",
+                name: "Octavia".into(),
+                subtitle: "Tycobrahe 系 · オクターブファズの回路モデル".into(),
+                params: OCTAVIA_PARAMS,
+                presets: vec![],
+            },
         ];
         for m in &self.nams {
             list.push(Product {
@@ -526,6 +539,7 @@ impl Resources {
             "rcbooster" => RCBOOSTER_PARAMS,
             "bbpreamp" => BBPREAMP_PARAMS,
             "stella" => STELLA_PARAMS,
+            "octavia" => OCTAVIA_PARAMS,
             "cab_eq" => &[],
             "reverb" => REVERB_PARAMS,
             "delay" => DELAY_PARAMS,
@@ -598,6 +612,16 @@ impl Resources {
                 st.set_knobs(knobs);
                 st.jump_to_target();
                 Box::new(StellaNode { st, knobs })
+            }
+            "octavia" => {
+                let mut oct = Box::new(Octavia::new(BASE_RATE as f64, max_block));
+                let knobs = OctaviaKnobs {
+                    boost: OCTAVIA_PARAMS[0].default,
+                    volume: OCTAVIA_PARAMS[1].default,
+                };
+                oct.set_knobs(knobs);
+                oct.jump_to_target();
+                Box::new(OctaviaNode { oct, knobs })
             }
             "cab_eq" => {
                 let mut cab = Box::new(Cab::new());
@@ -845,6 +869,30 @@ impl NodeDsp for StellaNode {
 
     fn failures(&self) -> u64 {
         self.st.newton_failures()
+    }
+}
+
+struct OctaviaNode {
+    oct: Box<Octavia>,
+    knobs: OctaviaKnobs,
+}
+
+impl NodeDsp for OctaviaNode {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        match idx {
+            0 => self.knobs.boost = v,
+            1 => self.knobs.volume = v,
+            _ => return,
+        }
+        self.oct.set_knobs(self.knobs);
+    }
+
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.oct.process(input, output);
+    }
+
+    fn failures(&self) -> u64 {
+        self.oct.newton_failures()
     }
 }
 

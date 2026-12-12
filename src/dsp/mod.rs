@@ -8,6 +8,7 @@ pub mod dk;
 pub mod janray;
 pub mod nam;
 pub mod nodes;
+pub mod octavia;
 pub mod oversample;
 pub mod stella;
 pub mod ts808;

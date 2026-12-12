@@ -1,0 +1,49 @@
+* Tycobrahe Octavia（vertfx の回路モデル src/dsp/octavia.rs と突き合わせる参照回路）
+*
+* 部品の定数は Aion FX Octagon と Fuzz Central（負接地版・正接地版）を突き合わせて採った（docs/octavia-model.md）。
+* 副回路 XFM_OCT（一次側 xfm_p, 二次側 sec_a, sec_b）と、モデル定義（Q2N3904, Q2N3906, D1N34A）は
+* テスト（tests/spice_octavia.rs）が後ろで差し替えて 2 段で比べる:
+*   - 実装の確認: 理想トランス + Lp(570mH) + 巻線抵抗、容量・RB/RC/RE 無しの BJT と CJO 無しの 1N34A
+*   - 近似の確認: 結合インダクタ（k=0.99）、寄生容量・RB/RC/RE/TR/TF 付きの BJT、CJO 付きの 1N34A
+*
+* ポットの抵抗（.param rboost rvolt rvolb）・入力源 VIN・副回路 XFM_OCT・.model はテストが後ろに足す。
+
+V9 v9 0 9
+
+* 入力段
+RPD input 0 2.2Meg
+C1 input q1b 100n
+C2 q1b 0 150p
+R3 q1b 0 680k
+R1 q1b bias_mid 820k
+R2 bias_mid v9 180k
+C3 bias_mid 0 33u
+
+* Q1（PNP 2N3906）と負帰還・BOOST
+Q1 q1c q1b q1e Q2N3906
+R8 q1e fb_mid 1k
+R9 fb_mid q3c 47k
+C6 fb_mid boost_top 100u
+RBOOST boost_top 0 {rboost}
+R4 q1c 0 220k
+R5 q1c r5_c4 220
+C4 r5_c4 0 1n
+
+* Q2（NPN 2N3904、エミッタフォロワ）と Q3（NPN 2N3904、出力ドライバ）
+Q2 v9 q1c q2e Q2N3904
+R6 q2e 0 22k
+Q3 q3c q2e q3e Q2N3904
+R10 q3c v9 1.2k
+R7 q3e 0 470
+C5 q3e 0 220u
+
+* 結合・トランス（42TM022: 1.5kCT : 600CT）
+C7 q3c xfm_p 33u
+XXFM xfm_p sec_a sec_b XFM_OCT
+
+* 全波整流（1N34A × 2）と VOLUME（500kA）＋ 出力負荷（1M）
+D2 sec_a rect_out D1N34A
+D3 sec_b rect_out D1N34A
+RVOLT rect_out out {rvolt}
+RVOLB out 0 {rvolb}
+RLOAD out 0 1Meg
