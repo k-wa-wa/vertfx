@@ -5,6 +5,7 @@ pub mod chain;
 pub mod convolver;
 pub mod deluxe;
 pub mod dk;
+pub mod dm2;
 pub mod janray;
 pub mod nam;
 pub mod nodes;

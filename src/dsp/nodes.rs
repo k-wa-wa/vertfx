@@ -12,6 +12,7 @@ use serde::Serialize;
 use super::bd2::{BASE_RATE, Bd2, Bd2Param};
 use super::convolver::{Convolver, Ir};
 use super::deluxe::{Deluxe, DeluxeKnobs};
+use super::dm2::{Dm2, Dm2Knobs};
 use super::janray::{JanRay, JanRayKnobs};
 use super::nam::NamModel;
 use super::stella::{Stella, StellaKnobs};
@@ -283,6 +284,13 @@ pub const DELAY_PARAMS: &[ParamSpec] = &[
     dial("mix", "ミックス", 0.3),
 ];
 
+/// DM-2 のつまみ。並びは Dm2Node::set_param の番号と合わせる
+pub const DM2_PARAMS: &[ParamSpec] = &[
+    dial("repeat_rate", "REPEAT RATE", 0.35),
+    dial("echo", "ECHO", 0.5),
+    dial("intensity", "INTENSITY", 0.35),
+];
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Preset {
     pub label: String,
@@ -503,6 +511,14 @@ impl Resources {
             presets: vec![],
         });
         list.push(Product {
+            id: "dm2".into(),
+            genre: "space",
+            name: "DM-2".into(),
+            subtitle: "BOSS Delay · BBD アナログディレイの回路モデル".into(),
+            params: DM2_PARAMS,
+            presets: vec![],
+        });
+        list.push(Product {
             id: "switcher".into(),
             genre: "routing",
             name: "ループスイッチャー".into(),
@@ -529,6 +545,7 @@ impl Resources {
             "cab_eq" => &[],
             "reverb" => REVERB_PARAMS,
             "delay" => DELAY_PARAMS,
+            "dm2" => DM2_PARAMS,
             "switcher" => SWITCHER_PARAMS,
             k => {
                 if let Some(name) = k.strip_prefix("nam:") {
@@ -625,6 +642,17 @@ impl Resources {
                     idx: ["time", "feedback", "tone", "mix"].map(|n| map.index(n)),
                     dsp,
                 })
+            }
+            "dm2" => {
+                let mut dm2 = Box::new(Dm2::new(BASE_RATE as f64, max_block));
+                let knobs = Dm2Knobs {
+                    repeat_rate: DM2_PARAMS[0].default,
+                    echo: DM2_PARAMS[1].default,
+                    intensity: DM2_PARAMS[2].default,
+                };
+                dm2.set_knobs(knobs);
+                dm2.jump_to_target();
+                Box::new(Dm2Node { dm2, knobs })
             }
             k => {
                 if let Some(name) = k.strip_prefix("nam:") {
@@ -902,5 +930,26 @@ impl NodeDsp for DelayNode {
     }
     fn process(&mut self, input: &[f64], output: &mut [f64]) {
         self.dsp.compute(input.len(), &[input], &mut [output]);
+    }
+}
+
+struct Dm2Node {
+    dm2: Box<Dm2>,
+    knobs: Dm2Knobs,
+}
+
+impl NodeDsp for Dm2Node {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        match idx {
+            0 => self.knobs.repeat_rate = v,
+            1 => self.knobs.echo = v,
+            2 => self.knobs.intensity = v,
+            _ => return,
+        }
+        self.dm2.set_knobs(self.knobs);
+    }
+
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.dm2.process(input, output);
     }
 }
