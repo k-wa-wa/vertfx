@@ -91,13 +91,14 @@ fn render_does_not_allocate() {
     graph.connect(&cab, out).unwrap();
     graph.connect(input, &eq).unwrap();
     // 簡易キャビの後ろにディレイとリバーブを直列に挟む
-    // ディレイの前に TS808 と Jan Ray と Xotic 3 兄弟と Stella（推定）を挟む
+    // ディレイの前に TS808 と Jan Ray と Xotic 3 兄弟と Stella（推定）と monica（推定）を挟む
     let ts = graph.add_node("ts808", 0.0, 0.0).unwrap();
     let janray = graph.add_node("janray", 0.0, 0.0).unwrap();
     let ac = graph.add_node("acbooster", 0.0, 0.0).unwrap();
     let rc = graph.add_node("rcbooster", 0.0, 0.0).unwrap();
     let bb = graph.add_node("bbpreamp", 0.0, 0.0).unwrap();
     let stella = graph.add_node("stella", 0.0, 0.0).unwrap();
+    let monica = graph.add_node("monica", 0.0, 0.0).unwrap();
     let delay = graph.add_node("delay", 0.0, 0.0).unwrap();
     let reverb = graph.add_node("reverb", 0.0, 0.0).unwrap();
     let spring = graph.add_node("spring", 0.0, 0.0).unwrap();
@@ -107,7 +108,8 @@ fn render_does_not_allocate() {
     graph.connect(&ac, &rc).unwrap();
     graph.connect(&rc, &bb).unwrap();
     graph.connect(&bb, &stella).unwrap();
-    graph.connect(&stella, &delay).unwrap();
+    graph.connect(&stella, &monica).unwrap();
+    graph.connect(&monica, &delay).unwrap();
     graph.connect(&delay, &reverb).unwrap();
     graph.connect(&reverb, &spring).unwrap();
     graph.connect(&spring, out).unwrap();
@@ -161,6 +163,10 @@ fn render_does_not_allocate() {
         g.set_param(&stella, "gain", (i % 10) as f64 / 10.0)
             .unwrap();
         g.set_param(&stella, "treble", (i % 10) as f64 / 10.0)
+            .unwrap();
+        g.set_param(&monica, "gain", (i % 10) as f64 / 10.0)
+            .unwrap();
+        g.set_param(&monica, "low_boost", (i % 10) as f64 / 10.0)
             .unwrap();
         g.set_param(&reverb, "decay", 0.5 + (i % 7) as f64).unwrap();
         g.set_param(&spring, "dwell", (i % 10) as f64 / 10.0)
