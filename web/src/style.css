@@ -1047,6 +1047,63 @@ select {
   --ink: #eef0ff;
 }
 
+/* スプリングリバーブ（Fender 6G15 風）: 焦げ茶トーレックス地にクリーム色つまみ・金茶の面枠 */
+.pedal-node.is-pedal.product-spring {
+  --c: #69432a;
+  --hi: #8a5b3c;
+  --lo: #482c1a;
+  --side: #2b180c;
+  --ink: #f7eedb;
+  background:
+    radial-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px) 0 0 / 4px 4px,
+    radial-gradient(rgba(0, 0, 0, 0.22) 1px, transparent 1px) 2px 2px / 4px 4px,
+    linear-gradient(165deg, var(--hi), var(--c) 40%, var(--lo));
+}
+
+.pedal-node.is-pedal.product-spring::before {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border: 1px solid rgba(242, 224, 184, 0.48);
+  border-radius: 7px;
+  pointer-events: none;
+}
+
+.pedal-node.is-pedal.product-spring .pedal-node-title {
+  font-size: 9px;
+  letter-spacing: 0.01em;
+}
+
+.pedal-node.is-pedal.product-spring .pedal-knobs {
+  gap: 6px 3px;
+}
+
+.pedal-node.is-pedal.product-spring .pedal-knob-svg {
+  width: 28px;
+  height: 28px;
+}
+
+.pedal-node.is-pedal.product-spring .pedal-knob-skirt {
+  fill: #3b2415;
+  r: 14px;
+}
+
+.pedal-node.is-pedal.product-spring .pedal-knob-cap {
+  fill: url(#pedal-knob-cream);
+  r: 11px;
+}
+
+.pedal-node.is-pedal.product-spring .pedal-knob-pointer {
+  stroke: #2a180c;
+  stroke-width: 1.8;
+}
+
+.pedal-node.is-pedal.product-spring .pedal-knob-label {
+  font-size: 6.5px;
+  letter-spacing: 0.05em;
+  opacity: 0.94;
+}
+
 /* ---------------------------------------------------------------- アンプ・キャビ外観
  * 黒いトーレックスの箱に革のしぼ・持ち手・面取り・厚み・影を付け、実物に寄せる
  */

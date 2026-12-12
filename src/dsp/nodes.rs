@@ -14,6 +14,7 @@ use super::convolver::{Convolver, Ir};
 use super::deluxe::{Deluxe, DeluxeKnobs};
 use super::janray::{JanRay, JanRayKnobs};
 use super::nam::NamModel;
+use super::spring::{Spring, SpringKnobs};
 use super::stella::{Stella, StellaKnobs};
 use super::ts808::{Ts808, Ts808Knobs};
 use super::xotic::{XoticKnobs, XoticPedal, XoticVariant};
@@ -250,6 +251,13 @@ pub const STELLA_PARAMS: &[ParamSpec] = &[
     dial("gain", "Gain", 0.5),
     dial("treble", "Treble", 0.5),
     dial("bass", "Bass", 0.5),
+];
+
+/// スプリングリバーブのつまみ。並びは SpringNode::set_param の番号と合わせる（Fender 6G15 の並び）
+pub const SPRING_PARAMS: &[ParamSpec] = &[
+    dial("dwell", "DWELL", 0.5),
+    dial("mix", "MIX", 0.35),
+    dial("tone", "TONE", 0.6),
 ];
 
 /// リバーブのつまみ。並びは ReverbNode::set_param の番号と合わせる
@@ -495,6 +503,14 @@ impl Resources {
             presets: vec![],
         });
         list.push(Product {
+            id: "spring".into(),
+            genre: "space",
+            name: "スプリングリバーブ".into(),
+            subtitle: "Fender タンク風 · ばねの物理モデル".into(),
+            params: SPRING_PARAMS,
+            presets: vec![],
+        });
+        list.push(Product {
             id: "delay".into(),
             genre: "space",
             name: "ディレイ".into(),
@@ -528,6 +544,7 @@ impl Resources {
             "stella" => STELLA_PARAMS,
             "cab_eq" => &[],
             "reverb" => REVERB_PARAMS,
+            "spring" => SPRING_PARAMS,
             "delay" => DELAY_PARAMS,
             "switcher" => SWITCHER_PARAMS,
             k => {
@@ -614,6 +631,17 @@ impl Resources {
                     idx: ["decay", "tone", "mix"].map(|n| map.index(n)),
                     dsp,
                 })
+            }
+            "spring" => {
+                let mut dsp = Box::new(Spring::new(BASE_RATE as f64));
+                let knobs = SpringKnobs {
+                    dwell: SPRING_PARAMS[0].default,
+                    mix: SPRING_PARAMS[1].default,
+                    tone: SPRING_PARAMS[2].default,
+                };
+                dsp.set_knobs(knobs);
+                dsp.jump_to_target();
+                Box::new(SpringNode { dsp, knobs })
             }
             "delay" => {
                 // SAFETY: Delay は Faust が生成した数値だけの構造体。init で全部の欄を設定する
@@ -884,6 +912,26 @@ impl NodeDsp for ReverbNode {
     }
     fn process(&mut self, input: &[f64], output: &mut [f64]) {
         self.dsp.compute(input.len(), &[input], &mut [output]);
+    }
+}
+
+struct SpringNode {
+    dsp: Box<Spring>,
+    knobs: SpringKnobs,
+}
+
+impl NodeDsp for SpringNode {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        match idx {
+            0 => self.knobs.dwell = v,
+            1 => self.knobs.mix = v,
+            2 => self.knobs.tone = v,
+            _ => return,
+        }
+        self.dsp.set_knobs(self.knobs);
+    }
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.dsp.process(input, output);
     }
 }
 

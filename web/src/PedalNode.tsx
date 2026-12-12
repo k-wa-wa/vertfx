@@ -116,6 +116,7 @@ const PEDAL_KNOB_ORDER: Record<string, readonly string[]> = {
   rcbooster: ["gain", "treble", "volume", "bass"],
   bbpreamp: ["gain", "treble", "volume", "bass"],
   stella: ["volume", "gain", "treble", "bass"],
+  spring: ["dwell", "mix", "tone"],
 };
 
 function visiblePedalParams(product: Product | undefined): ParamSpec[] {

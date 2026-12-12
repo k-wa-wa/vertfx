@@ -100,6 +100,7 @@ fn render_does_not_allocate() {
     let stella = graph.add_node("stella", 0.0, 0.0).unwrap();
     let delay = graph.add_node("delay", 0.0, 0.0).unwrap();
     let reverb = graph.add_node("reverb", 0.0, 0.0).unwrap();
+    let spring = graph.add_node("spring", 0.0, 0.0).unwrap();
     graph.connect(&eq, &ts).unwrap();
     graph.connect(&ts, &janray).unwrap();
     graph.connect(&janray, &ac).unwrap();
@@ -108,7 +109,8 @@ fn render_does_not_allocate() {
     graph.connect(&bb, &stella).unwrap();
     graph.connect(&stella, &delay).unwrap();
     graph.connect(&delay, &reverb).unwrap();
-    graph.connect(&reverb, out).unwrap();
+    graph.connect(&reverb, &spring).unwrap();
+    graph.connect(&spring, out).unwrap();
     // 簡易キャビの出口をループスイッチャーにも通す: ループ 1 に IR、ループ 2 は SEND と RETURN を直結
     let sw = graph.add_node("switcher", 0.0, 0.0).unwrap();
     let loop_ir = graph.add_node("ir:y", 0.0, 0.0).unwrap();
@@ -161,6 +163,10 @@ fn render_does_not_allocate() {
         g.set_param(&stella, "treble", (i % 10) as f64 / 10.0)
             .unwrap();
         g.set_param(&reverb, "decay", 0.5 + (i % 7) as f64).unwrap();
+        g.set_param(&spring, "dwell", (i % 10) as f64 / 10.0)
+            .unwrap();
+        g.set_param(&spring, "tone", ((i + 3) % 10) as f64 / 10.0)
+            .unwrap();
         // スイッチャーのループを踏みかえる
         for (l, every) in [(1, 7), (2, 11), (3, 13)] {
             g.set_param(&sw, &format!("loop{l}"), ((i / every) % 2) as f64)
