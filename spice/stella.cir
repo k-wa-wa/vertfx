@@ -1,0 +1,77 @@
+* Virtues Stella 推定回路（vertfx の回路モデル src/dsp/stella.rs と突き合わせる参照回路）
+*
+* 注意: Stella の実機回路図は公開されていないため、ProCo RAT（ElectroSmash 解析記事）を骨格とし、
+* メーカー・販売店の公開説明（「RAT 系を発展」「バイポーラトランジスタによるクリップと選別 LED の組み合わせ」
+* 「Volume・Gain・Treble・Bass の 4 つまみ」）に沿って組んだ推定回路である。
+*
+* 推定と仮定:
+*   - オペアンプ（U1・U2A・U2B）は現代的な JFET 入力オペアンプと推定し、理想 VCVS（利得 1e5）とする
+*   - クリップは、R_BJT (1k) と直列のダイオード接続 2SC1815 逆並列（ソフトニー圧縮）＋赤色 LED 逆並列（高ヘッドルーム天井）
+*   - RAT の FILTER に代えて、クリップ段を負荷しないよう入力バッファ（U2A）を挟んだ
+*     バクサンドール 2 バンド EQ（U2B: 4k7 / 33n / 33k / 4n7 / 10k / 50kB、Xotic 型）を置く
+*   - 出力段の JFET ソースフォロワ（Q_OUT）は利得 1 の理想バッファ（E 素子）で近似する
+*
+* ポットの抵抗（.param rgain rbi rbf rti rtf rvt rvb）と入力源 VIN はテスト（tests/spice_stella.rs）が後ろに足す。
+
+V9 v9 0 9
+VB vb 0 4.5
+
+* 入力段（RAT 骨格）
+R1 input 0 1Meg
+C1 input in_c1 22n
+R2 in_c1 vb 1Meg
+R3 in_c1 plus 1k
+C2 plus 0 1n
+
+* 非反転クリッピング増幅段（U1）
+E1 op_out 0 plus minus 1e5
+R4 minus r4_c5 47
+C5 r4_c5 0 2.2u
+R5 minus r5_c6 560
+C6 r5_c6 0 4.7u
+C4 minus op_out 100p
+RGAIN minus op_out {rgain}
+
+* ハード＋ソフト複合クリップ段（推定: BJT B-E 接合＋抵抗 // LED）
+C7 op_out c7_r6 4.7u
+R6 c7_r6 clip 1k
+RLEAK clip 0 100Meg
+RBJT clip bjt_n 1k
+QB1 bjt_n bjt_n 0 Q2SC1815
+QB2 0 0 bjt_n Q2SC1815
+DL1 clip 0 DLED
+DL2 0 clip DLED
+
+* EQ 入力結合・バッファ（U2A）
+CEQ clip eq_buf_in 4.7u
+REQ eq_buf_in vb 1Meg
+E2 eq_in 0 eq_buf_in eq_in 1e5
+
+* バクサンドール 2 バンド EQ（U2B: Xotic 型定数）
+RB1 eq_in bass_3 4.7k
+RBI bass_3 bass_2 {rbi}
+RBF bass_2 bass_1 {rbf}
+RB2 bass_1 eq_out 4.7k
+CB1 bass_3 bass_2 33n
+CB2 bass_2 bass_1 33n
+RBM bass_2 eq_m 33k
+
+CT1 eq_in treb_3 4.7n
+RTI treb_3 treb_2 {rti}
+RTF treb_2 treb_1 {rtf}
+CT2 treb_1 eq_out 4.7n
+RTM treb_2 eq_m 10k
+
+E3 eq_out 0 vb eq_m 1e5
+
+* 出力バッファ（理想ソースフォロワ近似）＋ VOLUME（100kA）
+C9 eq_out q1_g 22n
+R8 q1_g 0 1Meg
+EBUF q1_s 0 q1_g 0 1
+R9 q1_s 0 10k
+C10 q1_s vol_in 1u
+RVT vol_in out {rvt}
+RVB out 0 {rvb}
+
+.model Q2SC1815 NPN(IS=1e-14 BF=350 VAF=100)
+.model DLED D(IS=5e-18 N=2.0)

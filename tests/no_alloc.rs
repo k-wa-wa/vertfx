@@ -91,14 +91,22 @@ fn render_does_not_allocate() {
     graph.connect(&cab, out).unwrap();
     graph.connect(input, &eq).unwrap();
     // 簡易キャビの後ろにディレイとリバーブを直列に挟む
-    // ディレイの前に TS808 と Jan Ray を挟む
+    // ディレイの前に TS808 と Jan Ray と Xotic 3 兄弟と Stella（推定）を挟む
     let ts = graph.add_node("ts808", 0.0, 0.0).unwrap();
     let janray = graph.add_node("janray", 0.0, 0.0).unwrap();
+    let ac = graph.add_node("acbooster", 0.0, 0.0).unwrap();
+    let rc = graph.add_node("rcbooster", 0.0, 0.0).unwrap();
+    let bb = graph.add_node("bbpreamp", 0.0, 0.0).unwrap();
+    let stella = graph.add_node("stella", 0.0, 0.0).unwrap();
     let delay = graph.add_node("delay", 0.0, 0.0).unwrap();
     let reverb = graph.add_node("reverb", 0.0, 0.0).unwrap();
     graph.connect(&eq, &ts).unwrap();
     graph.connect(&ts, &janray).unwrap();
-    graph.connect(&janray, &delay).unwrap();
+    graph.connect(&janray, &ac).unwrap();
+    graph.connect(&ac, &rc).unwrap();
+    graph.connect(&rc, &bb).unwrap();
+    graph.connect(&bb, &stella).unwrap();
+    graph.connect(&stella, &delay).unwrap();
     graph.connect(&delay, &reverb).unwrap();
     graph.connect(&reverb, out).unwrap();
     // 簡易キャビの出口をループスイッチャーにも通す: ループ 1 に IR、ループ 2 は SEND と RETURN を直結
@@ -144,6 +152,13 @@ fn render_does_not_allocate() {
         // ポットを動かして行列を組み直しても確保しない
         g.set_param(&ts, "drive", (i % 10) as f64 / 10.0).unwrap();
         g.set_param(&janray, "gain", (i % 10) as f64 / 10.0)
+            .unwrap();
+        g.set_param(&ac, "gain", (i % 10) as f64 / 10.0).unwrap();
+        g.set_param(&rc, "bass", (i % 10) as f64 / 10.0).unwrap();
+        g.set_param(&bb, "volume", (i % 10) as f64 / 10.0).unwrap();
+        g.set_param(&stella, "gain", (i % 10) as f64 / 10.0)
+            .unwrap();
+        g.set_param(&stella, "treble", (i % 10) as f64 / 10.0)
             .unwrap();
         g.set_param(&reverb, "decay", 0.5 + (i % 7) as f64).unwrap();
         // スイッチャーのループを踏みかえる

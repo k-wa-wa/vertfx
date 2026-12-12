@@ -1,0 +1,71 @@
+* Xotic AC Booster（初代 V1。vertfx の回路モデル src/dsp/xotic.rs と突き合わせる参照回路）
+*
+* 定数・接続は La Révolution Deux（2008）と Aion FX Malacandra（V1/V2）の突き合わせによる:
+*   - 入力結合 20nF（Aion トレース・2008 回路図）、クリッピング入力結合 100nF・GAIN 500kB・非対称クリップ 2対1（初代 V1）
+*   - ローパス 1k + 100nF（Aion V1/V2・2019 トレース。2008 回路図の 10k は誤記とみなして採らない）
+*   - VOLUME は 100kB（Aion 直接トレース）
+*
+* 入出力バッファは副回路 BUF、オペアンプは副回路 OPAMP にしてあり、テストが後ろで定義する:
+*   - 実装の確認: 理想 VCVS（BUF 利得 1、OPAMP 利得 1e5）、ダイオードは Is と n のみ
+*   - 近似の確認: 2SC1815（β=350）、JRC4558（GBW 3MHz 1次極＋出力制限）、1N4148（RS・CJO 付き）
+*
+* ポットの抵抗（.param rgain rbi rbf rti rtf rvt rvb）・入力源 VIN・副回路 BUF / OPAMP はテストが足す。
+
+V9 v9 0 9
+VB vb 0 4.5
+VC vc 0 5.918
+
+* 入力バッファ
+RPD input 0 1Meg
+R6 input r6_c7 10k
+C7 r6_c7 b1 20n
+R7 b1 vc 1Meg
+XQ1 b1 e1 v9 BUF
+R5 e1 0 10k
+
+* 反転クリッピング段（IC1A）
+C6 e1 c6_r4 100n
+R4 c6_r4 m1 10k
+XIC1A vb m1 clip OPAMP
+C8 clip m1 150p
+* 初代 V1 非対称クリップ（2本直列 対 1本）
+D1 m1 d12 DCLIP
+D2 d12 clip DCLIP
+D3 clip m1 DCLIP
+R1 m1 r1_g 47k
+RGAIN r1_g clip {rgain}
+
+* ローパスフィルタ（1k + 100nF = 1.59kHz）
+R3 clip eq_in 1k
+C9 eq_in 0 100n
+
+* バクサンドール 2バンド EQ（IC1B）
+R19 eq_in bass_3 4.7k
+RBI bass_3 bass_2 {rbi}
+RBF bass_2 bass_1 {rbf}
+R21 bass_1 eq_out 4.7k
+C1 bass_3 bass_2 33n
+C2 bass_2 bass_1 33n
+R20 bass_2 m2 33k
+
+C3 eq_in treb_3 4.7n
+RTI treb_3 treb_2 {rti}
+RTF treb_2 treb_1 {rtf}
+C4 treb_1 eq_out 4.7n
+R22 treb_2 m2 10k
+
+XIC1B vb m2 eq_out OPAMP
+
+* VOLUME と出力バッファ
+C11 eq_out vol_in 1u
+RVT vol_in vol_w {rvt}
+RVB vol_w vb {rvb}
+C10 vol_w b2 100n
+R16 b2 vb 470k
+XQ2 b2 e2 v9 BUF
+R24 e2 0 10k
+C12 e2 c12_r10 10u
+R10 c12_r10 out 470
+R9 out 0 100k
+
+.model Q2SC1815 NPN(IS=1e-14 BF=350 VAF=100)

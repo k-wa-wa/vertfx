@@ -830,6 +830,203 @@ select {
   color: #f6e6b4;
 }
 
+/* Xotic 3 兄弟（AC Booster・RC Booster・BB Preamp）: 細縁の内枠、上段中央に LED、2x2 のつまみ */
+.pedal-node.is-pedal.product-acbooster,
+.pedal-node.is-pedal.product-rcbooster,
+.pedal-node.is-pedal.product-bbpreamp {
+  height: 224px;
+}
+
+.pedal-node.is-pedal.product-acbooster::before,
+.pedal-node.is-pedal.product-rcbooster::before,
+.pedal-node.is-pedal.product-bbpreamp::before {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border: 1.5px solid var(--ink);
+  border-radius: 7px;
+  opacity: 0.78;
+  pointer-events: none;
+}
+
+.pedal-node.is-pedal.product-acbooster .node-led,
+.pedal-node.is-pedal.product-rcbooster .node-led,
+.pedal-node.is-pedal.product-bbpreamp .node-led {
+  position: absolute;
+  left: 50%;
+  top: 40px;
+  transform: translateX(-50%);
+}
+
+.pedal-node.is-pedal.product-acbooster .pedal-face,
+.pedal-node.is-pedal.product-rcbooster .pedal-face,
+.pedal-node.is-pedal.product-bbpreamp .pedal-face {
+  margin-top: 8px;
+}
+
+.pedal-node.is-pedal.product-acbooster .pedal-knobs,
+.pedal-node.is-pedal.product-rcbooster .pedal-knobs,
+.pedal-node.is-pedal.product-bbpreamp .pedal-knobs {
+  gap: 5px 6px;
+}
+
+.pedal-node.is-pedal.product-acbooster .pedal-knob-svg,
+.pedal-node.is-pedal.product-rcbooster .pedal-knob-svg,
+.pedal-node.is-pedal.product-bbpreamp .pedal-knob-svg {
+  width: 34px;
+  height: 34px;
+}
+
+.pedal-node.is-pedal.product-acbooster .pedal-knob-label,
+.pedal-node.is-pedal.product-rcbooster .pedal-knob-label,
+.pedal-node.is-pedal.product-bbpreamp .pedal-knob-label {
+  font-size: 6.5px;
+  opacity: 0.92;
+}
+
+.pedal-node.is-pedal.product-acbooster .pedal-footswitch,
+.pedal-node.is-pedal.product-rcbooster .pedal-footswitch,
+.pedal-node.is-pedal.product-bbpreamp .pedal-footswitch {
+  height: 70px;
+}
+
+/* AC Booster（初代）: 鮮やかな黄色、黒文字・黒つまみ・赤 LED */
+.pedal-node.is-pedal.product-acbooster {
+  --c: #f4c818;
+  --hi: #ffe14d;
+  --lo: #d9a70a;
+  --side: #9e7504;
+  --ink: #1a1811;
+}
+
+.pedal-node.is-pedal.product-acbooster .pedal-node-title {
+  text-shadow: none;
+}
+
+.pedal-node.is-pedal.product-acbooster .pedal-node-load {
+  background: rgba(34, 28, 6, 0.78);
+  color: #fff4c2;
+}
+
+/* RC Booster（初代 V1）: 白系筐体、黒文字・黒つまみ・青 LED */
+.pedal-node.is-pedal.product-rcbooster {
+  --c: #f0f1f4;
+  --hi: #ffffff;
+  --lo: #d6d9df;
+  --side: #9ca2ad;
+  --ink: #191b1f;
+}
+
+.pedal-node.is-pedal.product-rcbooster .pedal-node-title {
+  text-shadow: none;
+}
+
+.pedal-node.is-pedal.product-rcbooster .node-led {
+  background: radial-gradient(circle at 40% 35%, #1d3966, #091326);
+}
+
+.pedal-node.is-pedal.product-rcbooster .node-led.on {
+  background: radial-gradient(circle at 40% 35%, #d8f0ff, #2f9bff 55%, #0b4fa8);
+  box-shadow:
+    0 0 0 1.5px #b9c0c7,
+    0 0 0 2.5px rgba(0, 0, 0, 0.35),
+    0 0 10px 3px rgba(47, 155, 255, 0.6);
+}
+
+.pedal-node.is-pedal.product-rcbooster .pedal-node-load {
+  background: rgba(24, 26, 30, 0.78);
+  color: #f3f5f8;
+}
+
+/* BB Preamp（初代）: 朱色〜鮮やかなオレンジ赤、白文字・白つまみ・琥珀 LED */
+.pedal-node.is-pedal.product-bbpreamp {
+  --c: #e13d1a;
+  --hi: #f5623d;
+  --lo: #b8290e;
+  --side: #7a1806;
+  --ink: #ffffff;
+}
+
+.pedal-node.is-pedal.product-bbpreamp .node-led {
+  background: radial-gradient(circle at 40% 35%, #5c3e10, #241604);
+}
+
+.pedal-node.is-pedal.product-bbpreamp .node-led.on {
+  background: radial-gradient(circle at 40% 35%, #fff6c2, #ffca28 55%, #e67e00);
+  box-shadow:
+    0 0 0 1.5px #b9c0c7,
+    0 0 0 2.5px rgba(0, 0, 0, 0.35),
+    0 0 10px 3px rgba(255, 202, 40, 0.65);
+}
+
+.pedal-node.is-pedal.product-bbpreamp .pedal-knob-skirt {
+  fill: #e8e2d2;
+  r: 14px;
+}
+
+.pedal-node.is-pedal.product-bbpreamp .pedal-knob-cap {
+  fill: url(#pedal-knob-cream);
+  r: 11.5px;
+}
+
+.pedal-node.is-pedal.product-bbpreamp .pedal-knob-pointer {
+  stroke: #15110a;
+}
+
+/* Virtues Stella（推定）: 落ち着いた深い紺青（スレートネイビー）、白文字・黒つまみ・青白 LED・2×2 つまみ */
+.pedal-node.is-pedal.product-stella {
+  --c: #2d476c;
+  --hi: #41628f;
+  --lo: #1c2f4a;
+  --side: #111c2e;
+  --ink: #ffffff;
+  height: 224px;
+}
+
+.pedal-node.is-pedal.product-stella .pedal-node-title {
+  text-transform: none;
+  letter-spacing: 0.08em;
+}
+
+.pedal-node.is-pedal.product-stella .node-led {
+  position: absolute;
+  left: 50%;
+  top: 40px;
+  transform: translateX(-50%);
+  background: radial-gradient(circle at 40% 35%, #24466e, #0c1828);
+}
+
+.pedal-node.is-pedal.product-stella .node-led.on {
+  background: radial-gradient(circle at 40% 35%, #ffffff, #7cd2ff 55%, #1c88e6);
+  box-shadow:
+    0 0 0 1.5px #b9c0c7,
+    0 0 0 2.5px rgba(0, 0, 0, 0.35),
+    0 0 10px 3px rgba(124, 210, 255, 0.65);
+}
+
+.pedal-node.is-pedal.product-stella .pedal-face {
+  margin-top: 8px;
+}
+
+.pedal-node.is-pedal.product-stella .pedal-knobs {
+  gap: 5px 6px;
+}
+
+.pedal-node.is-pedal.product-stella .pedal-knob-svg {
+  width: 34px;
+  height: 34px;
+}
+
+.pedal-node.is-pedal.product-stella .pedal-knob-label {
+  font-size: 6.5px;
+  letter-spacing: 0.04em;
+  opacity: 0.92;
+}
+
+.pedal-node.is-pedal.product-stella .pedal-footswitch {
+  height: 70px;
+}
+
 /* リバーブ: 藍 */
 .pedal-node.is-pedal.product-reverb {
   --c: #3d3f86;

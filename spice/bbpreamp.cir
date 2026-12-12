@@ -1,0 +1,86 @@
+* Xotic BB Preamp（初代 pre-2007 / BB-AT。vertfx の回路モデル src/dsp/xotic.rs と突き合わせる参照回路）
+*
+* 定数・接続は Aion FX Perelandra V2（2021 実機トレース）を主とし、La Révolution Deux / Madbean（2012）と突き合わせた:
+*   - クリップは初代（2007 年以前 / BB-AT）の対称 1対1（1N4148）
+*   - TS808 相当の固定トーン段（IC1B: 1k + 18k + 220n + 220）→ 2連 VOLUME B（100kB）で駆動する反転増幅段（IC2A）
+*     ※ 回路図上の C7(1u) と C8(100n) の間に DC 経路が無いため、SPICE 収束用に 1GΩ を接地へ入れる
+*   - バクサンドール EQ（IC2B）→ VOLUME A（100kB）→ 出力バッファ（470Ω）
+*
+* 副回路 BUF / OPAMP と .param（rpre を含む）/ VIN はテスト（tests/spice_xotic.rs）が足す。
+
+V9 v9 0 9
+VB vb 0 4.5
+
+* 入力バッファ
+RPD input 0 1Meg
+R1 input r1_c1 1k
+C1 r1_c1 b1 22n
+R2 b1 vb 470k
+XQ1 b1 e1 v9 BUF
+R3 e1 0 10k
+
+* 非反転クリッピング段（IC1A: TS808 型）
+C2 e1 p1 1u
+R4 p1 vb 10k
+XIC1A p1 m1 clip OPAMP
+C4 m1 c4_r6 47n
+R6 c4_r6 vb 4.7k
+R5 m1 r5_g 10k
+RGAIN r5_g clip {rgain}
+C3 clip m1 47p
+D2 m1 clip DCLIP
+D3 clip m1 DCLIP
+
+* 固定トーン段（IC1B: TS808 の TONE 約 5% 固定）
+R7 clip p2 1k
+C5 p2 0 220n
+R8 p2 vb 10k
+XIC1B p2 m2 ts_out OPAMP
+R12 ts_out m2 1k
+R9 p2 tw 1k
+R10 tw m2 18k
+C6 tw tw_r11 220n
+R11 tw_r11 0 220
+
+* プリ EQ 反転増幅段（IC2A: 2連 VOLUME B を含む）
+C7 ts_out c7_r13 1u
+R13 c7_r13 r14_v 1k
+R14 r14_v vb_p1 47k
+RVOLB vb_p1 c8_in {rpre}
+RLEAK c8_in 0 1G
+C8 c8_in r15_in 100n
+R15 r15_in m3 10k
+XIC2A vb m3 eq_in OPAMP
+R16 m3 eq_in 47k
+C9 m3 eq_in 150p
+
+* バクサンドール 2バンド EQ（IC2B）
+R17 eq_in bass_3 4.7k
+RBI bass_3 bass_2 {rbi}
+RBF bass_2 bass_1 {rbf}
+R18 bass_1 eq_out 4.7k
+C10 bass_3 bass_2 33n
+C11 bass_2 bass_1 33n
+R19 bass_2 m4 33k
+
+C12 eq_in treb_3 4.7n
+RTI treb_3 treb_2 {rti}
+RTF treb_2 treb_1 {rtf}
+C13 treb_1 eq_out 4.7n
+R20 treb_2 m4 10k
+
+XIC2B vb m4 eq_out OPAMP
+
+* VOLUME A と出力バッファ
+C14 eq_out vol_in 10u
+RVT vol_in vol_w {rvt}
+RVB vol_w 0 {rvb}
+C15 vol_w b2 100n
+R21 b2 vb 470k
+XQ2 b2 e2 v9 BUF
+R22 e2 0 10k
+C16 e2 c16_r23 10u
+R23 c16_r23 out 470
+R24 out 0 100k
+
+.model Q2SC1815 NPN(IS=1e-14 BF=350 VAF=100)

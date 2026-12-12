@@ -14,7 +14,9 @@ use super::convolver::{Convolver, Ir};
 use super::deluxe::{Deluxe, DeluxeKnobs};
 use super::janray::{JanRay, JanRayKnobs};
 use super::nam::NamModel;
+use super::stella::{Stella, StellaKnobs};
 use super::ts808::{Ts808, Ts808Knobs};
+use super::xotic::{XoticKnobs, XoticPedal, XoticVariant};
 use crate::faust::cab::Cab;
 use crate::faust::delay::Delay;
 use crate::faust::reverb::Reverb;
@@ -228,6 +230,28 @@ pub const JANRAY_PARAMS: &[ParamSpec] = &[
     dial("gain", "GAIN", 0.5),
 ];
 
+const fn xotic_params(vol_default: f64) -> [ParamSpec; 4] {
+    [
+        dial("gain", "GAIN", 0.5),
+        dial("treble", "TREBLE", 0.5),
+        dial("volume", "VOLUME", vol_default),
+        dial("bass", "BASS", 0.5),
+    ]
+}
+
+/// Xotic 3 兄弟のつまみ。並びは XoticNode::set_param の番号と合わせる
+pub const ACBOOSTER_PARAMS: &[ParamSpec] = &xotic_params(0.15);
+pub const RCBOOSTER_PARAMS: &[ParamSpec] = &xotic_params(0.15);
+pub const BBPREAMP_PARAMS: &[ParamSpec] = &xotic_params(0.5);
+
+/// Virtues Stella（推定）のつまみ。並びは StellaNode::set_param の番号と合わせる（実機表記・左上から時計/行順）
+pub const STELLA_PARAMS: &[ParamSpec] = &[
+    dial("volume", "Volume", 0.35),
+    dial("gain", "Gain", 0.5),
+    dial("treble", "Treble", 0.5),
+    dial("bass", "Bass", 0.5),
+];
+
 /// リバーブのつまみ。並びは ReverbNode::set_param の番号と合わせる
 pub const REVERB_PARAMS: &[ParamSpec] = &[
     spec(
@@ -323,6 +347,14 @@ fn preset(label: &str, values: &[(&str, f64)]) -> Preset {
 }
 
 impl Resources {
+    fn create_xotic(variant: XoticVariant, max_block: usize) -> Box<dyn NodeDsp> {
+        let mut pedal = Box::new(XoticPedal::new(variant, BASE_RATE as f64, max_block));
+        let knobs = variant.default_knobs();
+        pedal.set_knobs(knobs);
+        pedal.jump_to_target();
+        Box::new(XoticNode { pedal, knobs })
+    }
+
     /// 製品の一覧
     pub fn catalog(&self) -> Vec<Product> {
         let mut list = vec![
@@ -383,6 +415,38 @@ impl Resources {
                 name: "Jan Ray".into(),
                 subtitle: "Vemuram · DK 法の回路モデル".into(),
                 params: JANRAY_PARAMS,
+                presets: vec![],
+            },
+            Product {
+                id: "acbooster".into(),
+                genre: "drive",
+                name: "AC Booster".into(),
+                subtitle: "Xotic · DK 法の回路モデル".into(),
+                params: ACBOOSTER_PARAMS,
+                presets: vec![],
+            },
+            Product {
+                id: "rcbooster".into(),
+                genre: "drive",
+                name: "RC Booster".into(),
+                subtitle: "Xotic · DK 法の回路モデル".into(),
+                params: RCBOOSTER_PARAMS,
+                presets: vec![],
+            },
+            Product {
+                id: "bbpreamp".into(),
+                genre: "drive",
+                name: "BB Preamp".into(),
+                subtitle: "Xotic · DK 法の回路モデル".into(),
+                params: BBPREAMP_PARAMS,
+                presets: vec![],
+            },
+            Product {
+                id: "stella".into(),
+                genre: "drive",
+                name: "Stella（推定）".into(),
+                subtitle: "Virtues Stella を想定した推定回路・RAT 系".into(),
+                params: STELLA_PARAMS,
                 presets: vec![],
             },
         ];
@@ -458,6 +522,10 @@ impl Resources {
             "deluxe" => DELUXE_PARAMS,
             "ts808" => TS808_PARAMS,
             "janray" => JANRAY_PARAMS,
+            "acbooster" => ACBOOSTER_PARAMS,
+            "rcbooster" => RCBOOSTER_PARAMS,
+            "bbpreamp" => BBPREAMP_PARAMS,
+            "stella" => STELLA_PARAMS,
             "cab_eq" => &[],
             "reverb" => REVERB_PARAMS,
             "delay" => DELAY_PARAMS,
@@ -515,6 +583,21 @@ impl Resources {
                 jr.set_knobs(knobs);
                 jr.jump_to_target();
                 Box::new(JanRayNode { jr, knobs })
+            }
+            "acbooster" => Self::create_xotic(XoticVariant::AcBooster, max_block),
+            "rcbooster" => Self::create_xotic(XoticVariant::RcBooster, max_block),
+            "bbpreamp" => Self::create_xotic(XoticVariant::BbPreamp, max_block),
+            "stella" => {
+                let mut st = Box::new(Stella::new(BASE_RATE as f64, max_block));
+                let knobs = StellaKnobs {
+                    volume: STELLA_PARAMS[0].default,
+                    gain: STELLA_PARAMS[1].default,
+                    treble: STELLA_PARAMS[2].default,
+                    bass: STELLA_PARAMS[3].default,
+                };
+                st.set_knobs(knobs);
+                st.jump_to_target();
+                Box::new(StellaNode { st, knobs })
             }
             "cab_eq" => {
                 let mut cab = Box::new(Cab::new());
@@ -710,6 +793,58 @@ impl NodeDsp for JanRayNode {
 
     fn failures(&self) -> u64 {
         self.jr.newton_failures()
+    }
+}
+
+struct XoticNode {
+    pedal: Box<XoticPedal>,
+    knobs: XoticKnobs,
+}
+
+impl NodeDsp for XoticNode {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        match idx {
+            0 => self.knobs.gain = v,
+            1 => self.knobs.treble = v,
+            2 => self.knobs.volume = v,
+            3 => self.knobs.bass = v,
+            _ => return,
+        }
+        self.pedal.set_knobs(self.knobs);
+    }
+
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.pedal.process(input, output);
+    }
+
+    fn failures(&self) -> u64 {
+        self.pedal.newton_failures()
+    }
+}
+
+struct StellaNode {
+    st: Box<Stella>,
+    knobs: StellaKnobs,
+}
+
+impl NodeDsp for StellaNode {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        match idx {
+            0 => self.knobs.volume = v,
+            1 => self.knobs.gain = v,
+            2 => self.knobs.treble = v,
+            3 => self.knobs.bass = v,
+            _ => return,
+        }
+        self.st.set_knobs(self.knobs);
+    }
+
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.st.process(input, output);
+    }
+
+    fn failures(&self) -> u64 {
+        self.st.newton_failures()
     }
 }
 

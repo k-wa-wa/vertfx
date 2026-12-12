@@ -1,0 +1,69 @@
+* Xotic RC Booster（初代 V1。vertfx の回路モデル src/dsp/xotic.rs と突き合わせる参照回路）
+*
+* 定数・接続は Tagboard Effects（2012）・La Révolution Deux（2008）・Aion FX Malacandra（V1/V2）による:
+*   - 入力結合 47nF（初期 V1 の定数。後期 V1 の 1uF は別案として記録）
+*   - クリッピング入力結合 1uF・R4 22k・GAIN 250kB・対称クリップ 3対3（1N4148）
+*   - ローパス無し（直結）、VOLUME は 100kB（Aion 直接トレース）
+*
+* 副回路 BUF / OPAMP と .param / VIN はテスト（tests/spice_xotic.rs）が足す。
+
+V9 v9 0 9
+VB vb 0 4.5
+VC vc 0 5.918
+
+* 入力バッファ
+RPD input 0 1Meg
+R6 input r6_c7 10k
+C7 r6_c7 b1 47n
+R7 b1 vc 1Meg
+XQ1 b1 e1 v9 BUF
+R5 e1 0 10k
+
+* 反転クリッピング段（IC1A）
+C6 e1 c6_r4 1u
+R4 c6_r4 m1 22k
+XIC1A vb m1 clip OPAMP
+C8 clip m1 150p
+* 対称クリップ（3本直列 対 3本直列）
+D1 m1 d12 DCLIP
+D2 d12 d23 DCLIP
+D3 d23 clip DCLIP
+D4 clip d45 DCLIP
+D5 d45 d56 DCLIP
+D6 d56 m1 DCLIP
+R1 m1 r1_g 47k
+RGAIN r1_g clip {rgain}
+
+* ローパス無し（clip → eq_in 直結）
+R3 clip eq_in 1m
+
+* バクサンドール 2バンド EQ（IC1B）
+R19 eq_in bass_3 4.7k
+RBI bass_3 bass_2 {rbi}
+RBF bass_2 bass_1 {rbf}
+R21 bass_1 eq_out 4.7k
+C1 bass_3 bass_2 33n
+C2 bass_2 bass_1 33n
+R20 bass_2 m2 33k
+
+C3 eq_in treb_3 4.7n
+RTI treb_3 treb_2 {rti}
+RTF treb_2 treb_1 {rtf}
+C4 treb_1 eq_out 4.7n
+R22 treb_2 m2 10k
+
+XIC1B vb m2 eq_out OPAMP
+
+* VOLUME と出力バッファ
+C11 eq_out vol_in 1u
+RVT vol_in vol_w {rvt}
+RVB vol_w vb {rvb}
+C10 vol_w b2 100n
+R16 b2 vb 470k
+XQ2 b2 e2 v9 BUF
+R24 e2 0 10k
+C12 e2 c12_r10 10u
+R10 c12_r10 out 470
+R9 out 0 100k
+
+.model Q2SC1815 NPN(IS=1e-14 BF=350 VAF=100)
