@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { DeviceInfo, GraphNode, ParamSpec, Product, ServerState, Status } from "./api";
 import type { PcmPlayer, PlayerStats } from "./audio";
+import { getGearDisplayName } from "./gearLooks";
 import { Knob } from "./Knob";
 import {
   fmtParamValue,
@@ -190,10 +191,19 @@ export function InspectorPanel({
   const devUnavailable = devPort !== null && devPort.dev !== state.interface;
 
   const genreClass = genreToneClass(isInput || isOutput ? "io" : product?.genre);
-  const title = product?.name ?? (isInput ? "入力" : isOutput ? "出力" : node.kind);
+  const title = product
+    ? getGearDisplayName(product)
+    : isInput
+      ? "入力"
+      : isOutput
+        ? "出力"
+        : node.kind;
+  const baseSubtitle = product?.subtitle ?? (isInput ? "音の入り口" : isOutput ? "音の出口" : "");
   const subtitle = node.missing
     ? "見つからない製品"
-    : product?.subtitle ?? (isInput ? "音の入り口" : isOutput ? "音の出口" : "");
+    : product && title !== product.name
+      ? `${baseSubtitle} · ${product.name}`
+      : baseSubtitle;
 
   return (
     <aside

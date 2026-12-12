@@ -1,5 +1,6 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Catalog, Product } from "./api";
+import { formatIrName, getCabSkin, getGearDisplayName, getGearShelfSubtitle } from "./gearLooks";
 import { PedalPreview } from "./PedalNode";
 import { SwitcherPreview } from "./SwitcherNode";
 
@@ -30,11 +31,6 @@ const GENRE_RANK: Record<string, number> = {
 
 const FLOOR_CORNER_GENRES = new Set(["amp", "cab"]);
 
-/** 頭の番号（例: 01-）を取り、- を空白にして読みやすくする */
-function formatIrName(name: string): string {
-  return name.replace(/^\d+[-_]+/, "").replace(/-/g, " ").trim() || name;
-}
-
 /** 接頭辞で 1 枚にまとめる定義（後で nam: も同じ形で足せる） */
 const PRODUCT_GROUPS: GroupRule[] = [
   {
@@ -50,16 +46,6 @@ function groupRuleFor(p: Product): GroupRule | undefined {
   return PRODUCT_GROUPS.find((g) => g.genre === p.genre && p.id.startsWith(g.prefix));
 }
 
-function displayTitleForProduct(p: Product): string {
-  if (p.id.startsWith("ir:")) return formatIrName(p.name);
-  return p.name;
-}
-
-function displaySubForProduct(p: Product): string {
-  if (p.id.startsWith("ir:")) return p.name;
-  return p.subtitle;
-}
-
 /** 各機材の元の描画サイズ（PedalNode / SwitcherNode の CSS と合わせる） */
 function previewRawSize(p: Product): { w: number; h: number } {
   if (p.id === "switcher") return { w: 380, h: 196 };
@@ -73,7 +59,8 @@ function previewRawSize(p: Product): { w: number; h: number } {
     return { w: 132, h: 224 };
   }
   if (p.genre === "drive" || p.genre === "space") return { w: 132, h: 200 };
-  if (p.genre === "amp") return { w: 204, h: 152 };
+  if (p.genre === "amp") return { w: 204, h: 160 };
+  if (p.genre === "cab" && getCabSkin(p) === "marshall") return { w: 176, h: 162 };
   if (p.genre === "cab" && p.id !== "cab_eq") return { w: 152, h: 152 };
   return { w: 184, h: 94 };
 }
@@ -251,7 +238,7 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
   const searchResults = useMemo(() => {
     if (!trimmedQuery) return [];
     return availableProducts.filter((p) => {
-      const cleanName = displayTitleForProduct(p).toLowerCase();
+      const cleanName = getGearDisplayName(p).toLowerCase();
       return (
         p.name.toLowerCase().includes(trimmedQuery) ||
         cleanName.includes(trimmedQuery) ||
@@ -309,8 +296,8 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
                   <ProductTile
                     key={p.id}
                     product={p}
-                    title={displayTitleForProduct(p)}
-                    subtitle={displaySubForProduct(p)}
+                    title={getGearDisplayName(p)}
+                    subtitle={getGearShelfSubtitle(p)}
                     onClick={() => onSelect(p.id)}
                   />
                 ))}
@@ -364,8 +351,8 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
                     <ProductTile
                       key={entry.product.id}
                       product={entry.product}
-                      title={entry.product.name}
-                      subtitle={entry.product.subtitle}
+                      title={getGearDisplayName(entry.product)}
+                      subtitle={getGearShelfSubtitle(entry.product)}
                       stageW={stageW}
                       stageH={stageH}
                       onClick={() => onSelect(entry.product.id)}

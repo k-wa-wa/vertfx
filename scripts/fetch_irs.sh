@@ -31,19 +31,8 @@ PY
 }
 
 fetch_zip Emerald-Pack-1.0.zip a5b3eeea4816bf94d85182341877b42876dfa0cd6c2c570cf6761933b0c79d70
-fetch_zip JestersBrutalPack_1.0.zip 299dc053f01ebd1e980459adc48f9c6b8a8c7af91917b4f946512eefdbb311ea
 
 # Emerald Pack: Marshall 1960AX（Celestion G12M Greenback）
 E="Emerald Pack 1.0/Impulses/48kHz"
 extract Emerald-Pack-1.0.zip "${E}/1_Nacho_Guacamole_48.wav" "01-greenback-sm57-a.wav"
-extract Emerald-Pack-1.0.zip "${E}/2_Pickle_Punisher_48.wav" "02-greenback-sm57-b.wav"
-extract Emerald-Pack-1.0.zip "${E}/3_Wasabi_Warrior_48.wav" "03-greenback-sm57-c.wav"
 extract Emerald-Pack-1.0.zip "${E}/4_Pesto_Paladin_48.wav" "04-greenback-e606.wav"
-extract Emerald-Pack-1.0.zip "${E}/5_Don_Spinacio_48.wav" "05-greenback-sm57-lower.wav"
-extract Emerald-Pack-1.0.zip "${E}/6_Kill_Dill_48.wav" "06-greenback-e606-lower.wav"
-
-# Jester's Brutal Pack: Behringer BG412S（スピーカーを差し替えたもの）。マイク 1 本のものから
-B="Jesters_Brutal_Pack_1.0/Impulses/48kHz"
-extract JestersBrutalPack_1.0.zip "${B}/1_Cookie_Monster.wav" "07-v30-sm57.wav"
-extract JestersBrutalPack_1.0.zip "${B}/2_Darth_Genocider.wav" "08-dv77-sm57.wav"
-extract JestersBrutalPack_1.0.zip "${B}/11_Wumbo.wav" "09-rockdriver-sm57.wav"

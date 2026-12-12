@@ -1,6 +1,7 @@
 import { createContext, memo, useContext, useRef } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type { DeviceInfo, GraphNode, ParamSpec, Product, Status } from "./api";
+import { getAmpSkin, getCabSkin, getGearDisplayName, getGearNameParts } from "./gearLooks";
 import { formatInputPort, formatOutputPort, genreToneClass, parsePort, toNorm } from "./params";
 
 /**
@@ -295,18 +296,37 @@ function PedalBox({
   const isAmp = !isMissing && genre === "amp";
   const isCab = !isMissing && genre === "cab";
   const productId = product?.id ?? "";
+  const ampSkin = isAmp ? getAmpSkin(product) : "default";
+  const cabSkin = isCab ? getCabSkin(product) : "default";
+  const skinClass =
+    ampSkin !== "default" ? `amp-${ampSkin}` : cabSkin !== "default" ? `cab-${cabSkin}` : "";
   const productClass =
     (isPedal || productId === "deluxe") && productId
       ? `product-${productId.replace(/[^a-z0-9_-]/gi, "-")}`
       : "";
   const knobParams = isPedal || isAmp ? visiblePedalParams(product) : [];
   const knobTicks: KnobTicks =
-    productId === "ts808" ? "dots" : productId === "deluxe" ? "numbers" : "none";
+    productId === "ts808" ? "dots" : ampSkin === "fender" ? "numbers" : "none";
 
+  const nameParts = product ? getGearNameParts(product) : undefined;
   const title =
     productId === "stella"
       ? "Stella"
-      : product?.name ?? (isInput ? "入力" : isOutput ? "出力" : node.kind);
+      : product
+        ? getGearDisplayName(product)
+        : isInput
+          ? "入力"
+          : isOutput
+            ? "出力"
+            : node.kind;
+  const hasTopHandle = isAmp || cabSkin === "marshall";
+  const hasAmpBadge = ampSkin === "fender" || ampSkin === "marshall";
+  const headLabel =
+    hasAmpBadge
+      ? nameParts?.variant ?? ""
+      : cabSkin === "marshall"
+        ? nameParts?.variant ?? title
+        : title;
 
   const ledOn = isMissing
     ? false
@@ -372,6 +392,7 @@ function PedalBox({
         isPedal ? "is-pedal" : "",
         isAmp ? "is-amp" : "",
         isCab ? "is-cab" : "",
+        skinClass,
         productClass,
         debug ? "is-debug" : "",
         node.bypass && isEffect ? "is-bypass" : "",
@@ -392,12 +413,22 @@ function PedalBox({
         />
       )}
 
+      {hasTopHandle && <div className="gear-handle" aria-hidden="true" />}
+      {cabSkin === "marshall" && (
+        <div className="cab-corners" aria-hidden="true">
+          <span className="cab-corner tl" />
+          <span className="cab-corner tr" />
+          <span className="cab-corner bl" />
+          <span className="cab-corner br" />
+        </div>
+      )}
+
       <div className="pedal-node-head">
         <span
           className={`node-led ${ledOn ? "on" : ""} ${isInput || isOutput ? "io" : ""}`}
           title={ledTitle}
         />
-        <span className="pedal-node-title">{title}</span>
+        <span className="pedal-node-title">{headLabel}</span>
         {/* 計測値で出し入れせず、いつも置いておく（iOS でタップが効かなくなるのを防ぐ） */}
         {!preview && isEffect && (
           <span className={`pedal-node-load ${ioData?.load !== undefined && ioData.load >= 0.3 ? "warn" : ""}`}>
@@ -491,11 +522,25 @@ function PedalBox({
                 ))}
               </div>
             </div>
-            <div className="amp-grille" aria-hidden="true" />
+            <div className="amp-grille" aria-hidden="true">
+              {hasAmpBadge && <span className="amp-badge">{nameParts?.modelName ?? title}</span>}
+            </div>
           </div>
         ) : isCab ? (
           <div className="cab-grille" aria-hidden="true">
-            <div className="cab-speaker" />
+            {cabSkin === "marshall" ? (
+              <>
+                <span className="amp-badge">{nameParts?.modelName ?? "1960AX"}</span>
+                <div className="cab-speakers-4">
+                  <div className="cab-speaker" />
+                  <div className="cab-speaker" />
+                  <div className="cab-speaker" />
+                  <div className="cab-speaker" />
+                </div>
+              </>
+            ) : (
+              <div className="cab-speaker" />
+            )}
           </div>
         ) : (
           <div className="pedal-node-sub">
