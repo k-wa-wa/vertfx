@@ -5,7 +5,7 @@ TONE3000 などで手に入れたものを、各自で置く。
 
 - TONE3000（https://www.tone3000.com/）: 公式のモデル置き場。ダウンロードにはアカウントが要る。API の規約で一括取得・キャッシュが禁じられているので、手で選んで落とす。
 - pelennor2170/NAM_models（https://github.com/pelennor2170/NAM_models）: GitHub のモデル集（GPL-3.0、2023 年までの 263 個）。
-  手元で試すのに、ここから Fender Twin Reverb・Vox AC15・Marshall JCM2000（Clean・Crunch）・Peavey 5150 を取って使っている。
+  手元で試すのに、ここから Fender Twin Reverb・Marshall JCM2000（Clean・Crunch）を取って使っている。
 
 - サーバーは起動時に `nams/` の `.nam` を名前順にすべて読み込む（`--nams` か `VERTFX_NAMS` で場所を変えられる）。置いたら起動し直す。
 - 使えるのは WaveNet（Standard・Lite・Feather・Nano など、古典的な設定のもの）と LSTM である。

@@ -1048,7 +1048,7 @@ select {
 }
 
 /* ---------------------------------------------------------------- アンプ・キャビ外観
- * 黒いトーレックスの箱に面取り・厚み・影を付け、実物に寄せる
+ * 黒いトーレックスの箱に革のしぼ・持ち手・面取り・厚み・影を付け、実物に寄せる
  */
 .pedal-node.is-amp,
 .pedal-node.is-cab {
@@ -1073,6 +1073,82 @@ select {
     0 5px 0 var(--side),
     0 6px 0 rgba(0, 0, 0, 0.45),
     0 16px 22px rgba(0, 0, 0, 0.58);
+}
+
+.pedal-node.is-amp,
+.pedal-node.is-cab.cab-marshall {
+  border-radius: 12px;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Cfilter id='t'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' seed='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeComponentTransfer%3E%3CfeFuncA type='table' tableValues='0 0.22'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23t)'/%3E%3C/svg%3E"),
+    radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px) 0 0 / 3px 3px,
+    radial-gradient(rgba(0, 0, 0, 0.35) 1px, transparent 1px) 1.5px 1.5px / 3px 3px,
+    linear-gradient(172deg, #353a42 0%, #1d2025 36%, #0f1114 100%);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.28),
+    inset 1.5px 0 0 rgba(255, 255, 255, 0.14),
+    inset -1.5px 0 0 rgba(0, 0, 0, 0.45),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.72),
+    0 5px 0 #07080a,
+    0 6px 0 rgba(0, 0, 0, 0.5),
+    0 16px 24px rgba(0, 0, 0, 0.62);
+}
+
+/* 箱の上の革ストラップハンドル */
+.gear-handle {
+  position: absolute;
+  left: 50%;
+  top: -8px;
+  transform: translateX(-50%);
+  width: 72px;
+  height: 9px;
+  border-radius: 6px 6px 2px 2px;
+  pointer-events: none;
+  z-index: 2;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0 1px, transparent 2px),
+    linear-gradient(180deg, #272a30 0%, #14161a 55%, #090a0c 100%);
+  border: 1px solid #060708;
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 2px 3px rgba(0, 0, 0, 0.7);
+}
+
+.gear-handle::before,
+.gear-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 11px;
+  height: 7px;
+  border-radius: 2px;
+  background:
+    radial-gradient(circle at 50% 50%, #444a52 0 1.3px, transparent 1.6px),
+    linear-gradient(180deg, #eef2f6 0%, #9ca5b0 55%, #666e78 100%);
+  border: 0.8px solid rgba(0, 0, 0, 0.6);
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.5);
+}
+
+.gear-handle::before {
+  left: -4px;
+}
+
+.gear-handle::after {
+  right: -4px;
+}
+
+/* グリル上の機種名プレート */
+.amp-badge {
+  position: absolute;
+  z-index: 2;
+  padding: 1.5px 7px;
+  border-radius: 2px;
+  font-size: 9px;
+  font-weight: 800;
+  font-style: normal;
+  letter-spacing: 0.05em;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .pedal-node.is-amp.is-selected,
@@ -1186,10 +1262,12 @@ select {
 }
 
 .amp-grille {
+  position: relative;
   flex: 1;
   margin-top: 4px;
   border-radius: 3px;
   min-height: 0;
+  overflow: hidden;
   background:
     repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.045) 0 1px, transparent 1px 3px),
     repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.035) 0 1px, rgba(0, 0, 0, 0.45) 1px 3px),
@@ -1199,65 +1277,204 @@ select {
     0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
-/* Deluxe Reverb: 60 年代 Fender ブラックフェイス風 */
-.pedal-node.is-amp.product-deluxe .pedal-node-head {
-  background: linear-gradient(180deg, #131519, #0b0c0f);
-  border-color: rgba(255, 255, 255, 0.2);
+/* Fender 系: 60 年代ブラックフェイス風（銀ターコイズの横糸グリル・上下銀縁の黒パネル・右端に赤い宝石ランプ・左上にクローム銘板） */
+.pedal-node.is-amp.amp-fender {
+  padding: 8px;
 }
 
-.pedal-node.is-amp.product-deluxe .pedal-node-title {
-  color: #ffffff;
+.pedal-node.is-amp.amp-fender .pedal-node-head {
+  padding: 3px 7px 1px;
+  background: linear-gradient(180deg, #101216, #090a0d);
+  border: 1px solid #353b44;
+  border-top: 1.5px solid #cfd7e2;
+  border-bottom: none;
 }
 
-.pedal-node.is-amp.product-deluxe .amp-panel {
-  background: linear-gradient(180deg, #0b0c0f, #060708);
-  border-color: rgba(255, 255, 255, 0.2);
-  border-bottom: 1.5px solid #c2c9d2;
+.pedal-node.is-amp.amp-fender .node-led {
+  order: 3;
+  margin-left: auto;
+  width: 10px;
+  height: 10px;
 }
 
-.pedal-node.is-amp.product-deluxe .pedal-knob-svg {
-  width: 28px;
-  height: 28px;
+.pedal-node.is-amp.amp-fender .pedal-node-load {
+  order: 2;
 }
 
-.pedal-node.is-amp.product-deluxe .pedal-knob-skirt {
+.pedal-node.is-amp.amp-fender .pedal-node-title {
+  order: 1;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.pedal-node.is-amp.amp-fender .amp-panel {
+  padding: 1px 6px 4px;
+  background: linear-gradient(180deg, #090a0d, #050608);
+  border: 1px solid #353b44;
+  border-top: none;
+  border-bottom: 1.5px solid #cfd7e2;
+}
+
+.pedal-node.is-amp.amp-fender .pedal-knob-svg {
+  width: 27px;
+  height: 27px;
+}
+
+.pedal-node.is-amp.amp-fender .pedal-knob-skirt {
   fill: #0b0c0e;
   r: 16.5px;
   stroke: rgba(255, 255, 255, 0.22);
   stroke-width: 0.6;
 }
 
-.pedal-node.is-amp.product-deluxe .pedal-knob-cap {
+.pedal-node.is-amp.amp-fender .pedal-knob-cap {
   fill: url(#pedal-knob-black);
   r: 9.2px;
   stroke: #464d57;
   stroke-width: 0.7;
 }
 
-.pedal-node.is-amp.product-deluxe .pedal-knob-pointer {
+.pedal-node.is-amp.amp-fender .pedal-knob-pointer {
   stroke: #ffffff;
   stroke-width: 1.8;
 }
 
-.pedal-node.is-amp.product-deluxe .pedal-knob-nums text {
+.pedal-node.is-amp.amp-fender .pedal-knob-nums text {
   font-size: 3.9px;
   font-weight: 700;
   fill: rgba(255, 255, 255, 0.88);
 }
 
-.pedal-node.is-amp.product-deluxe .pedal-knob-label {
+.pedal-node.is-amp.amp-fender .pedal-knob-label {
   color: #ffffff;
   opacity: 0.95;
 }
 
-.pedal-node.is-amp.product-deluxe .amp-grille {
+.pedal-node.is-amp.amp-fender .amp-grille {
+  margin-top: 5px;
+  border-radius: 4px;
   background:
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.22) 0 1px, transparent 1px 3px),
-    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.16) 0 1px, rgba(0, 0, 0, 0.35) 1px 3px),
-    radial-gradient(circle at 50% 55%, #4b525c 0%, #2c3138 70%, #16181d 100%);
+    repeating-linear-gradient(
+      0deg,
+      rgba(228, 247, 246, 0.36) 0 1px,
+      rgba(16, 30, 34, 0.5) 1px 2.5px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(182, 224, 224, 0.16) 0 1px,
+      rgba(0, 0, 0, 0.12) 1px 4px
+    ),
+    radial-gradient(circle at 50% 55%, #6b8085 0%, #44565b 68%, #222e33 100%);
   box-shadow:
-    inset 0 3px 8px rgba(0, 0, 0, 0.78),
-    0 0 0 1px rgba(210, 218, 228, 0.42);
+    inset 0 3px 8px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(210, 228, 232, 0.45);
+}
+
+.pedal-node.is-amp.amp-fender .amp-badge {
+  top: 6px;
+  left: 7px;
+  padding: 1.5px 6px;
+  color: #14191e;
+  background: linear-gradient(180deg, #f8fafc 0%, #ced6df 46%, #9da7b2 52%, #e4eaf0 100%);
+  border: 0.8px solid rgba(255, 255, 255, 0.85);
+  box-shadow:
+    0 1.5px 3px rgba(0, 0, 0, 0.75),
+    inset 0 0 0 0.6px rgba(20, 26, 32, 0.35);
+  text-shadow: 0 0.5px 0 rgba(255, 255, 255, 0.7);
+}
+
+/* Marshall 系: 左右トーレックス枠の回る金パネル・上下黒縁・金キャップ黒つまみ・金糸混じり黒グリルに白銘板 */
+.pedal-node.is-amp.amp-marshall {
+  padding: 8px 11px;
+}
+
+.pedal-node.is-amp.amp-marshall .pedal-node-head {
+  margin: 0 2px;
+  padding: 3px 7px 1px;
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.08) 0 1px, rgba(0, 0, 0, 0.04) 1px 3px),
+    linear-gradient(180deg, #f2d57c 0%, #d8ae42 100%);
+  border: 1.5px solid #1e1608;
+  border-bottom: none;
+}
+
+.pedal-node.is-amp.amp-marshall .pedal-node-title {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #161108;
+}
+
+.pedal-node.is-amp.amp-marshall .pedal-node-load {
+  background: rgba(24, 18, 6, 0.78);
+  color: #fce8a6;
+}
+
+.pedal-node.is-amp.amp-marshall .amp-panel {
+  margin: 0 2px;
+  padding: 1px 6px 4px;
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.08) 0 1px, rgba(0, 0, 0, 0.04) 1px 3px),
+    linear-gradient(180deg, #d8ae42 0%, #c09128 55%, #9d7018 100%);
+  border: 1.5px solid #1e1608;
+  border-top: none;
+}
+
+.pedal-node.is-amp.amp-marshall .pedal-knob-svg {
+  width: 26px;
+  height: 26px;
+}
+
+.pedal-node.is-amp.amp-marshall .pedal-knob-skirt {
+  fill: #111316;
+  r: 13.5px;
+  stroke: rgba(255, 255, 255, 0.14);
+  stroke-width: 0.6;
+}
+
+.pedal-node.is-amp.amp-marshall .pedal-knob-cap {
+  fill: url(#pedal-knob-gold);
+  r: 9.2px;
+  stroke: #5e440c;
+  stroke-width: 0.7;
+}
+
+.pedal-node.is-amp.amp-marshall .pedal-knob-pointer {
+  stroke: #171208;
+  stroke-width: 1.9;
+}
+
+.pedal-node.is-amp.amp-marshall .pedal-knob-label {
+  color: #161108;
+  font-weight: 800;
+  opacity: 0.95;
+}
+
+.pedal-node.is-amp.amp-marshall .amp-grille {
+  margin-top: 5px;
+  border: 1.5px solid #e6eaef;
+  background:
+    repeating-linear-gradient(90deg, rgba(218, 178, 86, 0.16) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.05) 0 1px, rgba(0, 0, 0, 0.65) 1px 3px),
+    repeating-linear-gradient(45deg, rgba(204, 158, 66, 0.09) 0 1px, transparent 1px 5px),
+    radial-gradient(circle at 50% 50%, #1a1a1d 0%, #0d0d10 78%, #070709 100%);
+  box-shadow:
+    inset 0 3px 8px rgba(0, 0, 0, 0.9),
+    0 0 0 1px rgba(0, 0, 0, 0.65);
+}
+
+.pedal-node.is-amp.amp-marshall .amp-badge,
+.pedal-node.is-cab.cab-marshall .amp-badge {
+  top: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #141518;
+  background: linear-gradient(180deg, #ffffff 0%, #e7eaef 100%);
+  border: 0.8px solid rgba(0, 0, 0, 0.45);
+  box-shadow: 0 1.5px 3px rgba(0, 0, 0, 0.82);
 }
 
 /* キャビ: 黒いトーレックスの箱にごま塩の織り目と奥の丸いスピーカー、下に名札 */
@@ -1332,6 +1549,126 @@ select {
   font-size: 10.5px;
   font-weight: 700;
   color: #eef2f6;
+}
+
+/* Marshall 風 4x12 キャビ: 横長の箱・金属コーナー・白パイピング・格子（市松・ソルト＆ペッパー風）グリル・4 発スピーカー透け・白銘板 */
+.pedal-node.is-cab.cab-marshall {
+  width: 176px;
+  height: 154px;
+  padding: 10px 10px 8px;
+}
+
+.cab-corners {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.cab-corner {
+  position: absolute;
+  width: 20px;
+  height: 20px;
+}
+
+.cab-corner.tl {
+  top: 0;
+  left: 0;
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+  background:
+    radial-gradient(circle at 28% 28%, #2e333a 0 1.3px, transparent 1.7px),
+    linear-gradient(135deg, #f2f5f8 0%, #a5aeb8 46%, #5a626c 100%);
+}
+
+.cab-corner.tr {
+  top: 0;
+  right: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+  background:
+    radial-gradient(circle at 72% 28%, #2e333a 0 1.3px, transparent 1.7px),
+    linear-gradient(225deg, #f2f5f8 0%, #a5aeb8 46%, #5a626c 100%);
+}
+
+.cab-corner.bl {
+  bottom: 0;
+  left: 0;
+  clip-path: polygon(0 0, 0 100%, 100% 100%);
+  background:
+    radial-gradient(circle at 28% 72%, #2e333a 0 1.3px, transparent 1.7px),
+    linear-gradient(45deg, #e2e8ee 0%, #949da8 46%, #4a525c 100%);
+}
+
+.cab-corner.br {
+  bottom: 0;
+  right: 0;
+  clip-path: polygon(100% 0, 0 100%, 100% 100%);
+  background:
+    radial-gradient(circle at 72% 72%, #2e333a 0 1.3px, transparent 1.7px),
+    linear-gradient(315deg, #e2e8ee 0%, #949da8 46%, #4a525c 100%);
+}
+
+.cab-speakers-4 {
+  position: relative;
+  z-index: 0;
+  display: grid;
+  grid-template-columns: repeat(2, 42px);
+  grid-template-rows: repeat(2, 42px);
+  gap: 4px 16px;
+  margin-top: 12px;
+  align-items: center;
+  justify-items: center;
+}
+
+.pedal-node.is-cab.cab-marshall .cab-speaker {
+  width: 42px;
+  height: 42px;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(4, 4, 5, 0.96) 0 21%,
+    rgba(145, 148, 156, 0.48) 22% 26%,
+    rgba(74, 76, 82, 0.88) 27% 68%,
+    rgba(136, 140, 148, 0.52) 69% 84%,
+    rgba(14, 14, 16, 0.92) 85% 96%,
+    transparent 100%
+  );
+  box-shadow: 0 0 0 1.5px rgba(210, 214, 222, 0.16);
+}
+
+.pedal-node.is-cab.cab-marshall .cab-grille {
+  border: 1.5px solid #e6eaef;
+  background: #0d0d0f;
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(0, 0, 0, 0.55);
+}
+
+.pedal-node.is-cab.cab-marshall .cab-grille::after {
+  z-index: 1;
+  background:
+    repeating-conic-gradient(
+      rgba(235, 228, 212, 0.24) 0% 25%,
+      rgba(10, 10, 10, 0.34) 0% 50%
+    ) 0 0 / 6px 6px,
+    repeating-linear-gradient(
+      45deg,
+      rgba(240, 234, 220, 0.12) 0 1px,
+      transparent 1px 3px
+    );
+  box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.68);
+}
+
+.pedal-node.is-cab.cab-marshall .pedal-node-head {
+  margin: 6px 10px 0;
+  background: linear-gradient(180deg, #17191d, #0a0b0d);
+  border: 1px solid rgba(230, 234, 239, 0.55);
+}
+
+.pedal-node.is-cab.cab-marshall .pedal-node-title {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: #ffffff;
 }
 
 .pedal-io-info {
@@ -2727,6 +3064,10 @@ select {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.gear-floor-stage .gear-tile-name {
+  font-size: 12px;
 }
 
 .gear-tile-sub {
