@@ -16,8 +16,8 @@ use super::dm2::{Dm2, Dm2Knobs};
 use super::janray::{JanRay, JanRayKnobs};
 use super::monica::{Monica, MonicaKnobs};
 use super::nam::NamModel;
-use super::spring::{Spring, SpringKnobs};
 use super::octavia::{Octavia, OctaviaKnobs};
+use super::spring::{Spring, SpringKnobs};
 use super::stella::{Stella, StellaKnobs};
 use super::ts808::{Ts808, Ts808Knobs};
 use super::xotic::{XoticKnobs, XoticPedal, XoticVariant};
@@ -287,7 +287,6 @@ pub const ZENDRIVE_PARAMS: &[ParamSpec] = &[
     dial("tone", "Tone", 0.5),
     dial("voice", "Voice", 0.5),
 ];
-];
 
 /// Octavia のつまみ。並びは OctaviaNode::set_param の番号と合わせる（実機表記・左から BOOST・VOLUME）
 pub const OCTAVIA_PARAMS: &[ParamSpec] =
@@ -503,11 +502,17 @@ impl Resources {
                 name: "monica（推定）".into(),
                 subtitle: "Virtues monica を想定した推定回路".into(),
                 params: MONICA_PARAMS,
+                presets: vec![],
+            },
+            Product {
                 id: "zendrive".into(),
                 genre: "drive",
                 name: "Zendrive".into(),
                 subtitle: "Hermida Audio · DK 法の回路モデル".into(),
                 params: ZENDRIVE_PARAMS,
+                presets: vec![],
+            },
+            Product {
                 id: "octavia".into(),
                 genre: "drive",
                 name: "Octavia".into(),
@@ -697,6 +702,7 @@ impl Resources {
                 mn.set_knobs(knobs);
                 mn.jump_to_target();
                 Box::new(MonicaNode { mn, knobs })
+            }
             "zendrive" => {
                 let mut zd = Box::new(Zendrive::new(BASE_RATE as f64, max_block));
                 let knobs = ZendriveKnobs {
@@ -708,6 +714,7 @@ impl Resources {
                 zd.set_knobs(knobs);
                 zd.jump_to_target();
                 Box::new(ZendriveNode { zd, knobs })
+            }
             "octavia" => {
                 let mut oct = Box::new(Octavia::new(BASE_RATE as f64, max_block));
                 let knobs = OctaviaKnobs {
@@ -1012,6 +1019,9 @@ impl NodeDsp for MonicaNode {
 
     fn failures(&self) -> u64 {
         self.mn.newton_failures()
+    }
+}
+
 struct ZendriveNode {
     zd: Box<Zendrive>,
     knobs: ZendriveKnobs,
@@ -1035,6 +1045,9 @@ impl NodeDsp for ZendriveNode {
 
     fn failures(&self) -> u64 {
         self.zd.newton_failures()
+    }
+}
+
 struct OctaviaNode {
     oct: Box<Octavia>,
     knobs: OctaviaKnobs,

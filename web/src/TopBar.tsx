@@ -47,8 +47,8 @@ export function TopBar({
       n.kind === "rcbooster" ||
       n.kind === "bbpreamp" ||
       n.kind === "stella" ||
-      n.kind === "monica",
-      n.kind === "zendrive",
+      n.kind === "monica" ||
+      n.kind === "zendrive" ||
       n.kind === "octavia",
   );
   const underruns = status?.input_underruns ?? 0;

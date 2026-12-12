@@ -1094,6 +1094,7 @@ select {
 .pedal-node.is-pedal.product-monica .pedal-node-load {
   background: rgba(244, 246, 248, 0.16);
   color: #f4f6f8;
+}
 /* Zendrive: ウォームシルバー〜シャンパンの筐体、赤黒の細縁内枠、黒文字・黒つまみ・赤 LED・2×2 つまみ */
 .pedal-node.is-pedal.product-zendrive {
   --c: #dcd6ca;
@@ -1152,6 +1153,7 @@ select {
 .pedal-node.is-pedal.product-zendrive .pedal-node-load {
   background: rgba(28, 25, 21, 0.78);
   color: #f6f3ed;
+}
 /* Octavia（Tycobrahe 系）: 光沢のある青（Tycobrahe Blue）に白文字、2 つまみ（BOOST・VOLUME）、赤 LED */
 .pedal-node.is-pedal.product-octavia {
   --c: #1653a6;
@@ -1270,6 +1272,7 @@ select {
   font-size: 6.5px;
   letter-spacing: 0.05em;
   opacity: 0.94;
+}
 /* DM-2: 深いワインレッド（あずき色）、白い文字。横一列 3 つの黒×臙脂つまみ、下半分は平らな黒いゴムの踏み板 */
 .pedal-node.is-pedal.product-dm2 {
   --c: #8e1e2c;
@@ -1279,11 +1282,11 @@ select {
   --ink: #f7f4ee;
 }
 
+/* つまみと重ならないよう、題字の右に置く */
 .pedal-node.is-pedal.product-dm2 .node-led {
   position: absolute;
-  left: 50%;
-  top: 37px;
-  transform: translateX(-50%);
+  right: 16px;
+  top: 18px;
 }
 
 .pedal-node.is-pedal.product-dm2 .pedal-face {
