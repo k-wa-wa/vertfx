@@ -19,6 +19,7 @@ use super::spring::{Spring, SpringKnobs};
 use super::stella::{Stella, StellaKnobs};
 use super::ts808::{Ts808, Ts808Knobs};
 use super::xotic::{XoticKnobs, XoticPedal, XoticVariant};
+use super::zendrive::{Zendrive, ZendriveKnobs};
 use crate::faust::cab::Cab;
 use crate::faust::delay::Delay;
 use crate::faust::reverb::Reverb;
@@ -277,6 +278,14 @@ pub const MONICA_PARAMS: &[ParamSpec] = &[
     ),
 ];
 
+/// Zendrive のつまみ。並びは ZendriveNode::set_param の番号と合わせる（実機表記）
+pub const ZENDRIVE_PARAMS: &[ParamSpec] = &[
+    dial("volume", "Volume", 0.1),
+    dial("gain", "Gain", 0.5),
+    dial("tone", "Tone", 0.5),
+    dial("voice", "Voice", 0.5),
+];
+
 /// リバーブのつまみ。並びは ReverbNode::set_param の番号と合わせる
 pub const REVERB_PARAMS: &[ParamSpec] = &[
     spec(
@@ -480,6 +489,11 @@ impl Resources {
                 name: "monica（推定）".into(),
                 subtitle: "Virtues monica を想定した推定回路".into(),
                 params: MONICA_PARAMS,
+                id: "zendrive".into(),
+                genre: "drive",
+                name: "Zendrive".into(),
+                subtitle: "Hermida Audio · DK 法の回路モデル".into(),
+                params: ZENDRIVE_PARAMS,
                 presets: vec![],
             },
         ];
@@ -568,6 +582,7 @@ impl Resources {
             "bbpreamp" => BBPREAMP_PARAMS,
             "stella" => STELLA_PARAMS,
             "monica" => MONICA_PARAMS,
+            "zendrive" => ZENDRIVE_PARAMS,
             "cab_eq" => &[],
             "reverb" => REVERB_PARAMS,
             "spring" => SPRING_PARAMS,
@@ -653,6 +668,17 @@ impl Resources {
                 mn.set_knobs(knobs);
                 mn.jump_to_target();
                 Box::new(MonicaNode { mn, knobs })
+            "zendrive" => {
+                let mut zd = Box::new(Zendrive::new(BASE_RATE as f64, max_block));
+                let knobs = ZendriveKnobs {
+                    volume: ZENDRIVE_PARAMS[0].default,
+                    gain: ZENDRIVE_PARAMS[1].default,
+                    tone: ZENDRIVE_PARAMS[2].default,
+                    voice: ZENDRIVE_PARAMS[3].default,
+                };
+                zd.set_knobs(knobs);
+                zd.jump_to_target();
+                Box::new(ZendriveNode { zd, knobs })
             }
             "cab_eq" => {
                 let mut cab = Box::new(Cab::new());
@@ -937,6 +963,29 @@ impl NodeDsp for MonicaNode {
 
     fn failures(&self) -> u64 {
         self.mn.newton_failures()
+struct ZendriveNode {
+    zd: Box<Zendrive>,
+    knobs: ZendriveKnobs,
+}
+
+impl NodeDsp for ZendriveNode {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        match idx {
+            0 => self.knobs.volume = v,
+            1 => self.knobs.gain = v,
+            2 => self.knobs.tone = v,
+            3 => self.knobs.voice = v,
+            _ => return,
+        }
+        self.zd.set_knobs(self.knobs);
+    }
+
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.zd.process(input, output);
+    }
+
+    fn failures(&self) -> u64 {
+        self.zd.newton_failures()
     }
 }
 

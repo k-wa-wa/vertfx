@@ -99,6 +99,7 @@ fn render_does_not_allocate() {
     let bb = graph.add_node("bbpreamp", 0.0, 0.0).unwrap();
     let stella = graph.add_node("stella", 0.0, 0.0).unwrap();
     let monica = graph.add_node("monica", 0.0, 0.0).unwrap();
+    let zendrive = graph.add_node("zendrive", 0.0, 0.0).unwrap();
     let delay = graph.add_node("delay", 0.0, 0.0).unwrap();
     let reverb = graph.add_node("reverb", 0.0, 0.0).unwrap();
     let spring = graph.add_node("spring", 0.0, 0.0).unwrap();
@@ -110,6 +111,8 @@ fn render_does_not_allocate() {
     graph.connect(&bb, &stella).unwrap();
     graph.connect(&stella, &monica).unwrap();
     graph.connect(&monica, &delay).unwrap();
+    graph.connect(&stella, &zendrive).unwrap();
+    graph.connect(&zendrive, &delay).unwrap();
     graph.connect(&delay, &reverb).unwrap();
     graph.connect(&reverb, &spring).unwrap();
     graph.connect(&spring, out).unwrap();
@@ -167,6 +170,9 @@ fn render_does_not_allocate() {
         g.set_param(&monica, "gain", (i % 10) as f64 / 10.0)
             .unwrap();
         g.set_param(&monica, "low_boost", (i % 10) as f64 / 10.0)
+        g.set_param(&zendrive, "gain", (i % 10) as f64 / 10.0)
+            .unwrap();
+        g.set_param(&zendrive, "voice", (i % 10) as f64 / 10.0)
             .unwrap();
         g.set_param(&reverb, "decay", 0.5 + (i % 7) as f64).unwrap();
         g.set_param(&spring, "dwell", (i % 10) as f64 / 10.0)

@@ -20,6 +20,8 @@ vertfx で作業するエージェント向けのルールである。
 | スプリングリバーブの速さ | `cargo test --release --lib bench_spring -- --ignored --nocapture` |
 | monica と SPICE の突き合わせ | `cargo test --release --test spice_monica -- --nocapture` |
 | monica の速さ | `cargo test --release --lib bench_monica -- --ignored --nocapture` |
+| Zendrive と SPICE の突き合わせ（表を出す） | `cargo test --release --test spice_zendrive -- --nocapture` |
+| Zendrive の速さ | `cargo test --release --lib bench_zendrive -- --ignored --nocapture` |
 | LTspice の回路図から接続を読み起こす | `python3 scripts/asc_netlist.py <回路図.asc>` |
 | 全体のビルド | `./scripts/build.sh` |
 | Web UI だけビルド | `npm --prefix web run build` |

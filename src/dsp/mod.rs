@@ -15,3 +15,4 @@ pub mod stella;
 pub mod ts808;
 pub mod tubes;
 pub mod xotic;
+pub mod zendrive;
