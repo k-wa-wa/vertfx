@@ -2172,7 +2172,6 @@ select {
   inset: 0;
   z-index: 40;
   background: rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(4px);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -2350,41 +2349,202 @@ select {
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 12px 0 18px;
+  padding: 12px 0 22px;
 }
 
 .browser-shelves {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
 }
 
-.gear-shelf {
+/* 店の分類札（金属プレート風） */
+.gear-showcase {
   display: flex;
   flex-direction: column;
-  gap: 6px;
 }
 
-.gear-shelf-title {
+.gear-showcase-sign {
+  position: relative;
+  align-self: flex-start;
+  margin: 0 0 -1px 16px;
+  z-index: 4;
+  padding: 4px 16px;
+  border-radius: 6px 6px 2px 2px;
+  background: linear-gradient(180deg, #323a46 0%, #232933 55%, #1a1f27 100%);
+  border: 1px solid #4d5866;
+  border-bottom-color: #161b22;
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.gear-showcase-sign::before,
+.gear-showcase-sign::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 3px;
+  margin-top: -1.5px;
+  border-radius: 50%;
+  background: #8c98a8;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.7);
+}
+
+.gear-showcase-sign::before {
+  left: 6px;
+}
+
+.gear-showcase-sign::after {
+  right: 6px;
+}
+
+.gear-showcase-title {
   margin: 0;
-  padding: 0 14px;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
-  color: var(--muted);
-  letter-spacing: 0.03em;
+  letter-spacing: 0.08em;
+  color: var(--text);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.75);
+}
+
+/* ガラスのショーケース */
+.gear-showcase-case {
+  position: relative;
+  margin: 0 10px;
+  border-radius: 6px;
+  border: 2px solid #596370;
+  overflow: hidden;
+  /* 上から照明が当たり、下へ向かって暗くなる背面 */
+  background:
+    linear-gradient(
+      180deg,
+      rgba(220, 232, 248, 0.15) 0%,
+      rgba(180, 200, 225, 0.05) 30%,
+      rgba(10, 14, 18, 0.35) 76%,
+      rgba(6, 9, 13, 0.65) 100%
+    ),
+    linear-gradient(180deg, #212832 0%, #151a22 55%, #0e1217 100%);
+  box-shadow:
+    inset 0 0 0 1px #1a2028,
+    0 8px 18px rgba(0, 0, 0, 0.55),
+    0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.gear-showcase-case::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 8%;
+  right: 8%;
+  height: 2px;
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(230, 240, 252, 0.55) 25%,
+    rgba(230, 240, 252, 0.55) 75%,
+    transparent
+  );
+}
+
+/* ケース内の棚板（ペダルの足元を横切る） */
+.gear-showcase-plank {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 112px;
+  height: 16px;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(220, 232, 248, 0.14) 0%,
+    rgba(92, 108, 128, 0.32) 50%,
+    rgba(185, 202, 222, 0.42) 55%,
+    rgba(36, 44, 54, 0.94) 63%,
+    rgba(18, 22, 28, 0.96) 100%
+  );
+  box-shadow: 0 6px 12px rgba(0, 0, 0, 0.65);
+}
+
+/* ガラスの斜めの照り返しハイライト */
+.gear-showcase-glass {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(
+    116deg,
+    rgba(255, 255, 255, 0.035) 0%,
+    rgba(255, 255, 255, 0.01) 16%,
+    rgba(255, 255, 255, 0.085) 21%,
+    rgba(255, 255, 255, 0.025) 31%,
+    transparent 36%,
+    transparent 64%,
+    rgba(255, 255, 255, 0.06) 68%,
+    transparent 74%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 1px 0 0 rgba(255, 255, 255, 0.07),
+    inset -1px 0 0 rgba(0, 0, 0, 0.35);
+}
+
+/* アンプとキャビネットの床置きコーナー */
+.gear-floor-corner {
+  display: flex;
+  flex-direction: column;
+}
+
+.gear-floor-wall {
+  display: flex;
+  align-items: flex-end;
+  padding-top: 2px;
+  border-bottom: 4px solid #10141a;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.gear-floor-wall .gear-showcase-sign {
+  margin-bottom: 5px;
+}
+
+.gear-floor-stage {
+  position: relative;
+  /* 全体と同系統の暗い色の台（少し明るい床面と、手前の縁の影） */
+  background: linear-gradient(
+    180deg,
+    #141920 0%,
+    #212933 22%,
+    #252e3a 74%,
+    #192028 92%,
+    #0f1318 100%
+  );
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid #0b0e12;
+  box-shadow: inset 0 -6px 10px rgba(0, 0, 0, 0.45);
 }
 
 .gear-shelf-row {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-wrap: nowrap;
   gap: 10px;
   overflow-x: auto;
   overflow-y: hidden;
   scroll-snap-type: x proximity;
-  scroll-padding-left: 14px;
+  scroll-padding-left: 12px;
   -webkit-overflow-scrolling: touch;
-  padding: 4px 14px 6px;
+  padding: 14px 12px 12px;
   scrollbar-width: none;
+}
+
+.gear-shelf-row.is-floor {
+  scroll-padding-left: 14px;
+  padding: 14px 14px 14px;
 }
 
 .gear-shelf-row::-webkit-scrollbar {
@@ -2393,33 +2553,43 @@ select {
 
 .gear-tile {
   position: relative;
-  flex: 0 0 132px;
-  width: 132px;
+  flex: 0 0 134px;
+  width: 134px;
   scroll-snap-align: start;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 8px;
-  padding: 10px 9px;
+  gap: 0;
+  padding: 0;
   min-height: 0;
-  border-radius: 14px;
+  border-radius: 10px;
   text-align: left;
-  background: var(--card);
-  border: 1px solid var(--line);
+  background: transparent;
+  border: 0;
   touch-action: manipulation;
 }
 
+.gear-floor-stage .gear-tile {
+  flex: 0 0 162px;
+  width: 162px;
+}
+
+.gear-tile:active .gear-tile-info {
+  background: linear-gradient(176deg, #fbf4e2 0%, #ede0c4 100%);
+}
+
 @media (hover: hover) {
-  .gear-tile:hover {
-    border-color: var(--accent);
+  .gear-tile:hover .gear-tile-info {
+    border-color: #d4b06a;
+    background: linear-gradient(176deg, #fbf4e2 0%, #ede0c4 100%);
   }
 }
 
 .gear-tile-badge {
   position: absolute;
-  top: 6px;
-  right: 6px;
-  z-index: 2;
+  top: 4px;
+  right: 4px;
+  z-index: 5;
   font-size: 10px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -2433,30 +2603,103 @@ select {
 .gear-preview-stage {
   position: relative;
   width: 100%;
-  height: 110px;
+  height: 108px;
+  z-index: 2;
   pointer-events: none;
+}
+
+.gear-floor-stage .gear-preview-stage {
+  height: 130px;
+}
+
+/* 棚板・床へ落ちる足元の接地影 */
+.gear-preview-stage::after {
+  content: "";
+  position: absolute;
+  left: 14%;
+  right: 14%;
+  bottom: 0;
+  height: 12px;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(0, 0, 0, 0.72) 0%,
+    rgba(0, 0, 0, 0.34) 48%,
+    transparent 74%
+  );
+}
+
+.gear-floor-stage .gear-preview-stage::after {
+  left: 8%;
+  right: 8%;
+  height: 15px;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(0, 0, 0, 0.78) 0%,
+    rgba(0, 0, 0, 0.38) 50%,
+    transparent 76%
+  );
 }
 
 .gear-preview-scaler {
   position: absolute;
   left: 50%;
   top: 50%;
+  z-index: 1;
   transform-origin: center center;
   pointer-events: none;
 }
 
+/* 値札（紐で吊った生成りの紙の札） */
 .gear-tile-info {
+  position: relative;
+  z-index: 4;
+  margin-top: 12px;
+  padding: 12px 8px 7px;
+  border-radius: 5px;
   display: flex;
   flex-direction: column;
   gap: 3px;
   min-width: 0;
+  background: linear-gradient(176deg, #f5edd9 0%, #e6d7b7 100%);
+  border: 1px solid #b59f76;
+  box-shadow:
+    0 3px 8px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+/* 値札上部のハトメ穴 */
+.gear-tile-info::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: #2c2016;
+  border: 1.5px solid #a2885d;
+}
+
+/* 値札を吊る紐 */
+.gear-tile-info::after {
+  content: "";
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  width: 1.5px;
+  height: 12px;
+  transform: translateX(-50%);
+  background: #c5ae86;
 }
 
 .gear-tile-name {
   font-size: 13px;
   font-weight: 700;
   line-height: 1.25;
-  color: var(--text);
+  color: #211810;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2465,7 +2708,7 @@ select {
 .gear-tile-sub {
   font-size: 11px;
   line-height: 1.35;
-  color: var(--muted);
+  color: #544434;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -2473,26 +2716,30 @@ select {
   min-height: calc(11px * 1.35 * 2);
 }
 
-.gear-tile-meta {
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--accent);
-}
-
 .browser-search-grid {
-  padding: 4px 14px;
+  padding: 6px 14px 14px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 12px;
 }
 
 .browser-search-grid .gear-tile {
   width: auto;
   flex: initial;
+  padding: 10px 8px 8px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+@media (hover: hover) {
+  .browser-search-grid .gear-tile:hover {
+    border-color: var(--accent);
+  }
 }
 
 .gear-group-list {
-  padding: 4px 14px;
+  padding: 6px 14px 14px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2527,6 +2774,10 @@ select {
 .gear-group-thumb .gear-preview-stage {
   width: 48px;
   height: 48px;
+}
+
+.gear-group-thumb .gear-preview-stage::after {
+  display: none;
 }
 
 .gear-group-text {

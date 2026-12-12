@@ -19,9 +19,6 @@ interface GroupRule {
   formatName?: (name: string) => string;
 }
 
-const RECENT_STORAGE_KEY = "vertfx.recentGearKinds";
-const MAX_RECENT = 8;
-
 const GENRE_RANK: Record<string, number> = {
   drive: 0,
   amp: 1,
@@ -30,6 +27,8 @@ const GENRE_RANK: Record<string, number> = {
   routing: 4,
   io: 999,
 };
+
+const FLOOR_CORNER_GENRES = new Set(["amp", "cab"]);
 
 /** 頭の番号（例: 01-）を取り、- を空白にして読みやすくする */
 function formatIrName(name: string): string {
@@ -61,27 +60,6 @@ function displaySubForProduct(p: Product): string {
   return p.subtitle;
 }
 
-function loadRecentKinds(): string[] {
-  try {
-    const raw = window.localStorage.getItem(RECENT_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((x): x is string => typeof x === "string").slice(0, MAX_RECENT);
-  } catch {
-    return [];
-  }
-}
-
-function saveRecentKind(kind: string) {
-  try {
-    const next = [kind, ...loadRecentKinds().filter((k) => k !== kind)].slice(0, MAX_RECENT);
-    window.localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // localStorage が使えない環境でもそのまま動かす
-  }
-}
-
 /** 各機材の元の描画サイズ（PedalNode / SwitcherNode の CSS と合わせる） */
 function previewRawSize(p: Product): { w: number; h: number } {
   if (p.id === "switcher") return { w: 380, h: 196 };
@@ -103,20 +81,30 @@ function previewRawSize(p: Product): { w: number; h: number } {
 const GearPreview = memo(function GearPreview({
   product,
   stageW = 114,
-  stageH = 102,
+  stageH = 104,
+  align = "bottom",
 }: {
   product: Product;
   stageW?: number;
   stageH?: number;
+  align?: "bottom" | "center";
 }) {
   const { w, h } = previewRawSize(product);
   const scale = Math.min(stageW / w, stageH / h);
+  const scalerStyle =
+    align === "bottom"
+      ? {
+          top: "auto",
+          bottom: 2,
+          transformOrigin: "center bottom",
+          transform: `translate(-50%, 0) scale(${scale})`,
+        }
+      : {
+          transform: `translate(-50%, -50%) scale(${scale})`,
+        };
   return (
     <div className="gear-preview-stage" aria-hidden="true">
-      <div
-        className="gear-preview-scaler"
-        style={{ transform: `translate(-50%, -50%) scale(${scale})` }}
-      >
+      <div className="gear-preview-scaler" style={scalerStyle}>
         {product.id === "switcher" ? (
           <SwitcherPreview product={product} />
         ) : (
@@ -136,26 +124,25 @@ function ProductTile({
   title,
   subtitle,
   countBadge,
-  presetCount,
+  stageW,
+  stageH,
   onClick,
 }: {
   product: Product;
   title: string;
   subtitle: string;
   countBadge?: string;
-  presetCount?: number;
+  stageW?: number;
+  stageH?: number;
   onClick: () => void;
 }) {
   return (
     <button type="button" className="gear-tile" onClick={onClick}>
       {countBadge && <span className="gear-tile-badge">{countBadge}</span>}
-      <GearPreview product={product} />
+      <GearPreview product={product} stageW={stageW} stageH={stageH} />
       <div className="gear-tile-info">
         <div className="gear-tile-name">{title}</div>
         <div className="gear-tile-sub">{subtitle}</div>
-        {presetCount !== undefined && presetCount > 0 && (
-          <div className="gear-tile-meta">プリセット {presetCount}</div>
-        )}
       </div>
     </button>
   );
@@ -164,7 +151,6 @@ function ProductTile({
 export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props) {
   const [query, setQuery] = useState("");
   const [activeGroupPrefix, setActiveGroupPrefix] = useState<string | null>(null);
-  const [recentKinds, setRecentKinds] = useState<string[]>(() => loadRecentKinds());
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const savedShelfScrollRef = useRef(0);
   const prevViewRef = useRef<"shelf" | "group" | "search">("shelf");
@@ -176,12 +162,6 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
       return true;
     });
   }, [catalog.products, linkDirection]);
-
-  const availableMap = useMemo(() => {
-    const map = new Map<string, Product>();
-    for (const p of availableProducts) map.set(p.id, p);
-    return map;
-  }, [availableProducts]);
 
   const orderedGenres = useMemo(() => {
     const known = new Map<string, string>();
@@ -202,12 +182,6 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
       return ra !== rb ? ra - rb : a.index - b.index;
     });
   }, [availableProducts, catalog.genres]);
-
-  const recentProducts = useMemo(() => {
-    return recentKinds
-      .map((id) => availableMap.get(id))
-      .filter((p): p is Product => Boolean(p));
-  }, [availableMap, recentKinds]);
 
   const shelves = useMemo(() => {
     const out: Array<{ id: string; title: string; entries: ShelfEntry[] }> = [];
@@ -287,12 +261,6 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
     });
   }, [availableProducts, trimmedQuery]);
 
-  const handlePick = (kind: string) => {
-    saveRecentKind(kind);
-    setRecentKinds((prev) => [kind, ...prev.filter((k) => k !== kind)].slice(0, MAX_RECENT));
-    onSelect(kind);
-  };
-
   return (
     <div className="browser-backdrop" onClick={onClose}>
       <div
@@ -343,8 +311,7 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
                     product={p}
                     title={displayTitleForProduct(p)}
                     subtitle={displaySubForProduct(p)}
-                    presetCount={p.presets?.length}
-                    onClick={() => handlePick(p.id)}
+                    onClick={() => onSelect(p.id)}
                   />
                 ))}
               </div>
@@ -360,10 +327,10 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
                     key={p.id}
                     type="button"
                     className="gear-group-row"
-                    onClick={() => handlePick(p.id)}
+                    onClick={() => onSelect(p.id)}
                   >
                     <div className="gear-group-thumb">
-                      <GearPreview product={p} stageW={44} stageH={44} />
+                      <GearPreview product={p} stageW={44} stageH={44} align="center" />
                     </div>
                     <div className="gear-group-text">
                       <div className="gear-group-name">{formatted}</div>
@@ -377,52 +344,67 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
             </div>
           ) : (
             <div className="browser-shelves">
-              {recentProducts.length > 0 && (
-                <section className="gear-shelf" aria-label="最近使ったもの">
-                  <h3 className="gear-shelf-title">最近使ったもの</h3>
-                  <div className="gear-shelf-row">
-                    {recentProducts.map((p) => (
-                      <ProductTile
-                        key={`recent-${p.id}`}
-                        product={p}
-                        title={displayTitleForProduct(p)}
-                        subtitle={displaySubForProduct(p)}
-                        presetCount={p.presets?.length}
-                        onClick={() => handlePick(p.id)}
-                      />
-                    ))}
-                  </div>
-                </section>
-              )}
+              {shelves.map((shelf) => {
+                const isFloorCorner = FLOOR_CORNER_GENRES.has(shelf.id);
+                const stageW = isFloorCorner ? 148 : 114;
+                const stageH = isFloorCorner ? 126 : 104;
+                const items = shelf.entries.map((entry) =>
+                  entry.kind === "group" ? (
+                    <ProductTile
+                      key={`group-${entry.rule.prefix}`}
+                      product={entry.items[0]}
+                      title={entry.rule.title}
+                      subtitle={entry.rule.subtitle}
+                      countBadge={`${entry.items.length}`}
+                      stageW={stageW}
+                      stageH={stageH}
+                      onClick={() => openGroup(entry.rule.prefix)}
+                    />
+                  ) : (
+                    <ProductTile
+                      key={entry.product.id}
+                      product={entry.product}
+                      title={entry.product.name}
+                      subtitle={entry.product.subtitle}
+                      stageW={stageW}
+                      stageH={stageH}
+                      onClick={() => onSelect(entry.product.id)}
+                    />
+                  ),
+                );
 
-              {shelves.map((shelf) => (
-                <section key={shelf.id} className="gear-shelf" aria-label={shelf.title}>
-                  <h3 className="gear-shelf-title">{shelf.title}</h3>
-                  <div className="gear-shelf-row">
-                    {shelf.entries.map((entry) =>
-                      entry.kind === "group" ? (
-                        <ProductTile
-                          key={`group-${entry.rule.prefix}`}
-                          product={entry.items[0]}
-                          title={entry.rule.title}
-                          subtitle={entry.rule.subtitle}
-                          countBadge={`${entry.items.length}`}
-                          onClick={() => openGroup(entry.rule.prefix)}
-                        />
-                      ) : (
-                        <ProductTile
-                          key={entry.product.id}
-                          product={entry.product}
-                          title={entry.product.name}
-                          subtitle={entry.product.subtitle}
-                          presetCount={entry.product.presets?.length}
-                          onClick={() => handlePick(entry.product.id)}
-                        />
-                      ),
-                    )}
-                  </div>
-                </section>
-              ))}
+                if (isFloorCorner) {
+                  return (
+                    <section
+                      key={shelf.id}
+                      className="gear-floor-corner"
+                      aria-label={shelf.title}
+                    >
+                      <div className="gear-floor-wall">
+                        <div className="gear-showcase-sign">
+                          <h3 className="gear-showcase-title">{shelf.title}</h3>
+                        </div>
+                      </div>
+                      <div className="gear-floor-stage">
+                        <div className="gear-shelf-row is-floor">{items}</div>
+                      </div>
+                    </section>
+                  );
+                }
+
+                return (
+                  <section key={shelf.id} className="gear-showcase" aria-label={shelf.title}>
+                    <div className="gear-showcase-sign">
+                      <h3 className="gear-showcase-title">{shelf.title}</h3>
+                    </div>
+                    <div className="gear-showcase-case">
+                      <div className="gear-showcase-plank" aria-hidden="true" />
+                      <div className="gear-shelf-row">{items}</div>
+                      <div className="gear-showcase-glass" aria-hidden="true" />
+                    </div>
+                  </section>
+                );
+              })}
             </div>
           )}
         </div>
