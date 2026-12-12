@@ -123,12 +123,27 @@ export interface Status {
   node_meters?: Record<string, NodeMeter>;
 }
 
+export interface CableSpec {
+  from: string;
+  to: string;
+  from_port?: string;
+  to_port?: string;
+}
+
+export interface NodeLink {
+  from?: string;
+  from_port?: string;
+  to?: string;
+  to_port?: string;
+}
+
 export type Command =
-  | { t: "add_node"; kind: string; x: number; y: number }
+  | { t: "add_node"; kind: string; x: number; y: number; link?: NodeLink }
   | { t: "remove_node"; id: string }
   | { t: "move_node"; id: string; x: number; y: number }
   | { t: "connect"; from: string; to: string; from_port?: string; to_port?: string }
   | { t: "disconnect"; id: string }
+  | { t: "rewire"; remove: string[]; add: CableSpec[] }
   | { t: "node_param"; id: string; param: string; v: number }
   | { t: "node_bypass"; id: string; on: boolean }
   | { t: "node_port"; id: string; port: string }

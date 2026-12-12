@@ -110,11 +110,12 @@ Graph:
 
 | 操作 | 送るもの | 返るもの（全クライアントへ） |
 | :-- | :-- | :-- |
-| ノードを置く | `{ t: "add_node", kind, x, y }`（入出力は kind `input` / `output`） | `{ t: "graph", graph }` |
+| ノードを置く | `{ t: "add_node", kind, x, y, link? }`（入出力は kind `input` / `output`。`link: { from?, from_port?, to?, to_port? }` を付けると置くのと同時にケーブルをつなぐ） | `{ t: "graph", graph }` |
 | ノードを消す | `{ t: "remove_node", id }` | `{ t: "graph", graph }` |
 | ノードを動かす（ドラッグを離したとき） | `{ t: "move_node", id, x, y }` | `{ t: "graph", graph }` |
 | ケーブルを引く | `{ t: "connect", from, to, from_port?, to_port? }`（端子は省くと普通の出力・入力。スイッチャーは `send<n>`・`ret<n>`） | `{ t: "graph", graph }` |
 | ケーブルを外す | `{ t: "disconnect", id }` | `{ t: "graph", graph }` |
+| ケーブルをまとめて付け替える | `{ t: "rewire", remove, add }`（`remove`: 外すケーブルの id の配列、`add`: `[{ from, to, from_port?, to_port? }]`。外してからつなぐのを一度に行い、どれか 1 つでも不正なら何も変えない） | `{ t: "graph", graph }` |
 | つまみ | `{ t: "node_param", id, param, v }` | `{ t: "node_param", id, param, v }`（範囲に丸めた値） |
 | ON / OFF | `{ t: "node_bypass", id, on }`（on: true で OFF＝バイパス） | `{ t: "graph", graph }` |
 | 入出力の port | `{ t: "node_port", id, port }`（入力: `wav` / `ch:<n>@<デバイス>`、出力: `browser` / `ch:<n>@<デバイス>`） | `{ t: "graph", graph }`（使うデバイスが変われば `{ t: "state", … }` も） |

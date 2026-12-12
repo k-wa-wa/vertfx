@@ -7,7 +7,7 @@ use std::sync::Arc;
 use vertfx::dsp::convolver::Ir;
 use vertfx::dsp::nodes::Resources;
 use vertfx::engine::MAX_BLOCK;
-use vertfx::graph::GraphStore;
+use vertfx::graph::{CableSpec, GraphStore, NodeLink};
 use vertfx::rig::{Capture, Rig};
 use vertfx::wav::Sample;
 
@@ -364,4 +364,177 @@ fn saves_and_loads() {
     let b = g.add_node("cab_eq", 0.0, 0.0).unwrap();
     assert!(nodes.iter().all(|n| n["id"] != b.as_str()));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rewire_atomically_updates_or_rolls_back() {
+    let g = store(None);
+    let mut rig = g.build_rig(None);
+    g.play(None, true).unwrap();
+
+    // 入力 → 出力 を直結してから、IR を間に割り込み挿入する
+    let c_direct = g.connect(IN, OUT).unwrap();
+    let ir = g.add_node("ir:x", 100.0, 0.0).unwrap();
+    let added = g
+        .rewire(
+            std::slice::from_ref(&c_direct),
+            &[
+                CableSpec {
+                    from: IN.into(),
+                    to: ir.clone(),
+                    from_port: String::new(),
+                    to_port: String::new(),
+                },
+                CableSpec {
+                    from: ir.clone(),
+                    to: OUT.into(),
+                    from_port: String::new(),
+                    to_port: String::new(),
+                },
+            ],
+        )
+        .unwrap();
+    assert_eq!(added.len(), 2);
+    let cables = g.view()["cables"].as_array().unwrap().clone();
+    assert_eq!(cables.len(), 2);
+    assert!(!cables.iter().any(|c| c["id"] == c_direct));
+    assert!((rms(&run(&g, &mut rig, 0.3)[OUT]) - SINE_RMS).abs() < 0.002);
+
+    // 途中で不正（ループになる接続）があると、1 本目や remove も含めて何も変わらない
+    let before = g.view();
+    let err = g.rewire(
+        &added[0..1],
+        &[
+            CableSpec {
+                from: IN.into(),
+                to: OUT.into(),
+                from_port: String::new(),
+                to_port: String::new(),
+            },
+            CableSpec {
+                from: OUT.into(),
+                to: ir.clone(),
+                from_port: String::new(),
+                to_port: String::new(),
+            },
+        ],
+    );
+    assert!(err.is_err(), "出力から出す接続は失敗する");
+    assert_eq!(g.view(), before, "失敗時は配線がまったく変わらない");
+
+    // 知らないケーブル id を外そうとしても何も変わらない
+    assert!(g.rewire(&["c999".into()], &[]).is_err());
+    assert_eq!(g.view(), before);
+
+    // 差し替えでループを解消する向きなら通る（ir → OUT を外し、別のノード経由にする）
+    let sw = g.add_node("switcher", 200.0, 0.0).unwrap();
+    g.rewire(
+        &added[1..2],
+        &[
+            CableSpec {
+                from: ir.clone(),
+                to: sw.clone(),
+                from_port: String::new(),
+                to_port: String::new(),
+            },
+            CableSpec {
+                from: sw.clone(),
+                to: OUT.into(),
+                from_port: String::new(),
+                to_port: String::new(),
+            },
+        ],
+    )
+    .unwrap();
+    assert!((rms(&run(&g, &mut rig, 0.3)[OUT]) - SINE_RMS).abs() < 0.002);
+}
+
+#[test]
+fn add_node_with_link_places_and_connects_atomically() {
+    let g = store(None);
+    let mut rig = g.build_rig(None);
+    g.play(None, true).unwrap();
+
+    // 入力から直接つなぎながら置く
+    let ir = g
+        .add_node_with_link(
+            "ir:x",
+            120.0,
+            100.0,
+            Some(&NodeLink {
+                from: Some(IN.into()),
+                from_port: String::new(),
+                to: None,
+                to_port: String::new(),
+            }),
+        )
+        .unwrap();
+    // 出力へつなぎながら別の IR を置く（from と to を両方指定）
+    let ir2 = g
+        .add_node_with_link(
+            "ir:x",
+            240.0,
+            100.0,
+            Some(&NodeLink {
+                from: Some(ir.clone()),
+                from_port: String::new(),
+                to: Some(OUT.into()),
+                to_port: String::new(),
+            }),
+        )
+        .unwrap();
+    assert!(!ir2.is_empty());
+    assert!((rms(&run(&g, &mut rig, 0.3)[OUT]) - SINE_RMS).abs() < 0.002);
+
+    // スイッチャーの SEND からつないで置くこともできる
+    let sw = g.add_node("switcher", 0.0, 200.0).unwrap();
+    let loop_fx = g
+        .add_node_with_link(
+            "cab_eq",
+            100.0,
+            200.0,
+            Some(&NodeLink {
+                from: Some(sw.clone()),
+                from_port: "send1".into(),
+                to: Some(sw.clone()),
+                to_port: "ret1".into(),
+            }),
+        )
+        .unwrap();
+    let v = g.view();
+    assert!(
+        v["cables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| { c["from"] == sw && c["from_port"] == "send1" && c["to"] == loop_fx })
+    );
+
+    // つなげないとき（入力ノードへ from を指定、存在しない接続先など）は置かずにエラーになる
+    let before = g.view();
+    assert!(
+        g.add_node_with_link(
+            "input",
+            300.0,
+            100.0,
+            Some(&NodeLink {
+                from: Some(IN.into()),
+                ..Default::default()
+            }),
+        )
+        .is_err()
+    );
+    assert!(
+        g.add_node_with_link(
+            "cab_eq",
+            300.0,
+            100.0,
+            Some(&NodeLink {
+                from: Some("n999".into()),
+                ..Default::default()
+            }),
+        )
+        .is_err()
+    );
+    assert_eq!(g.view(), before, "link が不正ならノードも増えない");
 }
