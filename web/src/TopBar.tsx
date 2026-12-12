@@ -39,7 +39,14 @@ export function TopBar({
   const showUnderruns = state.interface !== "none";
   // 回路を毎サンプル解く部品（DK 法）だけが未収束を数える
   const showAmpFailures = graph.nodes.some(
-    (n) => n.kind === "deluxe" || n.kind === "ts808" || n.kind === "janray",
+    (n) =>
+      n.kind === "deluxe" ||
+      n.kind === "ts808" ||
+      n.kind === "janray" ||
+      n.kind === "acbooster" ||
+      n.kind === "rcbooster" ||
+      n.kind === "bbpreamp" ||
+      n.kind === "stella",
   );
   const underruns = status?.input_underruns ?? 0;
   const ampFailures = status?.amp_failures ?? 0;

@@ -86,6 +86,14 @@ function saveRecentKind(kind: string) {
 function previewRawSize(p: Product): { w: number; h: number } {
   if (p.id === "switcher") return { w: 380, h: 196 };
   if (p.id === "janray") return { w: 132, h: 236 };
+  if (
+    p.id === "acbooster" ||
+    p.id === "rcbooster" ||
+    p.id === "bbpreamp" ||
+    p.id === "stella"
+  ) {
+    return { w: 132, h: 224 };
+  }
   if (p.genre === "drive" || p.genre === "space") return { w: 132, h: 200 };
   if (p.genre === "amp") return { w: 204, h: 152 };
   if (p.genre === "cab" && p.id !== "cab_eq") return { w: 152, h: 152 };

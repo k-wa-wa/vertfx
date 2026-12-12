@@ -111,6 +111,10 @@ const PEDAL_KNOB_ORDER: Record<string, readonly string[]> = {
   bd2: ["level", "gain", "tone"],
   ts808: ["drive", "level", "tone"],
   janray: ["volume", "gain", "bass", "treble"],
+  acbooster: ["gain", "treble", "volume", "bass"],
+  rcbooster: ["gain", "treble", "volume", "bass"],
+  bbpreamp: ["gain", "treble", "volume", "bass"],
+  stella: ["volume", "gain", "treble", "bass"],
 };
 
 function visiblePedalParams(product: Product | undefined): ParamSpec[] {
@@ -300,7 +304,9 @@ function PedalBox({
     productId === "ts808" ? "dots" : productId === "deluxe" ? "numbers" : "none";
 
   const title =
-    product?.name ?? (isInput ? "入力" : isOutput ? "出力" : node.kind);
+    productId === "stella"
+      ? "Stella"
+      : product?.name ?? (isInput ? "入力" : isOutput ? "出力" : node.kind);
 
   const ledOn = isMissing
     ? false
