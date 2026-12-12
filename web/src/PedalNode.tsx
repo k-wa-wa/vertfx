@@ -120,6 +120,7 @@ const PEDAL_KNOB_ORDER: Record<string, readonly string[]> = {
   monica: ["volume", "gain", "tone"],
   zendrive: ["volume", "gain", "tone", "voice"],
   dm2: ["repeat_rate", "intensity", "echo"],
+  octavia: ["boost", "volume"],
 };
 
 function visiblePedalParams(product: Product | undefined): ParamSpec[] {

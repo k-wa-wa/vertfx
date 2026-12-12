@@ -92,6 +92,7 @@ fn render_does_not_allocate() {
     graph.connect(input, &eq).unwrap();
     // 簡易キャビの後ろにディレイとリバーブを直列に挟む
     // ディレイの前に TS808 と Jan Ray と Xotic 3 兄弟と Stella（推定）と monica（推定）を挟む
+    // ディレイの前に TS808 と Jan Ray と Xotic 3 兄弟と Stella（推定）と Octavia を挟む
     let ts = graph.add_node("ts808", 0.0, 0.0).unwrap();
     let janray = graph.add_node("janray", 0.0, 0.0).unwrap();
     let ac = graph.add_node("acbooster", 0.0, 0.0).unwrap();
@@ -101,6 +102,7 @@ fn render_does_not_allocate() {
     let monica = graph.add_node("monica", 0.0, 0.0).unwrap();
     let zendrive = graph.add_node("zendrive", 0.0, 0.0).unwrap();
     let dm2 = graph.add_node("dm2", 0.0, 0.0).unwrap();
+    let octavia = graph.add_node("octavia", 0.0, 0.0).unwrap();
     let delay = graph.add_node("delay", 0.0, 0.0).unwrap();
     let reverb = graph.add_node("reverb", 0.0, 0.0).unwrap();
     let spring = graph.add_node("spring", 0.0, 0.0).unwrap();
@@ -116,6 +118,8 @@ fn render_does_not_allocate() {
     graph.connect(&zendrive, &delay).unwrap();
     graph.connect(&stella, &dm2).unwrap();
     graph.connect(&dm2, &delay).unwrap();
+    graph.connect(&stella, &octavia).unwrap();
+    graph.connect(&octavia, &delay).unwrap();
     graph.connect(&delay, &reverb).unwrap();
     graph.connect(&reverb, &spring).unwrap();
     graph.connect(&spring, out).unwrap();
@@ -180,6 +184,9 @@ fn render_does_not_allocate() {
         g.set_param(&zendrive, "gain", (i % 10) as f64 / 10.0)
             .unwrap();
         g.set_param(&zendrive, "voice", (i % 10) as f64 / 10.0)
+        g.set_param(&octavia, "boost", (i % 10) as f64 / 10.0)
+            .unwrap();
+        g.set_param(&octavia, "volume", ((i + 3) % 10) as f64 / 10.0)
             .unwrap();
         g.set_param(&reverb, "decay", 0.5 + (i % 7) as f64).unwrap();
         g.set_param(&spring, "dwell", (i % 10) as f64 / 10.0)

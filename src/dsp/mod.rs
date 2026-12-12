@@ -10,6 +10,7 @@ pub mod janray;
 pub mod monica;
 pub mod nam;
 pub mod nodes;
+pub mod octavia;
 pub mod oversample;
 pub mod spring;
 pub mod stella;

@@ -17,6 +17,7 @@ use super::janray::{JanRay, JanRayKnobs};
 use super::monica::{Monica, MonicaKnobs};
 use super::nam::NamModel;
 use super::spring::{Spring, SpringKnobs};
+use super::octavia::{Octavia, OctaviaKnobs};
 use super::stella::{Stella, StellaKnobs};
 use super::ts808::{Ts808, Ts808Knobs};
 use super::xotic::{XoticKnobs, XoticPedal, XoticVariant};
@@ -286,6 +287,11 @@ pub const ZENDRIVE_PARAMS: &[ParamSpec] = &[
     dial("tone", "Tone", 0.5),
     dial("voice", "Voice", 0.5),
 ];
+];
+
+/// Octavia のつまみ。並びは OctaviaNode::set_param の番号と合わせる（実機表記・左から BOOST・VOLUME）
+pub const OCTAVIA_PARAMS: &[ParamSpec] =
+    &[dial("boost", "BOOST", 0.5), dial("volume", "VOLUME", 0.5)];
 
 /// リバーブのつまみ。並びは ReverbNode::set_param の番号と合わせる
 pub const REVERB_PARAMS: &[ParamSpec] = &[
@@ -502,6 +508,11 @@ impl Resources {
                 name: "Zendrive".into(),
                 subtitle: "Hermida Audio · DK 法の回路モデル".into(),
                 params: ZENDRIVE_PARAMS,
+                id: "octavia".into(),
+                genre: "drive",
+                name: "Octavia".into(),
+                subtitle: "Tycobrahe 系 · オクターブファズの回路モデル".into(),
+                params: OCTAVIA_PARAMS,
                 presets: vec![],
             },
         ];
@@ -599,6 +610,7 @@ impl Resources {
             "stella" => STELLA_PARAMS,
             "monica" => MONICA_PARAMS,
             "zendrive" => ZENDRIVE_PARAMS,
+            "octavia" => OCTAVIA_PARAMS,
             "cab_eq" => &[],
             "reverb" => REVERB_PARAMS,
             "spring" => SPRING_PARAMS,
@@ -696,6 +708,15 @@ impl Resources {
                 zd.set_knobs(knobs);
                 zd.jump_to_target();
                 Box::new(ZendriveNode { zd, knobs })
+            "octavia" => {
+                let mut oct = Box::new(Octavia::new(BASE_RATE as f64, max_block));
+                let knobs = OctaviaKnobs {
+                    boost: OCTAVIA_PARAMS[0].default,
+                    volume: OCTAVIA_PARAMS[1].default,
+                };
+                oct.set_knobs(knobs);
+                oct.jump_to_target();
+                Box::new(OctaviaNode { oct, knobs })
             }
             "cab_eq" => {
                 let mut cab = Box::new(Cab::new());
@@ -1014,6 +1035,27 @@ impl NodeDsp for ZendriveNode {
 
     fn failures(&self) -> u64 {
         self.zd.newton_failures()
+struct OctaviaNode {
+    oct: Box<Octavia>,
+    knobs: OctaviaKnobs,
+}
+
+impl NodeDsp for OctaviaNode {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        match idx {
+            0 => self.knobs.boost = v,
+            1 => self.knobs.volume = v,
+            _ => return,
+        }
+        self.oct.set_knobs(self.knobs);
+    }
+
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.oct.process(input, output);
+    }
+
+    fn failures(&self) -> u64 {
+        self.oct.newton_failures()
     }
 }
 
