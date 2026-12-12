@@ -116,6 +116,7 @@ const PEDAL_KNOB_ORDER: Record<string, readonly string[]> = {
   rcbooster: ["gain", "treble", "volume", "bass"],
   bbpreamp: ["gain", "treble", "volume", "bass"],
   stella: ["volume", "gain", "treble", "bass"],
+  monica: ["volume", "gain", "tone"],
 };
 
 function visiblePedalParams(product: Product | undefined): ParamSpec[] {
@@ -130,7 +131,9 @@ function visiblePedalParams(product: Product | undefined): ParamSpec[] {
 }
 
 function pedalKnobGridClass(productId: string, count: number): string {
-  if (productId === "ts808" || productId === "bd2") return "pedal-knobs-tri";
+  if (productId === "ts808" || productId === "bd2" || productId === "monica") {
+    return "pedal-knobs-tri";
+  }
   if (count <= 1) return "pedal-knobs-1";
   if (count === 2 || count === 4) return "pedal-knobs-2";
   return "pedal-knobs-3";
@@ -312,13 +315,15 @@ function PedalBox({
   const title =
     productId === "stella"
       ? "Stella"
-      : product
-        ? getGearDisplayName(product)
-        : isInput
-          ? "入力"
-          : isOutput
-            ? "出力"
-            : node.kind;
+      : productId === "monica"
+        ? "monica"
+        : product
+          ? getGearDisplayName(product)
+          : isInput
+            ? "入力"
+            : isOutput
+              ? "出力"
+              : node.kind;
   const hasTopHandle = isAmp || cabSkin === "marshall";
   const hasAmpBadge = ampSkin === "fender" || ampSkin === "marshall";
   const headLabel =

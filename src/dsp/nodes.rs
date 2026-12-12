@@ -13,6 +13,7 @@ use super::bd2::{BASE_RATE, Bd2, Bd2Param};
 use super::convolver::{Convolver, Ir};
 use super::deluxe::{Deluxe, DeluxeKnobs};
 use super::janray::{JanRay, JanRayKnobs};
+use super::monica::{Monica, MonicaKnobs};
 use super::nam::NamModel;
 use super::stella::{Stella, StellaKnobs};
 use super::ts808::{Ts808, Ts808Knobs};
@@ -252,6 +253,22 @@ pub const STELLA_PARAMS: &[ParamSpec] = &[
     dial("bass", "Bass", 0.5),
 ];
 
+/// Virtues monica（推定）のつまみと上面トリム。並びは MonicaNode::set_param の番号と合わせる
+pub const MONICA_PARAMS: &[ParamSpec] = &[
+    dial("volume", "Volume", 0.55),
+    dial("tone", "Tone", 0.5),
+    dial("gain", "Gain", 0.5),
+    spec(
+        "low_boost",
+        "Low Boost",
+        "",
+        (0.0, 1.0, 0.5),
+        Scale::Linear,
+        Display::Dial,
+        true,
+    ),
+];
+
 /// リバーブのつまみ。並びは ReverbNode::set_param の番号と合わせる
 pub const REVERB_PARAMS: &[ParamSpec] = &[
     spec(
@@ -449,6 +466,14 @@ impl Resources {
                 params: STELLA_PARAMS,
                 presets: vec![],
             },
+            Product {
+                id: "monica".into(),
+                genre: "drive",
+                name: "monica（推定）".into(),
+                subtitle: "Virtues monica を想定した推定回路".into(),
+                params: MONICA_PARAMS,
+                presets: vec![],
+            },
         ];
         for m in &self.nams {
             list.push(Product {
@@ -526,6 +551,7 @@ impl Resources {
             "rcbooster" => RCBOOSTER_PARAMS,
             "bbpreamp" => BBPREAMP_PARAMS,
             "stella" => STELLA_PARAMS,
+            "monica" => MONICA_PARAMS,
             "cab_eq" => &[],
             "reverb" => REVERB_PARAMS,
             "delay" => DELAY_PARAMS,
@@ -598,6 +624,18 @@ impl Resources {
                 st.set_knobs(knobs);
                 st.jump_to_target();
                 Box::new(StellaNode { st, knobs })
+            }
+            "monica" => {
+                let mut mn = Box::new(Monica::new(BASE_RATE as f64, max_block));
+                let knobs = MonicaKnobs {
+                    volume: MONICA_PARAMS[0].default,
+                    tone: MONICA_PARAMS[1].default,
+                    gain: MONICA_PARAMS[2].default,
+                    low_boost: MONICA_PARAMS[3].default,
+                };
+                mn.set_knobs(knobs);
+                mn.jump_to_target();
+                Box::new(MonicaNode { mn, knobs })
             }
             "cab_eq" => {
                 let mut cab = Box::new(Cab::new());
@@ -845,6 +883,32 @@ impl NodeDsp for StellaNode {
 
     fn failures(&self) -> u64 {
         self.st.newton_failures()
+    }
+}
+
+struct MonicaNode {
+    mn: Box<Monica>,
+    knobs: MonicaKnobs,
+}
+
+impl NodeDsp for MonicaNode {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        match idx {
+            0 => self.knobs.volume = v,
+            1 => self.knobs.tone = v,
+            2 => self.knobs.gain = v,
+            3 => self.knobs.low_boost = v,
+            _ => return,
+        }
+        self.mn.set_knobs(self.knobs);
+    }
+
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.mn.process(input, output);
+    }
+
+    fn failures(&self) -> u64 {
+        self.mn.newton_failures()
     }
 }
 

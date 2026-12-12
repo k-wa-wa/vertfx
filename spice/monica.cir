@@ -1,0 +1,63 @@
+* Virtues monica 推定回路（vertfx の回路モデル src/dsp/monica.rs と突き合わせる参照回路）
+*
+* 注意: monica の実機回路図は公開されていないため、TS808（ElectroSmash 解析記事）の
+* 非反転クリッピング増幅段＋アクティブトーン段を骨格とし、メーカー・販売店の公開説明
+* （「古典的 OD を JFET 入力オペアンプで再設計」「クリップにダイオードではなく
+* バイポーラトランジスタを使用」「Volume・Tone・Gain の 3 つまみ＋上面に中域を変えず
+* 低域を調整する Low Boost トリム」）に沿って組んだ推定回路である。
+*
+* 推定と仮定:
+*   - オペアンプ（U1A・U1B・U2）は JFET 入力オペアンプ（TL072 / OPA2134 相当）と推定し、理想 VCVS（利得 1e5）とする
+*   - クリップは帰還のダイオード接続 2SC1815 逆並列（B-C 短絡の B-E 接合、IS=1e-14）
+*   - トーン段（U1B）後ろに、中域の利得を変えずに低域を持ち上げる反転加算型ローシェルフ（U2: Low Boost）を置く
+*
+* ポットの抵抗（.param rgain rtp rtm rlbt rlbb rvt rvb）と入力源 VIN はテスト（tests/spice_monica.rs）が後ろに足す。
+
+V9 v9 0 9
+VB vb 0 4.5
+
+* 1. 入力段（JFET 入力オペアンプ受け）
+R1 input 0 1Meg
+C1 input in_c1 47n
+R2 in_c1 vb 1Meg
+R3 in_c1 u1a_plus 1k
+C2 u1a_plus 0 1n
+
+* 2. 非反転クリッピング増幅段（U1A、帰還に逆並列 BJT クリップ）
+E1A u1a_out 0 u1a_plus u1a_minus 1e5
+R4 u1a_minus r4_c3 4.7k
+C3 r4_c3 0 100n
+R5 u1a_minus r5_gain 4.7k
+RGAIN r5_gain u1a_out {rgain}
+C4 u1a_minus u1a_out 33p
+QB1 u1a_out u1a_out u1a_minus Q2SC1815
+QB2 u1a_minus u1a_minus u1a_out Q2SC1815
+
+* 3. パッシブ LP＋アクティブ・トーン段（U1B）
+R6 u1a_out u1b_plus 1k
+C5 u1b_plus 0 47n
+R7 u1b_plus vb 10k
+E1B u1b_out 0 u1b_plus u1b_minus 1e5
+R8 u1b_out u1b_minus 1k
+RTP u1b_plus tone_wiper {rtp}
+RTM tone_wiper u1b_minus {rtm}
+R9 tone_wiper tone_rc 220
+C6 tone_rc 0 68n
+
+* 4. ポストゲイン Low Boost 段（U2、反転加算型ローシェルフ）
+E2 u2_out 0 vb u2_minus 1e5
+R10 u1b_out u2_minus 10k
+R11 u2_minus u2_out 10k
+R12 u1b_out lb_lp 1.5k
+C7 lb_lp 0 1u
+RLBT lb_lp lb_wiper {rlbt}
+RLBB lb_wiper vb {rlbb}
+R13 lb_wiper u2_minus 4.7k
+
+* 5. 出力段（VOLUME 100kA）
+C8 u2_out c8_r14 1u
+R14 c8_r14 vol_in 1k
+RVT vol_in out {rvt}
+RVB out 0 {rvb}
+
+.model Q2SC1815 NPN(IS=1e-14 BF=350 VAF=100)
