@@ -25,7 +25,7 @@ use tokio::sync::broadcast;
 use crate::dsp::bd2::BASE_RATE;
 use crate::dsp::nodes::GENRES;
 use crate::engine::Shared;
-use crate::graph::{INPUT, NO_INTERFACE, parse_channel};
+use crate::graph::{CableSpec, INPUT, NO_INTERFACE, NodeLink, parse_channel};
 use crate::output::{AudioManager, AudioPacket, DeviceInfo, FRAME_SAMPLES};
 
 #[derive(RustEmbed)]
@@ -185,6 +185,8 @@ enum Command {
         kind: String,
         x: f64,
         y: f64,
+        #[serde(default)]
+        link: Option<NodeLink>,
     },
     RemoveNode {
         id: String,
@@ -205,6 +207,12 @@ enum Command {
     },
     Disconnect {
         id: String,
+    },
+    Rewire {
+        #[serde(default)]
+        remove: Vec<String>,
+        #[serde(default)]
+        add: Vec<CableSpec>,
     },
     NodeParam {
         id: String,
@@ -358,8 +366,8 @@ fn send_graph(app: &App) {
 fn apply_command(app: &App, cmd: Command) -> Result<()> {
     let sh = &app.shared;
     match cmd {
-        Command::AddNode { kind, x, y } => {
-            let r = sh.graph.add_node(&kind, x, y);
+        Command::AddNode { kind, x, y, link } => {
+            let r = sh.graph.add_node_with_link(&kind, x, y, link.as_ref());
             send_graph(app);
             r?;
         }
@@ -385,6 +393,11 @@ fn apply_command(app: &App, cmd: Command) -> Result<()> {
         }
         Command::Disconnect { id } => {
             let r = sh.graph.disconnect(&id);
+            send_graph(app);
+            r?;
+        }
+        Command::Rewire { remove, add } => {
+            let r = sh.graph.rewire(&remove, &add);
             send_graph(app);
             r?;
         }

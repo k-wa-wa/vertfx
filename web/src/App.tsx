@@ -4,12 +4,17 @@ import {
   BackgroundVariant,
   ReactFlow,
   ReactFlowProvider,
+  useConnection,
+  useConnectionStore,
+  useOptionsStore,
   useReactFlow,
   type Connection as FlowConnection,
   type IsValidConnection,
   type NodeProps,
+  type OnConnectEnd,
   type OnNodeDrag,
   type OnNodesChange,
+  type OnReconnect,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 
@@ -17,18 +22,30 @@ import {
   Connection,
   type Graph,
   type GraphNode,
+  type NodeLink,
   type Product,
   type ServerState,
   type Status,
 } from "./api";
 import { PcmPlayer, type PlayerStats } from "./audio";
-import { CableEdge, type CableFlowEdge } from "./CableEdge";
+import { CableConnectionLine, CableEdge, type CableFlowEdge } from "./CableEdge";
+import {
+  canConnectInGraph,
+  findInsertTargetEdge,
+  handleIdOf,
+  portOf,
+  precomputeCableSamples,
+  type CableSample,
+} from "./cableGeometry";
 import { GearBrowser } from "./GearBrowser";
 import { InspectorPanel } from "./InspectorPanel";
 import {
+  ConnectGuideContext,
   NodeLiveContext,
   PedalDefs,
   PedalNode,
+  type ConnectGuide,
+  type ConnectOrigin,
   type NodeLive,
   type PedalFlowNode,
   type PedalNodeData,
@@ -45,18 +62,25 @@ const AnyNode = memo(function AnyNode(props: NodeProps<PedalFlowNode>) {
 });
 
 const NODE_TYPES = { pedal: AnyNode };
-
-/** ケーブルの端子を React Flow の端子の id にする（スイッチャーの普通の端子は in / out という id を持つ） */
-function handleId(kind: string | undefined, port: string | undefined, dflt: "in" | "out") {
-  if (port) return port;
-  return kind === "switcher" ? dflt : undefined;
-}
-
-/** React Flow の端子の id を、ケーブルの端子にする（普通の端子は空） */
-function portOf(handle: string | null | undefined): string {
-  return !handle || handle === "in" || handle === "out" ? "" : handle;
-}
 const EDGE_TYPES = { cable: CableEdge };
+
+interface PendingDropLink {
+  x: number;
+  y: number;
+  fromNodeId: string;
+  fromHandleId: string | null;
+  fromHandleType: "source" | "target";
+}
+
+function pointerClientPos(
+  e: React.MouseEvent | MouseEvent | TouchEvent,
+): { x: number; y: number } | null {
+  if ("touches" in e) {
+    const t = e.touches[0] ?? e.changedTouches[0];
+    return t ? { x: t.clientX, y: t.clientY } : null;
+  }
+  return { x: e.clientX, y: e.clientY };
+}
 
 /** ドラッグ中のパラメータ更新とサーバー状態を統合してノード一覧を更新する。 */
 function mergeGraphWithDraggingParams(
@@ -129,14 +153,66 @@ function FlowWorkspace({
   const didFitViewRef = useRef(false);
   const dragStartPosRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const lastServerGraphRef = useRef<Graph | null>(null);
+  const reconnectingRef = useRef<{ edgeId: string; succeeded: boolean } | null>(null);
+  const dragCableSamplesRef = useRef<CableSample[] | null>(null);
+  const dragNodeSizeRef = useRef<{ width: number; height: number }>({ width: 160, height: 100 });
+  const insertTargetRef = useRef<string | null>(null);
+  const trashZoneRef = useRef<HTMLDivElement | null>(null);
+  const trashHoverRef = useRef(false);
 
   const [rfNodes, setRfNodes] = useState<PedalFlowNode[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [cableTap, setCableTap] = useState<{ x: number; y: number } | null>(null);
+  const [reconnectingEdgeId, setReconnectingEdgeId] = useState<string | null>(null);
+  const [insertState, setInsertState] = useState<{ edgeId: string; nodeId: string } | null>(null);
+  const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
+  const [trashHover, setTrashHover] = useState(false);
+  const [pendingDropLink, setPendingDropLink] = useState<PendingDropLink | null>(null);
   const [browserOpen, setBrowserOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, updateSettings] = useSettings();
+
+  const dragFrom = useConnection((c) =>
+    c.inProgress && c.fromHandle
+      ? {
+          nodeId: c.fromHandle.nodeId,
+          handleId: c.fromHandle.id ?? null,
+          handleType: c.fromHandle.type,
+        }
+      : null,
+  );
+  const clickStartHandle = useConnectionStore((s) => s.connectionClickStartHandle);
+  const updateConnectionClickStart = useOptionsStore((s) => s.updateConnectionClickStart);
+
+  // @xyflow/react の EdgeUpdater は onMouseDown しか持たないため、タッチ操作でもプラグを掴めるようにする
+  useEffect(() => {
+    const el = canvasWrapRef.current;
+    if (!el) return;
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const target = e.target as Element | null;
+      const updater = target?.closest(".react-flow__edgeupdater");
+      if (!updater) return;
+      const t = e.touches[0];
+      e.preventDefault();
+      updater.dispatchEvent(
+        new MouseEvent("mousedown", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 1,
+          clientX: t.clientX,
+          clientY: t.clientY,
+          screenX: t.screenX,
+          screenY: t.screenY,
+          view: window,
+        }),
+      );
+    };
+    el.addEventListener("touchstart", onTouchStart, { capture: true, passive: false });
+    return () => el.removeEventListener("touchstart", onTouchStart, { capture: true });
+  }, []);
   const openInspector = useCallback((id: string) => {
     setSelectedNodeId(id);
     setSelectedEdgeId(null);
@@ -228,20 +304,124 @@ function FlowWorkspace({
 
   const rfEdges = useMemo<CableFlowEdge[]>(() => {
     const kindOf = new Map(graph.nodes.map((n) => [n.id, n.kind]));
-    return graph.cables.map((c) => ({
-      id: c.id,
-      source: c.from,
-      target: c.to,
-      sourceHandle: handleId(kindOf.get(c.from), c.from_port, "out"),
-      targetHandle: handleId(kindOf.get(c.to), c.to_port, "in"),
-      type: "cable",
-      selected: c.id === selectedEdgeId,
-      data:
-        c.id === selectedEdgeId
-          ? { tap: cableTap ?? undefined, onDisconnect: handleDisconnect }
-          : {},
-    }));
-  }, [graph.cables, graph.nodes, selectedEdgeId, cableTap, handleDisconnect]);
+    return graph.cables.map((c) => {
+      const isSelected = c.id === selectedEdgeId;
+      const isInsertTarget = c.id === insertState?.edgeId;
+      return {
+        id: c.id,
+        source: c.from,
+        target: c.to,
+        sourceHandle: handleIdOf(kindOf.get(c.from), c.from_port, "out"),
+        targetHandle: handleIdOf(kindOf.get(c.to), c.to_port, "in"),
+        type: "cable",
+        selected: isSelected,
+        zIndex: isInsertTarget ? 2000 : undefined,
+        data:
+          isSelected || isInsertTarget
+            ? {
+                tap: isSelected ? cableTap ?? undefined : undefined,
+                onDisconnect: isSelected ? handleDisconnect : undefined,
+                insertTarget: isInsertTarget,
+              }
+            : {},
+      };
+    });
+  }, [graph.cables, graph.nodes, selectedEdgeId, insertState?.edgeId, cableTap, handleDisconnect]);
+
+  const activeOrigin = useMemo<ConnectOrigin | null>(() => {
+    if (dragFrom) return dragFrom;
+    if (clickStartHandle) {
+      return {
+        nodeId: clickStartHandle.nodeId,
+        handleId: clickStartHandle.id ?? null,
+        handleType: clickStartHandle.type,
+      };
+    }
+    return null;
+  }, [dragFrom, clickStartHandle]);
+
+  const insertNodeId = insertState?.nodeId ?? null;
+  const deleteNodeId = trashHover ? draggingNodeId : null;
+  const connectGuide = useMemo<ConnectGuide>(() => {
+    if (!activeOrigin) {
+      return { origin: null, insertNodeId, deleteNodeId, handleClass: () => "" };
+    }
+    const validTargets = new Set<string>();
+    const originPort = portOf(activeOrigin.handleId);
+    const handlesOf = (n: GraphNode): Array<{ id: string | null; type: "source" | "target" }> => {
+      if (n.kind === "input") return [{ id: null, type: "source" }];
+      if (n.kind === "output") return [{ id: null, type: "target" }];
+      if (n.kind === "switcher") {
+        return [
+          { id: "in", type: "target" },
+          { id: "out", type: "source" },
+          ...Array.from({ length: LOOPS }, (_, l) => ({
+            id: `send${l + 1}`,
+            type: "source" as const,
+          })),
+          ...Array.from({ length: LOOPS }, (_, l) => ({
+            id: `ret${l + 1}`,
+            type: "target" as const,
+          })),
+        ];
+      }
+      return [
+        { id: null, type: "target" },
+        { id: null, type: "source" },
+      ];
+    };
+
+    for (const n of graph.nodes) {
+      for (const h of handlesOf(n)) {
+        if (h.type === activeOrigin.handleType) continue;
+        const ok =
+          activeOrigin.handleType === "source"
+            ? canConnectInGraph(
+                graph,
+                activeOrigin.nodeId,
+                originPort,
+                n.id,
+                portOf(h.id),
+                reconnectingEdgeId,
+              )
+            : canConnectInGraph(
+                graph,
+                n.id,
+                portOf(h.id),
+                activeOrigin.nodeId,
+                originPort,
+                reconnectingEdgeId,
+              );
+        if (ok) validTargets.add(`${n.id}:${h.type}:${portOf(h.id)}`);
+      }
+    }
+
+    return {
+      origin: activeOrigin,
+      insertNodeId,
+      deleteNodeId,
+      handleClass: (nodeId, handleId, handleType) => {
+        const p = portOf(handleId);
+        if (
+          nodeId === activeOrigin.nodeId &&
+          p === originPort &&
+          handleType === activeOrigin.handleType
+        ) {
+          return "is-connect-origin";
+        }
+        return validTargets.has(`${nodeId}:${handleType}:${p}`)
+          ? "is-connect-valid"
+          : "is-connect-invalid";
+      },
+    };
+  }, [activeOrigin, deleteNodeId, graph, insertNodeId, reconnectingEdgeId]);
+
+  const isInTrash = useCallback((e: React.MouseEvent | MouseEvent | TouchEvent) => {
+    const rect = trashZoneRef.current?.getBoundingClientRect();
+    const pos = pointerClientPos(e);
+    if (!rect || !pos) return false;
+    return pos.x >= rect.left && pos.x <= rect.right && pos.y >= rect.top && pos.y <= rect.bottom;
+  }, []);
 
   const onNodesChange = useCallback<OnNodesChange<PedalFlowNode>>((changes) => {
     // 選択・削除は専用操作で扱うため、位置やサイズ変更だけを反映する
@@ -255,15 +435,118 @@ function FlowWorkspace({
     (_e, node) => {
       draggingNodeIdsRef.current.add(node.id);
       dragStartPosRef.current.set(node.id, { x: node.position.x, y: node.position.y });
+      setDraggingNodeId(node.id);
+      trashHoverRef.current = false;
+      setTrashHover(false);
+
+      const gNode = graph.nodes.find((n) => n.id === node.id);
+      const eligible =
+        gNode &&
+        gNode.kind !== "input" &&
+        gNode.kind !== "output" &&
+        gNode.kind !== "switcher" &&
+        !graph.cables.some((c) => c.from === node.id || c.to === node.id);
+      if (eligible) {
+        const internal = reactFlow.getInternalNode(node.id);
+        dragNodeSizeRef.current = {
+          width: internal?.measured.width ?? 160,
+          height: internal?.measured.height ?? 100,
+        };
+        dragCableSamplesRef.current = precomputeCableSamples(graph, reactFlow.getInternalNode);
+      } else {
+        dragCableSamplesRef.current = null;
+      }
+      insertTargetRef.current = null;
+      setInsertState(null);
     },
-    [draggingNodeIdsRef],
+    [draggingNodeIdsRef, graph, reactFlow],
+  );
+
+  const onNodeDrag: OnNodeDrag<PedalFlowNode> = useCallback(
+    (e, node) => {
+      const overTrash = isInTrash(e);
+      if (overTrash !== trashHoverRef.current) {
+        trashHoverRef.current = overTrash;
+        setTrashHover(overTrash);
+      }
+      if (overTrash) {
+        if (insertTargetRef.current !== null) {
+          insertTargetRef.current = null;
+          setInsertState(null);
+        }
+        return;
+      }
+
+      const samples = dragCableSamplesRef.current;
+      if (!samples || samples.length === 0) return;
+      const hit = findInsertTargetEdge(
+        {
+          x: node.position.x,
+          y: node.position.y,
+          width: dragNodeSizeRef.current.width,
+          height: dragNodeSizeRef.current.height,
+        },
+        samples,
+      );
+      if (hit !== insertTargetRef.current) {
+        insertTargetRef.current = hit;
+        setInsertState(hit ? { edgeId: hit, nodeId: node.id } : null);
+      }
+    },
+    [isInTrash],
   );
 
   const onNodeDragStop: OnNodeDrag<PedalFlowNode> = useCallback(
-    (_e, node) => {
+    (e, node) => {
       draggingNodeIdsRef.current.delete(node.id);
       const start = dragStartPosRef.current.get(node.id);
       dragStartPosRef.current.delete(node.id);
+      const droppedInTrash = trashHoverRef.current || isInTrash(e);
+      const insertEdgeId = insertTargetRef.current;
+      setDraggingNodeId(null);
+      trashHoverRef.current = false;
+      setTrashHover(false);
+      dragCableSamplesRef.current = null;
+      insertTargetRef.current = null;
+      setInsertState(null);
+
+      if (droppedInTrash) {
+        onSend({ t: "remove_node", id: node.id });
+        setSelectedNodeId((prev) => (prev === node.id ? null : prev));
+        return;
+      }
+
+      if (insertEdgeId) {
+        const targetCable = graph.cables.find((c) => c.id === insertEdgeId);
+        onSend({
+          t: "move_node",
+          id: node.id,
+          x: Math.round(node.position.x),
+          y: Math.round(node.position.y),
+        });
+        if (targetCable) {
+          onSend({
+            t: "rewire",
+            remove: [targetCable.id],
+            add: [
+              {
+                from: targetCable.from,
+                from_port: targetCable.from_port ?? "",
+                to: node.id,
+                to_port: "",
+              },
+              {
+                from: node.id,
+                from_port: "",
+                to: targetCable.to,
+                to_port: targetCable.to_port ?? "",
+              },
+            ],
+          });
+        }
+        return;
+      }
+
       if (
         start &&
         Math.abs(node.position.x - start.x) < 0.5 &&
@@ -278,28 +561,22 @@ function FlowWorkspace({
         y: Math.round(node.position.y),
       });
     },
-    [draggingNodeIdsRef, onSend],
+    [draggingNodeIdsRef, graph.cables, isInTrash, onSend],
   );
 
   const isValidConnection: IsValidConnection<CableFlowEdge> = useCallback(
     (conn) => {
       if (!conn.source || !conn.target) return false;
-      const src = graph.nodes.find((n) => n.id === conn.source);
-      const dst = graph.nodes.find((n) => n.id === conn.target);
-      // スイッチャーは、自分の SEND から RETURN へつなげる（ループになるかはサーバーが確かめる）
-      if (conn.source === conn.target && src?.kind !== "switcher") return false;
-      if (src?.kind === "output" || dst?.kind === "input") return false;
-      const fromPort = portOf(conn.sourceHandle);
-      const toPort = portOf(conn.targetHandle);
-      return !graph.cables.some(
-        (c) =>
-          c.from === conn.source &&
-          c.to === conn.target &&
-          (c.from_port ?? "") === fromPort &&
-          (c.to_port ?? "") === toPort,
+      return canConnectInGraph(
+        graph,
+        conn.source,
+        portOf(conn.sourceHandle),
+        conn.target,
+        portOf(conn.targetHandle),
+        reconnectingEdgeId,
       );
     },
-    [graph.cables, graph.nodes],
+    [graph, reconnectingEdgeId],
   );
 
   const onConnect = useCallback(
@@ -316,8 +593,113 @@ function FlowWorkspace({
     [onSend],
   );
 
+  const onConnectStart = useCallback(() => {
+    updateConnectionClickStart(null);
+  }, [updateConnectionClickStart]);
+
+  const onConnectEnd = useCallback<OnConnectEnd>(
+    (_e, connectionState) => {
+      if (reconnectingRef.current) return;
+      if (
+        connectionState.isValid ||
+        connectionState.toHandle ||
+        !connectionState.fromHandle ||
+        !connectionState.to
+      ) {
+        return;
+      }
+      const fh = connectionState.fromHandle;
+      const x = fh.type === "source" ? connectionState.to.x : connectionState.to.x - 160;
+      const y = connectionState.to.y - 50;
+      setPendingDropLink({
+        x: Math.round(x),
+        y: Math.round(y),
+        fromNodeId: fh.nodeId,
+        fromHandleId: fh.id ?? null,
+        fromHandleType: fh.type,
+      });
+      setBrowserOpen(true);
+    },
+    [],
+  );
+
+  const onReconnectStart = useCallback(
+    (_e: React.MouseEvent, edge: CableFlowEdge) => {
+      reconnectingRef.current = { edgeId: edge.id, succeeded: false };
+      setReconnectingEdgeId(edge.id);
+      setSelectedEdgeId((prev) => (prev === edge.id ? null : prev));
+      updateConnectionClickStart(null);
+    },
+    [updateConnectionClickStart],
+  );
+
+  const onReconnect: OnReconnect<CableFlowEdge> = useCallback(
+    (oldEdge, newConn) => {
+      if (reconnectingRef.current) reconnectingRef.current.succeeded = true;
+      if (!newConn.source || !newConn.target) return;
+      const fromPort = portOf(newConn.sourceHandle);
+      const toPort = portOf(newConn.targetHandle);
+      if (
+        newConn.source === oldEdge.source &&
+        newConn.target === oldEdge.target &&
+        fromPort === portOf(oldEdge.sourceHandle) &&
+        toPort === portOf(oldEdge.targetHandle)
+      ) {
+        return;
+      }
+      onSend({
+        t: "rewire",
+        remove: [oldEdge.id],
+        add: [
+          {
+            from: newConn.source,
+            to: newConn.target,
+            from_port: fromPort,
+            to_port: toPort,
+          },
+        ],
+      });
+    },
+    [onSend],
+  );
+
+  const onReconnectEnd = useCallback(
+    (
+      _e: MouseEvent | TouchEvent,
+      edge: CableFlowEdge,
+      _handleType: "source" | "target",
+      connectionState: { toHandle: unknown },
+    ) => {
+      const rec = reconnectingRef.current;
+      reconnectingRef.current = null;
+      setReconnectingEdgeId(null);
+      if (rec?.succeeded) return;
+      if (!connectionState.toHandle) {
+        onSend({ t: "disconnect", id: edge.id });
+      }
+    },
+    [onSend],
+  );
+
   const handleAddNode = useCallback(
     (kind: string) => {
+      if (pendingDropLink) {
+        const link: NodeLink =
+          pendingDropLink.fromHandleType === "source"
+            ? { from: pendingDropLink.fromNodeId, from_port: portOf(pendingDropLink.fromHandleId) }
+            : { to: pendingDropLink.fromNodeId, to_port: portOf(pendingDropLink.fromHandleId) };
+        onSend({
+          t: "add_node",
+          kind,
+          x: pendingDropLink.x,
+          y: pendingDropLink.y,
+          link,
+        });
+        setPendingDropLink(null);
+        setBrowserOpen(false);
+        return;
+      }
+
       const rect = canvasWrapRef.current?.getBoundingClientRect();
       const base = rect
         ? reactFlow.screenToFlowPosition({
@@ -345,7 +727,7 @@ function FlowWorkspace({
       });
       setBrowserOpen(false);
     },
-    [graph.nodes, onSend, reactFlow],
+    [graph.nodes, onSend, pendingDropLink, reactFlow],
   );
 
   const selectedNode = useMemo(
@@ -386,55 +768,134 @@ function FlowWorkspace({
 
       <div className="canvas-wrap" ref={canvasWrapRef}>
         <NodeLiveContext.Provider value={nodeLive}>
-          <PedalDefs />
-          <ReactFlow
-            nodes={rfNodes}
-            edges={rfEdges}
-            nodeTypes={NODE_TYPES}
-            edgeTypes={EDGE_TYPES}
-            onNodesChange={onNodesChange}
-            onNodeDragStart={onNodeDragStart}
-            onNodeDragStop={onNodeDragStop}
-            onNodeClick={(_e, node) => handleNodeTap(node.id)}
-            onEdgeClick={(e, edge) => {
-              setCableTap(reactFlow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
-              setSelectedEdgeId(edge.id);
-              setSelectedNodeId(null);
-            }}
-            onPaneClick={() => {
-              setSelectedNodeId(null);
-              setSelectedEdgeId(null);
-            }}
-            onConnect={onConnect}
-            isValidConnection={isValidConnection}
-            connectionRadius={32}
-            nodeDragThreshold={6}
-            panOnDrag
-            zoomOnPinch
-            zoomOnDoubleClick={false}
-            deleteKeyCode={null}
-            minZoom={0.35}
-            maxZoom={2.5}
-            className="dark"
-            proOptions={{ hideAttribution: true }}
-          >
-            <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#26303b" />
-          </ReactFlow>
+          <ConnectGuideContext.Provider value={connectGuide}>
+            <PedalDefs />
+            <ReactFlow
+              nodes={rfNodes}
+              edges={rfEdges}
+              nodeTypes={NODE_TYPES}
+              edgeTypes={EDGE_TYPES}
+              connectionLineComponent={CableConnectionLine}
+              onNodesChange={onNodesChange}
+              onNodeDragStart={onNodeDragStart}
+              onNodeDrag={onNodeDrag}
+              onNodeDragStop={onNodeDragStop}
+              onNodeClick={(e, node) => {
+                if ((e.target as Element).closest(".react-flow__handle")) return;
+                if (clickStartHandle) {
+                  updateConnectionClickStart(null);
+                  return;
+                }
+                handleNodeTap(node.id);
+              }}
+              onEdgeClick={(e, edge) => {
+                if (clickStartHandle) updateConnectionClickStart(null);
+                setCableTap(reactFlow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
+                setSelectedEdgeId(edge.id);
+                setSelectedNodeId(null);
+              }}
+              onPaneClick={() => {
+                setSelectedNodeId(null);
+                setSelectedEdgeId(null);
+              }}
+              onConnect={onConnect}
+              onConnectStart={onConnectStart}
+              onConnectEnd={onConnectEnd}
+              edgesReconnectable
+              reconnectRadius={22}
+              onReconnectStart={onReconnectStart}
+              onReconnect={onReconnect}
+              onReconnectEnd={onReconnectEnd}
+              connectOnClick
+              isValidConnection={isValidConnection}
+              connectionRadius={32}
+              connectionDragThreshold={8}
+              nodeDragThreshold={6}
+              panOnDrag
+              zoomOnPinch
+              zoomOnDoubleClick={false}
+              deleteKeyCode={null}
+              minZoom={0.35}
+              maxZoom={2.5}
+              className="dark"
+              proOptions={{ hideAttribution: true }}
+            >
+              <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#26303b" />
+            </ReactFlow>
+          </ConnectGuideContext.Provider>
         </NodeLiveContext.Provider>
+
+        {clickStartHandle && (
+          <div className="tap-connect-hint" role="status">
+            <span>つなぐ先の端子をタップ（同じ端子・空白で取消）</span>
+            <button
+              type="button"
+              className="tap-connect-cancel"
+              onClick={() => updateConnectionClickStart(null)}
+            >
+              取消
+            </button>
+          </div>
+        )}
 
         <button
           type="button"
           className="fit-view-button"
           onClick={() => void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: 250 })}
-          aria-label="置いた機材が全部見えるところへ戻る"
+          aria-label="全体を表示"
+          title="全体を表示"
         >
-          ◎ 中心へ
+          <svg
+            viewBox="0 0 24 24"
+            className="fit-view-icon"
+            aria-hidden="true"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M4 9V5a1 1 0 0 1 1-1h4" />
+            <path d="M15 4h4a1 1 0 0 1 1 1v4" />
+            <path d="M20 15v4a1 1 0 0 1-1 1h-4" />
+            <path d="M9 20H5a1 1 0 0 1-1-1v-4" />
+          </svg>
         </button>
+
+        {/* iOS Safari でタップが効かなくなるのを防ぐため、出し入れせずクラスで切り替える */}
+        <div
+          ref={trashZoneRef}
+          className={`trash-zone ${draggingNodeId ? "is-visible" : ""} ${trashHover ? "is-over" : ""}`}
+          aria-label="離すと消す"
+          aria-hidden={!draggingNodeId}
+        >
+          <div className="trash-zone-inner">
+            <svg
+              viewBox="0 0 24 24"
+              className="trash-zone-icon"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M3 6h18" />
+              <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+              <path d="M5 6l1 14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-14" />
+              <line x1="10" y1="11" x2="10" y2="17" />
+              <line x1="14" y1="11" x2="14" y2="17" />
+            </svg>
+          </div>
+        </div>
 
         <button
           type="button"
           className="fab-add"
-          onClick={() => setBrowserOpen(true)}
+          onClick={() => {
+            setPendingDropLink(null);
+            setBrowserOpen(true);
+          }}
           aria-label="機材を追加"
         >
           ＋
@@ -474,8 +935,18 @@ function FlowWorkspace({
       {browserOpen && (
         <GearBrowser
           catalog={state.catalog}
+          linkDirection={
+            pendingDropLink
+              ? pendingDropLink.fromHandleType === "source"
+                ? "from_source"
+                : "from_target"
+              : undefined
+          }
           onSelect={handleAddNode}
-          onClose={() => setBrowserOpen(false)}
+          onClose={() => {
+            setBrowserOpen(false);
+            setPendingDropLink(null);
+          }}
         />
       )}
 

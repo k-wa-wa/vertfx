@@ -3,6 +3,32 @@ import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type { DeviceInfo, GraphNode, ParamSpec, Product, Status } from "./api";
 import { formatInputPort, formatOutputPort, genreToneClass, parsePort, toNorm } from "./params";
 
+/**
+ * 接続中（ドラッグ・差し替え・タップでつなぐ）の端子の案内。
+ * 開始と終了のときだけ変わるので、10Hz の計測値とは別の Context に分ける
+ */
+export interface ConnectOrigin {
+  nodeId: string;
+  handleId: string | null;
+  handleType: "source" | "target";
+}
+
+export interface ConnectGuide {
+  origin: ConnectOrigin | null;
+  /** 割り込み挿入でケーブルの上に重なっているドラッグ中のノード id */
+  insertNodeId: string | null;
+  /** ゴミ箱の上に重なっているドラッグ中のノード id */
+  deleteNodeId: string | null;
+  handleClass: (nodeId: string, handleId: string | null, handleType: "source" | "target") => string;
+}
+
+export const ConnectGuideContext = createContext<ConnectGuide>({
+  origin: null,
+  insertNodeId: null,
+  deleteNodeId: null,
+  handleClass: () => "",
+});
+
 /** 配線が変わったときだけ変わるもの（React Flow に渡す） */
 export interface PedalNodeData extends Record<string, unknown> {
   node: GraphNode;
@@ -132,6 +158,12 @@ export function PedalDefs() {
           <stop offset="0.55" stopColor="#cbb06d" />
           <stop offset="1" stopColor="#8f7236" />
         </radialGradient>
+        <linearGradient id="cable-plug-cap" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#f3f6f9" />
+          <stop offset="0.32" stopColor="#c4cdd6" />
+          <stop offset="0.72" stopColor="#727c88" />
+          <stop offset="1" stopColor="#a7b1bc" />
+        </linearGradient>
       </defs>
     </svg>
   );
@@ -195,14 +227,62 @@ function PedalKnob({
   );
 }
 
-export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProps<PedalFlowNode>) {
-  const live = useContext(NodeLiveContext);
-  const { node, product } = d;
+interface PedalBoxIo {
+  portLabel: string;
+  subLabel?: string;
+  ledActive: boolean;
+  peakDb?: number;
+  limiterDb?: number;
+  listening: boolean;
+  load?: number;
+}
+
+interface PedalBoxProps {
+  node: GraphNode;
+  product?: Product;
+  selected?: boolean;
+  isInsertReady?: boolean;
+  isDeleteTarget?: boolean;
+  inHandleClass?: string;
+  outHandleClass?: string;
+  debug?: boolean;
+  ioData?: PedalBoxIo;
+  preview?: boolean;
+  onLongPress?: (id: string) => void;
+}
+
+function defaultNodeForProduct(product: Product): GraphNode {
+  const params: Record<string, number> = {};
+  for (const p of product.params) params[p.id] = p.default;
+  return {
+    id: `preview-${product.id}`,
+    kind: product.id,
+    x: 0,
+    y: 0,
+    bypass: false,
+    params,
+    port: product.id === "input" ? "wav" : product.id === "output" ? "browser" : "",
+    sample: "",
+  };
+}
+
+/** キャンバスの箱と一覧の見本で共有するペダル・アンプ・キャビ・入出力の描画 */
+function PedalBox({
+  node,
+  product,
+  selected = false,
+  isInsertReady = false,
+  isDeleteTarget = false,
+  inHandleClass = "",
+  outHandleClass = "",
+  debug = false,
+  ioData,
+  preview = false,
+  onLongPress,
+}: PedalBoxProps) {
   const isInput = node.kind === "input";
   const isOutput = node.kind === "output";
   const isEffect = !isInput && !isOutput;
-  const load = live.status?.node_loads?.[node.id];
-  const data = { ...d, ...(isEffect ? {} : ioView(node, live)) };
   const isMissing = Boolean(node.missing);
 
   const genre = isInput || isOutput ? "io" : product?.genre;
@@ -226,10 +306,10 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
     ? false
     : isEffect
       ? !node.bypass
-      : Boolean(data.ledActive);
+      : Boolean(ioData?.ledActive);
 
-  const peakDb = data.peakDb ?? -120;
-  const limiterDb = data.limiterDb ?? 0;
+  const peakDb = ioData?.peakDb ?? -120;
+  const limiterDb = ioData?.limiterDb ?? 0;
   const limiting = limiterDb < -0.1;
 
   const ledTitle = isEffect ? (node.bypass ? "OFF" : "ON") : ledOn ? "有効" : "停止";
@@ -243,35 +323,43 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
     press.current = null;
   };
 
+  const pointerHandlers = preview
+    ? {}
+    : {
+        onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+          if (!e.isPrimary || (e.target as Element).closest(".react-flow__handle")) return;
+          cancelPress();
+          longPressed.current = false;
+          press.current = {
+            x: e.clientX,
+            y: e.clientY,
+            timer: window.setTimeout(() => {
+              press.current = null;
+              longPressed.current = true;
+              onLongPress?.(node.id);
+            }, LONG_PRESS_MS),
+          };
+        },
+        onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
+          const p = press.current;
+          if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > LONG_PRESS_SLOP_PX) {
+            cancelPress();
+          }
+        },
+        onPointerUp: cancelPress,
+        onPointerCancel: cancelPress,
+        onClickCapture: (e: React.MouseEvent<HTMLDivElement>) => {
+          if (longPressed.current) {
+            longPressed.current = false;
+            e.stopPropagation();
+          }
+        },
+        onContextMenu: (e: React.MouseEvent<HTMLDivElement>) => e.preventDefault(),
+      };
+
   return (
     <div
-      onPointerDown={(e) => {
-        if (!e.isPrimary || (e.target as Element).closest(".react-flow__handle")) return;
-        cancelPress();
-        longPressed.current = false;
-        press.current = {
-          x: e.clientX,
-          y: e.clientY,
-          timer: window.setTimeout(() => {
-            press.current = null;
-            longPressed.current = true;
-            data.onLongPress?.(node.id);
-          }, LONG_PRESS_MS),
-        };
-      }}
-      onPointerMove={(e) => {
-        const p = press.current;
-        if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > LONG_PRESS_SLOP_PX) cancelPress();
-      }}
-      onPointerUp={cancelPress}
-      onPointerCancel={cancelPress}
-      onClickCapture={(e) => {
-        if (longPressed.current) {
-          longPressed.current = false;
-          e.stopPropagation();
-        }
-      }}
-      onContextMenu={(e) => e.preventDefault()}
+      {...pointerHandlers}
       className={[
         "pedal-node",
         toneClass,
@@ -279,19 +367,21 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
         isAmp ? "is-amp" : "",
         isCab ? "is-cab" : "",
         productClass,
-        live.debug ? "is-debug" : "",
+        debug ? "is-debug" : "",
         node.bypass && isEffect ? "is-bypass" : "",
         isMissing ? "is-missing" : "",
+        isInsertReady ? "is-insert-ready" : "",
+        isDeleteTarget ? "is-delete-target" : "",
         selected ? "is-selected" : "",
       ]
         .filter(Boolean)
         .join(" ")}
     >
-      {!isInput && (
+      {!preview && !isInput && (
         <Handle
           type="target"
           position={Position.Left}
-          className="pedal-handle pedal-handle-in"
+          className={`pedal-handle pedal-handle-in ${inHandleClass}`}
           aria-label="入力端子"
         />
       )}
@@ -303,9 +393,9 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
         />
         <span className="pedal-node-title">{title}</span>
         {/* 計測値で出し入れせず、いつも置いておく（iOS でタップが効かなくなるのを防ぐ） */}
-        {isEffect && (
-          <span className={`pedal-node-load ${load !== undefined && load >= 0.3 ? "warn" : ""}`}>
-            {load !== undefined ? formatLoad(load) : "—"}
+        {!preview && isEffect && (
+          <span className={`pedal-node-load ${ioData?.load !== undefined && ioData.load >= 0.3 ? "warn" : ""}`}>
+            {ioData?.load !== undefined ? formatLoad(ioData.load) : "—"}
           </span>
         )}
       </div>
@@ -315,11 +405,11 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
           <div className="pedal-missing-tag">見つからない</div>
         ) : isInput ? (
           <div className="pedal-io-info">
-            <div className="pedal-io-value" title={data.portLabel}>
-              <span className="pedal-io-port">{data.portLabel ?? "入力未設定"}</span>
-              {data.subLabel && (
+            <div className="pedal-io-value" title={ioData?.portLabel}>
+              <span className="pedal-io-port">{ioData?.portLabel ?? "WAV"}</span>
+              {ioData?.subLabel && (
                 <span className={`io-state-pill ${ledOn ? "on" : ""}`}>
-                  {data.subLabel}
+                  {ioData.subLabel}
                 </span>
               )}
             </div>
@@ -337,15 +427,15 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
           </div>
         ) : isOutput ? (
           <div className="pedal-io-info">
-            <div className="pedal-io-value" title={data.portLabel}>
-              <span className="pedal-io-port">{data.portLabel ?? "出力未設定"}</span>
-              {data.listening && (
+            <div className="pedal-io-value" title={ioData?.portLabel}>
+              <span className="pedal-io-port">{ioData?.portLabel ?? "ブラウザ"}</span>
+              {ioData?.listening && (
                 <span className="listen-pill on" title="この端末で聴いている">
                   🎧
                 </span>
               )}
-              {!data.listening && data.subLabel && (
-                <span className="io-state-pill">{data.subLabel}</span>
+              {!ioData?.listening && ioData?.subLabel && (
+                <span className="io-state-pill">{ioData.subLabel}</span>
               )}
             </div>
             <div className="node-meter">
@@ -408,14 +498,64 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
         )}
       </div>
 
-      {!isOutput && (
+      {!preview && !isOutput && (
         <Handle
           type="source"
           position={Position.Right}
-          className="pedal-handle pedal-handle-out"
+          className={`pedal-handle pedal-handle-out ${outHandleClass}`}
           aria-label="出力端子"
         />
       )}
     </div>
+  );
+}
+
+/** 機材一覧で使う、端子と計測値を持たない見本表示 */
+export const PedalPreview = memo(function PedalPreview({ product }: { product: Product }) {
+  const node = defaultNodeForProduct(product);
+  const ioData =
+    product.id === "input"
+      ? {
+          portLabel: "WAV",
+          subLabel: "入力",
+          ledActive: false,
+          peakDb: -120,
+          limiterDb: undefined,
+          listening: false,
+        }
+      : product.id === "output"
+        ? {
+            portLabel: "ブラウザ",
+            subLabel: "出力",
+            ledActive: false,
+            peakDb: -120,
+            limiterDb: 0,
+            listening: false,
+          }
+        : undefined;
+  return <PedalBox node={node} product={product} ioData={ioData} preview />;
+});
+
+export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProps<PedalFlowNode>) {
+  const live = useContext(NodeLiveContext);
+  const guide = useContext(ConnectGuideContext);
+  const { node, product } = d;
+  const isEffect = node.kind !== "input" && node.kind !== "output";
+  const io = isEffect ? undefined : ioView(node, live);
+  const load = live.status?.node_loads?.[node.id];
+
+  return (
+    <PedalBox
+      node={node}
+      product={product}
+      selected={selected}
+      isInsertReady={guide.insertNodeId === node.id}
+      isDeleteTarget={guide.deleteNodeId === node.id}
+      inHandleClass={guide.handleClass(node.id, null, "target")}
+      outHandleClass={guide.handleClass(node.id, null, "source")}
+      debug={live.debug}
+      ioData={io ? { ...io, load } : { portLabel: "", subLabel: undefined, ledActive: false, peakDb: undefined, limiterDb: undefined, listening: false, load }}
+      onLongPress={d.onLongPress}
+    />
   );
 });

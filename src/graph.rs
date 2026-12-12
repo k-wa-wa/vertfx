@@ -52,6 +52,28 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
+#[derive(Clone, Debug, Deserialize)]
+pub struct CableSpec {
+    pub from: String,
+    pub to: String,
+    /// from の出力端子。空は普通の出力（OUT）。スイッチャーのループの SEND は send1..send4
+    #[serde(default)]
+    pub from_port: String,
+    /// to の入力端子。空は普通の入力（IN）。スイッチャーのループの RETURN は ret1..ret4
+    #[serde(default)]
+    pub to_port: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct NodeLink {
+    pub from: Option<String>,
+    #[serde(default)]
+    pub from_port: String,
+    pub to: Option<String>,
+    #[serde(default)]
+    pub to_port: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Cable {
     pub id: String,
@@ -282,6 +304,17 @@ impl GraphStore {
     }
 
     pub fn add_node(&self, kind: &str, x: f64, y: f64) -> Result<String> {
+        self.add_node_with_link(kind, x, y, None)
+    }
+
+    /// ノードを置き、必要なら既存の端子と同時につなぐ（つなげなければ置かずにエラーにする）
+    pub fn add_node_with_link(
+        &self,
+        kind: &str,
+        x: f64,
+        y: f64,
+        link: Option<&NodeLink>,
+    ) -> Result<String> {
         if self.res.params_of(kind).is_none() {
             bail!("知らない製品: {kind}");
         }
@@ -301,18 +334,58 @@ impl GraphStore {
         // 部品は重いことがあるので、ロックの外で作る
         let (slot_box, tap) = self.make_slot(kind, "", shared.clone());
         let mut g = self.inner.lock().unwrap();
-        let slot = g
-            .free
-            .pop()
-            .ok_or_else(|| anyhow!("置けるのは {MAX_NODES} 個まで"))?;
-        g.file.next_id += 1;
-        let id = format!("n{}", g.file.next_id);
+        if g.free.is_empty() {
+            bail!("置けるのは {MAX_NODES} 個まで");
+        }
+        let mut next_id = g.file.next_id + 1;
+        let id = format!("n{next_id}");
         desc.id = id.clone();
+
+        let mut cables = g.file.cables.clone();
+        let mut added_cables = false;
+        if let Some(link) = link
+            && (link.from.is_some() || link.to.is_some())
+        {
+            let mut nodes = g.file.nodes.clone();
+            nodes.push(desc.clone());
+            if let Some(from) = &link.from {
+                push_cable(
+                    &nodes,
+                    &mut cables,
+                    &mut next_id,
+                    &CableSpec {
+                        from: from.clone(),
+                        to: id.clone(),
+                        from_port: link.from_port.clone(),
+                        to_port: String::new(),
+                    },
+                )?;
+                added_cables = true;
+            }
+            if let Some(to) = &link.to {
+                push_cable(
+                    &nodes,
+                    &mut cables,
+                    &mut next_id,
+                    &CableSpec {
+                        from: id.clone(),
+                        to: to.clone(),
+                        from_port: String::new(),
+                        to_port: link.to_port.clone(),
+                    },
+                )?;
+                added_cables = true;
+            }
+        }
+
+        let slot = g.free.pop().expect("空きスロットがある");
+        g.file.next_id = next_id;
         g.file.nodes.push(desc);
+        g.file.cables = cables;
         g.live.insert(id.clone(), Live { slot, shared });
         let running = g.link.is_some();
         let mut r = send(&mut g, Cmd::Install(slot, slot_box));
-        if r.is_ok() && running && (kind == INPUT || kind == OUTPUT) {
+        if r.is_ok() && running && (kind == INPUT || kind == OUTPUT || added_cables) {
             // 入出力は、つないでいなくても計算する順番に載る（エフェクトは、つなぐまで載らない）
             let topo = compile(&g);
             r = send(&mut g, Cmd::Topo(Box::new(topo)));
@@ -371,42 +444,21 @@ impl GraphStore {
         to_port: &str,
     ) -> Result<String> {
         let mut g = self.inner.lock().unwrap();
-        let kind = |id: &str| {
-            g.file
-                .nodes
-                .iter()
-                .find(|n| n.id == id)
-                .map(|n| n.kind.clone())
-        };
-        let (Some(fk), Some(tk)) = (kind(from), kind(to)) else {
-            bail!("知らないノードをつなごうとした");
-        };
-        if fk == OUTPUT || tk == INPUT {
-            bail!("出力ノードから出す・入力ノードへ入れることはできない");
-        }
-        let (Some((fs, _)), Some(ts)) = (out_port(&fk, from_port), in_port(&tk, to_port)) else {
-            bail!("無い端子: {from}.{from_port} → {to}.{to_port}");
-        };
-        if from == to && fk != SWITCHER {
-            bail!("自分自身にはつなげない");
-        }
-        if g.file.cables.iter().any(|c| {
-            c.from == from && c.to == to && c.from_port == from_port && c.to_port == to_port
-        }) {
-            bail!("もうつながっている");
-        }
-        if reaches(&edges(&g.file.nodes, &g.file.cables), (to, ts), (from, fs)) {
-            bail!("ループになるのでつなげない");
-        }
-        g.file.next_id += 1;
-        let id = format!("c{}", g.file.next_id);
-        g.file.cables.push(Cable {
-            id: id.clone(),
-            from: from.to_string(),
-            to: to.to_string(),
-            from_port: from_port.to_string(),
-            to_port: to_port.to_string(),
-        });
+        let mut cables = g.file.cables.clone();
+        let mut next_id = g.file.next_id;
+        let id = push_cable(
+            &g.file.nodes,
+            &mut cables,
+            &mut next_id,
+            &CableSpec {
+                from: from.to_string(),
+                to: to.to_string(),
+                from_port: from_port.to_string(),
+                to_port: to_port.to_string(),
+            },
+        )?;
+        g.file.cables = cables;
+        g.file.next_id = next_id;
         let topo = compile(&g);
         let r = send(&mut g, Cmd::Topo(Box::new(topo)));
         drop(g);
@@ -428,6 +480,31 @@ impl GraphStore {
         drop(g);
         self.save();
         r
+    }
+
+    /// ケーブルを外してからつなぐのを一度に行う。どれか 1 つでも不正なら何も変えずにエラーにする
+    pub fn rewire(&self, remove: &[String], add: &[CableSpec]) -> Result<Vec<String>> {
+        let mut g = self.inner.lock().unwrap();
+        let mut cables = g.file.cables.clone();
+        let mut next_id = g.file.next_id;
+        for id in remove {
+            let pos = cables
+                .iter()
+                .position(|c| &c.id == id)
+                .ok_or_else(|| anyhow!("知らないケーブル: {id}"))?;
+            cables.remove(pos);
+        }
+        let mut added = Vec::with_capacity(add.len());
+        for spec in add {
+            added.push(push_cable(&g.file.nodes, &mut cables, &mut next_id, spec)?);
+        }
+        g.file.cables = cables;
+        g.file.next_id = next_id;
+        let topo = compile(&g);
+        let r = send(&mut g, Cmd::Topo(Box::new(topo)));
+        drop(g);
+        self.save();
+        r.map(|_| added)
     }
 
     /// つまみを変える。範囲に丸めた値を返す（ファイルへは save_if_dirty でまとめて書く）
@@ -664,6 +741,56 @@ fn node_mut<'a>(g: &'a mut Inner, id: &str) -> Result<&'a mut NodeDesc> {
         .iter_mut()
         .find(|n| n.id == id)
         .ok_or_else(|| anyhow!("知らないノード: {id}"))
+}
+
+/// ケーブルの接続を検証して写しへ追加する
+fn push_cable(
+    nodes: &[NodeDesc],
+    cables: &mut Vec<Cable>,
+    next_id: &mut u64,
+    spec: &CableSpec,
+) -> Result<String> {
+    let kind = |id: &str| nodes.iter().find(|n| n.id == id).map(|n| n.kind.as_str());
+    let (Some(fk), Some(tk)) = (kind(&spec.from), kind(&spec.to)) else {
+        bail!("知らないノードをつなごうとした");
+    };
+    if fk == OUTPUT || tk == INPUT {
+        bail!("出力ノードから出す・入力ノードへ入れることはできない");
+    }
+    let (Some((fs, _)), Some(ts)) = (out_port(fk, &spec.from_port), in_port(tk, &spec.to_port))
+    else {
+        bail!(
+            "無い端子: {}.{} → {}.{}",
+            spec.from,
+            spec.from_port,
+            spec.to,
+            spec.to_port
+        );
+    };
+    if spec.from == spec.to && fk != SWITCHER {
+        bail!("自分自身にはつなげない");
+    }
+    if cables.iter().any(|c| {
+        c.from == spec.from
+            && c.to == spec.to
+            && c.from_port == spec.from_port
+            && c.to_port == spec.to_port
+    }) {
+        bail!("もうつながっている");
+    }
+    if reaches(&edges(nodes, cables), (&spec.to, ts), (&spec.from, fs)) {
+        bail!("ループになるのでつなげない");
+    }
+    *next_id += 1;
+    let id = format!("c{}", *next_id);
+    cables.push(Cable {
+        id: id.clone(),
+        from: spec.from.clone(),
+        to: spec.to.clone(),
+        from_port: spec.from_port.clone(),
+        to_port: spec.to_port.clone(),
+    });
+    Ok(id)
 }
 
 /// 走っている Rig があれば命令を送る（無ければ、次に Rig を作るときに今の配線で作る）
