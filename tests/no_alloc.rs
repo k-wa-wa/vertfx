@@ -98,6 +98,7 @@ fn render_does_not_allocate() {
     let rc = graph.add_node("rcbooster", 0.0, 0.0).unwrap();
     let bb = graph.add_node("bbpreamp", 0.0, 0.0).unwrap();
     let stella = graph.add_node("stella", 0.0, 0.0).unwrap();
+    let zendrive = graph.add_node("zendrive", 0.0, 0.0).unwrap();
     let delay = graph.add_node("delay", 0.0, 0.0).unwrap();
     let reverb = graph.add_node("reverb", 0.0, 0.0).unwrap();
     graph.connect(&eq, &ts).unwrap();
@@ -106,7 +107,8 @@ fn render_does_not_allocate() {
     graph.connect(&ac, &rc).unwrap();
     graph.connect(&rc, &bb).unwrap();
     graph.connect(&bb, &stella).unwrap();
-    graph.connect(&stella, &delay).unwrap();
+    graph.connect(&stella, &zendrive).unwrap();
+    graph.connect(&zendrive, &delay).unwrap();
     graph.connect(&delay, &reverb).unwrap();
     graph.connect(&reverb, out).unwrap();
     // 簡易キャビの出口をループスイッチャーにも通す: ループ 1 に IR、ループ 2 は SEND と RETURN を直結
@@ -159,6 +161,10 @@ fn render_does_not_allocate() {
         g.set_param(&stella, "gain", (i % 10) as f64 / 10.0)
             .unwrap();
         g.set_param(&stella, "treble", (i % 10) as f64 / 10.0)
+            .unwrap();
+        g.set_param(&zendrive, "gain", (i % 10) as f64 / 10.0)
+            .unwrap();
+        g.set_param(&zendrive, "voice", (i % 10) as f64 / 10.0)
             .unwrap();
         g.set_param(&reverb, "decay", 0.5 + (i % 7) as f64).unwrap();
         // スイッチャーのループを踏みかえる

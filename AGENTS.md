@@ -17,6 +17,8 @@ vertfx で作業するエージェント向けのルールである。
 | アンプの測定（出力・THD・速さ・未収束） | `cargo test --release --test amp_probe -- --ignored --nocapture` |
 | TS808 と SPICE の突き合わせ（表を出す） | `cargo test --release --test spice_ts808 -- --nocapture` |
 | TS808 の速さ | `cargo test --release --lib bench_ts808 -- --ignored --nocapture` |
+| Zendrive と SPICE の突き合わせ（表を出す） | `cargo test --release --test spice_zendrive -- --nocapture` |
+| Zendrive の速さ | `cargo test --release --lib bench_zendrive -- --ignored --nocapture` |
 | LTspice の回路図から接続を読み起こす | `python3 scripts/asc_netlist.py <回路図.asc>` |
 | 全体のビルド | `./scripts/build.sh` |
 | Web UI だけビルド | `npm --prefix web run build` |

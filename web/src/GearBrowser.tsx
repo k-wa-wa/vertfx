@@ -54,7 +54,8 @@ function previewRawSize(p: Product): { w: number; h: number } {
     p.id === "acbooster" ||
     p.id === "rcbooster" ||
     p.id === "bbpreamp" ||
-    p.id === "stella"
+    p.id === "stella" ||
+    p.id === "zendrive"
   ) {
     return { w: 132, h: 224 };
   }
