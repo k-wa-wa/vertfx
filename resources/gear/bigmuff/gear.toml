@@ -1,0 +1,8 @@
+[[product]]
+id = "bigmuff"
+name = "Big Muff π"
+subtitle = "Electro-Harmonix V3 · 部品を交換できる回路モデル"
+genre = "drive"
+order = 95
+knob_order = ["volume", "tone", "sustain"]
+dk_solver = true

@@ -42,6 +42,6 @@ export interface ProductSchematic {
   readOnly?: boolean;
   /** 出どころ別の凡例（指定時は表示専用モードで色分け凡例を出す） */
   legend?: SchematicLegendItem[];
-  /** 未選択時の案内文 */
+  /** 未選択時の案内文（省略時は部品番号の一覧から作る） */
   hint?: string;
 }

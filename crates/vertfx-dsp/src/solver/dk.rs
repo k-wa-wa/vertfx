@@ -6,6 +6,7 @@
 //! サンプルごとにニュートン法で解く。
 //!
 //! 可変抵抗（ポット）を動かしたときは行列を組み直す（`set_resistance` → `rebuild`）。
+//! コンデンサの値を変えるとき（部品の交換）も同じく組み直す（`set_capacitance` → `rebuild`）。
 //! 組み直しも 1 サンプルの計算もヒープを確保しない。確保するのは `Dk::new` だけである。
 
 /// 節点の番号。0 は接地
@@ -24,6 +25,10 @@ pub enum Source {
 /// 抵抗の番号（`Dk::set_resistance` で値を変えるときに使う）
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct ResId(usize);
+
+/// コンデンサの番号（`Dk::set_capacitance` で値を変えるときに使う）
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct CapId(usize);
 
 /// 回路図。素子を足していき、最後に `Dk::new` に渡す
 #[derive(Default, Clone, Debug)]
@@ -66,8 +71,10 @@ impl Circuit {
         ResId(self.resistors.len() - 1)
     }
 
-    pub fn capacitor(&mut self, a: Node, b: Node, farads: f64) {
+    pub fn capacitor(&mut self, a: Node, b: Node, farads: f64) -> CapId {
+        assert!(farads > 0.0, "容量は正の値: {farads}");
         self.reactive.push((a, b, farads, false));
+        CapId(self.reactive.len() - 1)
     }
 
     pub fn inductor(&mut self, a: Node, b: Node, henries: f64) {
@@ -308,6 +315,8 @@ pub struct Dk<D: Devices> {
     /// 素子を評価してよい残り回数（呼び出し側がブロックごとに `set_eval_budget` で与える）。
     /// 尽きると、ニュートン法は MIN_EVALS 回で打ち切り、立て直しはせずに前のサンプルの解を保つ
     eval_budget: u64,
+    /// ニュートン法の打ち切りの絶対幅（既定は NEWTON_TOL。`set_newton_tol` で変える）
+    newton_tol: f64,
 }
 
 impl<D: Devices> Dk<D> {
@@ -398,6 +407,7 @@ impl<D: Devices> Dk<D> {
             newton_factors: 0,
             continuations: 0,
             eval_budget: u64::MAX,
+            newton_tol: NEWTON_TOL,
             circuit,
         };
         dk.rebuild();
@@ -408,6 +418,12 @@ impl<D: Devices> Dk<D> {
     /// 素子を評価してよい回数を決める。実時間の処理ではブロックごとに与え、計算量の上限にする
     pub fn set_eval_budget(&mut self, n: u64) {
         self.eval_budget = n;
+    }
+
+    /// ニュートン法の打ち切りの絶対幅（ボルト）を変える。既定の 10µV は実時間の処理に合わせた値で、
+    /// ポート電圧の振れがそれより小さい小信号の測定（SPICE の .ac との突き合わせ）では締める必要がある
+    pub fn set_newton_tol(&mut self, volts: f64) {
+        self.newton_tol = volts;
     }
 
     pub fn sample_rate(&self) -> f64 {
@@ -421,6 +437,20 @@ impl<D: Devices> Dk<D> {
     /// 抵抗の値を変える。反映は `rebuild` を呼んだとき
     pub fn set_resistance(&mut self, id: ResId, ohms: f64) {
         self.res[id.0] = ohms.max(1e-3);
+    }
+
+    /// コンデンサの値を変える。反映は `rebuild` を呼んだとき（次の `step` の前に必ず呼ぶ）。
+    /// 状態 x は「コンパニオンモデルのコンダクタンス × 電圧の履歴」なので、コンダクタンスの比で直し、
+    /// コンデンサの両端の電圧を保ったまま値だけを替える（部品を差し替えた瞬間に電圧が跳ばない）。
+    /// ヒープを確保しない
+    pub fn set_capacitance(&mut self, id: CapId, farads: f64) {
+        let k = id.0;
+        debug_assert!(!self.circuit.reactive[k].3, "CapId はコンデンサだけを指す");
+        let farads = farads.max(1e-15);
+        let g_new = farads * self.fs / THETA;
+        self.x[k] *= g_new / self.g[k];
+        self.g[k] = g_new;
+        self.circuit.reactive[k].2 = farads;
     }
 
     /// 節点の行番号（接地は None）
@@ -721,7 +751,7 @@ impl<D: Devices> Dk<D> {
         let mut converged = false;
         let mut prev_step = f64::INFINITY;
         'outer: for _ in 0..NEWTON_MAX_ITER {
-            if norm < NEWTON_TOL * NEWTON_TOL {
+            if norm < self.newton_tol * self.newton_tol {
                 converged = true;
                 break;
             }
@@ -846,7 +876,7 @@ impl<D: Devices> Dk<D> {
             let step = (vt - v).abs();
             max_step = max_step.max(step);
             if !step.is_finite()
-                || step >= NEWTON_TOL + NEWTON_RTOL * v.abs()
+                || step >= self.newton_tol + NEWTON_RTOL * v.abs()
                 || (limiter.is_some() && vt != proposal)
             {
                 small = false;
@@ -1087,6 +1117,48 @@ mod tests {
         for f in [100.0, 1000.0, 5000.0] {
             let want = 1.0 / (1.0 + (f / 1000.0f64).powi(2)).sqrt();
             let got = sine_gain(&mut dk, f);
+            assert!((got - want).abs() < 0.01, "f={f} want={want} got={got}");
+        }
+    }
+
+    #[test]
+    fn capacitance_change_moves_corner_and_keeps_voltage() {
+        // 直流 1V で充電した RC ローパス（約 1kHz）の容量を 1/4 にすると、角周波数が 4 倍になる。
+        // 替えた瞬間にコンデンサの電圧（出力）は跳ばない
+        let mut c = Circuit::new();
+        let i = c.node("in");
+        let o = c.node("out");
+        let vb = c.node("vb");
+        c.vsource(vb, GND, Source::Dc(1.0));
+        c.vsource(i, vb, Source::Input);
+        c.resistor(i, o, 1e3);
+        let cap = c.capacitor(o, GND, 159.155e-9);
+        c.output(o, GND);
+        let mut dk = Dk::new(c, NoDevices, 96000.0);
+        dk.step(0.0);
+        let before = dk.output(0);
+        dk.set_capacitance(cap, 159.155e-9 / 4.0);
+        dk.rebuild();
+        dk.step(0.0);
+        assert!(
+            (dk.output(0) - before).abs() < 1e-9,
+            "{before} → {}",
+            dk.output(0)
+        );
+        for f in [400.0, 2000.0, 4000.0] {
+            let want = 1.0 / (1.0 + (f / 4000.0f64).powi(2)).sqrt();
+            // 直流の 1V を除いた交流分の利得
+            let n = 48000;
+            let (mut acc, mut accx) = (0.0, 0.0);
+            for t in 0..n {
+                let u = (2.0 * PI * f * t as f64 / 96000.0).sin();
+                dk.step(u);
+                if t > n / 2 {
+                    acc += (dk.output(0) - 1.0).powi(2);
+                    accx += u * u;
+                }
+            }
+            let got = (acc / accx).sqrt();
             assert!((got - want).abs() < 0.01, "f={f} want={want} got={got}");
         }
     }

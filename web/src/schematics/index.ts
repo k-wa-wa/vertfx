@@ -1,6 +1,7 @@
 import type { ParamSpec, Product } from "../api";
 import { isParamDefault } from "../params";
 import { BD2_SCHEMATIC } from "@gear/bd2/schematic";
+import { BIGMUFF_SCHEMATIC } from "@gear/bigmuff/schematic";
 import { MONICA_SCHEMATIC } from "@gear/monica/schematic";
 import { STELLA_SCHEMATIC } from "@gear/stella/schematic";
 import type { ProductSchematic } from "./types";
@@ -15,6 +16,7 @@ export type {
 
 const SCHEMATICS: Record<string, ProductSchematic> = {
   bd2: BD2_SCHEMATIC,
+  bigmuff: BIGMUFF_SCHEMATIC,
   monica: MONICA_SCHEMATIC,
   stella: STELLA_SCHEMATIC,
 };

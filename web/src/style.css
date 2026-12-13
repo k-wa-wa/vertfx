@@ -3165,6 +3165,12 @@ select {
   gap: 8px;
 }
 
+/* 回路図の上の「回路ごと替える」（年代違いの定数など、複数のパーツをまとめて替えるプリセット） */
+.mod-group-presets {
+  padding: 2px 4px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
 .mod-part-footer {
   padding-top: 6px;
   border-top: 1px solid var(--line);
