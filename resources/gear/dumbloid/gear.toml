@@ -1,9 +1,10 @@
 [[product]]
 id = "dumbloid"
 name = "Dumbloid Special"
+face_title = "DUMBLOID"
 subtitle = "Shin's Music · 互換基板の回路モデル"
 genre = "drive"
 order = 80
 knob_order = ["drive", "accent", "tone", "volume"]
-preview_size = [132, 236]
+preview_size = [200, 160]
 dk_solver = true
