@@ -9,8 +9,6 @@
 //! それ以外の形式・設定（A2、FiLM、slimmable、ヘッドの畳み込みなど）は、読み込み時にエラーにする。
 //! 計算は公式と同じ f32 で行う。process はヒープを確保しない。
 
-use std::path::Path;
-
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
@@ -58,18 +56,6 @@ enum Net {
 }
 
 impl NamModel {
-    /// ファイルから読む。name はファイル名（拡張子なし）
-    pub fn load(path: &Path, max_block: usize) -> Result<Self> {
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("NAM のモデルを読めない: {}", path.display()))?;
-        let name = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        Self::from_json(&name, &text, max_block)
-            .with_context(|| format!("NAM のモデルを使えない: {}", path.display()))
-    }
-
     pub fn from_json(name: &str, text: &str, max_block: usize) -> Result<Self> {
         let v: Value = serde_json::from_str(text).context("JSON として読めない")?;
         let arch = v["architecture"]

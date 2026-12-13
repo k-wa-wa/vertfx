@@ -5,8 +5,8 @@ use serde_json::json;
 
 use super::App;
 use super::protocol::{Command, state_json};
-use crate::audio_io::MAX_BUFFER_SIZE;
 use crate::control::{INPUT, NO_INTERFACE, parse_channel};
+use crate::realtime::MAX_BUFFER_SIZE;
 
 fn send_graph(app: &App) {
     let _ = app

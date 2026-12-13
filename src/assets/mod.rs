@@ -1,5 +1,7 @@
 //! 資材（WAV 音源・キャビ IR・NAM モデル）の読み込み（起動時・オフライン用）。
 
+pub mod ir;
+pub mod nam;
 pub mod wav;
 
 use std::path::{Path, PathBuf};
@@ -7,7 +9,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use vertfx_dsp::core::BASE_RATE;
 use vertfx_dsp::core::convolver::Ir;
-use vertfx_dsp::nam::{self, NamModel};
+use vertfx_dsp::nam::{DEFAULT_SAMPLE_RATE, NamModel};
 
 /// IR を読み込む。ディレクトリが無ければ警告して空を返す（キャビは簡易 EQ だけになる）
 pub fn load_irs(dir: &Path) -> Result<Vec<Ir>> {
@@ -18,7 +20,7 @@ pub fn load_irs(dir: &Path) -> Result<Vec<Ir>> {
         );
         return Ok(Vec::new());
     }
-    let irs = Ir::load_dir(dir, BASE_RATE)?;
+    let irs = ir::load_ir_dir(dir, BASE_RATE)?;
     for ir in &irs {
         tracing::info!("IR: {}", ir.name);
     }
@@ -49,7 +51,7 @@ pub fn load_nams(dir: &Path, max_block: usize) -> Result<Vec<NamModel>> {
     paths.sort();
     let mut models = Vec::new();
     for path in paths {
-        let m = match NamModel::load(&path, max_block) {
+        let m = match nam::load_nam(&path, max_block) {
             Ok(m) => m,
             Err(e) => {
                 tracing::warn!("NAM を外す: {e:#}");
@@ -69,7 +71,7 @@ pub fn load_nams(dir: &Path, max_block: usize) -> Result<Vec<NamModel>> {
             None => tracing::info!(
                 "{} にサンプリング周波数が書かれていない。{}Hz とみなす",
                 path.display(),
-                nam::DEFAULT_SAMPLE_RATE
+                DEFAULT_SAMPLE_RATE
             ),
         }
         tracing::info!(

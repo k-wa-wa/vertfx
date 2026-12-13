@@ -1,0 +1,18 @@
+//! Neural Amp Modeler（NAM）のモデル（`.nam`）の読み込み（起動時・オフライン用）。
+
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use vertfx_dsp::nam::NamModel;
+
+/// ファイルから読む。name はファイル名（拡張子なし）
+pub fn load_nam(path: &Path, max_block: usize) -> Result<NamModel> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("NAM のモデルを読めない: {}", path.display()))?;
+    let name = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    NamModel::from_json(&name, &text, max_block)
+        .with_context(|| format!("NAM のモデルを使えない: {}", path.display()))
+}
