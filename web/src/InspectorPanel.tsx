@@ -15,7 +15,7 @@ import {
   presetMatches,
   toNorm,
 } from "./params";
-import { countModifiedParts } from "./schematics";
+import { countModifiedParts, getSchematic } from "./schematics";
 
 const BUFFERS = [80, 150, 300, 600];
 
@@ -43,6 +43,7 @@ interface Props {
   onListenOutput: (nodeId: string) => void;
   onChangeBufferMs: (ms: number) => void;
   onOpenMod: (nodeId: string) => void;
+  onOpenSchematic: (nodeId: string) => void;
 }
 
 /** 入出力のポートの選択欄。既定（WAV・ブラウザ）と、インターフェースごとのチャンネルを並べる */
@@ -119,6 +120,7 @@ export function InspectorPanel({
   onListenOutput,
   onChangeBufferMs,
   onOpenMod,
+  onOpenSchematic,
 }: Props) {
   const isInput = node.kind === "input";
   const isOutput = node.kind === "output";
@@ -140,6 +142,7 @@ export function InspectorPanel({
   // スイッチャーは箱ごとの ON / OFF（バイパス）を持たない
   const hasBypass = node.kind !== "switcher";
   const advancedParams = (product?.params ?? []).filter((p) => p.advanced);
+  const hasSchematic = Boolean(product && getSchematic(product.id));
   const { normalPresets } = useMemo(
     () => partitionPresets(product?.presets, specMap),
     [product?.presets, specMap],
@@ -522,16 +525,27 @@ export function InspectorPanel({
                   </section>
                 )}
 
-                {advancedParams.length > 0 && (
+                {(advancedParams.length > 0 || hasSchematic) && (
                   <section className="inspector-section">
-                    <button
-                      type="button"
-                      className={`mod-open-btn ${modCount > 0 ? "has-mod" : ""}`}
-                      onClick={() => onOpenMod(node.id)}
-                    >
-                      <span>モディファイ</span>
-                      {modCount > 0 && <span className="mod-badge">MOD {modCount}</span>}
-                    </button>
+                    {advancedParams.length > 0 && (
+                      <button
+                        type="button"
+                        className={`mod-open-btn ${modCount > 0 ? "has-mod" : ""}`}
+                        onClick={() => onOpenMod(node.id)}
+                      >
+                        <span>モディファイ</span>
+                        {modCount > 0 && <span className="mod-badge">MOD {modCount}</span>}
+                      </button>
+                    )}
+                    {hasSchematic && (
+                      <button
+                        type="button"
+                        className="mod-open-btn"
+                        onClick={() => onOpenSchematic(node.id)}
+                      >
+                        <span>回路図</span>
+                      </button>
+                    )}
                   </section>
                 )}
               </>

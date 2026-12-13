@@ -3733,7 +3733,8 @@ select {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   font-size: 11px;
   color: var(--muted);
   padding: 0 4px;
@@ -3759,6 +3760,21 @@ select {
 .mod-legend-dot.changed {
   background: var(--amber);
   box-shadow: 0 0 6px rgba(255, 159, 10, 0.85);
+}
+
+.mod-legend-dot.prov-rat {
+  background: #64b5f6;
+  box-shadow: 0 0 6px rgba(100, 181, 246, 0.8);
+}
+
+.mod-legend-dot.prov-inferred {
+  background: #ffb74d;
+  box-shadow: 0 0 6px rgba(255, 183, 77, 0.85);
+}
+
+.mod-legend-dot.prov-photo {
+  background: #52d69a;
+  box-shadow: 0 0 6px rgba(82, 214, 154, 0.85);
 }
 
 .mod-detail-pane {
@@ -3806,6 +3822,61 @@ select {
   background: rgba(255, 159, 10, 0.18);
   border-color: rgba(255, 159, 10, 0.7);
   color: #ffd38a;
+}
+
+.mod-part-ref.prov-rat,
+.mod-prov-tag.prov-rat {
+  background: rgba(100, 181, 246, 0.16);
+  border-color: rgba(100, 181, 246, 0.6);
+  color: #b4ddff;
+}
+
+.mod-part-ref.prov-inferred,
+.mod-prov-tag.prov-inferred {
+  background: rgba(255, 183, 77, 0.16);
+  border-color: rgba(255, 183, 77, 0.65);
+  color: #ffe0a8;
+}
+
+.mod-part-ref.prov-photo,
+.mod-prov-tag.prov-photo {
+  background: rgba(82, 214, 154, 0.16);
+  border-color: rgba(82, 214, 154, 0.65);
+  color: #aaf2cf;
+}
+
+.mod-prov-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.mod-part-basis {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line);
+}
+
+.mod-part-basis-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: 0.04em;
+}
+
+.mod-part-basis-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
 }
 
 .mod-part-title {
@@ -3984,6 +4055,82 @@ select {
 
 .schem-part.is-sel {
   filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.35));
+}
+
+/* 出どころ別の 3 色塗り分け（表示専用回路図） */
+.schem-part.is-prov-rat {
+  color: #64b5f6;
+  stroke: #64b5f6;
+  filter: drop-shadow(0 0 4px rgba(100, 181, 246, 0.35));
+}
+
+.schem-part.is-prov-rat .schem-hit {
+  fill: rgba(100, 181, 246, 0.09);
+  stroke: rgba(100, 181, 246, 0.55);
+}
+
+.schem-part.is-prov-rat .schem-part-ref {
+  fill: #a8d8ff;
+}
+
+.schem-part.is-prov-rat .schem-part-badge {
+  fill: #e3f3ff;
+}
+
+.schem-part.is-prov-inferred {
+  color: #ffb74d;
+  stroke: #ffb74d;
+  filter: drop-shadow(0 0 4px rgba(255, 183, 77, 0.35));
+}
+
+.schem-part.is-prov-inferred .schem-hit {
+  fill: rgba(255, 183, 77, 0.09);
+  stroke: rgba(255, 183, 77, 0.58);
+}
+
+.schem-part.is-prov-inferred .schem-part-ref {
+  fill: #ffdca1;
+}
+
+.schem-part.is-prov-inferred .schem-part-badge {
+  fill: #fff1d6;
+}
+
+.schem-part.is-prov-photo {
+  color: #52d69a;
+  stroke: #52d69a;
+  filter: drop-shadow(0 0 4px rgba(82, 214, 154, 0.4));
+}
+
+.schem-part.is-prov-photo .schem-hit {
+  fill: rgba(82, 214, 154, 0.11);
+  stroke: rgba(82, 214, 154, 0.65);
+}
+
+.schem-part.is-prov-photo .schem-part-ref {
+  fill: #a3f0cc;
+}
+
+.schem-part.is-prov-photo .schem-part-badge {
+  fill: #e2fff1;
+}
+
+.schem-part.is-prov-rat.is-sel .schem-hit {
+  fill: rgba(100, 181, 246, 0.2);
+  stroke: #ffffff;
+  stroke-width: 2;
+}
+
+.schem-part.is-prov-inferred.is-sel .schem-hit {
+  fill: rgba(255, 183, 77, 0.2);
+  stroke: #ffffff;
+  stroke-width: 2;
+}
+
+.schem-part.is-prov-photo.is-sel .schem-hit {
+  fill: rgba(82, 214, 154, 0.22);
+  stroke: #ffffff;
+  stroke-width: 2;
 }
 
 @media (max-width: 767px) {

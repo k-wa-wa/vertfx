@@ -1,14 +1,15 @@
 * Virtues Stella 推定回路（vertfx の回路モデル src/dsp/stella.rs と突き合わせる参照回路）
 *
 * 注意: Stella の実機回路図は公開されていないため、ProCo RAT（ElectroSmash 解析記事）を骨格とし、
-* メーカー・販売店の公開説明（「RAT 系を発展」「バイポーラトランジスタによるクリップと選別 LED の組み合わせ」
-* 「Volume・Gain・Treble・Bass の 4 つまみ」）に沿って組んだ推定回路である。
+* メーカー・販売店の公開説明および実機基板写真（TI MC1458 デュアルオペアンプ 1 個＝2 回路、赤色 LED 2 本等）
+* に沿って組んだ推定回路である。
 *
-* 推定と仮定:
-*   - オペアンプ（U1・U2A・U2B）は現代的な JFET 入力オペアンプと推定し、理想 VCVS（利得 1e5）とする
-*   - クリップは、R_BJT (1k) と直列のダイオード接続 2SC1815 逆並列（ソフトニー圧縮）＋赤色 LED 逆並列（高ヘッドルーム天井）
-*   - RAT の FILTER に代えて、クリップ段を負荷しないよう入力バッファ（U2A）を挟んだ
-*     バクサンドール 2 バンド EQ（U2B: 4k7 / 33n / 33k / 4n7 / 10k / 50kB、Xotic 型）を置く
+* 実機基板写真で確認した点と推定:
+*   - オペアンプ（U1・U2B）は 8 ピン 1 個の TI MC1458（SLOS067: 開ループ利得 1e5、GBW 1MHz、
+*     スルーレート 0.5V/us、9V 単電源で 4.5V ± 3.0V 付近に出力制限）の 2 回路を使う
+*   - クリップは、R_BJT (1k) と直列のダイオード接続 2SC1815 逆並列（推定ソフトニー圧縮）＋赤色 LED 逆並列（写真確認 LED_1/LED_2）
+*   - オペアンプが 2 回路のため U2A バッファは無く、クリップ段から結合コンデンサ CEQ (1u) で
+*     バクサンドール 2 バンド EQ（U2B: 4k7 / 33n / 33k / 4n7 / 10k / 50kB、Xotic 型定数）を直接駆動する
 *   - 出力段の JFET ソースフォロワ（Q_OUT）は利得 1 の理想バッファ（E 素子）で近似する
 *
 * ポットの抵抗（.param rgain rbi rbf rti rtf rvt rvb）と入力源 VIN はテスト（tests/spice_stella.rs）が後ろに足す。
@@ -23,8 +24,8 @@ R2 in_c1 vb 1Meg
 R3 in_c1 plus 1k
 C2 plus 0 1n
 
-* 非反転クリッピング増幅段（U1）
-E1 op_out 0 plus minus 1e5
+* 非反転クリッピング増幅段（U1: MC1458 A）
+XU1 plus minus op_out vb MC1458
 R4 minus r4_c5 47
 C5 r4_c5 0 2.2u
 R5 minus r5_c6 560
@@ -42,12 +43,8 @@ QB2 0 0 bjt_n Q2SC1815
 DL1 clip 0 DLED
 DL2 0 clip DLED
 
-* EQ 入力結合・バッファ（U2A）
-CEQ clip eq_buf_in 4.7u
-REQ eq_buf_in vb 1Meg
-E2 eq_in 0 eq_buf_in eq_in 1e5
-
-* バクサンドール 2 バンド EQ（U2B: Xotic 型定数）
+* バクサンドール 2 バンド EQ（U2B: MC1458 B、C_EQ_IN 1u で直接駆動、Xotic 型定数）
+CEQ clip eq_in 1u
 RB1 eq_in bass_3 4.7k
 RBI bass_3 bass_2 {rbi}
 RBF bass_2 bass_1 {rbf}
@@ -62,7 +59,7 @@ RTF treb_2 treb_1 {rtf}
 CT2 treb_1 eq_out 4.7n
 RTM treb_2 eq_m 10k
 
-E3 eq_out 0 vb eq_m 1e5
+XU2 vb eq_m eq_out vb MC1458
 
 * 出力バッファ（理想ソースフォロワ近似）＋ VOLUME（100kA）
 C9 eq_out q1_g 22n
@@ -72,6 +69,21 @@ R9 q1_s 0 10k
 C10 q1_s vol_in 1u
 RVT vol_in out {rvt}
 RVB out 0 {rvb}
+
+* TI MC1458 副回路（A_OL=1e5, GBW=1MHz, SR=0.5V/us, Cpole=10nF, 9V 単電源クリップ ±3.0V 付近）
+*   Rpole = 1e5 / (2*pi*1e6*10n) = 1.5915494Meg, Imax = 0.5V/us * 10n = 5mA, Vsr = Imax * Rpole = 7957.747V
+.subckt MC1458 plus minus out vb
+Eraw raw vb plus minus 1e5
+Bsr raw pole I = 5e-3 * tanh(v(raw, pole) / 7957.747154594767)
+Cpole pole vb 10n
+Rleak pole vb 1G
+Vhi vhi vb 2.45
+Vlo vb vlo 2.45
+Dhi pole vhi DLIM
+Dlo vlo pole DLIM
+Eout out 0 pole 0 1
+.model DLIM D(IS=1e-12 N=1)
+.ends
 
 .model Q2SC1815 NPN(IS=1e-14 BF=350 VAF=100)
 .model DLED D(IS=5e-18 N=2.0)

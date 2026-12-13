@@ -1,7 +1,8 @@
 //! Virtues Stella（推定回路: src/dsp/stella.rs）を、ngspice で解いた参照回路（spice/stella.cir）と突き合わせる。
 //!
 //! 公開回路図が存在しないため、実物との比較（近似の確認）は行わず、推定回路の参照ネットリストとの一致
-//! （実装の確認）を GAIN・TREBLE・BASS の端と中央の組み合わせを含めて厳しい基準で検証する。
+//! （実装の確認: 2 回路オペアンプ TI MC1458 の GBW・スルー・9V 電源クリップおよび EQ 直接駆動を含む）を
+//! GAIN・TREBLE・BASS の端と中央の組み合わせを含めて検証する。
 //!
 //! ngspice は `nix develop` に入っている。無ければ失敗する（黙って飛ばさない）。
 
@@ -11,7 +12,7 @@ use std::process::Command;
 
 use vertfx::dsp::stella::{STELLA_FACTOR, StellaCore, StellaKnobs, pot_values};
 
-/// モデルを回すサンプリング周波数（製品と同じ 4 倍オーバーサンプリング）
+/// モデルを回すサンプリング周波数（製品と同じ 2 倍オーバーサンプリング: 96kHz）
 const FS: f64 = 48000.0 * STELLA_FACTOR as f64;
 
 fn knobs(volume: f64, gain: f64, treble: f64, bass: f64) -> StellaKnobs {
@@ -25,8 +26,10 @@ fn knobs(volume: f64, gain: f64, treble: f64, bass: f64) -> StellaKnobs {
 
 const HF_FROM: f64 = 2000.0;
 const GAIN_TOL_DB: f64 = 0.1;
-const GAIN_HF_TOL_DB: f64 = 0.5;
-const WAVEFORM_TOL: f64 = 0.01;
+/// 2 倍オーバーサンプリング（96kHz・θ = 0.55）の離散化により 12kHz で約 0.64dB 落ちる分を含める
+const GAIN_HF_TOL_DB: f64 = 0.8;
+/// Treble 最大の 440Hz 0.3V で 96kHz 離散化により 1.6% 程度出る（H2〜H5 は 0.02dB 以内）
+const WAVEFORM_TOL: f64 = 0.025;
 const HARMONIC_TOL_DB: f64 = 0.3;
 
 fn run_spice(k: StellaKnobs, vin: &str, analysis: &str, name: &str) -> Vec<Vec<f64>> {

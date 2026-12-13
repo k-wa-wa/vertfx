@@ -40,6 +40,7 @@ import {
 import { GearBrowser } from "./GearBrowser";
 import { InspectorPanel } from "./InspectorPanel";
 import { ModifyModal } from "./ModifyModal";
+import { getSchematic } from "./schematics";
 import {
   ConnectGuideContext,
   NodeLiveContext,
@@ -172,7 +173,7 @@ function FlowWorkspace({
   const [pendingDropLink, setPendingDropLink] = useState<PendingDropLink | null>(null);
   const [browserOpen, setBrowserOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [modNodeId, setModNodeId] = useState<string | null>(null);
+  const [modModal, setModModal] = useState<{ nodeId: string; readOnly: boolean } | null>(null);
   const [settings, updateSettings] = useSettings();
 
   const dragFrom = useConnection((c) =>
@@ -291,13 +292,13 @@ function FlowWorkspace({
     if (selectedNodeId && !graph.nodes.some((n) => n.id === selectedNodeId)) {
       setSelectedNodeId(null);
     }
-    if (modNodeId && !graph.nodes.some((n) => n.id === modNodeId)) {
-      setModNodeId(null);
+    if (modModal && !graph.nodes.some((n) => n.id === modModal.nodeId)) {
+      setModModal(null);
     }
     if (selectedEdgeId && !graph.cables.some((c) => c.id === selectedEdgeId)) {
       setSelectedEdgeId(null);
     }
-  }, [graph, selectedNodeId, modNodeId, selectedEdgeId]);
+  }, [graph, selectedNodeId, modModal, selectedEdgeId]);
 
   const handleDisconnect = useCallback(
     (id: string) => {
@@ -743,11 +744,12 @@ function FlowWorkspace({
   const selectedProduct = selectedNode ? catalogMap.get(selectedNode.kind) : undefined;
 
   const modNode = useMemo(
-    () => (modNodeId ? graph.nodes.find((n) => n.id === modNodeId) ?? null : null),
-    [graph.nodes, modNodeId],
+    () => (modModal ? graph.nodes.find((n) => n.id === modModal.nodeId) ?? null : null),
+    [graph.nodes, modModal],
   );
   const modProduct = modNode ? catalogMap.get(modNode.kind) : undefined;
   const modHasAdvanced = Boolean(modProduct?.params.some((p) => p.advanced));
+  const modHasSchematic = Boolean(modProduct && getSchematic(modProduct.id));
 
   // タップ: エフェクトは ON/OFF、WAV の入力は再生/停止、ブラウザ出力は「この端末で聴く」の切り替え
   const handleNodeTap = useCallback(
@@ -940,7 +942,8 @@ function FlowWorkspace({
             onLoop={(id, start, end) => onSend({ t: "loop", id, start, end })}
             onListenOutput={onListenOutput}
             onChangeBufferMs={onChangeBufferMs}
-            onOpenMod={(id) => setModNodeId(id)}
+            onOpenMod={(id) => setModModal({ nodeId: id, readOnly: false })}
+            onOpenSchematic={(id) => setModModal({ nodeId: id, readOnly: true })}
           />
         )}
       </div>
@@ -971,17 +974,22 @@ function FlowWorkspace({
         />
       )}
 
-      {modNode && !modNode.missing && modProduct && modHasAdvanced && (
-        <ModifyModal
-          node={modNode}
-          product={modProduct}
-          paramValues={modNode.params}
-          onClose={() => setModNodeId(null)}
-          onChangeParam={onChangeParam}
-          onDraggingParam={onDraggingParam}
-          onApplyPreset={onApplyPreset}
-        />
-      )}
+      {modModal &&
+        modNode &&
+        !modNode.missing &&
+        modProduct &&
+        (modModal.readOnly ? modHasSchematic : modHasAdvanced) && (
+          <ModifyModal
+            node={modNode}
+            product={modProduct}
+            paramValues={modNode.params}
+            readOnly={modModal.readOnly}
+            onClose={() => setModModal(null)}
+            onChangeParam={onChangeParam}
+            onDraggingParam={onDraggingParam}
+            onApplyPreset={onApplyPreset}
+          />
+        )}
 
       {error && (
         <div className="error-toast" role="alert" onClick={onDismissError}>
