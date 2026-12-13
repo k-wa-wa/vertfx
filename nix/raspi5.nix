@@ -62,7 +62,9 @@
     description = "Load vertfx Wi-Fi AP passphrase from /boot/firmware";
     wantedBy = [ "multi-user.target" ];
     before = [ "hostapd.service" ];
-    unitConfig.RequiresMountsFor = "/boot/firmware";
+    # /boot/firmware は使われないと 1 分で外れる automount である。Requires にすると外れたときに
+    # このサービスも止まり、hostapd まで止まる（Pi 5 の実機で確認）。Wants にして外れても止めない
+    unitConfig.WantsMountsFor = "/boot/firmware";
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
@@ -158,7 +160,9 @@
     description = "Load SSH authorized_keys from /boot/firmware";
     wantedBy = [ "multi-user.target" ];
     before = [ "sshd.service" ];
-    unitConfig.RequiresMountsFor = "/boot/firmware";
+    # /boot/firmware は使われないと 1 分で外れる automount である。Requires にすると外れたときに
+    # このサービスも止まり、hostapd まで止まる（Pi 5 の実機で確認）。Wants にして外れても止めない
+    unitConfig.WantsMountsFor = "/boot/firmware";
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
