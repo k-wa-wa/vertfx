@@ -14,13 +14,13 @@ use vertfx_dsp::core::BASE_RATE;
 
 use super::compile::{compile, edges, reaches};
 use super::model::{
-    Cable, CableSpec, GraphFile, GraphView, INPUT, MAX_BUFFER_SIZE, NodeDesc, NodeLink, OUTPUT,
-    SWITCHER, Tap,
+    Cable, CableSpec, GraphFile, GraphView, INPUT, NodeDesc, NodeLink, OUTPUT, SWITCHER, Tap,
 };
 use super::normalize::{devices_in_use, fill_node, initial, normalize};
 use super::ports::{in_port, out_port, parse_channel, port_value};
 use crate::assets::wav::Sample;
 use crate::nodes::{Missing, NodeDsp, Resources};
+use crate::realtime::MAX_BUFFER_SIZE;
 use crate::realtime::rig::{
     BROWSER_RING, Capture, Cmd, Link, MAX_NODES, NodeShared, PORT_DEFAULT, Rig, Slot,
 };

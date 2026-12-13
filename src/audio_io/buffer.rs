@@ -1,11 +1,7 @@
-//! オーディオインターフェースのバッファサイズの既定値・上限・調整。
-
-use crate::realtime::MAX_BLOCK;
+//! オーディオインターフェースのバッファサイズの既定値・調整。
 
 /// 既定のオーディオインターフェースのバッファサイズ（サンプル数 @ 48kHz、約 2.7ms）
 pub const DEFAULT_BUFFER_SIZE: u32 = 128;
-/// 設定できるバッファサイズの上限（`output::build` の作業バッファ長 `MAX_BLOCK * 8` に合わせる）
-pub const MAX_BUFFER_SIZE: u32 = MAX_BLOCK as u32 * 8;
 
 /// デバイスが対応する範囲に収めた `BufferSize` を返す（`target` が 0 なら `Default`）
 pub fn resolve_buffer_size(supported: &cpal::SupportedBufferSize, target: u32) -> cpal::BufferSize {

@@ -199,7 +199,7 @@ fn fixture_nam(name: &str) -> vertfx_dsp::nam::NamModel {
         "{}/tests/fixtures/nam/{name}.nam",
         env!("CARGO_MANIFEST_DIR")
     );
-    vertfx_dsp::nam::NamModel::load(std::path::Path::new(&path), MAX_BLOCK).unwrap()
+    vertfx::assets::nam::load_nam(std::path::Path::new(&path), MAX_BLOCK).unwrap()
 }
 
 /// NAM を選ぶと音が変わり、OFF・NAM・回路モデルの切り替えで音が跳ねない

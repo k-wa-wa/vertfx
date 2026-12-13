@@ -4,10 +4,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use super::compile::{edges, reaches};
-use super::model::{Cable, GraphFile, INPUT, MAX_BUFFER_SIZE, NodeDesc, OUTPUT, SWITCHER};
+use super::model::{Cable, GraphFile, INPUT, NodeDesc, OUTPUT, SWITCHER};
 use super::ports::{in_port, out_port, parse_channel, port_value};
 use crate::assets::wav::Sample;
 use crate::nodes::Resources;
+use crate::realtime::MAX_BUFFER_SIZE;
 use crate::realtime::rig::MAX_NODES;
 
 /// 入出力の箱が使っているデバイス（except の箱を除く）

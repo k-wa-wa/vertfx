@@ -4,17 +4,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::realtime::MAX_BLOCK;
-
 pub const INPUT: &str = "input";
 pub const OUTPUT: &str = "output";
 /// ループスイッチャー（端子は IN・OUT と、ループごとの send<n>・ret<n>）
 pub const SWITCHER: &str = "switcher";
 /// オーディオインターフェースを使っていないこと
 pub const NO_INTERFACE: &str = "none";
-
-/// オーディオインターフェースのバッファサイズの上限（`audio_io::buffer::MAX_BUFFER_SIZE` と合わせる）
-pub(crate) const MAX_BUFFER_SIZE: u32 = MAX_BLOCK as u32 * 8;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NodeDesc {

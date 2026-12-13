@@ -11,8 +11,8 @@ vertfx で作業するエージェント向けのルールである。
 
 | 目的 | コマンド |
 | :-- | :-- |
-| サンプル音源の取得 | `./scripts/fetch_samples.sh` |
-| キャビの IR の取得 | `./scripts/fetch_irs.sh` |
+| サンプル音源の再取得・検証 | `./scripts/fetch_samples.sh` |
+| キャビの IR の再取得・検証 | `./scripts/fetch_irs.sh` |
 | NAM の速さ（標準 WaveNet の単体） | `cargo test --release -p vertfx-dsp --lib bench_standard -- --ignored --nocapture` |
 | アンプの測定（出力・THD・速さ・未収束） | `cargo test --release --test amp_probe -- --ignored --nocapture` |
 | TS808 と SPICE の突き合わせ（表を出す） | `cargo test --release -p vertfx-dsp --test spice_ts808 -- --nocapture` |
@@ -42,7 +42,7 @@ vertfx で作業するエージェント向けのルールである。
 
 ## 層と依存の向き
 
-上の層から下の層へだけ依存してよい（下の層から上の層への `use` を禁止する）。DSP は別クレート `vertfx-dsp` に切り出し、外の I/O・サーバー・cpal に依存できないようにしている。
+上の層から下の層へだけ依存してよい（下の層から上の層への `use` を禁止する）。DSP は別クレート `vertfx-dsp` に切り出し、外の I/O・サーバー・cpal に依存できないようにしている。`vertfx-dsp` はファイルを読まない。WAV・IR・NAM の読み込みは `src/assets/` が受け持つ。
 
 ```text
 main.rs          CLI（clap）の定義と振り分けだけ
@@ -80,6 +80,6 @@ sync.rs          AtomicF32（どの層からも使う下回り）
 - NAM の計算（`crates/vertfx-dsp/src/nam.rs`）を変えたら、公式の実装との一致のテスト（`cargo test --release -p vertfx-dsp --lib nam`）を通し、`docs/nam.md` の速さを測り直す。
   参照の出力（`tests/fixtures/nam/out_*.wav`）は、NeuralAmpModelerCore の `tools/render` で `in.wav` を処理して作り直せる。
 - NAM のモデル（`resources/nams/*.nam`）はコミットしない。作者ごとにライセンスが違う。
-- サンプル音源と IR はライセンスが確かなもの（CC0 など）だけを使い、出典を `resources/samples/README.md`・`resources/irs/README.md` に書く。WAV はコミットしない。
+- サンプル音源と IR はライセンスが確かなもの（CC0 など）だけを使い、出典を `resources/samples/README.md`・`resources/irs/README.md` に書く。同梱対象として確認済みの CC0 ファイル（`.gitignore` で例外許可したもの）だけをコミットし、私用やライセンス不明な WAV はコミットしない。
 - 文書とコメントは日本語の、である・する調で書く。
 - lint の設定はルート `Cargo.toml` の `[workspace.lints]` にある。警告を残さない（CI で `-D warnings` にしている）。
