@@ -1,7 +1,7 @@
 //! Hermida Audio Zendrive を、回路図の部品定数から DK 法（`dk.rs`）で解く。
 //!
 //! 部品定数と接続は Aion FX Azimuth・PedalPCB Mahayana Drive・GuitarPCB Zenith の突き合わせによる
-//! （出典・差異の採択・仮定・近似は docs/zendrive-model.md）。
+//! （出典・差異の採択・仮定・近似は resources/gear/zendrive/model.md）。
 //! 入力段 → クリッピング段（U1A 非反転増幅・VOICE 可変シャント・帰還に BAT41 / 1N34A / 2N7000 非対称クリップ）
 //! → 受動ローパス（TONE）→ ボルテージフォロワ（U1B）→ VOLUME を、
 //! 一つの回路として 4 倍オーバーサンプリング（192kHz）で解く。

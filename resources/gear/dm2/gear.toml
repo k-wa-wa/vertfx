@@ -1,0 +1,7 @@
+[[product]]
+id = "dm2"
+name = "DM-2"
+subtitle = "BOSS Delay · BBD アナログディレイの回路モデル"
+genre = "space"
+order = 170
+knob_order = ["repeat_rate", "intensity", "echo"]

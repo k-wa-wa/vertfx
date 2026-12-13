@@ -388,6 +388,22 @@ pub struct Product {
     pub subtitle: String,
     pub params: &'static [ParamSpec],
     pub presets: Vec<Preset>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face_title: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub knob_order: Option<&'static [&'static str]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub knob_layout: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub knob_ticks: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_size: Option<[u16; 2]>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dk_solver: bool,
+}
+
+mod gear_catalog {
+    include!(concat!(env!("OUT_DIR"), "/gear_catalog.rs"));
 }
 
 /// ノードの部品を作るのに要る、起動時に読み込んだもの
@@ -412,6 +428,30 @@ impl Resources {
         Box::new(XoticNode { pedal, knobs })
     }
 
+    fn presets_of(id: &str) -> Vec<Preset> {
+        match id {
+            // 改造の候補。ダイオードは Vf(1mA) がそれらしくなる値（resources/gear/bd2/model.md）
+            "bd2" => vec![
+                preset("C15 18nF（純正）", &[("tone_cap_nf", 18.0)]),
+                preset("C15 33nF", &[("tone_cap_nf", 33.0)]),
+                preset("C15 68nF", &[("tone_cap_nf", 68.0)]),
+                preset("C15 86nF（Phat）", &[("tone_cap_nf", 86.0)]),
+                preset("C15 100nF", &[("tone_cap_nf", 100.0)]),
+                preset(
+                    "1SS133（純正）",
+                    &[("diode_is", 2.52e-9), ("diode_n", 1.752)],
+                ),
+                preset("ゲルマ 1N34A", &[("diode_is", 1.4e-7), ("diode_n", 1.3)]),
+                preset("ショットキー", &[("diode_is", 4e-10), ("diode_n", 1.05)]),
+                preset("赤色 LED", &[("diode_is", 5e-18), ("diode_n", 2.0)]),
+                preset("J201（純正）", &[("jfet_idss", 0.6), ("jfet_vp", 0.8)]),
+                preset("2SK184-GR", &[("jfet_idss", 4.0), ("jfet_vp", 0.7)]),
+                preset("2N5457", &[("jfet_idss", 3.0), ("jfet_vp", 1.8)]),
+            ],
+            _ => vec![],
+        }
+    }
+
     /// 製品の一覧
     pub fn catalog(&self) -> Vec<Product> {
         let mut list = vec![
@@ -422,6 +462,12 @@ impl Resources {
                 subtitle: "WAV の音源か、オーディオインターフェースの入力チャンネル".into(),
                 params: INPUT_PARAMS,
                 presets: vec![],
+                face_title: None,
+                knob_order: None,
+                knob_layout: None,
+                knob_ticks: None,
+                preview_size: None,
+                dk_solver: false,
             },
             Product {
                 id: "output".into(),
@@ -432,181 +478,73 @@ impl Resources {
                         .into(),
                 params: OUTPUT_PARAMS,
                 presets: vec![],
-            },
-            Product {
-                id: "bd2".into(),
-                genre: "drive",
-                name: "BD-2".into(),
-                subtitle: "BOSS Blues Driver · WDF 回路モデル".into(),
-                params: BD2_PARAMS,
-                // 改造の候補。ダイオードは Vf(1mA) がそれらしくなる値（docs/bd2-model.md）
-                presets: vec![
-                    preset("C15 18nF（純正）", &[("tone_cap_nf", 18.0)]),
-                    preset("C15 33nF", &[("tone_cap_nf", 33.0)]),
-                    preset("C15 68nF", &[("tone_cap_nf", 68.0)]),
-                    preset("C15 86nF（Phat）", &[("tone_cap_nf", 86.0)]),
-                    preset("C15 100nF", &[("tone_cap_nf", 100.0)]),
-                    preset(
-                        "1SS133（純正）",
-                        &[("diode_is", 2.52e-9), ("diode_n", 1.752)],
-                    ),
-                    preset("ゲルマ 1N34A", &[("diode_is", 1.4e-7), ("diode_n", 1.3)]),
-                    preset("ショットキー", &[("diode_is", 4e-10), ("diode_n", 1.05)]),
-                    preset("赤色 LED", &[("diode_is", 5e-18), ("diode_n", 2.0)]),
-                    preset("J201（純正）", &[("jfet_idss", 0.6), ("jfet_vp", 0.8)]),
-                    preset("2SK184-GR", &[("jfet_idss", 4.0), ("jfet_vp", 0.7)]),
-                    preset("2N5457", &[("jfet_idss", 3.0), ("jfet_vp", 1.8)]),
-                ],
-            },
-            Product {
-                id: "ts808".into(),
-                genre: "drive",
-                name: "TS808".into(),
-                subtitle: "Ibanez Tube Screamer · DK 法の回路モデル".into(),
-                params: TS808_PARAMS,
-                presets: vec![],
-            },
-            Product {
-                id: "janray".into(),
-                genre: "drive",
-                name: "Jan Ray".into(),
-                subtitle: "Vemuram · DK 法の回路モデル".into(),
-                params: JANRAY_PARAMS,
-                presets: vec![],
-            },
-            Product {
-                id: "acbooster".into(),
-                genre: "drive",
-                name: "AC Booster".into(),
-                subtitle: "Xotic · DK 法の回路モデル".into(),
-                params: ACBOOSTER_PARAMS,
-                presets: vec![],
-            },
-            Product {
-                id: "rcbooster".into(),
-                genre: "drive",
-                name: "RC Booster".into(),
-                subtitle: "Xotic · DK 法の回路モデル".into(),
-                params: RCBOOSTER_PARAMS,
-                presets: vec![],
-            },
-            Product {
-                id: "bbpreamp".into(),
-                genre: "drive",
-                name: "BB Preamp".into(),
-                subtitle: "Xotic · DK 法の回路モデル".into(),
-                params: BBPREAMP_PARAMS,
-                presets: vec![],
-            },
-            Product {
-                id: "stella".into(),
-                genre: "drive",
-                name: "Stella（推定）".into(),
-                subtitle: "Virtues Stella を想定した推定回路・RAT 系".into(),
-                params: STELLA_PARAMS,
-                presets: vec![],
-            },
-            Product {
-                id: "monica".into(),
-                genre: "drive",
-                name: "monica（推定）".into(),
-                subtitle: "Virtues monica を想定した推定回路".into(),
-                params: MONICA_PARAMS,
-                presets: vec![],
-            },
-            Product {
-                id: "zendrive".into(),
-                genre: "drive",
-                name: "Zendrive".into(),
-                subtitle: "Hermida Audio · DK 法の回路モデル".into(),
-                params: ZENDRIVE_PARAMS,
-                presets: vec![],
-            },
-            Product {
-                id: "dumbloid".into(),
-                genre: "drive",
-                name: "Dumbloid Special".into(),
-                subtitle: "Shin's Music · 互換基板の回路モデル".into(),
-                params: DUMBLOID_PARAMS,
-                presets: vec![],
-            },
-            Product {
-                id: "octavia".into(),
-                genre: "drive",
-                name: "Octavia".into(),
-                subtitle: "Tycobrahe 系 · オクターブファズの回路モデル".into(),
-                params: OCTAVIA_PARAMS,
-                presets: vec![],
+                face_title: None,
+                knob_order: None,
+                knob_layout: None,
+                knob_ticks: None,
+                preview_size: None,
+                dk_solver: false,
             },
         ];
-        for m in &self.nams {
-            list.push(Product {
-                id: format!("nam:{}", m.name),
-                genre: "amp",
-                name: m.name.clone(),
-                subtitle: format!("NAM（{}）", m.info.architecture),
-                params: NAM_PARAMS,
-                presets: vec![],
-            });
+
+        for meta in gear_catalog::GEAR_PRODUCTS {
+            if meta.id == "nam:*" {
+                for m in &self.nams {
+                    list.push(Product {
+                        id: format!("nam:{}", m.name),
+                        genre: meta.genre,
+                        name: meta.name.replace("{name}", &m.name),
+                        subtitle: meta
+                            .subtitle
+                            .replace("{architecture}", &m.info.architecture),
+                        params: NAM_PARAMS,
+                        presets: vec![],
+                        face_title: meta.face_title,
+                        knob_order: meta.knob_order,
+                        knob_layout: meta.knob_layout,
+                        knob_ticks: meta.knob_ticks,
+                        preview_size: meta.preview_size,
+                        dk_solver: meta.dk_solver,
+                    });
+                }
+            } else if meta.id == "ir:*" {
+                for ir in &self.irs {
+                    list.push(Product {
+                        id: format!("ir:{}", ir.name),
+                        genre: meta.genre,
+                        name: meta.name.replace("{name}", &ir.name),
+                        subtitle: meta.subtitle.replace("{name}", &ir.name),
+                        params: &[],
+                        presets: vec![],
+                        face_title: meta.face_title,
+                        knob_order: meta.knob_order,
+                        knob_layout: meta.knob_layout,
+                        knob_ticks: meta.knob_ticks,
+                        preview_size: meta.preview_size,
+                        dk_solver: meta.dk_solver,
+                    });
+                }
+            } else {
+                let params = self
+                    .params_of(meta.id)
+                    .unwrap_or_else(|| panic!("gear.toml に未知の製品 {} がある", meta.id));
+                list.push(Product {
+                    id: meta.id.into(),
+                    genre: meta.genre,
+                    name: meta.name.into(),
+                    subtitle: meta.subtitle.into(),
+                    params,
+                    presets: Self::presets_of(meta.id),
+                    face_title: meta.face_title,
+                    knob_order: meta.knob_order,
+                    knob_layout: meta.knob_layout,
+                    knob_ticks: meta.knob_ticks,
+                    preview_size: meta.preview_size,
+                    dk_solver: meta.dk_solver,
+                });
+            }
         }
-        list.push(Product {
-            id: "deluxe".into(),
-            genre: "amp",
-            name: "Deluxe Reverb（実験的）".into(),
-            subtitle: "AB763 Normal ch · 真空管回路モデル".into(),
-            params: DELUXE_PARAMS,
-            presets: vec![],
-        });
-        for ir in &self.irs {
-            list.push(Product {
-                id: format!("ir:{}", ir.name),
-                genre: "cab",
-                name: ir.name.clone(),
-                subtitle: "IR".into(),
-                params: &[],
-                presets: vec![],
-            });
-        }
-        list.push(Product {
-            id: "cab_eq".into(),
-            genre: "cab",
-            name: "簡易キャビ".into(),
-            subtitle: "EQ で近似した 1x12".into(),
-            params: &[],
-            presets: vec![],
-        });
-        list.push(Product {
-            id: "reverb".into(),
-            genre: "space",
-            name: "リバーブ".into(),
-            subtitle: "zita-rev1 · 8 本の遅延線の FDN".into(),
-            params: REVERB_PARAMS,
-            presets: vec![],
-        });
-        list.push(Product {
-            id: "spring".into(),
-            genre: "space",
-            name: "スプリングリバーブ".into(),
-            subtitle: "Fender タンク風 · ばねの物理モデル".into(),
-            params: SPRING_PARAMS,
-            presets: vec![],
-        });
-        list.push(Product {
-            id: "delay".into(),
-            genre: "space",
-            name: "ディレイ".into(),
-            subtitle: "最大 2 秒 · 繰り返すたびに高域が落ちる".into(),
-            params: DELAY_PARAMS,
-            presets: vec![],
-        });
-        list.push(Product {
-            id: "dm2".into(),
-            genre: "space",
-            name: "DM-2".into(),
-            subtitle: "BOSS Delay · BBD アナログディレイの回路モデル".into(),
-            params: DM2_PARAMS,
-            presets: vec![],
-        });
+
         list.push(Product {
             id: "switcher".into(),
             genre: "routing",
@@ -614,6 +552,12 @@ impl Resources {
             subtitle: "4 ループ · SEND と RETURN の間にペダルを挟み、踏んだループだけ通す".into(),
             params: SWITCHER_PARAMS,
             presets: vec![],
+            face_title: None,
+            knob_order: None,
+            knob_layout: None,
+            knob_ticks: None,
+            preview_size: Some([380, 196]),
+            dk_solver: false,
         });
         list
     }

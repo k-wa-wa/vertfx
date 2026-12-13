@@ -1,7 +1,7 @@
 //! Xotic の「3 兄弟」（AC Booster 初代・RC Booster 初代 V1・BB Preamp 初代）を、
 //! 回路図の部品定数から DK 法（`dk.rs`）で解く。
 //!
-//! 参照資料と定数の突き合わせ・仮定・近似の詳細は `docs/xotic-model.md` に記録する。
+//! 参照資料と定数の突き合わせ・仮定・近似の詳細は `resources/gear/xotic/model.md` に記録する。
 //! 入力バッファ（Q1）→ クリッピング段（IC1A）→［AC: LP / BB: TS 固定トーン＋プリ EQ 段］
 //! → バクサンドール 2 バンド EQ → VOLUME → 出力バッファ（Q2）を、
 //! 一つの回路として 4 倍オーバーサンプリング（192kHz）で解く。

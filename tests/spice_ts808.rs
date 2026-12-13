@@ -1,10 +1,10 @@
-//! TS808 の回路モデル（src/dsp/ts808.rs）を、ngspice で解いた参照回路（spice/ts808.cir）と突き合わせる。
+//! TS808 の回路モデル（src/dsp/ts808.rs）を、ngspice で解いた参照回路（resources/gear/ts808/ts808.cir）と突き合わせる。
 //!
 //! 突き合わせは 2 段に分ける。
 //! - 実装の確認（Buffer::Ideal）: 参照回路もモデルと同じ近似（エミッタフォロワを利得 1 のバッファ）で解く。
 //!   配線や式を間違えると、ここで外れる。基準は厳しい。
 //! - 近似の確認（Buffer::Bjt）: エミッタフォロワを実物のトランジスタにした参照回路と比べ、近似による差が
-//!   docs/ts808-model.md に書いた範囲に収まっていることを確かめる。
+//!   resources/gear/ts808/model.md に書いた範囲に収まっていることを確かめる。
 //!
 //! ngspice は `nix develop` に入っている。無ければ失敗する（黙って飛ばさない）。
 
@@ -63,7 +63,7 @@ const IMPLEMENTATION: Tolerance = Tolerance {
     odd_only: false,
 };
 
-/// トランジスタの近似による差（docs/ts808-model.md に記録した値より少し広く取る）
+/// トランジスタの近似による差（resources/gear/ts808/model.md に記録した値より少し広く取る）
 const APPROXIMATION: Tolerance = Tolerance {
     gain_db: 0.75,
     gain_hf_db: 0.75,
@@ -82,7 +82,8 @@ fn run_spice(
     name: &str,
 ) -> Vec<Vec<f64>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let template = std::fs::read_to_string(root.join("spice/ts808.cir")).expect("spice/ts808.cir");
+    let template = std::fs::read_to_string(root.join("resources/gear/ts808/ts808.cir"))
+        .expect("resources/gear/ts808/ts808.cir");
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("spice_ts808");
     std::fs::create_dir_all(&dir).unwrap();
     let name = format!("{name}_{buffer:?}");

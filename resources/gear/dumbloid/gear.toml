@@ -1,0 +1,9 @@
+[[product]]
+id = "dumbloid"
+name = "Dumbloid Special"
+subtitle = "Shin's Music · 互換基板の回路モデル"
+genre = "drive"
+order = 80
+knob_order = ["drive", "accent", "tone", "volume"]
+preview_size = [132, 236]
+dk_solver = true

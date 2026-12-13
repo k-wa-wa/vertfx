@@ -2,6 +2,8 @@
 
 export type Scale = "linear" | "log";
 export type DisplayMode = "dial" | "db" | "value" | "switch";
+export type KnobLayout = "tri";
+export type KnobTicks = "none" | "dots" | "numbers";
 
 export interface ParamSpec {
   id: string;
@@ -32,6 +34,12 @@ export interface Product {
   subtitle: string;
   params: ParamSpec[];
   presets?: Preset[];
+  face_title?: string;
+  knob_order?: string[];
+  knob_layout?: KnobLayout;
+  knob_ticks?: KnobTicks;
+  preview_size?: [number, number];
+  dk_solver?: boolean;
 }
 
 export interface Catalog {

@@ -1,8 +1,8 @@
 import type { ParamSpec, Product } from "../api";
 import { isParamDefault } from "../params";
-import { BD2_SCHEMATIC } from "./bd2";
-import { MONICA_SCHEMATIC } from "./monica";
-import { STELLA_SCHEMATIC } from "./stella";
+import { BD2_SCHEMATIC } from "@gear/bd2/schematic";
+import { MONICA_SCHEMATIC } from "@gear/monica/schematic";
+import { STELLA_SCHEMATIC } from "@gear/stella/schematic";
 import type { ProductSchematic } from "./types";
 
 export type {

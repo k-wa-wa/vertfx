@@ -1,7 +1,7 @@
 //! Shin's Music Dumbloid Special（互換基板の回路）を、回路図の部品定数から DK 法（`dk.rs`）で解く。
 //!
 //! 部品定数と接続は PedalPCB「Special Overdrive」（Revision 09.05.18）の資料による
-//! （出典・仮定・近似・推測値は docs/dumbloid-model.md）。
+//! （出典・仮定・近似・推測値は resources/gear/dumbloid/model.md）。
 //! 入力段（Q1 エミッタフォロワ）→ 第 1 増幅段（IC1.1 非反転、ダイオード無し、電源レールクリップ）
 //! → 段間ローパス → 第 2 増幅・トーン段（IC1.2、TONE・ACCENT・D1 LED 1 本の非対称クリップ）
 //! → VOLUME → 出力段（Q2 エミッタフォロワ・SW1 Jazz/Rock 切り替え）を、

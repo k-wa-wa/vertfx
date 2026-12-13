@@ -62,7 +62,14 @@
         "name": "BD-2",
         "subtitle": "BOSS Blues Driver · WDF 回路モデル",
         "params": [ /* ParamSpec */ ],
-        "presets": [ { "label": "C15 86nF（Phat）", "values": { "tone_cap_nf": 86 } } ]
+        "presets": [ { "label": "C15 86nF（Phat）", "values": { "tone_cap_nf": 86 } } ],
+        // 省略可能（resources/gear/*/gear.toml の設定がある場合だけ送る）
+        "face_title": "Stella",      // 筐体に出す名前（既定は name）
+        "knob_order": ["level", "gain", "tone"], // 筐体のつまみの並び（既定は params の順）
+        "knob_layout": "tri",        // 筐体のつまみ配置（"tri": 逆三角形。既定は個数に応じた格子）
+        "knob_ticks": "dots",        // つまみの目盛り（"none" | "dots" | "numbers"）
+        "preview_size": [132, 236],  // 機材一覧の縮小に使う元の描画サイズ [幅, 高さ]
+        "dk_solver": true            // DK 法の未収束カウンタをデバッグバーに出すか
       }
       // "nam:<モデル名>", "deluxe", "ir:<IR 名>", "cab_eq", "reverb", "delay"
     ]
@@ -151,7 +158,7 @@ Graph:
 
 | 場所 | 役割 |
 | :-- | :-- |
-| `src/dsp/nodes.rs` | 部品（`NodeDsp`）と製品の一覧（カタログ）。部品を作る `Resources::create` |
+| `src/dsp/nodes.rs` | 部品（`NodeDsp`）と製品の一覧（カタログ。表示情報は `resources/gear/*/gear.toml` から `build.rs` が生成）。部品を作る `Resources::create` |
 | `src/graph.rs` | 配線の管理（制御スレッド）。操作の検査、処理の順番（`Topo`）の組み立て、保存 |
 | `src/rig.rs` | 配線を音声スレッドで回す。入力（WAV の再生・インターフェース）・各エフェクト・出力（マスター・リミッター） |
 | `src/output.rs` | オーディオインターフェースの一覧と開閉、音を作る時計（サーバーの時計か、デバイスのコールバック） |

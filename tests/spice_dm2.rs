@@ -1,4 +1,4 @@
-//! BOSS DM-2 の回路モデル（src/dsp/dm2.rs）を、ngspice で解いた参照回路（spice/dm2.cir）と突き合わせる。
+//! BOSS DM-2 の回路モデル（src/dsp/dm2.rs）を、ngspice で解いた参照回路（resources/gear/dm2/dm2.cir）と突き合わせる。
 //!
 //! - 線形のフィルタ部分（BBD の前後のフィルタ）:
 //!   - 実装の確認（CircuitMode::Ideal）: BUF を利得 1 の E 素子、OPAMP を利得 1e5 の E 素子で解く。
@@ -48,7 +48,8 @@ impl CircuitMode {
 
 fn run_spice_ac(mode: CircuitMode) -> Vec<Vec<f64>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let template = std::fs::read_to_string(root.join("spice/dm2.cir")).expect("spice/dm2.cir");
+    let template = std::fs::read_to_string(root.join("resources/gear/dm2/dm2.cir"))
+        .expect("resources/gear/dm2/dm2.cir");
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("spice_dm2");
     std::fs::create_dir_all(&dir).unwrap();
     let data = dir.join(format!("ac_{mode:?}.txt"));

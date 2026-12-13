@@ -182,7 +182,8 @@ fn real_riffs() {
         ("BD-2 全開 + vol10", 1.0, 1.0, 1.0, 1.0),
     ];
     for f in ["riff2", "riff4"] {
-        let s = vertfx::wav::load(std::path::Path::new(&format!("samples/{f}.wav"))).unwrap();
+        let s =
+            vertfx::wav::load(std::path::Path::new(&format!("resources/samples/{f}.wav"))).unwrap();
         let lim: usize = std::env::var("SECS")
             .map(|v| (v.parse::<f64>().unwrap() * 48000.0) as usize)
             .unwrap_or(usize::MAX);

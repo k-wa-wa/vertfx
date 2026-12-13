@@ -1,11 +1,11 @@
 //! Xotic 3 兄弟（AC Booster・RC Booster・BB Preamp）の回路モデル（src/dsp/xotic.rs）を、
-//! ngspice で解いた参照回路（spice/acbooster.cir・spice/rcbooster.cir・spice/bbpreamp.cir）と突き合わせる。
+//! ngspice で解いた参照回路（resources/gear/xotic/acbooster.cir・resources/gear/xotic/rcbooster.cir・resources/gear/xotic/bbpreamp.cir）と突き合わせる。
 //!
 //! 突き合わせは 2 段に分ける。
 //! - 実装の確認（Realism::Ideal）: 参照回路もモデルと同じ近似（理想バッファ・理想オペアンプ・RS=0/CJO=0 ダイオード）で解く。
 //!   配線や式を間違えると、ここで外れる。基準は厳しい。
 //! - 近似の確認（Realism::Real）: 2SC1815 のエミッタフォロワ・JRC4558 相当の帯域と出力制限・1N4148 の RS/CJO を入れた
-//!   参照回路と比べ、近似による差が docs/xotic-model.md に書いた範囲に収まっていることを確かめる。
+//!   参照回路と比べ、近似による差が resources/gear/xotic/model.md に書いた範囲に収まっていることを確かめる。
 //!
 //! ngspice は `nix develop` に入っている。無ければ失敗する（黙って飛ばさない）。
 
@@ -94,7 +94,7 @@ const IMPLEMENTATION: Tolerance = Tolerance {
 /// - 1.0V 入力 + BASS=1（極端な大入力・低域ブースト）では、バクサンドール段（IC1B）が 9V 単電源の出力上限
 ///   （1.2〜7.8V）に当たり、RC Booster で波形 32.7%・H3 が 11.26dB、AC Booster で 19.9%・H3 が 4.12dB ずれる。
 ///
-/// docs/xotic-model.md に記録した実測値より少し広く取る
+/// resources/gear/xotic/model.md に記録した実測値より少し広く取る
 const APPROXIMATION: Tolerance = Tolerance {
     gain_db: 0.75,
     gain_hf_db: 3.0,
@@ -106,9 +106,9 @@ const APPROXIMATION: Tolerance = Tolerance {
 
 fn cir_file(variant: XoticVariant) -> &'static str {
     match variant {
-        XoticVariant::AcBooster => "spice/acbooster.cir",
-        XoticVariant::RcBooster => "spice/rcbooster.cir",
-        XoticVariant::BbPreamp => "spice/bbpreamp.cir",
+        XoticVariant::AcBooster => "resources/gear/xotic/acbooster.cir",
+        XoticVariant::RcBooster => "resources/gear/xotic/rcbooster.cir",
+        XoticVariant::BbPreamp => "resources/gear/xotic/bbpreamp.cir",
     }
 }
 

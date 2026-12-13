@@ -1,0 +1,29 @@
+[[product]]
+id = "acbooster"
+name = "AC Booster"
+subtitle = "Xotic · DK 法の回路モデル"
+genre = "drive"
+order = 40
+knob_order = ["gain", "treble", "volume", "bass"]
+preview_size = [132, 224]
+dk_solver = true
+
+[[product]]
+id = "rcbooster"
+name = "RC Booster"
+subtitle = "Xotic · DK 法の回路モデル"
+genre = "drive"
+order = 41
+knob_order = ["gain", "treble", "volume", "bass"]
+preview_size = [132, 224]
+dk_solver = true
+
+[[product]]
+id = "bbpreamp"
+name = "BB Preamp"
+subtitle = "Xotic · DK 法の回路モデル"
+genre = "drive"
+order = 42
+knob_order = ["gain", "treble", "volume", "bass"]
+preview_size = [132, 224]
+dk_solver = true

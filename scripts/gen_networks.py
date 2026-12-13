@@ -2,7 +2,7 @@
 """BD-2 の固定回路網（ゲイン段1の後の固定トーンスタック＋ダイオードクリッパー）を
 状態空間に落とし、Faust のライブラリ (dsp/gen/tonestack_dk.lib) を生成する。
 
-回路（docs/bd2-model.md の図の部品番号）:
+回路（resources/gear/bd2/model.md の図の部品番号）:
 
     O ──C6──n6──R13── T          O: ゲイン段1の出力（電圧源として扱う）
     O ──R10── M ──C7── T          T: クリッパーの節点
@@ -29,7 +29,7 @@ import pathlib
 import numpy as np
 from scipy import signal
 
-# 部品定数（analogisnotdead.com の BD-2 回路図より。docs/bd2-model.md 参照）
+# 部品定数（analogisnotdead.com の BD-2 回路図より。resources/gear/bd2/model.md 参照）
 R10 = 100e3
 R11 = 15e3
 R12 = 1e6

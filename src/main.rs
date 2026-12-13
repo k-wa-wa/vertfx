@@ -34,13 +34,13 @@ enum Cmd {
         #[arg(long, env = "VERTFX_LISTEN", default_value = "0.0.0.0:8787")]
         listen: SocketAddr,
         /// WAV を置いたディレクトリ
-        #[arg(long, env = "VERTFX_SAMPLES", default_value = "samples")]
+        #[arg(long, env = "VERTFX_SAMPLES", default_value = "resources/samples")]
         samples: PathBuf,
         /// キャビの IR（48kHz の WAV）を置いたディレクトリ
-        #[arg(long, env = "VERTFX_IRS", default_value = "irs")]
+        #[arg(long, env = "VERTFX_IRS", default_value = "resources/irs")]
         irs: PathBuf,
         /// NAM のモデル（.nam）を置いたディレクトリ
-        #[arg(long, env = "VERTFX_NAMS", default_value = "nams")]
+        #[arg(long, env = "VERTFX_NAMS", default_value = "resources/nams")]
         nams: PathBuf,
         /// 配線を保存するファイル（無ければ WAV の入力とブラウザの出力だけから始める）
         #[arg(long, env = "VERTFX_GRAPH", default_value = "graph.json")]
@@ -57,9 +57,9 @@ enum Cmd {
     Render {
         input: PathBuf,
         output: PathBuf,
-        #[arg(long, env = "VERTFX_IRS", default_value = "irs")]
+        #[arg(long, env = "VERTFX_IRS", default_value = "resources/irs")]
         irs: PathBuf,
-        #[arg(long, env = "VERTFX_NAMS", default_value = "nams")]
+        #[arg(long, env = "VERTFX_NAMS", default_value = "resources/nams")]
         nams: PathBuf,
         /// パラメータを id=値 で指定する（複数可）。id は `vertfx params` で見る
         #[arg(long = "set", value_name = "ID=VALUE")]
@@ -70,9 +70,9 @@ enum Cmd {
         /// 処理する長さ（秒）
         #[arg(long, default_value_t = 10.0)]
         seconds: f64,
-        #[arg(long, env = "VERTFX_IRS", default_value = "irs")]
+        #[arg(long, env = "VERTFX_IRS", default_value = "resources/irs")]
         irs: PathBuf,
-        #[arg(long, env = "VERTFX_NAMS", default_value = "nams")]
+        #[arg(long, env = "VERTFX_NAMS", default_value = "resources/nams")]
         nams: PathBuf,
         #[arg(long = "set", value_name = "ID=VALUE")]
         sets: Vec<String>,

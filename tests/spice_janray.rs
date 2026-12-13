@@ -1,10 +1,10 @@
-//! Jan Ray の回路モデル（src/dsp/janray.rs）を、ngspice で解いた参照回路（spice/janray.cir）と突き合わせる。
+//! Jan Ray の回路モデル（src/dsp/janray.rs）を、ngspice で解いた参照回路（resources/gear/janray/janray.cir）と突き合わせる。
 //!
 //! 突き合わせは 2 段に分ける。
 //! - 実装の確認（Opamp::Ideal）: 参照回路もモデルと同じ近似（理想の電圧制御電圧源、ダイオードの RS=0・CJO=0）で解く。
 //!   配線や式を間違えると、ここで外れる。基準は厳しい。
 //! - 近似の確認（Opamp::Lm4558）: オペアンプに GBW 3MHz の 1 次極と電源による出力制限を、ダイオードに RS・CJO を入れた
-//!   参照回路と比べ、近似による差が docs/janray-model.md に書いた範囲に収まっていることを確かめる。
+//!   参照回路と比べ、近似による差が resources/gear/janray/model.md に書いた範囲に収まっていることを確かめる。
 //!
 //! ngspice は `nix develop` に入っている。無ければ失敗する（黙って飛ばさない）。
 
@@ -85,7 +85,7 @@ const IMPLEMENTATION: Tolerance = Tolerance {
 /// オペアンプ（GBW 3MHz・電源クリップ 1.2〜7.8V）とダイオード（RS・CJO）の近似による差。
 /// 12kHz では GAIN 最大時に GBW 3MHz により約 2.0dB 落ち、1V 入力時は U1B（2 倍増幅）が
 /// 9V 単電源の出力上限に達して波形 16.9%・H3 が 3.8dB ずれる（0.3V 入力では 0.7%・0.03dB 以内）。
-/// docs/janray-model.md に記録した値より少し広く取る
+/// resources/gear/janray/model.md に記録した値より少し広く取る
 const APPROXIMATION: Tolerance = Tolerance {
     gain_db: 0.25,
     gain_hf_db: 2.5,
@@ -96,8 +96,8 @@ const APPROXIMATION: Tolerance = Tolerance {
 /// 参照回路の後ろにポットの値と入力源と解析を足し、ngspice で解いて wrdata の表を返す
 fn run_spice(k: JanRayKnobs, opamp: Opamp, vin: &str, analysis: &str, name: &str) -> Vec<Vec<f64>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let template =
-        std::fs::read_to_string(root.join("spice/janray.cir")).expect("spice/janray.cir");
+    let template = std::fs::read_to_string(root.join("resources/gear/janray/janray.cir"))
+        .expect("resources/gear/janray/janray.cir");
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("spice_janray");
     std::fs::create_dir_all(&dir).unwrap();
     let name = format!("{name}_{opamp:?}");

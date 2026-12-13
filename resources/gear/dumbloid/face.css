@@ -1,0 +1,67 @@
+/* Dumbloid Special: 銀鼠のハンマートーン塗装、黒文字・黒つまみ・青 LED・2×2 つまみ＋Jazz/Rock トグル */
+.pedal-node.is-pedal.product-dumbloid {
+  --c: #8d959e;
+  --hi: #b6bec7;
+  --lo: #687078;
+  --side: #393e44;
+  --ink: #171a1e;
+  height: 236px;
+  background:
+    radial-gradient(circle at 20% 25%, rgba(255, 255, 255, 0.22) 0, transparent 22%),
+    radial-gradient(circle at 75% 18%, rgba(0, 0, 0, 0.14) 0, transparent 24%),
+    radial-gradient(circle at 35% 68%, rgba(255, 255, 255, 0.18) 0, transparent 26%),
+    radial-gradient(circle at 82% 76%, rgba(0, 0, 0, 0.16) 0, transparent 25%),
+    radial-gradient(rgba(0, 0, 0, 0.18) 1px, transparent 1.6px) 0 0 / 7px 7px,
+    radial-gradient(rgba(255, 255, 255, 0.16) 1px, transparent 1.6px) 3px 3px / 7px 7px,
+    linear-gradient(165deg, var(--hi), var(--c) 42%, var(--lo));
+}
+
+.pedal-node.is-pedal.product-dumbloid .pedal-node-title {
+  font-size: 9px;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.pedal-node.is-pedal.product-dumbloid .node-led {
+  position: absolute;
+  left: 50%;
+  top: 30px;
+  transform: translateX(-50%);
+  background: radial-gradient(circle at 40% 35%, #1d3966, #091326);
+}
+
+.pedal-node.is-pedal.product-dumbloid .node-led.on {
+  background: radial-gradient(circle at 40% 35%, #d8f0ff, #2f9bff 55%, #0b4fa8);
+  box-shadow:
+    0 0 0 1.5px #b9c0c7,
+    0 0 0 2.5px rgba(0, 0, 0, 0.35),
+    0 0 10px 3px rgba(47, 155, 255, 0.65);
+}
+
+.pedal-node.is-pedal.product-dumbloid .pedal-face {
+  margin-top: 20px;
+}
+
+.pedal-node.is-pedal.product-dumbloid .pedal-knobs {
+  gap: 5px 6px;
+}
+
+.pedal-node.is-pedal.product-dumbloid .pedal-knob-svg {
+  width: 32px;
+  height: 32px;
+}
+
+.pedal-node.is-pedal.product-dumbloid .pedal-knob-label {
+  font-size: 6.5px;
+  letter-spacing: 0.04em;
+  opacity: 0.94;
+}
+.pedal-node.is-pedal.product-dumbloid .pedal-footswitch {
+  height: 66px;
+}
+
+.pedal-node.is-pedal.product-dumbloid .pedal-node-load {
+  background: rgba(23, 26, 30, 0.8);
+  color: #eef2f6;
+}

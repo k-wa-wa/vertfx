@@ -1,0 +1,53 @@
+/* Virtues Stella（推定）: 落ち着いた深い紺青（スレートネイビー）、白文字・黒つまみ・青白 LED・2×2 つまみ */
+.pedal-node.is-pedal.product-stella {
+  --c: #2d476c;
+  --hi: #41628f;
+  --lo: #1c2f4a;
+  --side: #111c2e;
+  --ink: #ffffff;
+  height: 224px;
+}
+
+.pedal-node.is-pedal.product-stella .pedal-node-title {
+  text-transform: none;
+  letter-spacing: 0.08em;
+}
+
+.pedal-node.is-pedal.product-stella .node-led {
+  position: absolute;
+  left: 50%;
+  top: 40px;
+  transform: translateX(-50%);
+  background: radial-gradient(circle at 40% 35%, #24466e, #0c1828);
+}
+
+.pedal-node.is-pedal.product-stella .node-led.on {
+  background: radial-gradient(circle at 40% 35%, #ffffff, #7cd2ff 55%, #1c88e6);
+  box-shadow:
+    0 0 0 1.5px #b9c0c7,
+    0 0 0 2.5px rgba(0, 0, 0, 0.35),
+    0 0 10px 3px rgba(124, 210, 255, 0.65);
+}
+
+.pedal-node.is-pedal.product-stella .pedal-face {
+  margin-top: 8px;
+}
+
+.pedal-node.is-pedal.product-stella .pedal-knobs {
+  gap: 5px 6px;
+}
+
+.pedal-node.is-pedal.product-stella .pedal-knob-svg {
+  width: 34px;
+  height: 34px;
+}
+
+.pedal-node.is-pedal.product-stella .pedal-knob-label {
+  font-size: 6.5px;
+  letter-spacing: 0.04em;
+  opacity: 0.92;
+}
+
+.pedal-node.is-pedal.product-stella .pedal-footswitch {
+  height: 70px;
+}

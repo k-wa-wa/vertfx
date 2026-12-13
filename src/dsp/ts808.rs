@@ -1,6 +1,6 @@
 //! Ibanez TS808 Tube Screamer を、回路図の部品定数から DK 法（`dk.rs`）で解く。
 //!
-//! 定数は ElectroSmash の解析記事、接続は LTspice の回路図による（出典と近似は docs/ts808-model.md）。
+//! 定数は ElectroSmash の解析記事、接続は LTspice の回路図による（出典と近似は resources/gear/ts808/model.md）。
 //! 入力バッファ → クリッピング段（非反転増幅の帰還にダイオード）→ ローパス＋アクティブのトーン段
 //! → VOLUME → 出力バッファ を、一つの回路として 4 倍オーバーサンプリング（192kHz）で解く。
 //! 入力と出力の単位はボルト（ギターの出力電圧）である。

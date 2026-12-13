@@ -1,8 +1,8 @@
 /target
 /web/node_modules
 /web/dist
-/samples/*.wav
+/resources/samples/*.wav
 /out
-/irs/*.wav
-/nams/*.nam
+/resources/irs/*.wav
+/resources/nams/*.nam
 /graph.json

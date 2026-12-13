@@ -1,0 +1,53 @@
+/* Octavia（Tycobrahe 系）: 光沢のある青（Tycobrahe Blue）に白文字、2 つまみ（BOOST・VOLUME）、赤 LED */
+.pedal-node.is-pedal.product-octavia {
+  --c: #1653a6;
+  --hi: #3278d6;
+  --lo: #0d3773;
+  --side: #071e42;
+  --ink: #ffffff;
+}
+
+.pedal-node.is-pedal.product-octavia .node-led {
+  position: absolute;
+  left: 50%;
+  top: 38px;
+  transform: translateX(-50%);
+}
+
+.pedal-node.is-pedal.product-octavia .pedal-face {
+  margin-top: 18px;
+}
+
+.pedal-node.is-pedal.product-octavia .pedal-knobs {
+  gap: 8px 6px;
+}
+
+.pedal-node.is-pedal.product-octavia .pedal-knob-svg {
+  width: 36px;
+  height: 36px;
+}
+
+.pedal-node.is-pedal.product-octavia .pedal-knob-skirt {
+  fill: #111317;
+  r: 14.5px;
+}
+
+.pedal-node.is-pedal.product-octavia .pedal-knob-cap {
+  fill: url(#pedal-knob-black);
+  r: 11.5px;
+}
+
+.pedal-node.is-pedal.product-octavia .pedal-knob-pointer {
+  stroke: #ffffff;
+  stroke-width: 1.9;
+}
+
+.pedal-node.is-pedal.product-octavia .pedal-knob-label {
+  font-size: 6.8px;
+  letter-spacing: 0.06em;
+  opacity: 0.95;
+}
+
+.pedal-node.is-pedal.product-octavia .pedal-footswitch {
+  height: 68px;
+}
