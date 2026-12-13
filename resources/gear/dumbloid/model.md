@@ -12,6 +12,8 @@ ngspice で解いた参照回路（`resources/gear/dumbloid/dumbloid.cir`）と�
   - 回路図・部品表・基板パターンから定数と接続、ポット・スイッチの仕様を確認した（画像はリポジトリに含めない）。
 - **補助資料（回路構成の概説）**
   - https://indoeffectpedals.blogspot.com/2014/03/shin-music-dumbloid-standard.html （TS 系が土台、1 段目の帰還にダイオードが無い、2 段目に LED 1 本の非対称クリップ、Accent を足した構成という説明を確認）
+- **外観の参照資料**
+  - https://www.andertons.co.uk/shins-music-dumbloid-special-overdrive-pedal-red-scratch （Shin's Music Dumbloid Special Overdrive Pedal in Red Scratch。実機の筐体寸法 127mm × 102mm の横長比、上部のヘアライン銀アルミパネル、Red Scratch の塗装、横一列の銀つまみ 4 つ、ダイモ風テープ表記、左 JAZZ・右 ROCK トグル、透明レンズ LED、右下フットスイッチ、左下 DUMBLOID 銘板の配置を確認）
 
 なお、回路定数の一次資料は上記の PedalPCB 互換基板の資料 1 つのみであり、Shin's Music の実機から直接トレースしたことを示す資料は無い。したがって実機の部品定数や一部配線と異なる可能性が残る。
 
@@ -105,11 +107,11 @@ out_pre ─C11 22u─ 出力 ─R16 10k─ GND
 
 | つまみ・スイッチ | 種類 | カーブ / 動作 | 既定値 | 配置（実機） |
 | :-- | :-- | :-- | :-- | :-- |
-| Drive | 1MΩ ポット | A（`deluxe::audio_taper`） | 0.5 | 左上 |
-| Accent | 25kΩ ポット | B（リニア） | 0.5 | 右上 |
-| Tone | 20kΩ ポット | B（リニア） | 0.5 | 左下 |
-| Volume | 100kΩ ポット | B（リニア） | 0.025 | 右下 |
-| JAZZ（Jazz / Rock） | SPDT スイッチ | OFF (0): Rock（`C10` 開放） / ON (1): Jazz（`C10` 接地） | 0（Rock） | 中央下（つまみ列の下） |
+| Drive | 1MΩ ポット | A（`deluxe::audio_taper`） | 0.5 | 上段・左から 1 番目（DRV） |
+| Accent | 25kΩ ポット | B（リニア） | 0.5 | 上段・左から 2 番目（ACCENT） |
+| Tone | 20kΩ ポット | B（リニア） | 0.5 | 上段・左から 3 番目（TONE） |
+| Volume | 100kΩ ポット | B（リニア） | 0.025 | 上段・左から 4 番目（VOL） |
+| JAZZ（Jazz / Rock） | SPDT スイッチ | OFF (0): Rock（`C10` 開放） / ON (1): Jazz（`C10` 接地） | 0（Rock） | つまみ列の下・左寄り（左が JAZZ、右が ROCK） |
 
 - 既定は `Volume 0.025・Drive 0.5・Tone 0.5・Accent 0.5・Rock`。`IC1.1` の高利得と `IC1.2` の LED/電源クリップにより `IC1.2` 出力が約 `2.1Vrms` に達し、かつ `VOLUME` が B カーブ（リニア）のため、`Volume 0.025`（約 `−32dB`）で素のギター音（`440Hz 0.06Vrms` に対して `0.0634Vrms` / `+0.5dB`）と音量が揃うようにしている。
 

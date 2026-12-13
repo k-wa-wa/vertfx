@@ -22,11 +22,11 @@ UI 側（`web/`）の TypeScript や共通 CSS を触らず、`resources/gear/<i
 
 | キー | 型・値 | 働きと使い分け |
 | :-- | :-- | :-- |
-| `face_title` | 文字列（空不可） | 筐体上部（`.pedal-node-title`）に出す短い名称。省略時は `name` を使う。推定回路で `name = "Stella（推定）"` のように末尾に括弧が付くときは、`face_title = "Stella"` を指定して筐体銘板を実機表記に揃える（`stella`・`monica`）。 |
+| `face_title` | 文字列（空不可） | 筐体銘板（`.pedal-node-title`、既定は上部）に出す短い名称。省略時は `name` を使う。推定回路で `name = "Stella（推定）"` のように末尾に括弧が付くときは、`face_title = "Stella"` を指定して筐体銘板を実機表記に揃える（`stella`・`monica`）。 |
 | `knob_order` | 文字列の配列 | 筐体上のつまみの並び順をパラメータ `id` で指定する。省略時は `src/nodes/params.rs` の定義順。グリッドは左から右・上から下の行順（2×2 なら `[左上, 右上, 左下, 右下]`、逆三角形 3 つまみなら `[左上, 右上, 下中央]`）に並ぶ。詳細パネルのつまみ順は `params.rs` の順になるため、両方揃えておくと迷わない。 |
-| `knob_layout` | `"tri"` のみ可 | 省略時はつまみ数に応じて自動で 1 列（1 個）・2 列（2 個または 4 個）・3 列（3 個または 5 個以上）になる。3 つまみを「上 2 つ・下中央 1 つ」の逆三角形に並べるときに `"tri"` を指定する（`bd2`・`ts808`・`monica`）。 |
+| `knob_layout` | `"tri"` のみ可 | 省略時はつまみ数に応じて自動で 1 列（1 個）・2 列（2 個または 4 個）・3 列（3 個または 5 個以上）になる。3 つまみを「上 2 つ・下中央 1 つ」の逆三角形に並べるときに `"tri"` を指定する（`bd2`・`ts808`・`monica`）。4 つまみを横一列にするなど既定の列数を変えたいときは、`face.css` で `.pedal-knobs` の `grid-template-columns` を上書きする（`dumbloid`）。 |
 | `knob_ticks` | `"none"` / `"dots"` / `"numbers"` | つまみ周囲の目盛り。ペダルの既定は `"none"`。270 度のドット目盛りを付けるときは `"dots"`（`ts808`）、1〜10 の数字を付けるときは `"numbers"` を指定する。 |
-| `preview_size` | `[幅, 高さ]`（正の整数） | 機材一覧（`web/src/GearBrowser.tsx`）のプレビュー縮小倍率の計算に使う元の描画サイズ（px）。`drive`・`space` の既定は `[132, 200]`（`.pedal-node.is-pedal` の既定サイズ）。**`face.css` で `height`（または `width`）を変えたときは、同じ値を `preview_size` にも必ず書く**（例: `stella`・`zendrive`・`xotic` は `height: 224px` と `preview_size = [132, 224]`、`janray`・`dumbloid` は `height: 236px` と `preview_size = [132, 236]`）。指定しないと一覧で箱がはみ出すか縮尺がずれる。 |
+| `preview_size` | `[幅, 高さ]`（正の整数） | 機材一覧（`web/src/GearBrowser.tsx`）のプレビュー縮小倍率の計算に使う元の描画サイズ（px）。`drive`・`space` の既定は `[132, 200]`（`.pedal-node.is-pedal` の既定サイズ）。**`face.css` で `height`（または `width`）を変えたときは、同じ値を `preview_size` にも必ず書く**（例: `stella`・`zendrive`・`xotic` は `height: 224px` と `preview_size = [132, 224]`、`janray` は `height: 236px` と `preview_size = [132, 236]`、横長筐体の `dumbloid` は `width: 200px; height: 160px` と `preview_size = [200, 160]`）。指定しないと一覧で箱がはみ出すか縮尺がずれる。 |
 
 ## 3. 色・質感・部品の決め方
 
@@ -44,12 +44,14 @@ UI 側（`web/`）の TypeScript や共通 CSS を触らず、`resources/gear/<i
    - `--side`: 箱の厚みを見せる下側の側面色（`box-shadow` の立体の縁）
    - `--ink`: 文字色（`.pedal-node-title`・`.pedal-node-body`・つまみラベル・トグル表記）
 4. **よく調整する下位セレクタ（`web/src/style.css` の既定を上書きする）:**
-   - `.pedal-node-title`: 既定は `text-transform: uppercase; letter-spacing: 0.14em; font-size: 11px;`。大文字小文字を実機に合わせるときは `text-transform: none;`，明るい筐体で文字影がうるさいときは `text-shadow: none;` にする。
-   - `.node-led` / `.node-led.on`: 既定は赤 LED でタイトル横並び。筐体中央（`position: absolute; left: 50%; top: 37px〜40px; transform: translateX(-50%);`）や右上に移し、緑・青・青白・琥珀などの `radial-gradient` と `box-shadow` を指定する。
-   - `.pedal-knob-svg`・`.pedal-knob-skirt`・`.pedal-knob-cap`・`.pedal-knob-pointer`・`.pedal-knob-label`: `PedalNode.tsx` の `PedalDefs` に SVG グラデーション `#pedal-knob-black`・`#pedal-knob-cream`・`#pedal-knob-gold`・`#pedal-knob-brass` がある。つまみサイズやスカート径 `r`、ラベルの `font-size`・`letter-spacing` を合わせる。
-   - `.pedal-footswitch`・`.pedal-footswitch-cap`: 既定はクロームの六角ナット＋丸ボタン。BOSS 風のゴム踏み板（`bd2`・`dm2`）や角形スイッチ（`ts808`）にするときだけ上書きする。
-   - `.pedal-node-load`: デバッグモードで右上に表示される負荷率バッジ。白・銀・クリーム・黄など明るい筐体では文字が読めるよう背景と文字色を指定する（`acbooster`・`rcbooster`・`janray`・`zendrive`・`dumbloid`）。
-   - `::before` や多層 `background`: 細い内枠線（`xotic`・`zendrive`・`spring`）やハンマートーン・トーレックスの質感（`dumbloid`・`spring`）を出せる。
+   - `.pedal-node-title`・`.pedal-node-head`: 既定は `text-transform: uppercase; letter-spacing: 0.14em; font-size: 11px;`。大文字小文字を実機に合わせるときは `text-transform: none;`，明るい筐体で文字影がうるさいときは `text-shadow: none;` にする。`.pedal-node-head` には `position: relative` が付いていないため、タイトルを左下などへ `position: absolute` で移すときは `.pedal-node` が基準になる。この場合、`.pedal-node-head` を `height: 0; margin: 0;` にして `.pedal-node-load` も `position: absolute` で右上などへ固定しないと、デバッグ表示の ON/OFF でつまみの縦位置が動く。
+   - `.node-led` / `.node-led.on`: 既定は赤 LED でタイトル横並び。筐体中央（`position: absolute; left: 50%; top: 37px〜40px; transform: translateX(-50%);`）や右寄り中段に移し、緑・青・青白・琥珀・透明などの `radial-gradient` と `box-shadow` を指定する。
+   - `.pedal-knobs`・`.pedal-face`: `.pedal-knobs` は既定では `.pedal-knobs-2` 等で列数が決まる。4 つまみ横一列にしたいときは製品セレクタ配下の `.pedal-knobs` に `grid-template-columns: repeat(4, 1fr);` を指定して上書きする（`dumbloid`）。
+   - `.pedal-knob-svg`・`.pedal-knob-skirt`・`.pedal-knob-cap`・`.pedal-knob-pointer`・`.pedal-knob-label`: `PedalNode.tsx` の `PedalDefs` に SVG グラデーション `#pedal-knob-black`・`#pedal-knob-cream`・`#pedal-knob-gold`・`#pedal-knob-brass` がある（銀系グラデーションは無いため、銀つまみは単色 `fill` と `stroke` や `stroke-dasharray` で表す）。つまみサイズやスカート径 `r`、ラベルの `font-size`・`letter-spacing` を合わせる。
+   - `.pedal-switches`・`.pedal-toggle`・`.pedal-toggle-end`・`.pedal-toggle-bat`: トグルスイッチの位置や見た目を調整する。`PedalNode.tsx` の DOM 順は左 `ROCK`・中央レバー・右 `JAZZ` で、`.on` 時に `.pedal-toggle-bat` が右へ動く。実機が左 `JAZZ`・右 `ROCK` のときは `.pedal-toggle` に `flex-direction: row-reverse;` を付け、さらに `.pedal-toggle-bat`（通常時＝右倒れ）と `.pedal-toggle.on .pedal-toggle-bat`（ON 時＝左倒れ）の `transform` も逆にする（`dumbloid`）。
+   - `.pedal-footswitch`・`.pedal-footswitch-cap`: 既定はクロームの六角ナット＋丸ボタン。BOSS 風のゴム踏み板（`bd2`・`dm2`）や角形スイッチ（`ts808`）にするときや、右下などへ寄せて置くとき（`dumbloid`）に上書きする。
+   - `.pedal-node-load`: デバッグモードで右上に表示される負荷率バッジ。白・銀・クリーム・黄など明るい筐体では文字が読めるよう背景と文字色（`.warn` 含む）を指定する（`acbooster`・`rcbooster`・`janray`・`zendrive`・`dumbloid`）。
+   - `::before` や多層 `background`: 細い内枠線（`xotic`・`zendrive`・`spring`）、ハンマートーン・トーレックス・スクラッチの質感（`dumbloid`・`spring`）、上部の銀パネルなどを出せる。`::before` を塗りつぶしの面として `position: absolute` で置く場合は、`.pedal-node-body` に `position: relative; z-index: 1;`（および `::before` に `z-index: 0;`）を付けないと、つまみやスイッチが `::before` の後ろに隠れる。
 
 ## 4. 手本から写して始める
 
@@ -59,7 +61,8 @@ UI 側（`web/`）の TypeScript や共通 CSS を触らず、`resources/gear/<i
   - `resources/gear/stella/face.css`（標準的な黒つまみ・中央青白 LED・シンプルな構成）
   - `resources/gear/zendrive/face.css`（明るい筐体・内枠の細線・`.pedal-node-load` の調整例）
   - `resources/gear/xotic/face.css`（複数色・クリームつまみ・琥珀/青 LED の例）
-  - トグルスイッチ付きの 4 つまみなら `resources/gear/dumbloid/face.css`（`height: 236px`・ハンマートーン塗装）
+- **横長筐体・横一列の 4 つまみ＋トグルスイッチ（`width: 200px; height: 160px`、`preview_size = [200, 160]`）:**
+  - `resources/gear/dumbloid/face.css`（横一列 4 つまみの上書き・上部アルミパネル・トグル左右反転・右下フットスイッチ・左下銘板の例）
 - **逆三角形の 3 つまみ（`knob_layout = "tri"`、`height: 200px`）:**
   - `resources/gear/monica/face.css`（標準の六角フットスイッチ・緑 LED）
   - `resources/gear/ts808/face.css`（`knob_ticks = "dots"`・ローレット付きつまみ・角型スイッチ）
@@ -80,4 +83,4 @@ UI 側（`web/`）の TypeScript や共通 CSS を触らず、`resources/gear/<i
    ```
 2. `./scripts/build.sh` でビルドして `./target/release/vertfx serve` を起動し、ブラウザで次の 2 つの幅を確認する。
    - **PC 幅** と **スマホ幅（390px）** の両方で、キャンバスのペダル箱と機材追加画面のプレビューを見比べる。
-   - つまみラベルが欠けたり隣のつまみと重なったりしていないか、`preview_size` を設定した製品が機材ブラウザから上下にはみ出していないか、デバッグモード ON 時に `.pedal-node-load` が読めるかを確かめる。
+   - つまみラベルが欠けたり隣のつまみと重なったりしていないか、`preview_size` を設定した製品が機材ブラウザから上下・左右にはみ出していないか、デバッグモード ON 時に `.pedal-node-load` が読めるかを確かめる。
