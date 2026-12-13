@@ -118,6 +118,7 @@ impl UI<FaustFloat> for ParamMap {
 
 macro_rules! faust_module {
     ($modname:ident, $file:literal) => {
+        // Faust の生成コードは手で直せないため、生成コード向けの警告を抑止する
         #[allow(
             non_snake_case,
             non_camel_case_types,
@@ -127,7 +128,11 @@ macro_rules! faust_module {
             unused_variables,
             unused_imports,
             dead_code,
-            clippy::all
+            clippy::all,
+            clippy::pedantic,
+            clippy::undocumented_unsafe_blocks,
+            clippy::dbg_macro,
+            clippy::todo
         )]
         pub mod $modname {
             use super::*;

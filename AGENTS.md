@@ -32,8 +32,9 @@ vertfx で作業するエージェント向けのルールである。
 | 全体のビルド | `./scripts/build.sh` |
 | Web UI だけビルド | `npm --prefix web run build` |
 | テスト | `cargo test --release`（DSP のテストは release でないと遅い） |
-| 静的検査 | `cargo clippy --release --all-targets` と `npm --prefix web run typecheck` |
+| 静的検査 | `cargo clippy --release --all-targets -- -D warnings` と `npm --prefix web run typecheck` |
 | 整形 | `cargo fmt` |
+| まとめて検査（CI と同じ） | `./scripts/check.sh` |
 | 状態空間の再生成 | `python3 scripts/gen_networks.py --check` |
 | 起動 | `./target/release/vertfx serve` |
 
@@ -62,3 +63,4 @@ vertfx で作業するエージェント向けのルールである。
 - NAM のモデル（`resources/nams/*.nam`）はコミットしない。作者ごとにライセンスが違う。
 - サンプル音源と IR はライセンスが確かなもの（CC0 など）だけを使い、出典を `resources/samples/README.md`・`resources/irs/README.md` に書く。WAV はコミットしない。
 - 文書とコメントは日本語の、である・する調で書く。
+- lint の設定は `Cargo.toml` の `[lints]` にある。警告を残さない（CI で `-D warnings` にしている）。

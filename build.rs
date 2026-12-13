@@ -143,7 +143,7 @@ fn validate_product(
     }
 
     if let Some(order) = &item.knob_order
-        && (order.is_empty() || order.iter().any(|k| k.is_empty()))
+        && (order.is_empty() || order.iter().any(String::is_empty))
     {
         fail("knob_order は空でない文字列の配列である必要がある");
     }

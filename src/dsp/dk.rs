@@ -315,7 +315,7 @@ impl<D: Devices> Dk<D> {
     pub fn new(circuit: Circuit, devices: D, fs: f64) -> Self {
         let n = circuit.names.len() - 1;
         let nv = circuit.vsources.len() + circuit.vcvs.len();
-        let nw: usize = circuit.transformers.iter().map(|t| t.len()).sum();
+        let nw: usize = circuit.transformers.iter().map(Vec::len).sum();
         let size = n + nv + nw;
         let ns = circuit.reactive.len();
         let nn = circuit.ports.len();
