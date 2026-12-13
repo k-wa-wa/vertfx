@@ -67,7 +67,7 @@ vertfx devices                                                     # オーデ�
 | `src/offline/` | `render`・`bench`・`tests/dsp.rs` 専用の固定チェーン |
 | `src/app/`・`src/main.rs` | CLI（clap）と各サブコマンドの組み立て |
 | `web/` | 操作画面（React + TypeScript、Vite） |
-| `.agents/skills/` | エージェント向けの手順（`circuit-pedal`: 回路図からペダルを作る） |
+| `.agents/skills/` | エージェント向けの手順（`pedal-add`: 回路図からペダルを作る、`pedal-refine`: 推定ペダルを新しい証拠で直す） |
 | `resources/samples/` | サンプル音源（WAV は取得スクリプトで置く） |
 | `resources/irs/` | キャビの IR（WAV は取得スクリプトで置く） |
 | `resources/nams/` | NAM のモデル（各自で置く。コミットしない） |

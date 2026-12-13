@@ -1,6 +1,6 @@
 ---
-name: circuit-pedal
-description: 実在のエフェクター（ペダル）を、公開されている回路図の部品定数から vertfx の回路モデルとして作る手順。ngspice の参照回路と突き合わせて合否を決める。歪み系などのペダルを回路図から足すよう頼まれたときに使う。
+name: pedal-add
+description: 実在のエフェクター（ペダル）を、公開されている回路図の部品定数や公開情報から vertfx の新しい回路モデルとして追加する手順。ngspice の参照回路と突き合わせて合否を決める。歪み系などの新しいペダルを足すときに使う（既存のペダルを基板写真や録音などの新しい証拠で直すときは pedal-refine を使う）。
 ---
 
 # 回路図からペダルを作る
@@ -34,6 +34,9 @@ description: 実在のエフェクター（ペダル）を、公開されてい�
 3. **定数と接続を突き合わせる。** 2 つの資料で値・本数が合わないところは、どちらを採ったかと理由を記録に残す。
    - 資料の中で部品番号がぶれていることは珍しくない。番号ではなく、値と役割で対応を取る。
    - **推測で埋めない。** どの資料にも無い値（ポットのカーブなど）は、仮定したことを記録に書く。
+4. **実物の回路図が公開されていないペダル（推定回路）を作るとき:**
+   - まず公開説明・販売店記事・基板仕様から骨格にできる既知回路を決め（例: Stella は ProCo RAT、monica は TS808）、骨格の定数と推定で足した部分（クリップ構成・EQ・追加段など）を区別する。
+   - 後で `pedal-refine` で直す前提で、部品・定数ごとの根拠（どの公開情報や設計上の仮定に基づくか）を必ず残す。
 
 ## 2. 記録を書く（`resources/gear/<id>/model.md`）
 
@@ -46,6 +49,8 @@ description: 実在のエフェクター（ペダル）を、公開されてい�
 - SPICE との突き合わせ
 - 処理負荷
 - 次に忠実度を上げるなら
+
+推定回路の場合は、さらに「仮定（推定回路の設計根拠と素子定数）」などの節を設け、**骨格にした回路**（例: ProCo RAT・TS808）と**推定で足した部分**を分けて書き、部品ごとの根拠を残す（手本: `resources/gear/stella/model.md`・`resources/gear/monica/model.md`）。
 
 ## 3. 参照回路を書く（`resources/gear/<id>/<id>.cir`）
 
@@ -77,7 +82,7 @@ description: 実在のエフェクター（ペダル）を、公開されてい�
 
 ## 5. 突き合わせる（`crates/vertfx-dsp/tests/spice_<id>.rs`）
 
-`crates/vertfx-dsp/tests/spice_ts808.rs` を写す。比べるのは次の 2 種類である。
+`crates/vertfx-dsp/tests/spice_ts808.rs` を写し、`cargo test --release -p vertfx-dsp --test spice_<id> -- --nocapture` で実行する。比べるのは次の 2 種類である。
 - **小信号の周波数特性:** つまみの端と中央の組み合わせ。
 - **歪ませた波形:** 定常になった区間の差と、2〜5 次の高調波。
 
@@ -85,7 +90,7 @@ description: 実在のエフェクター（ペダル）を、公開されてい�
 
 1. **実装の確認**（参照回路をモデルと同じ近似にする）: 厳しい基準で比べる。外れたら配線か式が間違っている。
    - TS808 の基準は、2kHz 未満 0.1dB、2kHz 以上 0.5dB、波形 1%、高調波 0.3dB である。
-2. **近似の確認**（参照回路を実物に寄せる）: 差を測って記録に書き、記録した値より少し広く基準を取る。
+2. **近似の確認**（参照回路を実物に寄せる）: 差を測って記録に書き、記録した値より少し広く基準を取る。推定回路など実機の公開回路図が無い場合は「近似の確認」を行わず、推定回路の参照ネットリストとの「実装の確認」を通す（手本: `crates/vertfx-dsp/tests/spice_stella.rs`）。
 
 **わざと間違いを入れて、実装の確認が外れることを確かめる。** 例えば、抵抗の値を変える、コンデンサを違う節点につなぐ。外れなければ、比べる条件が足りない。終わったら元に戻し、元に戻ったことを `git diff` で確かめる。
 
@@ -100,18 +105,20 @@ description: 実在のエフェクター（ペダル）を、公開されてい�
 ## 6. 製品にする
 
 - `resources/gear/<id>/gear.toml` に `[[product]]` を書く（`id`・`name`・`subtitle`・`genre = "drive"`・`knob_order`・必要に応じて `knob_layout`・`knob_ticks`・`face_title`・`preview_size`・`dk_solver = true`）。
+  - 推定回路では `name` に「（推定）」を付け、筐体に短い製品名だけを出すときは `face_title` を併記する（手本: `resources/gear/stella/gear.toml`）。
   - DK 法で毎サンプル解く部品は `dk_solver = true` を付ける（未収束の回数をデバッグバーに出すため）。
-  - 筐体の見た目を変えるときは `resources/gear/<id>/face.css` を置き、回路図を出すときは `resources/gear/<id>/schematic.tsx` を置いて `web/src/schematics/index.ts` に登録する。
+- 筐体の外観を作る・整えるときは [references/face.md](references/face.md) に従う。
+- 回路図を出すときは [references/schematic.md](references/schematic.md) に従う。
 - `src/nodes/`（`params.rs`・`impls.rs`・`catalog.rs`）に足す。
   - つまみ: `<ID>_PARAMS`。ラベルは実機の表記にする。
   - `params_of`・`create` と、`NodeDsp` の部品。`failures` で未収束の回数を返す。
 - `tests/no_alloc.rs` の配線に挟み、つまみを動かしても確保しないことを確かめる。
-- 速さを測る（`bench_ts808` を写す）。実時間の 10 倍を下回るなら、オーバーサンプリングの倍率やポートの数を見直す。
+- 速さを測る（`cargo test --release -p vertfx-dsp --lib bench_ts808 -- --ignored --nocapture` を手本に `bench_<id>` を書く）。実時間の 10 倍を下回るなら、オーバーサンプリングの倍率やポートの数を見直す。
 - 既定のつまみの位置で、置いただけで音が極端に小さく・大きくならないことを確かめる。
 
 ## 7. 仕上げ
 
-- `cargo test --release --workspace`・`cargo clippy --release --workspace --all-targets -- -D warnings`・`cargo fmt`・`npm --prefix web run typecheck` を通す。
+- `npm --prefix web run build`（`build.rs` が `web/dist/index.html` を要求するため先に行う）・`cargo test --release --workspace`・`cargo clippy --release --workspace --all-targets -- -D warnings`・`cargo fmt`・`npm --prefix web run typecheck` を通す（まとめて検査するときは `./scripts/check.sh`）。
 - README の「置けるもの」に足す。
 - コミットは「DK ソルバの変更（あれば）」「モデル＋参照回路＋テスト＋記録」「製品への登録」に分ける。
 
