@@ -54,7 +54,7 @@ import {
 } from "./PedalNode";
 import { LOOPS, SwitcherNode, type SwitcherData } from "./SwitcherNode";
 import { TopBar } from "./TopBar";
-import { SettingsModal } from "./SettingsModal";
+import { SettingsModal, type SettingsTab } from "./SettingsModal";
 import { useSettings } from "./settings";
 import { installTapDebug } from "./tapdebug";
 
@@ -171,8 +171,10 @@ function FlowWorkspace({
   const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
   const [trashHover, setTrashHover] = useState(false);
   const [pendingDropLink, setPendingDropLink] = useState<PendingDropLink | null>(null);
+  const isCaptiveLaunch = useMemo(() => new URLSearchParams(window.location.search).has("wifi"), []);
   const [browserOpen, setBrowserOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(isCaptiveLaunch);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(isCaptiveLaunch ? "wifi" : "general");
   const [modModal, setModModal] = useState<{ nodeId: string; readOnly: boolean } | null>(null);
   const [settings, updateSettings] = useSettings();
 
@@ -777,7 +779,10 @@ function FlowWorkspace({
         status={status}
         connected={connected}
         debug={settings.debug}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => {
+          setSettingsTab("general");
+          setSettingsOpen(true);
+        }}
       />
 
       <div className="canvas-wrap" ref={canvasWrapRef}>
@@ -970,6 +975,8 @@ function FlowWorkspace({
         <SettingsModal
           settings={settings}
           bufferSize={state.buffer_size}
+          initialTab={settingsTab}
+          isCaptiveLaunch={isCaptiveLaunch}
           onChange={updateSettings}
           onChangeBufferSize={(size) => onSend({ t: "set_buffer_size", size })}
           onClose={() => setSettingsOpen(false)}

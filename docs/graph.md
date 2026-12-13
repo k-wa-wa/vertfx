@@ -158,6 +158,21 @@ Graph:
 }
 ```
 
+## Wi-Fi 設定（HTTP API・captive portal）
+
+音声の制御とは独立して、設定モーダルの「Wi-Fi」タブから `src/wifi/` 経由で NetworkManager（`nmcli`）を操作する。
+
+| メソッド・パス | 役割 | 返すもの |
+| :-- | :-- | :-- |
+| `GET /api/wifi` | 現在の接続状態・周辺ネットワーク一覧（AP 中は開始前キャッシュ含む）・保存済み一覧・直前の失敗理由を返す | `WifiState` JSON（NetworkManager が無い環境では `available: false` と理由） |
+| `POST /api/wifi/scan` | 周辺の Wi-Fi を再スキャンして最新の `WifiState` を返す | `WifiState` JSON（非対応環境は HTTP 501 `{ error }`） |
+| `POST /api/wifi/connect` | `{ ssid, password, hidden? }` を保存し、応答後（約 0.8 秒後）に AP を落としてその Wi-Fi へ切り替える | `{ ok: true, ssid, switching: true }`（検証エラーは 400、非対応環境は 501） |
+| `POST /api/wifi/use` | `{ uuid }` で指定した保存済み Wi-Fi へ切り替える | `{ ok: true, ssid, switching: true }` |
+| `DELETE /api/wifi/connections/{uuid}` | 保存済み Wi-Fi 設定を削除する（AP 用の `vertfx-ap` は削除不可） | `{ ok: true }` |
+| `POST /api/wifi/error/dismiss` | 直前の接続失敗理由を消す | `{ ok: true }` |
+
+AP 動作中（`/run/vertfx/ap-active` が存在するとき）および各 OS の captive portal 判定パス（`/hotspot-detect.html`, `/generate_204` 等）へのリクエストは、`http://192.168.4.1:8787/?wifi=1` へ `302 Found`（`Cache-Control: no-store`）で転送し、画面は設定モーダルの「Wi-Fi」タブを最初から開く。
+
 ## 作り
 
 | 場所 | 役割 |
@@ -166,7 +181,8 @@ Graph:
 | `src/control/` | 配線の管理（制御スレッド）と `Engine`。操作の検査、処理の順番（`Topo`）の組み立て、保存 |
 | `src/realtime/` | 配線を音声スレッドで回す（`rig.rs`）。入力（WAV の再生・インターフェース）・各エフェクト・出力（マスター・リミッター） |
 | `src/audio_io/` | オーディオインターフェースの一覧と録音・再生、音を作る時計（サーバーの時計か、デバイスのコールバック） |
-| `web/src/` | キャンバス（@xyflow/react）、機材ブラウザ、つまみの面板 |
+| `src/wifi/` | NetworkManager（`nmcli`）による Wi-Fi 設定操作と監視（`vertfx wifi-watch`）。音声スレッドに関わらない |
+| `web/src/` | キャンバス（@xyflow/react）、機材ブラウザ、つまみの面板、Wi-Fi 設定画面 |
 
 - 制御スレッドは部品を作り（回路モデルは 0.3 秒の空回しを含むので重い）、命令の列（rtrb の SPSC リングバッファ）で音声スレッドへ渡す。
   音声スレッドは差し替えるだけで、外したものはごみの列で返し、制御スレッドが解放する。

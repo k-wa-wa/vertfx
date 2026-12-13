@@ -1,0 +1,217 @@
+{
+  options,
+  pkgs,
+  vertfx,
+  ...
+}:
+
+let
+  # 全台共通の初期設定用 AP パスフレーズ（公開の既定値。docs/raspi.md に記載）
+  apPassphrase = "vertfx-setup";
+in
+{
+  networking.hostName = "vertfx";
+
+  # NetworkManager で Wi-Fi（クライアント / AP）と有線 LAN（eth0 DHCP）をまとめて管理する
+  networking.useDHCP = false;
+  # systemd の名付けだと Wi-Fi が wld0・有線が end0 になる（Pi 5 実機で確認）。
+  # Wi-Fi と有線は 1 つずつなので、カーネルの名前（wlan0・eth0）をそのまま使う
+  networking.usePredictableInterfaceNames = false;
+  networking.networkmanager = {
+    enable = true;
+    wifi.powersave = false;
+  };
+
+  # mDNS で vertfx.local を公開する
+  services.avahi = {
+    enable = true;
+    nssmdns4 = true;
+    openFirewall = true;
+  }
+  // (
+    if options.services.avahi ? settings then
+      {
+        settings.publish = {
+          disable-publishing = false;
+          publish-addresses = true;
+          publish-domain = true;
+        };
+      }
+    else
+      {
+        publish = {
+          enable = true;
+          addresses = true;
+          domain = true;
+        };
+      }
+  );
+
+  # AP モード（ipv4.method = shared）で起動する dnsmasq だけに適用する。
+  # 通常の Wi-Fi クライアント接続や有線 LAN の名前解決には一切触れない
+  environment.etc."NetworkManager/dnsmasq-shared.d/captive-portal.conf".text = ''
+    address=/#/192.168.4.1
+  '';
+
+  # AP 側（192.168.4.1:80）へ届いた HTTP 通信だけを vertfx（8787 番）へ転送し、
+  # captive portal 判定を vertfx サーバーで受ける
+  networking.nftables.enable = true;
+  networking.nftables.tables."vertfx-captive" = {
+    family = "ip";
+    content = ''
+      chain prerouting {
+        type nat hook prerouting priority dstnat; policy accept;
+        iifname "wlan0" ip daddr 192.168.4.1 tcp dport 80 redirect to :8787
+      }
+    '';
+  };
+
+  networking.firewall = {
+    enable = true;
+    allowedTCPPorts = [ 8787 ];
+    interfaces.wlan0 = {
+      allowedUDPPorts = [
+        67
+        53
+      ];
+      allowedTCPPorts = [ 53 ];
+    };
+  };
+
+  # vertfx ユーザーが Web UI から Wi-Fi のスキャン・接続・設定保存・削除を行えるよう、
+  # NetworkManager の Wi-Fi 操作に必要な polkit 権限だけを許可する
+  security.polkit.enable = true;
+  security.polkit.extraConfig = ''
+    polkit.addRule(function(action, subject) {
+      if (
+        subject.user === "vertfx" &&
+        (
+          action.id === "org.freedesktop.NetworkManager.wifi.scan" ||
+          action.id === "org.freedesktop.NetworkManager.network-control" ||
+          action.id === "org.freedesktop.NetworkManager.settings.modify.system" ||
+          action.id === "org.freedesktop.NetworkManager.settings.modify.own"
+        )
+      ) {
+        return polkit.Result.YES;
+      }
+    });
+  '';
+
+  # vertfx サーバーと監視サービスが状態ファイルを共有するディレクトリ
+  # （/run/vertfx は調査版 SSH の authorized_keys 用に 0755 root:root を保つため分ける）
+  systemd.tmpfiles.rules = [
+    "d /run/vertfx-wifi 0775 root vertfx -"
+  ];
+
+  # 800x480 の公式 7 インチ画面（40 行×100 桁）で 2 つの QR コードを縦に収め、
+  # 半角ブロック文字（▀ ▄ █）を表示できるフォントを選ぶ
+  console.font = "lat0-12";
+
+  # tty1 はログインではなく QR コードと接続状態を表示する専用画面にする
+  systemd.services."getty@tty1".enable = false;
+  systemd.services."autovt@tty1".enable = false;
+
+  systemd.services.vertfx-tty = {
+    description = "vertfx tty1 QR code and status display";
+    wantedBy = [ "multi-user.target" ];
+    after = [
+      "NetworkManager.service"
+      "systemd-vconsole-setup.service"
+    ];
+    path = [
+      pkgs.bash
+      pkgs.coreutils
+      pkgs.gnugrep
+      pkgs.gnused
+      pkgs.networkmanager
+      pkgs.qrencode
+    ];
+    environment = {
+      VERTFX_WIFI_IFACE = "wlan0";
+      VERTFX_AP_PASSPHRASE = apPassphrase;
+    };
+    serviceConfig = {
+      Type = "simple";
+      ExecStart = "${pkgs.bash}/bin/bash ${./vertfx-tty-display.sh}";
+      StandardInput = "tty";
+      StandardOutput = "tty";
+      StandardError = "journal";
+      TTYPath = "/dev/tty1";
+      TTYReset = true;
+      TTYVHangup = true;
+      TTYVTDisallocate = true;
+      Restart = "always";
+      RestartSec = "2s";
+    };
+  };
+
+  # 保存済み Wi-Fi へ一定時間つながらないときに AP を出し、無接続が 2 分続いたら再探索する監視サービス
+  systemd.services.vertfx-wifi-watch = {
+    description = "vertfx Wi-Fi connection monitor and AP fallback";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "NetworkManager.service" ];
+    wants = [ "NetworkManager.service" ];
+    path = [
+      pkgs.networkmanager
+      pkgs.iw
+      pkgs.util-linux
+    ];
+    environment = {
+      VERTFX_WIFI_IFACE = "wlan0";
+      VERTFX_WIFI_RUN_DIR = "/run/vertfx-wifi";
+      VERTFX_AP_PASSPHRASE = apPassphrase;
+    };
+    serviceConfig = {
+      ExecStart = "${vertfx}/bin/vertfx wifi-watch";
+      Restart = "always";
+      RestartSec = "2s";
+    };
+  };
+
+  # vertfx サービス（専用ユーザー・audio グループ・リアルタイム優先度の上限付与）
+  users.users.vertfx = {
+    isSystemUser = true;
+    group = "vertfx";
+    extraGroups = [ "audio" ];
+  };
+  users.groups.vertfx = { };
+
+  systemd.services.vertfx = {
+    description = "vertfx guitar processor";
+    wantedBy = [ "multi-user.target" ];
+    after = [
+      "NetworkManager.service"
+      "sound.target"
+    ];
+    path = [ pkgs.networkmanager ];
+    environment = {
+      VERTFX_LISTEN = "0.0.0.0:8787";
+      VERTFX_GRAPH = "/var/lib/vertfx/graph.json";
+      VERTFX_NAMS = "/var/lib/vertfx/nams";
+      VERTFX_SAMPLES = "${vertfx}/share/vertfx/samples";
+      VERTFX_IRS = "${vertfx}/share/vertfx/irs";
+      VERTFX_WIFI_IFACE = "wlan0";
+      VERTFX_WIFI_RUN_DIR = "/run/vertfx-wifi";
+    };
+    serviceConfig = {
+      User = "vertfx";
+      Group = "vertfx";
+      StateDirectory = "vertfx";
+      WorkingDirectory = "/var/lib/vertfx";
+      ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p /var/lib/vertfx/nams";
+      ExecStart = "${vertfx}/bin/vertfx serve";
+      Restart = "always";
+      RestartSec = "2s";
+      LimitRTPRIO = 95;
+      LimitMEMLOCK = "infinity";
+    };
+  };
+
+  environment.systemPackages = [
+    vertfx
+    pkgs.alsa-utils
+    pkgs.qrencode
+    pkgs.iw
+  ];
+  environment.pathsToLink = [ "/share/vertfx" ];
+}

@@ -1,4 +1,7 @@
+import { useState } from "react";
+
 import type { Settings } from "./settings";
+import { WifiSettings } from "./WifiSettings";
 
 const BUFFER_SIZES: { value: number; label: string }[] = [
   { value: 32, label: "32（約 0.7ms）" },
@@ -9,22 +12,29 @@ const BUFFER_SIZES: { value: number; label: string }[] = [
   { value: 0, label: "デバイスの既定" },
 ];
 
+export type SettingsTab = "general" | "wifi";
+
 interface Props {
   settings: Settings;
   bufferSize: number;
+  initialTab?: SettingsTab;
+  isCaptiveLaunch?: boolean;
   onChange: (patch: Partial<Settings>) => void;
   onChangeBufferSize: (size: number) => void;
   onClose: () => void;
 }
 
-/** 設定（デバッグモードはこの端末だけ、バッファサイズはサーバー全体） */
+/** 設定（デバッグモードはこの端末だけ、バッファサイズ・Wi-Fi は本体側） */
 export function SettingsModal({
   settings,
   bufferSize,
+  initialTab = "general",
+  isCaptiveLaunch = false,
   onChange,
   onChangeBufferSize,
   onClose,
 }: Props) {
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
   const hasPreset = BUFFER_SIZES.some((o) => o.value === bufferSize);
   return (
     <div className="browser-backdrop" onClick={onClose}>
@@ -46,45 +56,71 @@ export function SettingsModal({
             ✕
           </button>
         </div>
+        <div className="settings-tabs" role="tablist" aria-label="設定の種類">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "general"}
+            className={`settings-tab ${tab === "general" ? "is-active" : ""}`}
+            onClick={() => setTab("general")}
+          >
+            一般
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "wifi"}
+            className={`settings-tab ${tab === "wifi" ? "is-active" : ""}`}
+            onClick={() => setTab("wifi")}
+          >
+            Wi-Fi
+          </button>
+        </div>
         <div className="settings-body">
-          <div className="settings-row settings-row-static">
-            <label className="settings-text" htmlFor="settings-buffer-size">
-              <span className="settings-label">I/F バッファサイズ</span>
-              <span className="settings-desc">
-                小さいほど低遅延、大きいほど安定（変更時は一瞬途切れる。サーバー全体）
-              </span>
-            </label>
-            <select
-              id="settings-buffer-size"
-              className="settings-select"
-              value={bufferSize}
-              onChange={(e) => onChangeBufferSize(Number(e.target.value))}
-            >
-              {!hasPreset && <option value={bufferSize}>{bufferSize} サンプル</option>}
-              {BUFFER_SIZES.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          {tab === "general" ? (
+            <>
+              <div className="settings-row settings-row-static">
+                <label className="settings-text" htmlFor="settings-buffer-size">
+                  <span className="settings-label">I/F バッファサイズ</span>
+                  <span className="settings-desc">
+                    小さいほど低遅延、大きいほど安定（変更時は一瞬途切れる。サーバー全体）
+                  </span>
+                </label>
+                <select
+                  id="settings-buffer-size"
+                  className="settings-select"
+                  value={bufferSize}
+                  onChange={(e) => onChangeBufferSize(Number(e.target.value))}
+                >
+                  {!hasPreset && <option value={bufferSize}>{bufferSize} サンプル</option>}
+                  {BUFFER_SIZES.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-          <label className="settings-row">
-            <span className="settings-text">
-              <span className="settings-label">デバッグモード</span>
-              <span className="settings-desc">
-                上のバーに、リミッター・DSP 負荷・未収束を出し、箱に処理負荷を出す
-              </span>
-            </span>
-            <input
-              type="checkbox"
-              className="settings-switch"
-              role="switch"
-              checked={settings.debug}
-              onChange={(e) => onChange({ debug: e.target.checked })}
-            />
-          </label>
-          <p className="settings-note">デバッグモードはこの端末だけに効く。</p>
+              <label className="settings-row">
+                <span className="settings-text">
+                  <span className="settings-label">デバッグモード</span>
+                  <span className="settings-desc">
+                    上のバーに、リミッター・DSP 負荷・未収束を出し、箱に処理負荷を出す
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  className="settings-switch"
+                  role="switch"
+                  checked={settings.debug}
+                  onChange={(e) => onChange({ debug: e.target.checked })}
+                />
+              </label>
+              <p className="settings-note">デバッグモードはこの端末だけに効く。</p>
+            </>
+          ) : (
+            <WifiSettings isCaptiveLaunch={isCaptiveLaunch} />
+          )}
         </div>
       </div>
     </div>

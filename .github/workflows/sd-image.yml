@@ -28,9 +28,16 @@ jobs:
             extra-substituters = https://nixos-raspberrypi.cachix.org
             extra-trusted-public-keys = nixos-raspberrypi.cachix.org-1:4iMO9LXa8BqhU+Rpg6LQKiGa2lsNh/j2oiYLNOQ5sPI=
       - uses: DeterminateSystems/magic-nix-cache-action@v15
-      - run: nix build --accept-flake-config .#packages.aarch64-linux.sdImage
+      - run: |
+          nix build --accept-flake-config -o result-release .#packages.aarch64-linux.sdImage
+          nix build --accept-flake-config -o result-debug .#packages.aarch64-linux.sdImageDebug
       - uses: actions/upload-artifact@v4
         with:
           name: vertfx-raspi5-sd-image
-          path: result/sd-image/*.img*
+          path: result-release/sd-image/*.img*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vertfx-raspi5-sd-image-debug
+          path: result-debug/sd-image/*.img*
           if-no-files-found: error

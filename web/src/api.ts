@@ -178,6 +178,102 @@ export interface Handlers {
   onConnection: (connected: boolean) => void;
 }
 
+export type WifiMode = "ap" | "client" | "disconnected" | "unavailable";
+
+export interface WifiNetwork {
+  ssid: string;
+  signal: number;
+  security: string;
+  in_use: boolean;
+}
+
+export interface SavedWifi {
+  uuid: string;
+  name: string;
+  ssid: string;
+  active: boolean;
+}
+
+export interface WifiErrorInfo {
+  ssid: string;
+  reason: string;
+  at: number;
+}
+
+export interface WifiState {
+  available: boolean;
+  unavailable_reason?: string | null;
+  mode: WifiMode;
+  active_ssid?: string | null;
+  ap_ssid?: string | null;
+  ip?: string | null;
+  networks: WifiNetwork[];
+  scanned_at?: number | null;
+  scan_from_cache: boolean;
+  scan_note?: string | null;
+  saved: SavedWifi[];
+  last_error?: WifiErrorInfo | null;
+}
+
+export interface WifiConnectResult {
+  ok: boolean;
+  ssid: string;
+  switching: boolean;
+}
+
+async function readJsonOrThrow<T>(res: Response): Promise<T> {
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = typeof body?.error === "string" ? body.error : `HTTP ${res.status}`;
+    throw new Error(msg);
+  }
+  return body as T;
+}
+
+export async function fetchWifiState(): Promise<WifiState> {
+  return readJsonOrThrow<WifiState>(await fetch("/api/wifi", { cache: "no-store" }));
+}
+
+export async function scanWifi(): Promise<WifiState> {
+  return readJsonOrThrow<WifiState>(await fetch("/api/wifi/scan", { method: "POST" }));
+}
+
+export async function connectWifi(
+  ssid: string,
+  password: string,
+  hidden: boolean,
+): Promise<WifiConnectResult> {
+  return readJsonOrThrow<WifiConnectResult>(
+    await fetch("/api/wifi/connect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ssid, password, hidden }),
+    }),
+  );
+}
+
+export async function useSavedWifi(uuid: string): Promise<WifiConnectResult> {
+  return readJsonOrThrow<WifiConnectResult>(
+    await fetch("/api/wifi/use", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ uuid }),
+    }),
+  );
+}
+
+export async function deleteSavedWifi(uuid: string): Promise<void> {
+  await readJsonOrThrow<{ ok: boolean }>(
+    await fetch(`/api/wifi/connections/${encodeURIComponent(uuid)}`, { method: "DELETE" }),
+  );
+}
+
+export async function dismissWifiError(): Promise<void> {
+  await readJsonOrThrow<{ ok: boolean }>(
+    await fetch("/api/wifi/error/dismiss", { method: "POST" }),
+  );
+}
+
 export class Connection {
   private ws: WebSocket | null = null;
   private retry = 0;

@@ -42,19 +42,34 @@
         }
         // pkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "aarch64-linux") {
           sdImage = self.nixosConfigurations.vertfx-pi.config.system.build.sdImage;
+          sdImageDebug = self.nixosConfigurations.vertfx-pi-debug.config.system.build.sdImage;
         }
       );
 
-      nixosConfigurations.vertfx-pi = nixos-raspberrypi.lib.nixosSystem {
-        specialArgs = {
-          vertfx = self.packages.aarch64-linux.vertfx;
+      nixosConfigurations =
+        let
+          mkPiConfig =
+            extraModule:
+            nixos-raspberrypi.lib.nixosSystem {
+              specialArgs = {
+                vertfx = self.packages.aarch64-linux.vertfx;
+              };
+              modules = with nixos-raspberrypi.nixosModules; [
+                raspberry-pi-5.base
+                raspberry-pi-5.wireless
+                sd-image
+                extraModule
+              ];
+            };
+        in
+        {
+          vertfx-pi = mkPiConfig ./nix/raspi5.nix;
+          vertfx-pi-debug = mkPiConfig ./nix/raspi5-debug.nix;
         };
-        modules = with nixos-raspberrypi.nixosModules; [
-          raspberry-pi-5.base
-          raspberry-pi-5.wireless
-          sd-image
-          ./nix/raspi5.nix
-        ];
+
+      checks.x86_64-linux.wifi = import ./nix/wifi-test.nix {
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+        vertfx = self.packages.x86_64-linux.vertfx;
       };
 
       devShells = forAllSystems (

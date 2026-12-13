@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -8,6 +9,7 @@ use vertfx::app;
 use vertfx::audio_io::list_devices;
 use vertfx::offline::params::PARAMS;
 use vertfx::realtime::MAX_BUFFER_SIZE;
+use vertfx::wifi::{DEFAULT_IFACE, DEFAULT_RUN_DIR, watch};
 
 #[derive(Parser)]
 #[command(name = "vertfx", about = "WDF ギタープロセッサー（BD-2）")]
@@ -71,6 +73,27 @@ enum Cmd {
     Devices,
     /// パラメータの一覧を表示する
     Params,
+    /// Wi-Fi の接続状態を監視し、つながらないときに AP を出す（Raspberry Pi 用）
+    WifiWatch {
+        /// Wi-Fi デバイス名
+        #[arg(long, env = "VERTFX_WIFI_IFACE", default_value = DEFAULT_IFACE)]
+        iface: String,
+        /// 状態ファイルを置くディレクトリ
+        #[arg(long, env = "VERTFX_WIFI_RUN_DIR", default_value = DEFAULT_RUN_DIR)]
+        run_dir: PathBuf,
+        /// AP モードのパスフレーズ（必須。8〜63 文字）
+        #[arg(long, env = "VERTFX_AP_PASSPHRASE")]
+        ap_passphrase: String,
+        /// 起動・切断後に保存済み Wi-Fi の接続を待つ秒数
+        #[arg(long, env = "VERTFX_WIFI_BOOT_WAIT_SECS", default_value_t = 30)]
+        boot_wait_secs: u64,
+        /// AP に端末がつながっていない状態が続いてから再探索する秒数
+        #[arg(long, env = "VERTFX_WIFI_AP_IDLE_SECS", default_value_t = 120)]
+        ap_idle_secs: u64,
+        /// 監視のポーリング間隔（秒）
+        #[arg(long, default_value_t = 2)]
+        poll_secs: u64,
+    },
 }
 
 fn main() -> Result<()> {
@@ -116,5 +139,20 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Cmd::WifiWatch {
+            iface,
+            run_dir,
+            ap_passphrase,
+            boot_wait_secs,
+            ap_idle_secs,
+            poll_secs,
+        } => watch::run(watch::WatchOptions {
+            iface,
+            run_dir,
+            ap_passphrase,
+            boot_wait: Duration::from_secs(boot_wait_secs),
+            ap_idle: Duration::from_secs(ap_idle_secs),
+            poll_interval: Duration::from_secs(poll_secs.max(1)),
+        }),
     }
 }

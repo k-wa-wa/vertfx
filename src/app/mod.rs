@@ -18,6 +18,7 @@ use crate::offline::chain::Chain;
 use crate::offline::params::{self, PARAMS, SharedParams};
 use crate::realtime::MAX_BLOCK;
 use crate::server::{self, App};
+use crate::wifi::WifiConfig;
 
 fn apply_sets(params: &SharedParams, sets: &[String]) -> Result<()> {
     for s in sets {
@@ -104,6 +105,8 @@ pub fn serve(
         audio_tx,
         events_tx,
         devices: std::sync::RwLock::new(list_devices()),
+        wifi: WifiConfig::default(),
+        listen_port: listen.port(),
     });
     // 開けなければ「なし」で回し、数秒ごとに再試行して見えたら開く（箱の選択は書き換えない）
     if let Err(e) = app.audio.select(&interface) {
