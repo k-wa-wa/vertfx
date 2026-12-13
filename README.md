@@ -37,7 +37,7 @@ nix develop                    # faust・cargo・node が入った環境に入�
 ブラウザで `http://<サーバーのアドレス>:8787/` を開き、入力と出力をケーブルでつなぎ、入力の箱をタップする。
 再生が始まり、その端末で聴き始める（聴く出力は、出力の箱のタップで選び直せる）。
 
-- 待ち受けアドレスは `--listen`（環境変数 `VERTFX_LISTEN`）で変える。音源のディレクトリは `--samples`（`VERTFX_SAMPLES`）、IR のディレクトリは `--irs`（`VERTFX_IRS`）、NAM のディレクトリは `--nams`（`VERTFX_NAMS`）、配線を保存するファイルは `--graph`（`VERTFX_GRAPH`、既定 `graph.json`）で変える。
+- 待ち受けアドレスは `--listen`（環境変数 `VERTFX_LISTEN`）で変える。音源のディレクトリは `--samples`（`VERTFX_SAMPLES`）、IR のディレクトリは `--irs`（`VERTFX_IRS`）、NAM のディレクトリは `--nams`（`VERTFX_NAMS`）、配線を保存するファイルは `--graph`（`VERTFX_GRAPH`、既定 `graph.json`）、オーディオインターフェースのバッファサイズは `--buffer-size`（`VERTFX_BUFFER_SIZE`、既定 `128` サンプル・`0` でデバイスの既定値）で変える。
 - オーディオインターフェースは、入力・出力の箱の面板でチャンネルを選ぶと使い始める（同時に使えるのは 1 台）。一覧はサーバーの起動時に作るので、後から挿したら起動し直す。
 - 認証は無い。信頼できるネットワーク（Tailscale など）の中だけで使う。
 - サーバーのファイアウォールで TCP 8787 を通しておく。

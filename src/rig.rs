@@ -41,7 +41,7 @@ const PLAY_FADE_SEC: f64 = 0.005;
 const LIMIT: f64 = 0.891;
 const LIMIT_RELEASE_SEC: f64 = 0.15;
 /// インターフェースの入力をためておく量の上限（フレーム）。これを超えたら古い分を捨てて遅れを詰める
-const INPUT_MAX_LAG: usize = 2048;
+const INPUT_MAX_LAG: usize = 1024;
 
 fn db_to_lin(db: f64) -> f64 {
     10f64.powf(db / 20.0)
@@ -337,6 +337,10 @@ pub struct Rig {
     /// 録音から取り出したこのブロックの入力（フレームごとにチャンネルが並ぶ）
     dev_in: Vec<f32>,
     dev_in_channels: usize,
+    /// 最初の有効な録音ブロックで起動中の溜まりを落としたか
+    capture_primed: bool,
+    /// `Engine::render` が 1 コールバックで処理する残りのフレーム数（0 なら `n` を使う）
+    capture_window: usize,
     sum: Vec<f64>,
     duck_buf: Vec<f64>,
     max_block: usize,
@@ -372,6 +376,8 @@ impl Rig {
             capture,
             dev_in: vec![0.0; max_block * MAX_CHANNELS],
             dev_in_channels: 0,
+            capture_primed: false,
+            capture_window: 0,
             sum: vec![0.0; max_block],
             duck_buf: vec![1.0; max_block],
             max_block,
@@ -394,6 +400,11 @@ impl Rig {
 
     pub fn max_block(&self) -> usize {
         self.max_block
+    }
+
+    /// `Engine::render` が複数ブロックに分けて回す前に残りの要求フレーム数を伝える
+    pub(crate) fn set_capture_window(&mut self, frames: usize) {
+        self.capture_window = frames;
     }
 
     fn throw(&mut self, t: Trash) {
@@ -584,12 +595,25 @@ impl Rig {
         };
         let ch = cap.channels.clamp(1, MAX_CHANNELS);
         self.dev_in_channels = ch;
+        let window = self.capture_window.max(n);
+        self.capture_window = self.capture_window.saturating_sub(n);
+
         let want = n * ch;
+        let keep_base = window * ch;
         let avail = cap.ring.slots() / ch * ch;
-        let max_lag = INPUT_MAX_LAG * ch;
-        if avail > want + max_lag {
-            // たまりすぎたら古い分を捨てる（入力と出力の時計のずれで遅れが伸びないように）
-            let drop = (avail - want - max_lag / 2) / ch * ch;
+        // コールバック同士のわずかな位相ずれを吸収するだけの余裕を残し、起動中の溜まりや遅延増大は捨てる
+        let target_lag = n.clamp(64, 256) * ch;
+        let max_lag = (n * 3).clamp(256, INPUT_MAX_LAG) * ch;
+        let should_trim = if !self.capture_primed {
+            if avail >= keep_base {
+                self.capture_primed = true;
+            }
+            avail > keep_base + target_lag
+        } else {
+            avail > keep_base + max_lag
+        };
+        if should_trim {
+            let drop = (avail - keep_base - target_lag) / ch * ch;
             if let Ok(c) = cap.ring.read_chunk(drop) {
                 c.commit_all();
             }

@@ -45,6 +45,13 @@ enum Cmd {
         /// 配線を保存するファイル（無ければ WAV の入力とブラウザの出力だけから始める）
         #[arg(long, env = "VERTFX_GRAPH", default_value = "graph.json")]
         graph: PathBuf,
+        /// オーディオインターフェースのバッファサイズ（サンプル数。0 でデバイスの既定値）
+        #[arg(
+            long,
+            env = "VERTFX_BUFFER_SIZE",
+            default_value_t = output::DEFAULT_BUFFER_SIZE
+        )]
+        buffer_size: u32,
     },
     /// WAV をオフラインで処理する（48kHz・モノラル・32bit float で書き出す）
     Render {
@@ -86,7 +93,8 @@ fn main() -> Result<()> {
             irs,
             nams,
             graph,
-        } => serve(listen, samples, irs, nams, graph),
+            buffer_size,
+        } => serve(listen, samples, irs, nams, graph, buffer_size),
         Cmd::Render {
             input,
             output,
@@ -243,6 +251,7 @@ fn serve(
     irs_dir: PathBuf,
     nams_dir: PathBuf,
     graph_path: PathBuf,
+    buffer_size: u32,
 ) -> Result<()> {
     let t0 = Instant::now();
     let samples = wav::load_dir(&samples_dir)?;
@@ -280,7 +289,7 @@ fn serve(
     let (events_tx, _) = broadcast::channel(256);
     let app = Arc::new(App {
         shared: shared.clone(),
-        audio: AudioManager::new(shared, audio_tx.clone()),
+        audio: AudioManager::new(shared, audio_tx.clone(), buffer_size),
         audio_tx,
         events_tx,
         devices: output::list_devices(),

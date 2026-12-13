@@ -44,14 +44,14 @@ pub fn input_channels(dev_id: &str) -> usize {
 }
 
 /// 録音を始める。ストリームと、Rig へ渡す受け口を返す
-pub fn start_capture(dev_id: &str) -> Result<(CaptureStream, Capture)> {
+pub fn start_capture(dev_id: &str, buffer_size: u32) -> Result<(CaptureStream, Capture)> {
     let dev_id = dev_id.to_string();
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let (ready_tx, ready_rx) = mpsc::channel::<Result<Capture>>();
     // cpal の Stream は Send でない環境があるので、専用スレッドで持ち続ける
     let join = std::thread::Builder::new()
         .name("audio-input".into())
-        .spawn(move || match open_stream(&dev_id) {
+        .spawn(move || match open_stream(&dev_id, buffer_size) {
             Ok((stream, cap)) => {
                 let _ = ready_tx.send(Ok(cap));
                 // 送り手が落ちる（CaptureStream が落ちる）まで待つ
@@ -78,7 +78,7 @@ pub fn start_capture(dev_id: &str) -> Result<(CaptureStream, Capture)> {
     }
 }
 
-fn open_stream(dev_id: &str) -> Result<(cpal::Stream, Capture)> {
+fn open_stream(dev_id: &str, buffer_size: u32) -> Result<(cpal::Stream, Capture)> {
     let device =
         find_input(dev_id).ok_or_else(|| anyhow!("入力デバイスが見つからない: {dev_id}"))?;
     let default = device
@@ -88,10 +88,11 @@ fn open_stream(dev_id: &str) -> Result<(cpal::Stream, Capture)> {
     if channels == 0 || channels > MAX_CHANNELS {
         bail!("入力のチャンネル数 {channels} は扱えない（1〜{MAX_CHANNELS}）");
     }
+    let resolved_buf = crate::output::resolve_buffer_size(default.buffer_size(), buffer_size);
     let config = cpal::StreamConfig {
         channels: default.channels(),
         sample_rate: BASE_RATE,
-        buffer_size: cpal::BufferSize::Default,
+        buffer_size: resolved_buf,
     };
     // 1 秒分
     let (prod, cons) = rtrb::RingBuffer::new(BASE_RATE as usize * channels);
@@ -102,6 +103,11 @@ fn open_stream(dev_id: &str) -> Result<(cpal::Stream, Capture)> {
         other => bail!("この入力デバイスのサンプル形式 {other} には対応していない"),
     };
     stream.play()?;
+    tracing::info!(
+        "入力ストリーム: {}Hz, {channels}ch, {:?}, buffer_size={resolved_buf:?}",
+        BASE_RATE,
+        default.sample_format()
+    );
     Ok((
         stream,
         Capture {

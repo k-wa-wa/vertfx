@@ -98,6 +98,7 @@ impl Engine {
     /// n フレームを 48kHz で処理する。ブラウザ出力の音は各出力ノードのリングバッファへ書く。
     /// dev_out はインターフェースへ出す音（フレームごとに channels 個が並ぶ。呼ぶ側で 0 にしておく）
     pub fn render(&mut self, n: usize, mut dev_out: Option<(&mut [f32], usize)>) {
+        self.rig.set_capture_window(n);
         let mut done = 0;
         while done < n {
             let k = (n - done).min(MAX_BLOCK);
