@@ -10,7 +10,9 @@
 #   ./scripts/dev.sh --wifi-fake client
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT_PATH="${SCRIPT_DIR}/$(basename "$0")"
+cd "${SCRIPT_DIR}/.."
 
 usage() {
   cat <<'EOF'
@@ -61,7 +63,7 @@ fi
 # nix develop 外から実行された場合は自動で nix develop に入り直す
 if ! command -v faust >/dev/null 2>&1 || ! command -v cargo >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
   if command -v nix >/dev/null 2>&1; then
-    exec nix develop -c bash "$0" ${VERTFX_WIFI_FAKE:+--wifi-fake "$VERTFX_WIFI_FAKE"}
+    exec nix develop -c bash "$SCRIPT_PATH" ${VERTFX_WIFI_FAKE:+--wifi-fake "$VERTFX_WIFI_FAKE"}
   fi
   echo "エラー: faust / cargo / npm が見つからない（nix develop の中で実行する）" >&2
   exit 1
@@ -87,6 +89,14 @@ SERVER_PID=""
 VITE_PID=""
 TAIL_PID=""
 LOCK_OPEN=0
+
+is_alive() {
+  local pid=$1
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
+  local st
+  st=$(ps -o stat= -p "$pid" 2>/dev/null | tr -d ' ') || return 1
+  [ -n "$st" ] && [ "${st#Z}" = "$st" ]
+}
 
 release_port_lock() {
   if [ "$LOCK_OPEN" -eq 1 ]; then
@@ -123,7 +133,7 @@ TAIL_PID=$!
 
 BACKEND_ADDR=""
 for _ in $(seq 1 100); do
-  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+  if ! is_alive "$SERVER_PID"; then
     echo "エラー: vertfx serve の起動に失敗した" >&2
     exit 1
   fi
@@ -177,17 +187,25 @@ LAN_HOST="${VERTFX_DEV_LAN_HOST:-192.168.5.252}"
 ) &
 VITE_PID=$!
 
-# Vite がポートを掴んでからロックを解放し、URL を表示する
-if ! python3 -c '
-import socket, sys, time
-port = int(sys.argv[1])
-for _ in range(100):
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as c:
-        if c.connect_ex(("127.0.0.1", port)) == 0:
-            sys.exit(0)
-    time.sleep(0.1)
-sys.exit(1)
+# Vite が生きていることとポートを掴んだことを確かめてからロックを解放し、URL を表示する
+VITE_READY=0
+for _ in $(seq 1 100); do
+  if ! is_alive "$VITE_PID"; then
+    echo "エラー: Vite（ポート $UI_PORT）の起動に失敗した" >&2
+    exit 1
+  fi
+  if python3 -c '
+import socket, sys
+with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as c:
+    sys.exit(0 if c.connect_ex(("127.0.0.1", int(sys.argv[1]))) == 0 else 1)
 ' "$UI_PORT"; then
+    VITE_READY=1
+    break
+  fi
+  sleep 0.1
+done
+
+if [ "$VITE_READY" -ne 1 ]; then
   echo "エラー: Vite（ポート $UI_PORT）の起動を確認できなかった" >&2
   exit 1
 fi
@@ -206,4 +224,17 @@ echo "  終了:           Ctrl+C"
 echo "=========================================="
 echo ""
 
-wait "$VITE_PID"
+set +e
+wait -n "$VITE_PID" "$SERVER_PID"
+STATUS=$?
+set -e
+
+if ! is_alive "$SERVER_PID"; then
+  echo "エラー: vertfx serve が終了した（終了コード: $STATUS）" >&2
+elif ! is_alive "$VITE_PID"; then
+  echo "エラー: Vite が終了した（終了コード: $STATUS）" >&2
+else
+  echo "エラー: 開発サーバーのいずれかが終了した（終了コード: $STATUS）" >&2
+fi
+[ "$STATUS" -eq 0 ] && exit 1
+exit "$STATUS"
