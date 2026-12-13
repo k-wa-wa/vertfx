@@ -1,0 +1,75 @@
+* Electro-Harmonix Big Muff π V3（vertfx の回路モデル crates/vertfx-dsp/src/circuits/bigmuff.rs と突き合わせる参照回路）
+*
+* 接続と部品番号は ElectroSmash の V3 の回路図による（resources/gear/bigmuff/model.md）。
+* 部品の値はすべて .param にしてあり、テスト（crates/vertfx-dsp/tests/spice_bigmuff.rs）がモデルと同じ表
+* （V3・年代違い・交換した値）から入れる。モデル定義（QBM, DBM）もテストが後ろで差し替えて 2 段で比べる:
+*   - 実装の確認: モデルと同じ簡略形の BJT（IS・BF・BR・VAF だけ）と、IS・N だけのダイオード
+*   - 近似の確認: LTspice 標準ライブラリの 2N5088・1N914（漏れ電流・高注入・寄生容量・直列抵抗付き）
+*
+* ポットの抵抗（.param rsust rsusb rtoneh rtonel rvolt rvolb）・入力源 VIN・.model はテストが後ろに足す。
+
+VCC vcc 0 9
+
+* 入力段（Q4）
+R2 input r2_c1 {r2}
+C1 r2_c1 q4_b {c1}
+R14 q4_b 0 {r14}
+R9 q4_b q4_c {r9}
+C10 q4_b q4_c {c10}
+R13 q4_c vcc {r13}
+Q4 q4_c q4_b q4_e QBM
+R22 q4_e 0 {r22}
+
+* SUSTAIN（100kB）
+C4 q4_c sus_top {c4}
+RSUST sus_top sus_w {rsust}
+RSUSB sus_w sus_bot {rsusb}
+R23 sus_bot 0 {r23}
+
+* 1 段目のクリッピング段（Q3・D3/D4）
+C5 sus_w c5_r19 {c5}
+R19 c5_r19 q3_b {r19}
+R20 q3_b 0 {r20}
+R17 q3_b q3_c {r17}
+C12 q3_b q3_c {c12}
+C6 q3_b d34 {c6}
+D3 d34 q3_c DBM
+D4 q3_c d34 DBM
+R18 q3_c vcc {r18}
+Q3 q3_c q3_b q3_e QBM
+R21 q3_e 0 {r21}
+
+* 2 段目のクリッピング段（Q2・D1/D2）
+C13 q3_c c13_r12 {c13}
+R12 c13_r12 q2_b {r12}
+R16 q2_b 0 {r16}
+R15 q2_b q2_c {r15}
+C11 q2_b q2_c {c11}
+C7 q2_b d12 {c7}
+D1 d12 q2_c DBM
+D2 q2_c d12 DBM
+R11 q2_c vcc {r11}
+Q2 q2_c q2_b q2_e QBM
+R10 q2_e 0 {r10}
+
+* トーン回路（TONE 100kB）
+R8 q2_c tone_lp {r8}
+C8 tone_lp 0 {c8}
+C9 q2_c tone_hp {c9}
+R5 tone_hp 0 {r5}
+RTONEH tone_hp tone_w {rtoneh}
+RTONEL tone_w tone_lp {rtonel}
+
+* 出力段（Q1）
+C3 tone_w q1_b {c3}
+R7 q1_b vcc {r7}
+R3 q1_b 0 {r3}
+R6 q1_c vcc {r6}
+Q1 q1_c q1_b q1_e QBM
+R4 q1_e 0 {r4}
+
+* VOLUME（100kB）と出力の負荷（1M）
+C2 q1_c vol_top {c2}
+RVOLT vol_top out {rvolt}
+RVOLB out 0 {rvolb}
+RLOAD out 0 1Meg
