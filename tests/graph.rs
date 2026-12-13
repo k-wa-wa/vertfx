@@ -414,6 +414,7 @@ fn saves_and_loads() {
         g.move_node(OUT, 700.0, 90.0).unwrap();
         g.set_sample(IN, 1).unwrap();
         g.set_port(OUT, "ch:2@device:x").unwrap();
+        g.set_buffer_size(64);
         let sw = g.add_node("switcher", 0.0, 0.0).unwrap();
         // つまみの値はまとめて書くので、配線（すぐ書く）より先に変える
         g.set_param(&sw, "loop2", 1.0).unwrap();
@@ -442,6 +443,7 @@ fn saves_and_loads() {
     // 普通のケーブルは端子を書かない（前の形のファイルと同じ）
     assert!(cables.iter().any(|c| c.get("from_port").is_none()));
     assert_eq!(g.required_device().as_deref(), Some("device:x"));
+    assert_eq!(g.buffer_size(), Some(64));
     // 新しく置くノードの id が、読み込んだものと重ならない
     let b = g.add_node("cab_eq", 0.0, 0.0).unwrap();
     assert!(nodes.iter().all(|n| n["id"] != b.as_str()));

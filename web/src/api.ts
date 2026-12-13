@@ -91,6 +91,8 @@ export interface ServerState {
   devices: DeviceInfo[];
   /** 今開いているインターフェース（入出力の箱が選んだチャンネルから決まる。使っていなければ none） */
   interface: string;
+  /** オーディオインターフェースのバッファサイズ（サンプル数。0 はデバイスの既定値） */
+  buffer_size: number;
   audio: {
     sample_rate: number;
     channels: number;
@@ -152,6 +154,7 @@ export type Command =
   | { t: "loop"; id: string; start: number; end: number }
   | { t: "seek"; id: string; pos: number }
   | { t: "listen"; on: boolean; out?: string }
+  | { t: "set_buffer_size"; size: number }
   /** タップの記録（?debug のときだけ送る） */
   | { t: "debug"; msg: string };
 
