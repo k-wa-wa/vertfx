@@ -1,13 +1,31 @@
 import type { Settings } from "./settings";
 
+const BUFFER_SIZES: { value: number; label: string }[] = [
+  { value: 32, label: "32（約 0.7ms）" },
+  { value: 64, label: "64（約 1.3ms）" },
+  { value: 128, label: "128（約 2.7ms・既定）" },
+  { value: 256, label: "256（約 5.3ms）" },
+  { value: 512, label: "512（約 10.7ms）" },
+  { value: 0, label: "デバイスの既定" },
+];
+
 interface Props {
   settings: Settings;
+  bufferSize: number;
   onChange: (patch: Partial<Settings>) => void;
+  onChangeBufferSize: (size: number) => void;
   onClose: () => void;
 }
 
-/** 設定（この端末だけに効く） */
-export function SettingsModal({ settings, onChange, onClose }: Props) {
+/** 設定（デバッグモードはこの端末だけ、バッファサイズはサーバー全体） */
+export function SettingsModal({
+  settings,
+  bufferSize,
+  onChange,
+  onChangeBufferSize,
+  onClose,
+}: Props) {
+  const hasPreset = BUFFER_SIZES.some((o) => o.value === bufferSize);
   return (
     <div className="browser-backdrop" onClick={onClose}>
       <div
@@ -29,6 +47,28 @@ export function SettingsModal({ settings, onChange, onClose }: Props) {
           </button>
         </div>
         <div className="settings-body">
+          <div className="settings-row settings-row-static">
+            <label className="settings-text" htmlFor="settings-buffer-size">
+              <span className="settings-label">I/F バッファサイズ</span>
+              <span className="settings-desc">
+                小さいほど低遅延、大きいほど安定（変更時は一瞬途切れる。サーバー全体）
+              </span>
+            </label>
+            <select
+              id="settings-buffer-size"
+              className="settings-select"
+              value={bufferSize}
+              onChange={(e) => onChangeBufferSize(Number(e.target.value))}
+            >
+              {!hasPreset && <option value={bufferSize}>{bufferSize} サンプル</option>}
+              {BUFFER_SIZES.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <label className="settings-row">
             <span className="settings-text">
               <span className="settings-label">デバッグモード</span>
@@ -44,7 +84,7 @@ export function SettingsModal({ settings, onChange, onClose }: Props) {
               onChange={(e) => onChange({ debug: e.target.checked })}
             />
           </label>
-          <p className="settings-note">この端末だけに効く。</p>
+          <p className="settings-note">デバッグモードはこの端末だけに効く。</p>
         </div>
       </div>
     </div>

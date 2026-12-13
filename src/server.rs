@@ -114,6 +114,7 @@ fn state_json(app: &App) -> Value {
         "samples": samples,
         "devices": app.devices,
         "interface": app.audio.current(),
+        "buffer_size": app.audio.buffer_size(),
         "audio": { "sample_rate": BASE_RATE, "channels": 1, "frame_samples": FRAME_SAMPLES, "format": "s16le", "header_bytes": 4 },
     })
 }
@@ -252,6 +253,10 @@ enum Command {
     Listen {
         on: bool,
         out: Option<String>,
+    },
+    /// オーディオインターフェースのバッファサイズを変える（サンプル数。0 でデバイスの既定値）
+    SetBufferSize {
+        size: u32,
     },
 }
 
@@ -424,6 +429,18 @@ fn apply_command(app: &App, cmd: Command) -> Result<()> {
         Command::Play { id, playing } => sh.graph.play(id.as_deref(), playing)?,
         Command::Loop { id, start, end } => sh.graph.set_loop(&id, start, end)?,
         Command::Seek { id, pos } => sh.graph.seek(&id, pos)?,
+        Command::SetBufferSize { size } => {
+            if size > crate::output::MAX_BUFFER_SIZE {
+                anyhow::bail!(
+                    "バッファサイズは 0〜{}（{size} を選んだ）",
+                    crate::output::MAX_BUFFER_SIZE
+                );
+            }
+            let size = sh.graph.set_buffer_size(size);
+            let r = app.audio.set_buffer_size(size);
+            let _ = app.events_tx.send(state_json(app).to_string());
+            r?;
+        }
         Command::Listen { .. } | Command::Debug { .. } => unreachable!(),
     }
     Ok(())

@@ -45,13 +45,13 @@ enum Cmd {
         /// 配線を保存するファイル（無ければ WAV の入力とブラウザの出力だけから始める）
         #[arg(long, env = "VERTFX_GRAPH", default_value = "graph.json")]
         graph: PathBuf,
-        /// オーディオインターフェースのバッファサイズ（サンプル数。0 でデバイスの既定値）
+        /// オーディオインターフェースのバッファサイズ（サンプル数。0 でデバイスの既定値、未指定時は配線ファイルの値または 128）
         #[arg(
             long,
             env = "VERTFX_BUFFER_SIZE",
-            default_value_t = output::DEFAULT_BUFFER_SIZE
+            value_parser = clap::value_parser!(u32).range(..=output::MAX_BUFFER_SIZE as i64)
         )]
-        buffer_size: u32,
+        buffer_size: Option<u32>,
     },
     /// WAV をオフラインで処理する（48kHz・モノラル・32bit float で書き出す）
     Render {
@@ -251,7 +251,7 @@ fn serve(
     irs_dir: PathBuf,
     nams_dir: PathBuf,
     graph_path: PathBuf,
-    buffer_size: u32,
+    buffer_size: Option<u32>,
 ) -> Result<()> {
     let t0 = Instant::now();
     let samples = wav::load_dir(&samples_dir)?;
@@ -284,12 +284,15 @@ fn serve(
     let interface = graph
         .required_device()
         .unwrap_or_else(|| graph::NO_INTERFACE.to_string());
+    let initial_buffer_size = buffer_size
+        .or_else(|| graph.buffer_size())
+        .unwrap_or(output::DEFAULT_BUFFER_SIZE);
     let shared = Arc::new(Shared::new(graph));
     let (audio_tx, _) = broadcast::channel(256);
     let (events_tx, _) = broadcast::channel(256);
     let app = Arc::new(App {
         shared: shared.clone(),
-        audio: AudioManager::new(shared, audio_tx.clone(), buffer_size),
+        audio: AudioManager::new(shared, audio_tx.clone(), initial_buffer_size),
         audio_tx,
         events_tx,
         devices: output::list_devices(),

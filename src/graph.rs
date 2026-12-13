@@ -87,6 +87,9 @@ pub struct Cable {
     pub to_port: String,
 }
 
+/// オーディオインターフェースのバッファサイズの上限（`output::MAX_BUFFER_SIZE` と合わせる）
+const MAX_BUFFER_SIZE: u32 = 4096;
+
 /// 保存する形
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct GraphFile {
@@ -94,6 +97,9 @@ pub struct GraphFile {
     pub cables: Vec<Cable>,
     #[serde(default)]
     pub next_id: u64,
+    /// オーディオインターフェースのバッファサイズ（サンプル数。0 でデバイスの既定値）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buffer_size: Option<u32>,
 }
 
 /// UI へ送る形
@@ -290,6 +296,19 @@ impl GraphStore {
     pub fn required_device(&self) -> Option<String> {
         let g = self.inner.lock().unwrap();
         devices_in_use(&g.file.nodes, None).into_iter().next()
+    }
+
+    /// 保存されているバッファサイズ（サンプル数）
+    pub fn buffer_size(&self) -> Option<u32> {
+        self.inner.lock().unwrap().file.buffer_size
+    }
+
+    /// バッファサイズを保存する（0..=MAX_BUFFER_SIZE に収める）
+    pub fn set_buffer_size(&self, size: u32) -> u32 {
+        let size = size.min(MAX_BUFFER_SIZE);
+        self.inner.lock().unwrap().file.buffer_size = Some(size);
+        self.save();
+        size
     }
 
     /// ブラウザ出力のノードの id（置いた順）
@@ -983,6 +1002,7 @@ fn initial(samples: &[Arc<Sample>]) -> GraphFile {
         nodes: vec![input, output],
         cables: vec![],
         next_id: 2,
+        buffer_size: None,
     }
 }
 
@@ -1025,6 +1045,7 @@ fn fill_node(n: &mut NodeDesc, res: &Resources, samples: &[Arc<Sample>]) {
 
 /// 読み込んだ配線を整える: ノードを整え、知らないノードへのケーブル・ループを外す
 fn normalize(file: &mut GraphFile, res: &Resources, samples: &[Arc<Sample>]) {
+    file.buffer_size = file.buffer_size.map(|v| v.min(MAX_BUFFER_SIZE));
     let mut seen = HashSet::new();
     file.nodes.retain(|n| {
         let ok = seen.insert(n.id.clone());

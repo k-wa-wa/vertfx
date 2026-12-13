@@ -969,7 +969,9 @@ function FlowWorkspace({
       {settingsOpen && (
         <SettingsModal
           settings={settings}
+          bufferSize={state.buffer_size}
           onChange={updateSettings}
+          onChangeBufferSize={(size) => onSend({ t: "set_buffer_size", size })}
           onClose={() => setSettingsOpen(false)}
         />
       )}

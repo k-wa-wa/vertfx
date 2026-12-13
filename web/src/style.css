@@ -2278,6 +2278,16 @@ select {
   cursor: pointer;
 }
 
+.settings-row-static {
+  cursor: default;
+}
+
+.settings-select {
+  width: auto;
+  min-width: 150px;
+  flex-shrink: 0;
+}
+
 .settings-text {
   display: flex;
   flex-direction: column;

@@ -29,6 +29,8 @@ use crate::rig::MAX_CHANNELS;
 const DEVICE_PREFIX: &str = "device:";
 /// 既定のオーディオインターフェースのバッファサイズ（サンプル数 @ 48kHz、約 2.7ms）
 pub const DEFAULT_BUFFER_SIZE: u32 = 128;
+/// 設定できるバッファサイズの上限（`build` の作業バッファ長 `MAX_BLOCK * 8` に合わせる）
+pub const MAX_BUFFER_SIZE: u32 = MAX_BLOCK as u32 * 8;
 /// ブラウザへ送る1フレームのサンプル数（10ms）
 pub const FRAME_SAMPLES: usize = 480;
 
@@ -145,13 +147,13 @@ struct State {
     id: String,
     channels_in: usize,
     channels_out: usize,
+    buffer_size: u32,
     running: Option<Running>,
 }
 
 pub struct AudioManager {
     shared: Arc<Shared>,
     audio_tx: AudioTx,
-    buffer_size: u32,
     state: Mutex<State>,
 }
 
@@ -160,11 +162,11 @@ impl AudioManager {
         Self {
             shared,
             audio_tx,
-            buffer_size,
             state: Mutex::new(State {
                 id: NO_INTERFACE.into(),
                 channels_in: 0,
                 channels_out: 0,
+                buffer_size: buffer_size.min(MAX_BUFFER_SIZE),
                 running: None,
             }),
         }
@@ -173,6 +175,11 @@ impl AudioManager {
     /// 今のインターフェースの id
     pub fn current(&self) -> String {
         self.state.lock().unwrap().id.clone()
+    }
+
+    /// 今のバッファサイズ（サンプル数。0 はデバイスの既定値）
+    pub fn buffer_size(&self) -> u32 {
+        self.state.lock().unwrap().buffer_size
     }
 
     /// 今のインターフェースの (入力, 出力) のチャンネル数
@@ -184,13 +191,33 @@ impl AudioManager {
     /// インターフェースを切り替える。開けなければ「なし」（サーバーの時計）で回し、エラーを返す
     pub fn select(&self, id: &str) -> Result<()> {
         let mut st = self.state.lock().unwrap();
+        let buffer_size = st.buffer_size;
+        self.apply_selection(&mut st, id, buffer_size)
+    }
+
+    /// バッファサイズを変える。インターフェースを使用中なら開き直す（一瞬途切れる）
+    pub fn set_buffer_size(&self, size: u32) -> Result<()> {
+        let size = size.min(MAX_BUFFER_SIZE);
+        let mut st = self.state.lock().unwrap();
+        if st.buffer_size == size {
+            return Ok(());
+        }
+        st.buffer_size = size;
+        let id = st.id.clone();
+        if id == NO_INTERFACE {
+            return Ok(());
+        }
+        self.apply_selection(&mut st, &id, size)
+    }
+
+    fn apply_selection(&self, st: &mut State, id: &str, buffer_size: u32) -> Result<()> {
         if let Some(r) = st.running.take() {
             r.stop();
         }
         let r = if id == NO_INTERFACE {
             Ok(None)
         } else if let Some(dev) = id.strip_prefix(DEVICE_PREFIX) {
-            self.start_device(dev).map(Some)
+            self.start_device(dev, buffer_size).map(Some)
         } else {
             Err(anyhow!("知らないインターフェース: {id}"))
         };
@@ -200,24 +227,25 @@ impl AudioManager {
                     id: id.to_string(),
                     channels_in: ch_in,
                     channels_out: ch_out,
+                    buffer_size,
                     running: Some(running),
                 };
                 tracing::info!("インターフェース: {id}（入力 {ch_in}・出力 {ch_out} チャンネル）");
                 Ok(())
             }
             Ok(None) => {
-                *st = self.clock_state();
+                *st = self.clock_state(buffer_size);
                 tracing::info!("インターフェース: なし");
                 Ok(())
             }
             Err(e) => {
-                *st = self.clock_state();
+                *st = self.clock_state(buffer_size);
                 Err(e.context(format!("インターフェース {id} を開けない。なしにした")))
             }
         }
     }
 
-    fn clock_state(&self) -> State {
+    fn clock_state(&self, buffer_size: u32) -> State {
         let stop = Arc::new(AtomicBool::new(false));
         let shared = self.shared.clone();
         let tx = self.audio_tx.clone();
@@ -230,14 +258,15 @@ impl AudioManager {
             id: NO_INTERFACE.into(),
             channels_in: 0,
             channels_out: 0,
+            buffer_size,
             running: Some(Running::Clock { stop, join }),
         }
     }
 
-    fn start_device(&self, dev_id: &str) -> Result<(Running, usize, usize)> {
+    fn start_device(&self, dev_id: &str, buffer_size: u32) -> Result<(Running, usize, usize)> {
         // 入力を持つデバイスなら録音を先に始める
         let (capture, ch_in) = if input::input_channels(dev_id) > 0 {
-            let (stream, cap) = input::start_capture(dev_id, self.buffer_size)?;
+            let (stream, cap) = input::start_capture(dev_id, buffer_size)?;
             let ch = cap.channels;
             (Some((stream, cap)), ch)
         } else {
@@ -249,7 +278,6 @@ impl AudioManager {
         };
         let shared = self.shared.clone();
         let dev = dev_id.to_string();
-        let buffer_size = self.buffer_size;
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<usize>>();
         // cpal の Stream は Send でない環境があるので、専用スレッドで持ち続ける
@@ -443,7 +471,16 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_buffer_size;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use tokio::sync::broadcast;
+
+    use super::{AudioManager, MAX_BUFFER_SIZE, resolve_buffer_size};
+    use crate::dsp::nodes::Resources;
+    use crate::engine::{MAX_BLOCK, Shared};
+    use crate::graph::GraphStore;
+    use crate::wav::Sample;
 
     #[test]
     fn resolve_buffer_size_respects_range_and_zero() {
@@ -462,5 +499,31 @@ mod tests {
             resolve_buffer_size(&cpal::SupportedBufferSize::Unknown, 128),
             cpal::BufferSize::Default
         );
+    }
+
+    #[test]
+    fn audio_manager_updates_and_clamps_buffer_size() {
+        let res = Arc::new(Resources {
+            nams: vec![],
+            irs: vec![],
+        });
+        let samples = Arc::new(vec![Arc::new(Sample {
+            name: "s".into(),
+            path: PathBuf::from("s"),
+            frames: vec![0.0; 128],
+            source_rate: 48000,
+            source_channels: 1,
+        })]);
+        let graph = GraphStore::load(None, res, samples, MAX_BLOCK).unwrap();
+        let shared = Arc::new(Shared::new(graph));
+        let (tx, _) = broadcast::channel(4);
+        let audio = AudioManager::new(shared, tx, 128);
+        assert_eq!(audio.buffer_size(), 128);
+
+        audio.set_buffer_size(64).unwrap();
+        assert_eq!(audio.buffer_size(), 64);
+
+        audio.set_buffer_size(99999).unwrap();
+        assert_eq!(audio.buffer_size(), MAX_BUFFER_SIZE);
     }
 }
