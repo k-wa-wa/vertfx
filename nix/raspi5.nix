@@ -24,6 +24,9 @@
 
   # ネットワーク: AP（wlan0）を 192.168.4.1/24 固定＋DHCP、有線 LAN は DHCP クライアント
   networking.useDHCP = false;
+  # systemd の名付けだと Wi-Fi が wld0・有線が end0 になり、wlan0 を名指しする hostapd が起動しない
+  # （Pi 5 の実機で確認）。Wi-Fi と有線は 1 つずつなので、カーネルの名前（wlan0・eth0）をそのまま使う
+  networking.usePredictableInterfaceNames = false;
   networking.useNetworkd = true;
   networking.wireless.enable = false;
   systemd.network.enable = true;
