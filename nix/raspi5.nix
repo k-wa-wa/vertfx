@@ -178,6 +178,10 @@
     '';
   };
 
+  # 調査用の一時措置: 画面（HDMI とキーボード）で root に自動でログインする
+  # Pi に触れる人なら誰でも root になれるので、Wi-Fi の問題が片付いたら外す
+  services.getty.autologinUser = "root";
+
   # vertfx サービス（専用ユーザー・audio グループ・リアルタイム優先度の上限付与）
   users.users.vertfx = {
     isSystemUser = true;
