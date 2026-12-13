@@ -35,10 +35,20 @@ nix develop                    # faust・cargo・node が入った環境に入�
 ブラウザで `http://<サーバーのアドレス>:8787/` を開き、入力と出力をケーブルでつなぎ、入力の箱をタップする。
 再生が始まり、その端末で聴き始める（聴く出力は、出力の箱のタップで選び直せる）。
 
-- 待ち受けアドレスは `--listen`（環境変数 `VERTFX_LISTEN`）で変える。音源のディレクトリは `--samples`（`VERTFX_SAMPLES`）、IR のディレクトリは `--irs`（`VERTFX_IRS`）、NAM のディレクトリは `--nams`（`VERTFX_NAMS`）、配線を保存するファイルは `--graph`（`VERTFX_GRAPH`、既定 `graph.json`）、オーディオインターフェースのバッファサイズは `--buffer-size`（`VERTFX_BUFFER_SIZE`、画面の設定でも変更でき、未指定時は配線ファイルの値または `128` サンプル・`0` でデバイスの既定値）で変える。
+- 待ち受けアドレスは `--listen`（環境変数 `VERTFX_LISTEN`、ポート `0` で空きポート）で変える。音源のディレクトリは `--samples`（`VERTFX_SAMPLES`）、IR のディレクトリは `--irs`（`VERTFX_IRS`）、NAM のディレクトリは `--nams`（`VERTFX_NAMS`）、配線を保存するファイルは `--graph`（`VERTFX_GRAPH`、既定 `graph.json`）、オーディオインターフェースのバッファサイズは `--buffer-size`（`VERTFX_BUFFER_SIZE`、画面の設定でも変更でき、未指定時は配線ファイルの値または `128` サンプル・`0` でデバイスの既定値）で変える。
 - オーディオインターフェースは、入力・出力の箱の面板でチャンネルを選ぶと使い始める（同時に使えるのは 1 台）。一覧はサーバーの起動時に作るので、後から挿したら起動し直す。
 - 認証は無い。信頼できるネットワーク（Tailscale など）の中だけで使う。
 - サーバーのファイアウォールで TCP 8787 を通しておく。
+
+### ワークツリーごとの開発環境（ホットリロード + ポート自動選択）
+
+複数のワークツリーで同時に UI を確認するときは `./scripts/dev.sh` を使う。`8787`〜`8797` から空いているポートを 1 つ選んで Vite を公開し、`vertfx serve` は `127.0.0.1` の空きポートへ繋ぐ。開く URL（`http://192.168.5.252:<ポート>/`、ホストは `VERTFX_DEV_LAN_HOST` で変更可）が表示され、開発中のブラウザタブのタイトルにブランチ名が付く。`Ctrl+C` で両方止まる。
+
+```bash
+./scripts/dev.sh                    # 8787〜8797 の空きポートで起動する
+./scripts/dev.sh --wifi-fake ap     # Wi-Fi 設定画面を擬似 AP モードで確認する（ap / client）
+VERTFX_WIFI_FAKE=client ./scripts/dev.sh
+```
 
 ## その他のコマンド
 
