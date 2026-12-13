@@ -207,6 +207,88 @@ fn interface_channels() {
 }
 
 #[test]
+fn interface_capture_trims_initial_and_excess_lag() {
+    let g = store(None);
+    let dev_in = g.add_node("input", 0.0, 300.0).unwrap();
+    g.set_port(&dev_in, "ch:1@device:x").unwrap();
+    g.set_port(OUT, "ch:1@device:x").unwrap();
+    g.connect(&dev_in, OUT).unwrap();
+
+    let (mut prod, cons) = rtrb::RingBuffer::new(48000);
+    let mut rig = g.build_rig(Some(Capture {
+        ring: cons,
+        channels: 1,
+    }));
+
+    // 起動中に出力より先に溜まった古い音（0.05）と直近の立ち上がり（0.4）を押し込む
+    for _ in 0..3000 {
+        prod.push(0.05).unwrap();
+    }
+    for _ in 0..256 {
+        prod.push(0.4).unwrap();
+    }
+    let mut out = vec![0f32; 128];
+    let m = rig.process(128, Some((&mut out, 1)));
+    assert_eq!(m.input_underruns, 0);
+    // 初回で古い溜まりが落とされ、直近の 0.4 のブロックに追いつく
+    assert!(
+        out.iter().any(|&v| (v - 0.4).abs() < 0.01),
+        "初回の溜まりが落ちて直近の音が出ること: {:?}",
+        &out[..8]
+    );
+    // 残りの余裕（128）を消費したあと、余剰が max_lag を超えたときも詰められる
+    for _ in 0..600 {
+        prod.push(0.05).unwrap();
+    }
+    for _ in 0..256 {
+        prod.push(0.3).unwrap();
+    }
+    out.fill(0.0);
+    let m = rig.process(128, Some((&mut out, 1)));
+    assert_eq!(m.input_underruns, 0);
+    assert!(
+        out.iter().any(|&v| (v - 0.3).abs() < 0.01),
+        "定常時の過大な溜まりも落とされること: {:?}",
+        &out[..8]
+    );
+
+    // MAX_BLOCK を超える要求（複数ブロック分割）でも同じコールバック内で途切れない
+    let g2 = store(None);
+    let in2 = g2.add_node("input", 0.0, 300.0).unwrap();
+    g2.set_port(&in2, "ch:1@device:x").unwrap();
+    g2.set_port(OUT, "ch:1@device:x").unwrap();
+    g2.connect(&in2, OUT).unwrap();
+    let shared = Arc::new(vertfx::engine::Shared::new(g2));
+    let mut engine = vertfx::engine::Engine::new(
+        shared.clone(),
+        Some(Capture {
+            ring: {
+                let (mut p, c) = rtrb::RingBuffer::new(48000);
+                for _ in 0..4000 {
+                    p.push(0.2).unwrap();
+                }
+                c
+            },
+            channels: 1,
+        }),
+    );
+    let mut big = vec![0f32; 1024];
+    engine.render(1024, Some((&mut big, 1)));
+    assert_eq!(
+        shared
+            .meters
+            .input_underruns
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+    assert!(
+        big.iter().all(|&v| (v - 0.2).abs() < 0.01),
+        "分割処理中も全サンプルが出ること: {:?}",
+        &big[..8]
+    );
+}
+
+#[test]
 fn rejects_bad_operations() {
     let g = store(None);
     let a = g.add_node("bd2", 0.0, 0.0).unwrap();

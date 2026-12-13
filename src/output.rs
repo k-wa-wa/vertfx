@@ -27,8 +27,34 @@ use crate::input::{self, CaptureStream};
 use crate::rig::MAX_CHANNELS;
 
 const DEVICE_PREFIX: &str = "device:";
+/// 既定のオーディオインターフェースのバッファサイズ（サンプル数 @ 48kHz、約 2.7ms）
+pub const DEFAULT_BUFFER_SIZE: u32 = 128;
 /// ブラウザへ送る1フレームのサンプル数（10ms）
 pub const FRAME_SAMPLES: usize = 480;
+
+/// デバイスが対応する範囲に収めた `BufferSize` を返す（`target` が 0 なら `Default`）
+pub fn resolve_buffer_size(supported: &cpal::SupportedBufferSize, target: u32) -> cpal::BufferSize {
+    if target == 0 {
+        return cpal::BufferSize::Default;
+    }
+    match *supported {
+        cpal::SupportedBufferSize::Range { min, max } => {
+            let clamped = target.clamp(min, max);
+            if clamped != target {
+                tracing::info!(
+                    "バッファサイズ {target} は対応範囲 {min}..={max} 外のため {clamped} に調整する"
+                );
+            }
+            cpal::BufferSize::Fixed(clamped)
+        }
+        cpal::SupportedBufferSize::Unknown => {
+            tracing::warn!(
+                "バッファサイズの対応範囲が不明なため、要求値 {target} ではなく Default を使う"
+            );
+            cpal::BufferSize::Default
+        }
+    }
+}
 
 #[derive(Clone, Debug, Serialize)]
 pub struct DeviceInfo {
@@ -125,14 +151,16 @@ struct State {
 pub struct AudioManager {
     shared: Arc<Shared>,
     audio_tx: AudioTx,
+    buffer_size: u32,
     state: Mutex<State>,
 }
 
 impl AudioManager {
-    pub fn new(shared: Arc<Shared>, audio_tx: AudioTx) -> Self {
+    pub fn new(shared: Arc<Shared>, audio_tx: AudioTx, buffer_size: u32) -> Self {
         Self {
             shared,
             audio_tx,
+            buffer_size,
             state: Mutex::new(State {
                 id: NO_INTERFACE.into(),
                 channels_in: 0,
@@ -209,7 +237,7 @@ impl AudioManager {
     fn start_device(&self, dev_id: &str) -> Result<(Running, usize, usize)> {
         // 入力を持つデバイスなら録音を先に始める
         let (capture, ch_in) = if input::input_channels(dev_id) > 0 {
-            let (stream, cap) = input::start_capture(dev_id)?;
+            let (stream, cap) = input::start_capture(dev_id, self.buffer_size)?;
             let ch = cap.channels;
             (Some((stream, cap)), ch)
         } else {
@@ -221,12 +249,13 @@ impl AudioManager {
         };
         let shared = self.shared.clone();
         let dev = dev_id.to_string();
+        let buffer_size = self.buffer_size;
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<usize>>();
         // cpal の Stream は Send でない環境があるので、専用スレッドで持ち続ける
         let join = std::thread::Builder::new()
             .name("audio-device".into())
-            .spawn(move || match open_output(shared, &dev, cap) {
+            .spawn(move || match open_output(shared, &dev, cap, buffer_size) {
                 Ok((stream, ch_out)) => {
                     let _ = ready_tx.send(Ok(ch_out));
                     let _ = stop_rx.recv();
@@ -335,6 +364,7 @@ fn open_output(
     shared: Arc<Shared>,
     dev_id: &str,
     capture: Option<crate::rig::Capture>,
+    buffer_size: u32,
 ) -> Result<(cpal::Stream, usize)> {
     let host = cpal::default_host();
     let device = host
@@ -348,10 +378,11 @@ fn open_output(
     if channels == 0 || channels > MAX_CHANNELS {
         bail!("出力のチャンネル数 {channels} は扱えない（1〜{MAX_CHANNELS}）");
     }
+    let resolved_buf = resolve_buffer_size(default.buffer_size(), buffer_size);
     let config = cpal::StreamConfig {
         channels: default.channels(),
         sample_rate: BASE_RATE,
-        buffer_size: cpal::BufferSize::Default,
+        buffer_size: resolved_buf,
     };
     let engine = Engine::new(shared.clone(), capture);
     let stream = match default.sample_format() {
@@ -361,6 +392,11 @@ fn open_output(
         other => bail!("この出力デバイスのサンプル形式 {other} には対応していない"),
     };
     stream.play()?;
+    tracing::info!(
+        "出力ストリーム: {}Hz, {channels}ch, {:?}, buffer_size={resolved_buf:?}",
+        BASE_RATE,
+        default.sample_format()
+    );
     Ok((stream, channels))
 }
 
@@ -403,4 +439,28 @@ where
         err_fn,
         None,
     )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_buffer_size;
+
+    #[test]
+    fn resolve_buffer_size_respects_range_and_zero() {
+        let range = cpal::SupportedBufferSize::Range { min: 64, max: 512 };
+        assert_eq!(
+            resolve_buffer_size(&range, 128),
+            cpal::BufferSize::Fixed(128)
+        );
+        assert_eq!(resolve_buffer_size(&range, 16), cpal::BufferSize::Fixed(64));
+        assert_eq!(
+            resolve_buffer_size(&range, 2048),
+            cpal::BufferSize::Fixed(512)
+        );
+        assert_eq!(resolve_buffer_size(&range, 0), cpal::BufferSize::Default);
+        assert_eq!(
+            resolve_buffer_size(&cpal::SupportedBufferSize::Unknown, 128),
+            cpal::BufferSize::Default
+        );
+    }
 }
