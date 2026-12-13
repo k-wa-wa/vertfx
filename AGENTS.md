@@ -31,6 +31,7 @@ vertfx で作業するエージェント向けのルールである。
 | LTspice の回路図から接続を読み起こす | `python3 scripts/asc_netlist.py <回路図.asc>` |
 | 全体のビルド | `./scripts/build.sh` |
 | Web UI だけビルド | `npm --prefix web run build` |
+| Web UI のアイコン生成 | `./scripts/gen_icons.sh` |
 | テスト | `cargo test --release --workspace`（DSP のテストは release でないと遅い） |
 | 静的検査 | `cargo clippy --release --workspace --all-targets -- -D warnings` と `npm --prefix web run typecheck` |
 | 整形 | `cargo fmt` |

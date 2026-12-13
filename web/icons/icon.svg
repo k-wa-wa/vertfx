@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- 背景（角丸なし・透過なし） -->
+  <rect width="512" height="512" fill="#0f1318" />
+
+  <!-- エフェクトペダル筐体 -->
+  <rect
+    x="124"
+    y="72"
+    width="264"
+    height="368"
+    rx="28"
+    fill="#151b23"
+    stroke="#3fa7ff"
+    stroke-width="14"
+  />
+
+  <!-- インジケータ LED -->
+  <circle cx="256" cy="116" r="10" fill="#3fa7ff" />
+  <circle cx="256" cy="116" r="20" fill="#3fa7ff" opacity="0.22" />
+
+  <!-- つまみ 2 つ（左・右） -->
+  <g stroke="#3fa7ff" stroke-width="8" stroke-linecap="round">
+    <circle cx="192" cy="176" r="30" fill="#0f1318" />
+    <line x1="192" y1="176" x2="210" y2="156" />
+
+    <circle cx="320" cy="176" r="30" fill="#0f1318" />
+    <line x1="320" y1="176" x2="304" y2="154" />
+  </g>
+
+  <!-- 中央銘板と「vfx」 -->
+  <rect
+    x="162"
+    y="236"
+    width="188"
+    height="66"
+    rx="10"
+    fill="#0f1318"
+    stroke="#3fa7ff"
+    stroke-width="5"
+    opacity="0.9"
+  />
+  <text
+    x="256"
+    y="285"
+    text-anchor="middle"
+    fill="#3fa7ff"
+    font-family="system-ui, -apple-system, 'Segoe UI', sans-serif"
+    font-size="48"
+    font-weight="800"
+    letter-spacing="2"
+  >vfx</text>
+
+  <!-- フットスイッチ（六角ナット＋キャップ） -->
+  <polygon
+    points="256,332 292,353 292,395 256,416 220,395 220,353"
+    fill="#0f1318"
+    stroke="#3fa7ff"
+    stroke-width="8"
+    stroke-linejoin="round"
+  />
+  <circle cx="256" cy="374" r="17" fill="#3fa7ff" />
+</svg>

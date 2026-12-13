@@ -69,15 +69,23 @@ async fn static_handler(uri: Uri) -> Response {
     let path = if path.is_empty() { "index.html" } else { path };
     match Assets::get(path) {
         Some(file) => {
-            let mime = mime_guess::from_path(path).first_or_octet_stream();
-            let cache = if path == "index.html" {
-                "no-cache"
+            let content_type = if path == "manifest.webmanifest" {
+                "application/manifest+json".to_string()
             } else {
+                mime_guess::from_path(path)
+                    .first_or_octet_stream()
+                    .as_ref()
+                    .to_string()
+            };
+            // ハッシュが付く assets/ 配下だけを長期キャッシュにし、それ以外は毎回確認させる
+            let cache = if path.starts_with("assets/") {
                 "public, max-age=31536000, immutable"
+            } else {
+                "no-cache"
             };
             (
                 [
-                    (header::CONTENT_TYPE, mime.as_ref().to_string()),
+                    (header::CONTENT_TYPE, content_type),
                     (header::CACHE_CONTROL, cache.to_string()),
                 ],
                 file.data,
