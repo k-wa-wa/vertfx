@@ -32,8 +32,9 @@ vertfx で作業するエージェント向けのルールである。
 | 全体のビルド | `./scripts/build.sh` |
 | Web UI だけビルド | `npm --prefix web run build` |
 | テスト | `cargo test --release`（DSP のテストは release でないと遅い） |
-| 静的検査 | `cargo clippy --release --all-targets` と `npm --prefix web run typecheck` |
+| 静的検査 | `cargo clippy --release --all-targets -- -D warnings` と `npm --prefix web run typecheck` |
 | 整形 | `cargo fmt` |
+| まとめて検査（CI と同じ） | `./scripts/check.sh` |
 | 状態空間の再生成 | `python3 scripts/gen_networks.py --check` |
 | 起動 | `./target/release/vertfx serve` |
 
@@ -41,24 +42,25 @@ vertfx で作業するエージェント向けのルールである。
 
 ## ルール
 
-- DSP の原本は `dsp/*.dsp` である。Faust が生成した Rust はコミットしない（`build.rs` が毎回生成する）。
+- DSP の原本は `resources/gear/*/*.dsp` である（共通ライブラリ `common.lib` と `gen/` は `dsp/` に置く）。Faust が生成した Rust はコミットしない（`build.rs` が毎回生成する）。
 - `dsp/gen/` は `scripts/gen_networks.py` の生成物である。手で編集せず、スクリプトを直して生成し直す。
 - 384kHz で回す部分（`bd2_core.dsp`）では `ma.SR` を使わない（192kHz で頭打ちになる）。`common.lib` の `SR` / `K` を使う。
 - 音声スレッドで呼ばれる処理（`Engine::render` から下）では、ヒープ確保・ロック・I/O をしない。`tests/no_alloc.rs` で確かめている。
   配線の変更は `src/graph.rs`（制御スレッド）で部品と順番を作り、命令の列で `src/rig.rs` へ渡す。要らなくなったものは、ごみの列で制御スレッドへ返して解放する。
-- 新しいエフェクトは `src/dsp/nodes.rs` に部品（`NodeDsp`）と製品（カタログ・`params_of`・`create`）を足す。UI は ParamSpec からつまみを作るので、普通は変えなくてよい。
+- 新しいエフェクトは `resources/gear/<モデル>/gear.toml` に製品情報（名前・副題・ジャンル・表示設定・DK 法かどうか等）を置き、`src/dsp/nodes.rs` に部品（`NodeDsp`）と `params_of`・`create` を足す。UI は `Product` と `ParamSpec` から描画とつまみを作るので、通常は Web 側を変えなくてよい（独自の筐体外観や回路図を足すときは `resources/gear/<モデル>/face.css` や `schematic.tsx` を置く）。
 - サーバーと UI の取り決め（状態・操作・計測値）を変えたら、`docs/graph.md` と `web/src/api.ts` を合わせて直す。
 - UI では、1 秒に 10 回変わる計測値を React Flow のノード・ケーブルのデータに入れない（`NodeLiveContext` から読む）。
   入れると更新のたびにケーブルの要素が作り直され、iOS の Safari がタップを押したことにしなくなる。
   計測値で要素を出し入れするのも同じ理由で避ける。確かめるときは、URL に `?debug` を付けて開くと、
   タップの前後に届いたイベントと画面の変化がサーバーのログ（`タップ:`）に出る。
 - `src/dsp/chain.rs` と `src/params.rs` は、`vertfx render` / `bench` と `tests/dsp.rs` が使う固定の連結である。サーバーは使わない。
-- 回路の定数や近似を変えたら、`docs/bd2-model.md`（BD-2）・`docs/deluxe-model.md`（アンプ）・`docs/ts808-model.md`（TS808）・`docs/dm2-model.md`（DM-2）を合わせて直す。参照した資料と、近似した理由を必ず残す。
-- 回路図からペダルを足すときは、スキル `.agents/skills/circuit-pedal/SKILL.md` の手順に従う。参照回路（`spice/<id>.cir`）との突き合わせのテストを通すまでを一つの仕事とする。
-- TS808 の部品の定数を変えたら、`spice/ts808.cir` も合わせて直す（突き合わせのテストが外れる）。
+- 回路の定数や近似を変えたら、`resources/gear/<モデル>/model.md`（例: `resources/gear/bd2/model.md`・`resources/gear/deluxe/model.md`・`resources/gear/ts808/model.md`・`resources/gear/dm2/model.md`）を合わせて直す。参照した資料と、近似した理由を必ず残す。
+- 回路図からペダルを足すときは、スキル `.agents/skills/circuit-pedal/SKILL.md` の手順に従う。参照回路（`resources/gear/<モデル>/<id>.cir`）との突き合わせのテストを通すまでを一つの仕事とする。
+- TS808 の部品の定数を変えたら、`resources/gear/ts808/ts808.cir` も合わせて直す（突き合わせのテストが外れる）。
 - アンプのソルバー（`src/dsp/dk.rs`）を変えたら、`amp_probe` の `probe` と `real_riffs` で、出力・THD・未収束の回数・速さが悪くなっていないことを確かめる。
 - NAM の計算（`src/dsp/nam.rs`）を変えたら、公式の実装との一致のテスト（`cargo test --release --lib nam`）を通し、`docs/nam.md` の速さを測り直す。
   参照の出力（`tests/fixtures/nam/out_*.wav`）は、NeuralAmpModelerCore の `tools/render` で `in.wav` を処理して作り直せる。
-- NAM のモデル（`nams/*.nam`）はコミットしない。作者ごとにライセンスが違う。
-- サンプル音源と IR はライセンスが確かなもの（CC0 など）だけを使い、出典を `samples/README.md`・`irs/README.md` に書く。WAV はコミットしない。
+- NAM のモデル（`resources/nams/*.nam`）はコミットしない。作者ごとにライセンスが違う。
+- サンプル音源と IR はライセンスが確かなもの（CC0 など）だけを使い、出典を `resources/samples/README.md`・`resources/irs/README.md` に書く。WAV はコミットしない。
 - 文書とコメントは日本語の、である・する調で書く。
+- lint の設定は `Cargo.toml` の `[lints]` にある。警告を残さない（CI で `-D warnings` にしている）。

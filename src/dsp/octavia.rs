@@ -1,6 +1,6 @@
 //! Tycobrahe Octavia を、回路図の部品定数から DK 法（`dk.rs`）で解く。
 //!
-//! 定数と接続は Aion FX Octagon と Fuzz Central を突き合わせた（出典と近似は docs/octavia-model.md）。
+//! 定数と接続は Aion FX Octagon と Fuzz Central を突き合わせた（出典と近似は resources/gear/octavia/model.md）。
 //! Q1（PNP 反転増幅・負帰還付き）→ Q2（NPN エミッタフォロワ）→ Q3（NPN トランスドライバ）
 //! → 42TM022 トランス（位相反転）→ 1N34A × 2 全波整流 → VOLUME を、
 //! 一つの非線形回路として 2 倍オーバーサンプリング（96kHz）で解く。

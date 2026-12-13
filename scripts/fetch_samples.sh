@@ -1,25 +1,26 @@
 #!/usr/bin/env bash
-# サンプル音源（CC0）を取得して samples/ に置く。出典とライセンスは samples/README.md にある。
+# サンプル音源（CC0）を取得して resources/samples/ に置く。出典とライセンスは resources/samples/README.md にある。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+mkdir -p resources/samples
 COMMIT=cd4e940e13eebb378c193d3313754a74f34ff817
 BASE="https://raw.githubusercontent.com/danieljfarrell/dry-guitar-samples/${COMMIT}"
 
 fetch() {
   local src="$1" dst="$2" sha="$3"
-  if [ -f "samples/${dst}" ] && echo "${sha}  samples/${dst}" | sha256sum -c --status; then
-    echo "ok: samples/${dst}"
+  if [ -f "resources/samples/${dst}" ] && echo "${sha}  resources/samples/${dst}" | sha256sum -c --status; then
+    echo "ok: resources/samples/${dst}"
     return
   fi
-  curl -sSfL -o "samples/${dst}.tmp" "${BASE}/${src}"
-  if ! echo "${sha}  samples/${dst}.tmp" | sha256sum -c --status; then
-    rm -f "samples/${dst}.tmp"
+  curl -sSfL -o "resources/samples/${dst}.tmp" "${BASE}/${src}"
+  if ! echo "${sha}  resources/samples/${dst}.tmp" | sha256sum -c --status; then
+    rm -f "resources/samples/${dst}.tmp"
     echo "SHA256 が一致しない: ${src}" >&2
     exit 1
   fi
-  mv "samples/${dst}.tmp" "samples/${dst}"
-  echo "fetched: samples/${dst}"
+  mv "resources/samples/${dst}.tmp" "resources/samples/${dst}"
+  echo "fetched: resources/samples/${dst}"
 }
 
 fetch "Riff%201.wav" riff1.wav 66d8ad132212fae19a7814cbe96b5b4a503f37360e3b5312f4ed080992f3b4a6

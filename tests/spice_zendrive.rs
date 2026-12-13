@@ -1,11 +1,11 @@
-//! Zendrive の回路モデル（src/dsp/zendrive.rs）を、ngspice で解いた参照回路（spice/zendrive.cir）と突き合わせる。
+//! Zendrive の回路モデル（src/dsp/zendrive.rs）を、ngspice で解いた参照回路（resources/gear/zendrive/zendrive.cir）と突き合わせる。
 //!
 //! 突き合わせは 2 段に分ける。
 //! - 実装の確認（Variant::Ideal）: 参照回路もモデルと同じ近似（理想 VCVS オペアンプ、RS=0・CJO=0 の理想ダイオード）で解く。
 //!   配線や式を間違えると、ここで外れる。基準は厳しい。
 //! - 近似の確認（Variant::Real）: オペアンプに AD712 相当（GBW 4MHz・出力制限 1.5〜7.5V）を、クリップ部に
 //!   実物の 2N7000 サブサーキットと RS・CJO 付きダイオード（BAT41・1N34A）を入れた参照回路と比べ、
-//!   近似による差が docs/zendrive-model.md に書いた範囲に収まっていることを確かめる。
+//!   近似による差が resources/gear/zendrive/model.md に書いた範囲に収まっていることを確かめる。
 //!
 //! ngspice は `nix develop` に入っている。無ければ失敗する（黙って飛ばさない）。
 
@@ -119,7 +119,7 @@ const IMPLEMENTATION: Tolerance = Tolerance {
 /// （Is=100nA によるゼロバイアス抵抗 258kΩ）の直列枝が 2〜12kHz で帰還（250k〜500kΩ）と並列になり、
 /// GAIN 最大・VOICE 最大時に 1.6kHz で 2.38dB、6.4kHz で 5.71dB 低下する（OPAMP の GBW 4MHz による
 /// 低下を含む）。歪ませた波形では 1.0〜1.6%、高調波 0.13dB 以内に収まる。
-/// docs/zendrive-model.md に記録した値より少し広く取る
+/// resources/gear/zendrive/model.md に記録した値より少し広く取る
 const APPROXIMATION: Tolerance = Tolerance {
     gain_db: 2.6,
     gain_hf_db: 6.0,
@@ -136,8 +136,8 @@ fn run_spice(
     name: &str,
 ) -> Vec<Vec<f64>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let template =
-        std::fs::read_to_string(root.join("spice/zendrive.cir")).expect("spice/zendrive.cir");
+    let template = std::fs::read_to_string(root.join("resources/gear/zendrive/zendrive.cir"))
+        .expect("resources/gear/zendrive/zendrive.cir");
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("spice_zendrive");
     std::fs::create_dir_all(&dir).unwrap();
     let name = format!("{name}_{variant:?}");

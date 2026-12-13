@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# キャビネットの IR（CC0）を取得して irs/ に置く。出典とライセンスは irs/README.md にある。
+# キャビネットの IR（CC0）を取得して resources/irs/ に置く。出典とライセンスは resources/irs/README.md にある。
 # zip を取って SHA256 を確かめ、48kHz の WAV のうち使うものだけを分かる名前で取り出す。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-mkdir -p irs
+mkdir -p resources/irs
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 
@@ -19,9 +19,9 @@ fetch_zip() {
   fi
 }
 
-# extract <zip> <zip 内のパス> <irs/ に置く名前>
+# extract <zip> <zip 内のパス> <resources/irs/ に置く名前>
 extract() {
-  python3 -I - "${work}/$1" "$2" "irs/$3" <<'PY'
+  python3 -I - "${work}/$1" "$2" "resources/irs/$3" <<'PY'
 import sys, zipfile
 src, member, dst = sys.argv[1:4]
 with zipfile.ZipFile(src) as z, z.open(member) as f, open(dst, "wb") as out:

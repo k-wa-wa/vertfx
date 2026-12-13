@@ -1,0 +1,8 @@
+[[product]]
+id = "octavia"
+name = "Octavia"
+subtitle = "Tycobrahe 系 · オクターブファズの回路モデル"
+genre = "drive"
+order = 90
+knob_order = ["boost", "volume"]
+dk_solver = true

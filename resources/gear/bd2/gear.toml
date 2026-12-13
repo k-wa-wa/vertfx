@@ -1,0 +1,8 @@
+[[product]]
+id = "bd2"
+name = "BD-2"
+subtitle = "BOSS Blues Driver · WDF 回路モデル"
+genre = "drive"
+order = 10
+knob_order = ["level", "gain", "tone"]
+knob_layout = "tri"

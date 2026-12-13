@@ -34,13 +34,13 @@ enum Cmd {
         #[arg(long, env = "VERTFX_LISTEN", default_value = "0.0.0.0:8787")]
         listen: SocketAddr,
         /// WAV を置いたディレクトリ
-        #[arg(long, env = "VERTFX_SAMPLES", default_value = "samples")]
+        #[arg(long, env = "VERTFX_SAMPLES", default_value = "resources/samples")]
         samples: PathBuf,
         /// キャビの IR（48kHz の WAV）を置いたディレクトリ
-        #[arg(long, env = "VERTFX_IRS", default_value = "irs")]
+        #[arg(long, env = "VERTFX_IRS", default_value = "resources/irs")]
         irs: PathBuf,
         /// NAM のモデル（.nam）を置いたディレクトリ
-        #[arg(long, env = "VERTFX_NAMS", default_value = "nams")]
+        #[arg(long, env = "VERTFX_NAMS", default_value = "resources/nams")]
         nams: PathBuf,
         /// 配線を保存するファイル（無ければ WAV の入力とブラウザの出力だけから始める）
         #[arg(long, env = "VERTFX_GRAPH", default_value = "graph.json")]
@@ -57,9 +57,9 @@ enum Cmd {
     Render {
         input: PathBuf,
         output: PathBuf,
-        #[arg(long, env = "VERTFX_IRS", default_value = "irs")]
+        #[arg(long, env = "VERTFX_IRS", default_value = "resources/irs")]
         irs: PathBuf,
-        #[arg(long, env = "VERTFX_NAMS", default_value = "nams")]
+        #[arg(long, env = "VERTFX_NAMS", default_value = "resources/nams")]
         nams: PathBuf,
         /// パラメータを id=値 で指定する（複数可）。id は `vertfx params` で見る
         #[arg(long = "set", value_name = "ID=VALUE")]
@@ -70,9 +70,9 @@ enum Cmd {
         /// 処理する長さ（秒）
         #[arg(long, default_value_t = 10.0)]
         seconds: f64,
-        #[arg(long, env = "VERTFX_IRS", default_value = "irs")]
+        #[arg(long, env = "VERTFX_IRS", default_value = "resources/irs")]
         irs: PathBuf,
-        #[arg(long, env = "VERTFX_NAMS", default_value = "nams")]
+        #[arg(long, env = "VERTFX_NAMS", default_value = "resources/nams")]
         nams: PathBuf,
         #[arg(long = "set", value_name = "ID=VALUE")]
         sets: Vec<String>,
@@ -94,20 +94,20 @@ fn main() -> Result<()> {
             nams,
             graph,
             buffer_size,
-        } => serve(listen, samples, irs, nams, graph, buffer_size),
+        } => serve(listen, &samples, &irs, &nams, &graph, buffer_size),
         Cmd::Render {
             input,
             output,
             irs,
             nams,
             sets,
-        } => render(input, output, irs, nams, sets),
+        } => render(&input, &output, &irs, &nams, &sets),
         Cmd::Bench {
             seconds,
             irs,
             nams,
             sets,
-        } => bench(seconds, irs, nams, sets),
+        } => bench(seconds, &irs, &nams, &sets),
         Cmd::Devices => {
             for d in output::list_devices() {
                 println!(
@@ -247,14 +247,14 @@ fn fit_cab_type(params: &SharedParams, ir_count: usize) {
 
 fn serve(
     listen: SocketAddr,
-    samples_dir: PathBuf,
-    irs_dir: PathBuf,
-    nams_dir: PathBuf,
-    graph_path: PathBuf,
+    samples_dir: &Path,
+    irs_dir: &Path,
+    nams_dir: &Path,
+    graph_path: &Path,
     buffer_size: Option<u32>,
 ) -> Result<()> {
     let t0 = Instant::now();
-    let samples = wav::load_dir(&samples_dir)?;
+    let samples = wav::load_dir(samples_dir)?;
     if samples.is_empty() {
         bail!(
             "{} に WAV が無い（scripts/fetch_samples.sh で取得できる）",
@@ -272,14 +272,14 @@ fn serve(
     }
     tracing::info!("音源の読み込み: {:.1} 秒", t0.elapsed().as_secs_f64());
 
-    let irs = load_irs(&irs_dir)?;
-    let nams = load_nams(&nams_dir)?;
+    let irs = load_irs(irs_dir)?;
+    let nams = load_nams(nams_dir)?;
     let res = Arc::new(Resources {
         nams,
         irs: irs.into_iter().map(Arc::new).collect(),
     });
     let samples = Arc::new(samples.into_iter().map(Arc::new).collect());
-    let graph = GraphStore::load(Some(&graph_path), res, samples, MAX_BLOCK)?;
+    let graph = GraphStore::load(Some(graph_path), res, samples, MAX_BLOCK)?;
     tracing::info!("配線: {}", graph_path.display());
     let interface = graph
         .required_device()
@@ -309,19 +309,19 @@ fn serve(
 }
 
 fn render(
-    input: PathBuf,
-    out_path: PathBuf,
-    irs_dir: PathBuf,
-    nams_dir: PathBuf,
-    sets: Vec<String>,
+    input: &Path,
+    out_path: &Path,
+    irs_dir: &Path,
+    nams_dir: &Path,
+    sets: &[String],
 ) -> Result<()> {
-    let sample = wav::load(&input)?;
-    let irs: Vec<Arc<Ir>> = load_irs(&irs_dir)?.into_iter().map(Arc::new).collect();
-    let nams = load_nams(&nams_dir)?;
+    let sample = wav::load(input)?;
+    let irs: Vec<Arc<Ir>> = load_irs(irs_dir)?.into_iter().map(Arc::new).collect();
+    let nams = load_nams(nams_dir)?;
     let params = SharedParams::new();
     fit_cab_type(&params, irs.len());
     fit_amp_type(&params, nams.len());
-    apply_sets(&params, &sets)?;
+    apply_sets(&params, sets)?;
     let mut chain = Chain::new(MAX_BLOCK, &irs, &nams);
     chain.apply_params(&params);
 
@@ -334,7 +334,7 @@ fn render(
         chain.process(i, o);
     }
     let secs = t0.elapsed().as_secs_f64();
-    wav::write_f32(&out_path, BASE_RATE, &out)?;
+    wav::write_f32(out_path, BASE_RATE, &out)?;
 
     let stats = |v: &[f32]| {
         let peak = v.iter().fold(0f32, |a, x| a.max(x.abs()));
@@ -359,13 +359,13 @@ fn render(
     Ok(())
 }
 
-fn bench(seconds: f64, irs_dir: PathBuf, nams_dir: PathBuf, sets: Vec<String>) -> Result<()> {
-    let irs: Vec<Arc<Ir>> = load_irs(&irs_dir)?.into_iter().map(Arc::new).collect();
-    let nams = load_nams(&nams_dir)?;
+fn bench(seconds: f64, irs_dir: &Path, nams_dir: &Path, sets: &[String]) -> Result<()> {
+    let irs: Vec<Arc<Ir>> = load_irs(irs_dir)?.into_iter().map(Arc::new).collect();
+    let nams = load_nams(nams_dir)?;
     let params = SharedParams::new();
     fit_cab_type(&params, irs.len());
     fit_amp_type(&params, nams.len());
-    apply_sets(&params, &sets)?;
+    apply_sets(&params, sets)?;
     let mut chain = Chain::new(MAX_BLOCK, &irs, &nams);
     chain.apply_params(&params);
     let n = (seconds * BASE_RATE as f64) as usize;

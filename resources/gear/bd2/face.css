@@ -1,0 +1,85 @@
+/* BD-2: 鋼のようなくすんだ青、山吹色の文字。上に大小のつまみ、下半分は平らな黒いゴムの踏み板 */
+.pedal-node.is-pedal.product-bd2 {
+  --c: #1a5478;
+  --hi: #307298;
+  --lo: #113a54;
+  --side: #0a2436;
+  --ink: #ebb42c;
+}
+
+.pedal-node.is-pedal.product-bd2 .node-led {
+  position: absolute;
+  left: 50%;
+  top: 37px;
+  transform: translateX(-50%);
+}
+
+.pedal-node.is-pedal.product-bd2 .pedal-face {
+  margin-top: 8px;
+}
+
+.pedal-node.is-pedal.product-bd2 .pedal-knobs-tri {
+  gap: 0 4px;
+}
+
+.pedal-node.is-pedal.product-bd2 .pedal-knob-svg {
+  width: 32px;
+  height: 32px;
+}
+
+.pedal-node.is-pedal.product-bd2 .pedal-knobs-tri .pedal-knob:nth-child(3) {
+  margin-top: -6px;
+}
+
+.pedal-node.is-pedal.product-bd2 .pedal-knobs-tri .pedal-knob:nth-child(3) .pedal-knob-svg {
+  width: 22px;
+  height: 22px;
+}
+
+.pedal-node.is-pedal.product-bd2 .pedal-knob-skirt {
+  fill: #111316;
+  r: 14.5px;
+}
+
+.pedal-node.is-pedal.product-bd2 .pedal-knob-cap {
+  fill: url(#pedal-knob-brass);
+  stroke: #5e4b22;
+  stroke-width: 0.6;
+  r: 9.5px;
+}
+
+.pedal-node.is-pedal.product-bd2 .pedal-knob-pointer {
+  stroke: #f5f6f7;
+  stroke-width: 2;
+}
+
+.pedal-node.is-pedal.product-bd2 .pedal-knob-label {
+  opacity: 0.96;
+}
+
+.pedal-node.is-pedal.product-bd2 .pedal-footswitch {
+  height: 86px;
+  margin: auto -12px 0;
+  border-radius: 0 0 12px 12px;
+  background: linear-gradient(180deg, #276890, var(--c) 26%, var(--lo));
+  box-shadow:
+    0 -1px 0 rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.3);
+}
+
+.pedal-node.is-pedal.product-bd2 .pedal-footswitch-cap {
+  width: 84%;
+  height: 60px;
+  border-radius: 5px;
+  clip-path: none;
+  background: linear-gradient(180deg, #22252a, #141619);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 1px 0 rgba(255, 255, 255, 0.14),
+    0 0 0 1px rgba(0, 0, 0, 0.55);
+}
+
+.pedal-node.is-pedal.product-bd2 .pedal-footswitch-cap::after {
+  content: none;
+}

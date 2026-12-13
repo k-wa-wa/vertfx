@@ -1,0 +1,59 @@
+/* Zendrive: ウォームシルバー〜シャンパンの筐体、赤黒の細縁内枠、黒文字・黒つまみ・赤 LED・2×2 つまみ */
+.pedal-node.is-pedal.product-zendrive {
+  --c: #dcd6ca;
+  --hi: #ede9e0;
+  --lo: #bab2a3;
+  --side: #7c7568;
+  --ink: #1e1b18;
+  height: 224px;
+}
+
+.pedal-node.is-pedal.product-zendrive::before {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border: 1.5px solid rgba(164, 34, 30, 0.78);
+  border-radius: 7px;
+  pointer-events: none;
+}
+
+.pedal-node.is-pedal.product-zendrive .pedal-node-title {
+  text-transform: none;
+  letter-spacing: 0.08em;
+  text-shadow: none;
+}
+
+.pedal-node.is-pedal.product-zendrive .node-led {
+  position: absolute;
+  left: 50%;
+  top: 40px;
+  transform: translateX(-50%);
+}
+
+.pedal-node.is-pedal.product-zendrive .pedal-face {
+  margin-top: 8px;
+}
+
+.pedal-node.is-pedal.product-zendrive .pedal-knobs {
+  gap: 5px 6px;
+}
+
+.pedal-node.is-pedal.product-zendrive .pedal-knob-svg {
+  width: 34px;
+  height: 34px;
+}
+
+.pedal-node.is-pedal.product-zendrive .pedal-knob-label {
+  font-size: 6.5px;
+  letter-spacing: 0.04em;
+  opacity: 0.92;
+}
+
+.pedal-node.is-pedal.product-zendrive .pedal-footswitch {
+  height: 70px;
+}
+
+.pedal-node.is-pedal.product-zendrive .pedal-node-load {
+  background: rgba(28, 25, 21, 0.78);
+  color: #f6f3ed;
+}

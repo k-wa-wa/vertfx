@@ -8,11 +8,12 @@ description: 実在のエフェクター（ペダル）を、公開されてい�
 公開されている回路図から、ペダルを vertfx のエフェクトとして足す手順である。
 回路図を DK 法のソルバ（`src/dsp/dk.rs`）にそのまま渡して解き、ngspice で解いた参照回路と突き合わせて合否を決める。
 
-手本は TS808 である。次のファイルを、ペダルの名前を変えて写すところから始める。
+手本は TS808 である。新しいペダルは `resources/gear/<id>/` に `gear.toml`・`model.md`・`<id>.cir` を置き、`src/dsp/<id>.rs` と `tests/spice_<id>.rs` を書く。次のファイルを、ペダルの名前を変えて写すところから始める。
 - モデル: `src/dsp/ts808.rs`
-- 参照回路: `spice/ts808.cir`
+- 製品定義: `resources/gear/ts808/gear.toml`
+- 参照回路: `resources/gear/ts808/ts808.cir`
 - 突き合わせのテスト: `tests/spice_ts808.rs`
-- モデルの記録: `docs/ts808-model.md`
+- モデルの記録: `resources/gear/ts808/model.md`
 
 以下では `<id>` をペダルの短い名前（例: `rat`、`bigmuff`）とする。
 
@@ -34,9 +35,9 @@ description: 実在のエフェクター（ペダル）を、公開されてい�
    - 資料の中で部品番号がぶれていることは珍しくない。番号ではなく、値と役割で対応を取る。
    - **推測で埋めない。** どの資料にも無い値（ポットのカーブなど）は、仮定したことを記録に書く。
 
-## 2. 記録を書く（`docs/<id>-model.md`）
+## 2. 記録を書く（`resources/gear/<id>/model.md`）
 
-`docs/ts808-model.md` と同じ節にする。
+`resources/gear/ts808/model.md` と同じ節にする。
 - 参照した資料（URL。アーカイブで読んだならその URL も）
 - 回路（テキストの図と、各段の式・周波数）
 - つまみ（ポットの値とカーブ）
@@ -46,7 +47,7 @@ description: 実在のエフェクター（ペダル）を、公開されてい�
 - 処理負荷
 - 次に忠実度を上げるなら
 
-## 3. 参照回路を書く（`spice/<id>.cir`）
+## 3. 参照回路を書く（`resources/gear/<id>/<id>.cir`）
 
 - 回路図のとおりに書く。トランジスタ・ダイオードは SPICE のモデルで入れる。
 - モデルで近似する部分（例: エミッタフォロワを理想のバッファにする）は、**副回路にして、テストから差し替えられるようにする**（TS808 の `BUF`）。
@@ -98,11 +99,12 @@ description: 実在のエフェクター（ペダル）を、公開されてい�
 
 ## 6. 製品にする
 
+- `resources/gear/<id>/gear.toml` に `[[product]]` を書く（`id`・`name`・`subtitle`・`genre = "drive"`・`knob_order`・必要に応じて `knob_layout`・`knob_ticks`・`face_title`・`preview_size`・`dk_solver = true`）。
+  - DK 法で毎サンプル解く部品は `dk_solver = true` を付ける（未収束の回数をデバッグバーに出すため）。
+  - 筐体の見た目を変えるときは `resources/gear/<id>/face.css` を置き、回路図を出すときは `resources/gear/<id>/schematic.tsx` を置いて `web/src/schematics/index.ts` に登録する。
 - `src/dsp/nodes.rs` に足す。
   - つまみ: `<ID>_PARAMS`。ラベルは実機の表記にする。
-  - カタログ: `genre: "drive"` など。
   - `params_of`・`create` と、`NodeDsp` の部品。`failures` で未収束の回数を返す。
-- `web/src/TopBar.tsx` の `showAmpFailures` に kind を足す（DK 法で解く部品だけが未収束を数える）。
 - `tests/no_alloc.rs` の配線に挟み、つまみを動かしても確保しないことを確かめる。
 - 速さを測る（`bench_ts808` を写す）。実時間の 10 倍を下回るなら、オーバーサンプリングの倍率やポートの数を見直す。
 - 既定のつまみの位置で、置いただけで音が極端に小さく・大きくならないことを確かめる。

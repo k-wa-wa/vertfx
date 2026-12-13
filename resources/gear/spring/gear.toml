@@ -1,0 +1,7 @@
+[[product]]
+id = "spring"
+name = "スプリングリバーブ"
+subtitle = "Fender タンク風 · ばねの物理モデル"
+genre = "space"
+order = 150
+knob_order = ["dwell", "mix", "tone"]

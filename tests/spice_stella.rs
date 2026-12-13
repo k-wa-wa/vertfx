@@ -1,4 +1,4 @@
-//! Virtues Stella（推定回路: src/dsp/stella.rs）を、ngspice で解いた参照回路（spice/stella.cir）と突き合わせる。
+//! Virtues Stella（推定回路: src/dsp/stella.rs）を、ngspice で解いた参照回路（resources/gear/stella/stella.cir）と突き合わせる。
 //!
 //! 公開回路図が存在しないため、実物との比較（近似の確認）は行わず、推定回路の参照ネットリストとの一致
 //! （実装の確認: 2 回路オペアンプ TI MC1458 の GBW・スルー・9V 電源クリップおよび EQ 直接駆動を含む）を
@@ -34,8 +34,8 @@ const HARMONIC_TOL_DB: f64 = 0.3;
 
 fn run_spice(k: StellaKnobs, vin: &str, analysis: &str, name: &str) -> Vec<Vec<f64>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let template =
-        std::fs::read_to_string(root.join("spice/stella.cir")).expect("spice/stella.cir");
+    let template = std::fs::read_to_string(root.join("resources/gear/stella/stella.cir"))
+        .expect("resources/gear/stella/stella.cir");
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("spice_stella");
     std::fs::create_dir_all(&dir).unwrap();
     let data = dir.join(format!("{name}.txt"));

@@ -1,0 +1,10 @@
+[[product]]
+id = "monica"
+name = "monica（推定）"
+face_title = "monica"
+subtitle = "Virtues monica を想定した推定回路"
+genre = "drive"
+order = 60
+knob_order = ["volume", "gain", "tone"]
+knob_layout = "tri"
+dk_solver = true

@@ -800,7 +800,7 @@ impl WaveNet {
     }
 
     fn receptive_field(&self) -> usize {
-        self.arrays.iter().map(|a| a.receptive_field()).sum()
+        self.arrays.iter().map(LayerArray::receptive_field).sum()
     }
 
     fn process(&mut self, input: &[f32], output: &mut [f32]) {

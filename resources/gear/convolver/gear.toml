@@ -1,0 +1,6 @@
+[[product]]
+id = "ir:*"
+name = "{name}"
+subtitle = "IR"
+genre = "cab"
+order = 120

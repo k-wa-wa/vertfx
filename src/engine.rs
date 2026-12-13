@@ -23,7 +23,7 @@ impl AtomicF32 {
         f32::from_bits(self.0.load(Ordering::Relaxed))
     }
     pub fn store(&self, v: f32) {
-        self.0.store(v.to_bits(), Ordering::Relaxed)
+        self.0.store(v.to_bits(), Ordering::Relaxed);
     }
     /// 今より大きいときだけ書く
     pub fn fetch_max(&self, v: f32) {

@@ -252,7 +252,7 @@ impl AudioManager {
         let stop2 = stop.clone();
         let join = std::thread::Builder::new()
             .name("audio-clock".into())
-            .spawn(move || clock_loop(shared, tx, stop2))
+            .spawn(move || clock_loop(&shared, &tx, &stop2))
             .expect("spawn audio thread");
         State {
             id: NO_INTERFACE.into(),
@@ -359,7 +359,7 @@ pub fn distribute(shared: &Shared, tx: &AudioTx) {
 }
 
 /// インターフェースなし: 実時間に合わせて 10ms ごとに音を作って配る
-fn clock_loop(shared: Arc<Shared>, tx: AudioTx, stop: Arc<AtomicBool>) {
+fn clock_loop(shared: &Arc<Shared>, tx: &AudioTx, stop: &AtomicBool) {
     let mut engine = Engine::new(shared.clone(), None);
     let frame_dur = Duration::from_secs_f64(FRAME_SAMPLES as f64 / BASE_RATE as f64);
     let mut deadline = Instant::now();
@@ -374,7 +374,7 @@ fn clock_loop(shared: Arc<Shared>, tx: AudioTx, stop: Arc<AtomicBool>) {
         engine.render(FRAME_SAMPLES, None);
         let load = t0.elapsed().as_secs_f32() / frame_dur.as_secs_f32();
         shared.meters.dsp_load.fetch_max(load);
-        distribute(&shared, &tx);
+        distribute(shared, tx);
 
         deadline += frame_dur;
         let now = Instant::now();

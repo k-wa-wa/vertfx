@@ -22,23 +22,27 @@ thread_local! {
     static COUNTING: Cell<bool> = const { Cell::new(false) };
 }
 
+// SAFETY: 実際のメモリ管理はすべて標準の System アロケータへそのまま委譲するため、GlobalAlloc の契約を満たす
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if COUNTING.with(|c| c.get()) {
+        if COUNTING.with(Cell::get) {
             ALLOCS.fetch_add(1, Ordering::Relaxed);
         }
+        // SAFETY: 呼び出し元から渡された layout をそのまま System.alloc に渡している
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if COUNTING.with(|c| c.get()) {
+        if COUNTING.with(Cell::get) {
             ALLOCS.fetch_add(1, Ordering::Relaxed);
         }
+        // SAFETY: System.alloc で確保した ptr と対応する layout をそのまま System.dealloc に渡している
         unsafe { System.dealloc(ptr, layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if COUNTING.with(|c| c.get()) {
+        if COUNTING.with(Cell::get) {
             ALLOCS.fetch_add(1, Ordering::Relaxed);
         }
+        // SAFETY: System.alloc で確保した ptr と対応する layout・new_size をそのまま System.realloc に渡している
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
