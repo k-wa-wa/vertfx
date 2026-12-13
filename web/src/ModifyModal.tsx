@@ -8,17 +8,19 @@ interface Props {
   node: GraphNode;
   product: Product;
   paramValues: Record<string, number>;
+  readOnly?: boolean;
   onClose: () => void;
   onChangeParam: (nodeId: string, paramId: string, v: number) => void;
   onDraggingParam: (nodeId: string, paramId: string, dragging: boolean) => void;
   onApplyPreset: (nodeId: string, values: Record<string, number>) => void;
 }
 
-/** 改造パーツを回路図（またはスライダー一覧）から交換・調整するモーダル */
+/** 改造パーツを回路図（またはスライダー一覧）から交換・調整、あるいは表示専用で回路図を閲覧するモーダル */
 export function ModifyModal({
   node,
   product,
   paramValues,
+  readOnly = false,
   onClose,
   onChangeParam,
   onDraggingParam,
@@ -51,13 +53,14 @@ export function ModifyModal({
   );
 
   const schematic = getSchematic(product.id);
+  const isReadOnly = Boolean(readOnly || schematic?.readOnly);
   const modifiedParts = useMemo(
-    () => (schematic ? getModifiedPartMap(schematic, currentValues, specMap) : {}),
-    [schematic, currentValues, specMap],
+    () => (schematic && !isReadOnly ? getModifiedPartMap(schematic, currentValues, specMap) : {}),
+    [schematic, isReadOnly, currentValues, specMap],
   );
   const modCount = useMemo(
-    () => countModifiedParts(product, currentValues),
-    [product, currentValues],
+    () => (isReadOnly ? 0 : countModifiedParts(product, currentValues)),
+    [isReadOnly, product, currentValues],
   );
 
   const selectedPart = useMemo(
@@ -114,6 +117,10 @@ export function ModifyModal({
   };
 
   const Diagram = schematic?.Diagram;
+  const selectedProvenanceLabel =
+    selectedPart?.provenance && schematic?.legend
+      ? schematic.legend.find((l) => l.provenance === selectedPart.provenance)?.label
+      : undefined;
 
   return (
     <div className="mod-backdrop" onClick={onClose}>
@@ -121,29 +128,31 @@ export function ModifyModal({
         className={`mod-modal ${schematic ? "has-schematic" : ""}`}
         role="dialog"
         aria-modal="true"
-        aria-label={`${product.name} モディファイ`}
+        aria-label={`${product.name} ${isReadOnly ? "回路図" : "モディファイ"}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mod-head">
           <div className="mod-head-main">
             <h2>
-              {product.name} モディファイ
-              {modCount > 0 && <span className="mod-badge">MOD {modCount}</span>}
+              {product.name} {isReadOnly ? "回路図" : "モディファイ"}
+              {!isReadOnly && modCount > 0 && <span className="mod-badge">MOD {modCount}</span>}
             </h2>
             <div className="mod-head-actions">
-              <button
-                type="button"
-                className="mod-reset-all"
-                disabled={modCount === 0}
-                onClick={resetAll}
-              >
-                すべて純正に戻す
-              </button>
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  className="mod-reset-all"
+                  disabled={modCount === 0}
+                  onClick={resetAll}
+                >
+                  すべて純正に戻す
+                </button>
+              )}
               <button
                 type="button"
                 className="icon-close"
                 onClick={onClose}
-                aria-label="モディファイを閉じる"
+                aria-label={isReadOnly ? "回路図を閉じる" : "モディファイを閉じる"}
               >
                 ✕
               </button>
@@ -155,16 +164,30 @@ export function ModifyModal({
           {Diagram && schematic ? (
             <div className="mod-schematic-layout">
               <div className="mod-schematic-pane">
-                <div className="mod-legend">
-                  <span className="mod-legend-item">
-                    <span className="mod-legend-dot stock" />
-                    交換可（純正）
-                  </span>
-                  <span className="mod-legend-item">
-                    <span className="mod-legend-dot changed" />
-                    改造済み
-                  </span>
-                </div>
+                {isReadOnly ? (
+                  schematic.legend &&
+                  schematic.legend.length > 0 && (
+                    <div className="mod-legend">
+                      {schematic.legend.map((item) => (
+                        <span key={item.provenance} className="mod-legend-item">
+                          <span className={`mod-legend-dot prov-${item.provenance}`} />
+                          {item.label}
+                        </span>
+                      ))}
+                    </div>
+                  )
+                ) : (
+                  <div className="mod-legend">
+                    <span className="mod-legend-item">
+                      <span className="mod-legend-dot stock" />
+                      交換可（純正）
+                    </span>
+                    <span className="mod-legend-item">
+                      <span className="mod-legend-dot changed" />
+                      改造済み
+                    </span>
+                  </div>
+                )}
                 <Diagram
                   selectedPartId={selectedPartId}
                   onSelectPart={handleSelectPart}
@@ -180,15 +203,33 @@ export function ModifyModal({
                   <div className="mod-part-card">
                     <div className="mod-part-head">
                       <span
-                        className={`mod-part-ref ${modifiedParts[selectedPart.id] ? "changed" : ""}`}
+                        className={`mod-part-ref ${
+                          selectedPart.provenance
+                            ? `prov-${selectedPart.provenance}`
+                            : modifiedParts[selectedPart.id]
+                              ? "changed"
+                              : ""
+                        }`}
                       >
                         {selectedPart.ref}
                       </span>
+                      {selectedProvenanceLabel && (
+                        <span className={`mod-prov-tag prov-${selectedPart.provenance}`}>
+                          {selectedProvenanceLabel}
+                        </span>
+                      )}
                       <div className="mod-part-title">{selectedPart.title}</div>
                     </div>
                     <p className="mod-part-desc">{selectedPart.description}</p>
 
-                    {selectedPartPresets.length > 0 && (
+                    {selectedPart.basis && (
+                      <div className="mod-part-basis">
+                        <span className="mod-part-basis-label">根拠</span>
+                        <p className="mod-part-basis-text">{selectedPart.basis}</p>
+                      </div>
+                    )}
+
+                    {!isReadOnly && selectedPartPresets.length > 0 && (
                       <div className="mod-part-section">
                         <div className="section-caption">パーツの候補</div>
                         <div className="chips">
@@ -208,7 +249,7 @@ export function ModifyModal({
                       </div>
                     )}
 
-                    {selectedPartSpecs.length > 0 && (
+                    {!isReadOnly && selectedPartSpecs.length > 0 && (
                       <div className="mod-part-section">
                         <div className="section-caption">細かい調整</div>
                         <div className="mod-sliders">
@@ -226,21 +267,25 @@ export function ModifyModal({
                       </div>
                     )}
 
-                    <div className="mod-part-footer">
-                      <button
-                        type="button"
-                        className="mod-reset-part"
-                        disabled={!modifiedParts[selectedPart.id]}
-                        onClick={resetSelectedPart}
-                      >
-                        このパーツを純正に戻す
-                      </button>
-                    </div>
+                    {!isReadOnly && (
+                      <div className="mod-part-footer">
+                        <button
+                          type="button"
+                          className="mod-reset-part"
+                          disabled={!modifiedParts[selectedPart.id]}
+                          onClick={resetSelectedPart}
+                        >
+                          このパーツを純正に戻す
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="mod-hint-card">
-                    光っている部品（{schematic.parts.map((p) => p.ref).join(" / ")}）をタップすると、
-                    パーツの候補や細かい定数を調整できる。
+                    {isReadOnly
+                      ? (schematic.hint ??
+                        `光っている部品（${schematic.parts.map((p) => p.ref).join(" / ")}）をタップすると、働きと詳細を確認できる。`)
+                      : `光っている部品（${schematic.parts.map((p) => p.ref).join(" / ")}）をタップすると、パーツの候補や細かい定数を調整できる。`}
                   </div>
                 )}
               </div>

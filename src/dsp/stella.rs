@@ -2,17 +2,20 @@
 //!
 //! 実機の回路図は非公開のため、ProCo RAT（ElectroSmash の解析記事）を骨格とし、
 //! 公開されている製品説明（「RAT 系を発展」「バイポーラトランジスタによるクリップと選別 LED の組み合わせ」
-//! 「Volume・Gain・Treble・Bass の 4 つまみ」）に沿って構成した推定回路である（`docs/stella-model.md`）。
-//! 入力段 → 非反転クリッピング増幅段（U1）→ BJT B-E 接合＋ LED の複合クリップ
-//! → バッファ付きバクサンドール 2 バンド EQ（U2A・U2B）→ 出力バッファ → VOLUME を、
-//! 一つの回路として 4 倍オーバーサンプリング（192kHz）で解く。
+//! 「Volume・Gain・Treble・Bass の 4 つまみ」）および実機基板写真（TI MC1458 デュアルオペアンプ 1 個＝2 回路、
+//! 赤色 LED 2 本等）に沿って構成した推定回路である（`docs/stella-model.md`）。
+//! 入力段 → 非反転クリッピング増幅段（U1: MC1458）→ BJT B-E 接合＋赤色 LED の複合クリップ
+//! → バクサンドール 2 バンド EQ（U2: MC1458、クリップ段から直接駆動）→ 出力バッファ → VOLUME を、
+//! 一つの回路として 2 倍オーバーサンプリング（96kHz）で解く。
+
+use std::f64::consts::PI;
 
 use super::deluxe::audio_taper;
 use super::dk::{Circuit, Devices, Dk, GND, ResId, Source};
 use super::oversample::{Downsampler, Upsampler};
 
 /// オーバーサンプリング倍率
-pub const STELLA_FACTOR: usize = 4;
+pub const STELLA_FACTOR: usize = 2;
 /// ポットの値を追いかけて行列を組み直す間隔（基本レートのサンプル数）
 const REBUILD_EVERY: usize = 32;
 /// 素子を評価してよい回数（内部サンプルあたりの平均）
@@ -22,15 +25,27 @@ const POT_TAU: f64 = 0.03;
 /// ポットの端の抵抗の下限（ワイパーの接触抵抗程度）
 const POT_MIN: f64 = 10.0;
 
-/// 現代的 JFET 入力オペアンプと推定し、スルーレート制限を入れない理想 VCVS 利得で近似する
+/// 実機基板写真で確認した TI MC1458（SLOS067）のパラメータ
+/// 開ループ利得 100dB（1e5）、GBW 1MHz、スルーレート 0.5V/µs、9V 単電源の頭打ち（約 1.5V〜7.5V）
 pub const OPAMP_GAIN: f64 = 1e5;
+pub const OPAMP_GBW: f64 = 1e6;
+pub const OPAMP_SR: f64 = 0.5e6;
+pub const OPAMP_POLE_C: f64 = 10e-9;
+pub const OPAMP_POLE_LEAK: f64 = 1e9;
+pub const OPAMP_SR_IMAX: f64 = OPAMP_SR * OPAMP_POLE_C;
+pub const OPAMP_POLE_R: f64 = OPAMP_GAIN / (2.0 * PI * OPAMP_GBW * OPAMP_POLE_C);
+pub const OPAMP_SR_V: f64 = OPAMP_SR_IMAX * OPAMP_POLE_R;
+pub const OPAMP_LIM_IS: f64 = 1e-12;
+pub const OPAMP_LIM_POS: f64 = 2.45;
+pub const OPAMP_LIM_NEG: f64 = 2.45;
+
 /// 電源の半分のバイアス電圧
 pub const VBIAS: f64 = 4.5;
 
 /// 仮定したバイポーラトランジスタ B-E 接合（2SC1815 相当、コレクタ・ベース短絡のダイオード接続）
 pub const BJT_IS: f64 = 1e-14;
 pub const BJT_N: f64 = 1.0;
-/// 仮定した赤色 LED（選別 LED クリップ、Vf ≒ 1.70V @ 1mA）
+/// 実機基板写真で確認した赤色 LED 逆並列（Vf ≒ 1.70V @ 1mA）
 pub const LED_IS: f64 = 5e-18;
 pub const LED_N: f64 = 2.0;
 const VT: f64 = 0.025852;
@@ -58,9 +73,8 @@ pub mod part {
     pub const R_BJT: f64 = 1e3;
     pub const R_CLIP_LEAK: f64 = 100e6;
 
-    /// バクサンドール 2 バンド EQ（推定: 入力バッファ付き Xotic 型定数）
-    pub const C_EQ_IN: f64 = 4.7e-6;
-    pub const R_EQ_BIAS: f64 = 1e6;
+    /// バクサンドール 2 バンド EQ（推定: クリップ段から結合コンデンサ C_EQ_IN 1µF で直接駆動、Xotic 型定数）
+    pub const C_EQ_IN: f64 = 1e-6;
     pub const R_BASS_ARM: f64 = 4.7e3;
     pub const C_BASS: f64 = 33e-9;
     pub const R_BASS_MID: f64 = 33e3;
@@ -136,6 +150,37 @@ struct Pots {
     vol_bottom: ResId,
 }
 
+mod port {
+    pub const U1_SLEW: usize = 0;
+    pub const U1_RAIL: usize = 1;
+    pub const BJT: usize = 2;
+    pub const LED: usize = 3;
+    pub const U2_SLEW: usize = 4;
+    pub const U2_RAIL: usize = 5;
+    pub const COUNT: usize = 6;
+}
+
+/// MC1458（GBW 1MHz・スルーレート 0.5V/µs・9V 単電源の頭打ち）を組む
+fn add_mc1458(
+    c: &mut Circuit,
+    plus: usize,
+    minus: usize,
+    out: usize,
+    vb: usize,
+    raw_name: &'static str,
+    pole_name: &'static str,
+) -> (usize, usize) {
+    let raw = c.node(raw_name);
+    let pole = c.node(pole_name);
+    c.vcvs(raw, vb, plus, minus, OPAMP_GAIN);
+    let slew = c.port(raw, pole);
+    c.capacitor(pole, vb, OPAMP_POLE_C);
+    c.resistor(pole, vb, OPAMP_POLE_LEAK);
+    let rail = c.port(pole, vb);
+    c.vcvs(out, GND, pole, GND, 1.0);
+    (slew, rail)
+}
+
 /// 回路を組む
 fn build_circuit(knobs: StellaKnobs) -> (Circuit, Pots) {
     use part::*;
@@ -155,12 +200,12 @@ fn build_circuit(knobs: StellaKnobs) -> (Circuit, Pots) {
     c.resistor(in_c1, plus, R_IN_SER);
     c.capacitor(plus, GND, C_IN_SHUNT);
 
-    // 2. 非反転クリッピング増幅段（U1）
+    // 2. 非反転クリッピング増幅段（U1: MC1458）
     let minus = c.node("u1_minus");
     let op_out = c.node("u1_out");
     let r4_c5 = c.node("r4_c5");
     let r5_c6 = c.node("r5_c6");
-    c.vcvs(op_out, GND, plus, minus, OPAMP_GAIN);
+    let (u1_slew, u1_rail) = add_mc1458(&mut c, plus, minus, op_out, vb, "u1_raw", "u1_pole");
     c.resistor(minus, r4_c5, R_SHUNT_HI);
     c.capacitor(r4_c5, GND, C_SHUNT_HI);
     c.resistor(minus, r5_c6, R_SHUNT_LO);
@@ -177,15 +222,12 @@ fn build_circuit(knobs: StellaKnobs) -> (Circuit, Pots) {
     // C_CLIP と C_EQ_IN に挟まれた節点が直流で浮かないようにするリーク抵抗
     c.resistor(clip, GND, R_CLIP_LEAK);
     c.resistor(clip, bjt_n, R_BJT);
-    c.port(bjt_n, GND);
-    c.port(clip, GND);
+    let bjt_port = c.port(bjt_n, GND);
+    let led_port = c.port(clip, GND);
 
-    // 4. バッファ付きバクサンドール 2 バンド EQ（U2A ボルテージフォロワ → U2B 反転 EQ）
-    let eq_buf_in = c.node("eq_buf_in");
+    // 4. バクサンドール 2 バンド EQ（U2B: MC1458、クリップ段から C_EQ_IN で直接駆動）
     let eq_in = c.node("eq_in");
-    c.capacitor(clip, eq_buf_in, C_EQ_IN);
-    c.resistor(eq_buf_in, vb, R_EQ_BIAS);
-    c.vcvs(eq_in, GND, eq_buf_in, eq_in, OPAMP_GAIN);
+    c.capacitor(clip, eq_in, C_EQ_IN);
 
     let bass_3 = c.node("bass_3");
     let bass_2 = c.node("bass_2");
@@ -210,7 +252,14 @@ fn build_circuit(knobs: StellaKnobs) -> (Circuit, Pots) {
     c.capacitor(treb_1, eq_out, C_TREB);
     c.resistor(treb_2, eq_m, R_TREB_MID);
 
-    c.vcvs(eq_out, GND, vb, eq_m, OPAMP_GAIN);
+    let (u2_slew, u2_rail) = add_mc1458(&mut c, vb, eq_m, eq_out, vb, "u2_raw", "u2_pole");
+
+    assert_eq!(bjt_port, port::BJT);
+    assert_eq!(led_port, port::LED);
+    assert_eq!(u1_slew, port::U1_SLEW);
+    assert_eq!(u1_rail, port::U1_RAIL);
+    assert_eq!(u2_slew, port::U2_SLEW);
+    assert_eq!(u2_rail, port::U2_RAIL);
 
     // 5. 出力バッファ＋VOLUME
     let q1_g = c.node("q1_gate");
@@ -240,34 +289,162 @@ fn build_circuit(knobs: StellaKnobs) -> (Circuit, Pots) {
     )
 }
 
-/// 逆並列 BJT B-E（port 0）と逆並列 LED（port 1）
-struct ClipDevices;
+/// あふれを防ぐ滑らかな指数関数 e^z とその微分（z > 35 では接線で伸ばす）
+#[inline]
+fn exp_smooth(z: f64) -> (f64, f64) {
+    const MAX_Z: f64 = 35.0;
+    if z < -80.0 {
+        (0.0, 0.0)
+    } else if z > MAX_Z {
+        let e = MAX_Z.exp();
+        (e * (1.0 + z - MAX_Z), e)
+    } else {
+        let e = z.exp();
+        (e, e)
+    }
+}
 
-impl Devices for ClipDevices {
+/// 逆並列ダイオード対（BJT B-E 接合および LED）
+#[inline]
+fn eval_antiparallel_diode(v: f64, is: f64, n: f64) -> (f64, f64) {
+    let nvt = n * VT;
+    let x = v / nvt;
+    let (ep, dep) = exp_smooth(x);
+    let (en, den) = exp_smooth(-x);
+    (is * (ep - en), is * (dep + den) / nvt)
+}
+
+/// スルーレート制限付き相互コンダクタンス（tanh で電流を ±OPAMP_SR_IMAX に制限）
+#[inline]
+fn eval_slew(v: f64) -> (f64, f64) {
+    let x = v / OPAMP_SR_V;
+    if x.abs() > 20.0 {
+        (OPAMP_SR_IMAX * x.signum(), 0.0)
+    } else {
+        let th = x.tanh();
+        let i = OPAMP_SR_IMAX * th;
+        let g = (OPAMP_SR_IMAX / OPAMP_SR_V) * (1.0 - th * th);
+        (i, g)
+    }
+}
+
+/// 電源クリップ用ダイオード対（正方向: v > OPAMP_LIM_POS、負方向: v < -OPAMP_LIM_NEG）
+#[inline]
+fn eval_rail_clamp(v: f64) -> (f64, f64) {
+    let (ep, dep) = exp_smooth((v - OPAMP_LIM_POS) / VT);
+    let (en, den) = exp_smooth((-v - OPAMP_LIM_NEG) / VT);
+    let i = OPAMP_LIM_IS * (ep - en);
+    let g = OPAMP_LIM_IS * (dep + den) / VT;
+    (i, g)
+}
+
+/// SPICE の pnjlim による PN 接合電圧のステップ制限
+#[inline]
+fn pnjlim(v_old: f64, v_new: f64, vt: f64, vcrit: f64) -> f64 {
+    if v_new > vcrit && (v_new - v_old) > 2.0 * vt {
+        let floor = vcrit - 2.0 * vt;
+        if v_old >= floor {
+            let arg = 1.0 + (v_new - v_old) / vt;
+            v_old + vt * arg.ln()
+        } else {
+            floor
+        }
+    } else {
+        v_new
+    }
+}
+
+/// 逆並列ダイオードの正負対称ステップ制限
+#[inline]
+fn pnjlim_sym(v: f64, trial: f64, vt: f64, vcrit: f64) -> f64 {
+    if trial > v && trial > vcrit {
+        pnjlim(v, trial, vt, vcrit)
+    } else if trial < v && -trial > vcrit {
+        -pnjlim(-v, -trial, vt, vcrit)
+    } else {
+        trial
+    }
+}
+
+fn limit_stella_voltage(port_id: usize, v: f64, trial: f64) -> f64 {
+    match port_id {
+        port::BJT => {
+            // VT * ln(VT / (sqrt(2) * 1e-14)) ≒ 0.614V
+            const BJT_VCRIT: f64 = 0.614;
+            pnjlim_sym(v, trial, VT, BJT_VCRIT)
+        }
+        port::LED => {
+            // LED_N * VT * ln(LED_N * VT / (sqrt(2) * 5e-18)) ≒ 1.908V
+            const LED_VT: f64 = LED_N * VT;
+            const LED_VCRIT: f64 = 1.908;
+            pnjlim_sym(v, trial, LED_VT, LED_VCRIT)
+        }
+        port::U1_RAIL | port::U2_RAIL => {
+            // VT * ln(VT / (sqrt(2) * 1e-12)) ≒ 0.610V
+            const LIM_VCRIT: f64 = 0.610;
+            if trial > v && trial > OPAMP_LIM_POS + LIM_VCRIT {
+                OPAMP_LIM_POS + pnjlim(v - OPAMP_LIM_POS, trial - OPAMP_LIM_POS, VT, LIM_VCRIT)
+            } else if trial < v && -trial > OPAMP_LIM_NEG + LIM_VCRIT {
+                -(OPAMP_LIM_NEG + pnjlim(-v - OPAMP_LIM_NEG, -trial - OPAMP_LIM_NEG, VT, LIM_VCRIT))
+            } else {
+                trial
+            }
+        }
+        port::U1_SLEW | port::U2_SLEW => {
+            // tanh の遷移域（±2 * OPAMP_SR_V）での飛び越し振動を防ぐ
+            let knee = 2.0 * OPAMP_SR_V;
+            let step_lim = 0.6 * OPAMP_SR_V;
+            if v.abs() > knee && trial * v.signum() < 1.5 * OPAMP_SR_V {
+                1.5 * OPAMP_SR_V * v.signum()
+            } else if v.abs() <= knee && (trial - v).abs() > step_lim {
+                v + step_lim * (trial - v).signum()
+            } else {
+                trial
+            }
+        }
+        _ => trial,
+    }
+}
+
+/// 逆並列 BJT B-E・逆並列 LED・U1/U2B（MC1458）のスルーレートと電源クリップ
+struct StellaDevices;
+
+impl Devices for StellaDevices {
     fn eval(&self, v: &[f64], i: &mut [f64], jac: &mut [f64]) {
-        // port 0: ダイオード接続 BJT B-E 逆並列
-        let nvt_bjt = BJT_N * VT;
-        let xb = (v[0] / nvt_bjt).clamp(-80.0, 80.0);
-        let (ab, bb) = (xb.exp(), (-xb).exp());
-        i[0] = BJT_IS * (ab - bb);
-        jac[0] = BJT_IS * (ab + bb) / nvt_bjt;
+        let (ib, gb) = eval_antiparallel_diode(v[port::BJT], BJT_IS, BJT_N);
+        let (il, gl) = eval_antiparallel_diode(v[port::LED], LED_IS, LED_N);
+        let (iu1s, gu1s) = eval_slew(v[port::U1_SLEW]);
+        let (iu1r, gu1r) = eval_rail_clamp(v[port::U1_RAIL]);
+        let (iu2s, gu2s) = eval_slew(v[port::U2_SLEW]);
+        let (iu2r, gu2r) = eval_rail_clamp(v[port::U2_RAIL]);
 
-        // port 1: 赤色 LED 逆並列（2×2 ヤコビアンの対角要素 [3]）
-        let nvt_led = LED_N * VT;
-        let xl = (v[1] / nvt_led).clamp(-80.0, 80.0);
-        let (al, bl) = (xl.exp(), (-xl).exp());
-        i[1] = LED_IS * (al - bl);
-        jac[3] = LED_IS * (al + bl) / nvt_led;
+        i[port::BJT] = ib;
+        i[port::LED] = il;
+        i[port::U1_SLEW] = iu1s;
+        i[port::U1_RAIL] = iu1r;
+        i[port::U2_SLEW] = iu2s;
+        i[port::U2_RAIL] = iu2r;
+
+        jac[port::BJT * port::COUNT + port::BJT] = gb;
+        jac[port::LED * port::COUNT + port::LED] = gl;
+        jac[port::U1_SLEW * port::COUNT + port::U1_SLEW] = gu1s;
+        jac[port::U1_RAIL * port::COUNT + port::U1_RAIL] = gu1r;
+        jac[port::U2_SLEW * port::COUNT + port::U2_SLEW] = gu2s;
+        jac[port::U2_RAIL * port::COUNT + port::U2_RAIL] = gu2r;
     }
 
-    fn step_limit(&self, port: usize) -> f64 {
-        if port == 0 { 0.06 } else { 0.12 }
+    fn step_limit(&self, _port: usize) -> f64 {
+        0.1
+    }
+
+    fn voltage_limiter(&self) -> Option<super::dk::VoltageLimiter> {
+        Some(limit_stella_voltage)
     }
 }
 
 /// 回路の本体。内部のサンプリング周波数で 1 サンプルずつ進める（SPICE との突き合わせに使う）
 pub struct StellaCore {
-    dk: Dk<ClipDevices>,
+    dk: Dk<StellaDevices>,
     pots: Pots,
 }
 
@@ -275,7 +452,7 @@ impl StellaCore {
     pub fn new(knobs: StellaKnobs, fs: f64) -> Self {
         let (circuit, pots) = build_circuit(knobs);
         Self {
-            dk: Dk::new(circuit, ClipDevices, fs),
+            dk: Dk::new(circuit, StellaDevices, fs),
             pots,
         }
     }
@@ -427,7 +604,7 @@ mod tests {
         eprintln!(
             "Stella: 実時間の {:.1} 倍（未収束 {}）",
             secs as f64 / el,
-            st.newton_failures()
+            st.newton_failures(),
         );
     }
 

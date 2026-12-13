@@ -2,13 +2,21 @@ import type { ParamSpec, Product } from "../api";
 import { isParamDefault } from "../params";
 import { BD2_SCHEMATIC } from "./bd2";
 import { MONICA_SCHEMATIC } from "./monica";
+import { STELLA_SCHEMATIC } from "./stella";
 import type { ProductSchematic } from "./types";
 
-export type { ModPartSpec, ProductSchematic, SchematicProps } from "./types";
+export type {
+  ModPartSpec,
+  PartProvenance,
+  ProductSchematic,
+  SchematicLegendItem,
+  SchematicProps,
+} from "./types";
 
 const SCHEMATICS: Record<string, ProductSchematic> = {
   bd2: BD2_SCHEMATIC,
   monica: MONICA_SCHEMATIC,
+  stella: STELLA_SCHEMATIC,
 };
 
 /** 製品 ID に対応する回路図定義を返す（未作成なら undefined）。 */
