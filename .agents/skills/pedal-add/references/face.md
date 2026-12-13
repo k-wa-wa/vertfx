@@ -44,14 +44,14 @@ UI 側（`web/`）の TypeScript や共通 CSS を触らず、`resources/gear/<i
    - `--side`: 箱の厚みを見せる下側の側面色（`box-shadow` の立体の縁）
    - `--ink`: 文字色（`.pedal-node-title`・`.pedal-node-body`・つまみラベル・トグル表記）
 4. **よく調整する下位セレクタ（`web/src/style.css` の既定を上書きする）:**
-   - `.pedal-node-title`・`.pedal-node-head`: 既定は `text-transform: uppercase; letter-spacing: 0.14em; font-size: 11px;`。大文字小文字を実機に合わせるときは `text-transform: none;`，明るい筐体で文字影がうるさいときは `text-shadow: none;` にする。`.pedal-node-head` には `position: relative` が付いていないため、タイトルを左下などへ `position: absolute` で移すときは `.pedal-node` が基準になる。この場合、`.pedal-node-head` を `height: 0; margin: 0;` にして `.pedal-node-load` も `position: absolute` で右上などへ固定しないと、デバッグ表示の ON/OFF でつまみの縦位置が動く。
+   - `.pedal-node-title`・`.pedal-node-head`: 既定は `text-transform: uppercase; letter-spacing: 0.14em; font-size: 11px;` かつ `overflow: hidden;`。大文字小文字を実機に合わせるときは `text-transform: none;`，明るい筐体で文字影がうるさいときは `text-shadow: none;` にする。`.pedal-node-head` には `position: relative` が付いていないため、タイトルを左下などへ `position: absolute` で移すときは `.pedal-node` が基準になる。この場合、`.pedal-node-head` を `height: 0; margin: 0;` にして `.pedal-node-load` も `position: absolute` で右上などへ固定しないと、デバッグ表示の ON/OFF でつまみの縦位置が動く。また `.pedal-node-title::after` 等で銘板の外側に副ラベルを出すときは `overflow: visible;` が必要である。
    - `.node-led` / `.node-led.on`: 既定は赤 LED でタイトル横並び。筐体中央（`position: absolute; left: 50%; top: 37px〜40px; transform: translateX(-50%);`）や右寄り中段に移し、緑・青・青白・琥珀・透明などの `radial-gradient` と `box-shadow` を指定する。
    - `.pedal-knobs`・`.pedal-face`: `.pedal-knobs` は既定では `.pedal-knobs-2` 等で列数が決まる。4 つまみ横一列にしたいときは製品セレクタ配下の `.pedal-knobs` に `grid-template-columns: repeat(4, 1fr);` を指定して上書きする（`dumbloid`）。
    - `.pedal-knob-svg`・`.pedal-knob-skirt`・`.pedal-knob-cap`・`.pedal-knob-pointer`・`.pedal-knob-label`: `PedalNode.tsx` の `PedalDefs` に SVG グラデーション `#pedal-knob-black`・`#pedal-knob-cream`・`#pedal-knob-gold`・`#pedal-knob-brass` がある（銀系グラデーションは無いため、銀つまみは単色 `fill` と `stroke` や `stroke-dasharray` で表す）。つまみサイズやスカート径 `r`、ラベルの `font-size`・`letter-spacing` を合わせる。
    - `.pedal-switches`・`.pedal-toggle`・`.pedal-toggle-end`・`.pedal-toggle-bat`: トグルスイッチの位置や見た目を調整する。`PedalNode.tsx` の DOM 順は左 `ROCK`・中央レバー・右 `JAZZ` で、`.on` 時に `.pedal-toggle-bat` が右へ動く。実機が左 `JAZZ`・右 `ROCK` のときは `.pedal-toggle` に `flex-direction: row-reverse;` を付け、さらに `.pedal-toggle-bat`（通常時＝右倒れ）と `.pedal-toggle.on .pedal-toggle-bat`（ON 時＝左倒れ）の `transform` も逆にする（`dumbloid`）。
    - `.pedal-footswitch`・`.pedal-footswitch-cap`: 既定はクロームの六角ナット＋丸ボタン。BOSS 風のゴム踏み板（`bd2`・`dm2`）や角形スイッチ（`ts808`）にするときや、右下などへ寄せて置くとき（`dumbloid`）に上書きする。
    - `.pedal-node-load`: デバッグモードで右上に表示される負荷率バッジ。白・銀・クリーム・黄など明るい筐体では文字が読めるよう背景と文字色（`.warn` 含む）を指定する（`acbooster`・`rcbooster`・`janray`・`zendrive`・`dumbloid`）。
-   - `::before` や多層 `background`: 細い内枠線（`xotic`・`zendrive`・`spring`）、ハンマートーン・トーレックス・スクラッチの質感（`dumbloid`・`spring`）、上部の銀パネルなどを出せる。`::before` を塗りつぶしの面として `position: absolute` で置く場合は、`.pedal-node-body` に `position: relative; z-index: 1;`（および `::before` に `z-index: 0;`）を付けないと、つまみやスイッチが `::before` の後ろに隠れる。
+   - `::before` や多層 `background`: 細い内枠線（`xotic`・`zendrive`・`spring`）、ハンマートーン・トーレックスの質感（`dumbloid`・`spring`）、上部の銀パネルなどを出せる。`::before` を塗りつぶしの面として `position: absolute` で置く場合は、`.pedal-node-body` に `position: relative; z-index: 1;`（および `::before` に `z-index: 0;`）を付けないと、つまみやスイッチが `::before` の後ろに隠れる。
 
 ## 4. 手本から写して始める
 

@@ -13,7 +13,8 @@ ngspice で解いた参照回路（`resources/gear/dumbloid/dumbloid.cir`）と�
 - **補助資料（回路構成の概説）**
   - https://indoeffectpedals.blogspot.com/2014/03/shin-music-dumbloid-standard.html （TS 系が土台、1 段目の帰還にダイオードが無い、2 段目に LED 1 本の非対称クリップ、Accent を足した構成という説明を確認）
 - **外観の参照資料**
-  - https://www.andertons.co.uk/shins-music-dumbloid-special-overdrive-pedal-red-scratch （Shin's Music Dumbloid Special Overdrive Pedal in Red Scratch。実機の筐体寸法 127mm × 102mm の横長比、上部のヘアライン銀アルミパネル、Red Scratch の塗装、横一列の銀つまみ 4 つ、ダイモ風テープ表記、左 JAZZ・右 ROCK トグル、透明レンズ LED、右下フットスイッチ、左下 DUMBLOID 銘板の配置を確認）
+  - 仕上げ（Black Hammer）: 人間が提供した実機写真（出典 URL 未確認。黒のハンマートーン塗装、左下 DUMBLOID ラベル右上の `ODS` ラベルを確認）
+  - 配置の確認元: https://www.andertons.co.uk/shins-music-dumbloid-special-overdrive-pedal-red-scratch （Shin's Music Dumbloid Special Overdrive Pedal in Red Scratch。実機の筐体寸法 127mm × 102mm の横長比、上部のヘアライン銀アルミパネル、横一列の銀つまみ 4 つ、ダイモ風テープ表記、左 JAZZ・右 ROCK トグル、透明レンズ LED、右下フットスイッチ、左下 DUMBLOID 銘板の配置を確認）
 
 なお、回路定数の一次資料は上記の PedalPCB 互換基板の資料 1 つのみであり、Shin's Music の実機から直接トレースしたことを示す資料は無い。したがって実機の部品定数や一部配線と異なる可能性が残る。
 
