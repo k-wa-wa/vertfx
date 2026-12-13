@@ -49,12 +49,13 @@ function groupRuleFor(p: Product): GroupRule | undefined {
 /** 各機材の元の描画サイズ（PedalNode / SwitcherNode の CSS と合わせる） */
 function previewRawSize(p: Product): { w: number; h: number } {
   if (p.id === "switcher") return { w: 380, h: 196 };
-  if (p.id === "janray") return { w: 132, h: 236 };
+  if (p.id === "janray" || p.id === "dumbloid") return { w: 132, h: 236 };
   if (
     p.id === "acbooster" ||
     p.id === "rcbooster" ||
     p.id === "bbpreamp" ||
-    p.id === "stella"
+    p.id === "stella" ||
+    p.id === "zendrive"
   ) {
     return { w: 132, h: 224 };
   }

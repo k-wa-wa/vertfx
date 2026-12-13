@@ -46,7 +46,11 @@ export function TopBar({
       n.kind === "acbooster" ||
       n.kind === "rcbooster" ||
       n.kind === "bbpreamp" ||
-      n.kind === "stella",
+      n.kind === "stella" ||
+      n.kind === "monica" ||
+      n.kind === "zendrive" ||
+      n.kind === "dumbloid" ||
+      n.kind === "octavia",
   );
   const underruns = status?.input_underruns ?? 0;
   const ampFailures = status?.amp_failures ?? 0;

@@ -116,11 +116,17 @@ const PEDAL_KNOB_ORDER: Record<string, readonly string[]> = {
   rcbooster: ["gain", "treble", "volume", "bass"],
   bbpreamp: ["gain", "treble", "volume", "bass"],
   stella: ["volume", "gain", "treble", "bass"],
+  spring: ["dwell", "mix", "tone"],
+  monica: ["volume", "gain", "tone"],
+  zendrive: ["volume", "gain", "tone", "voice"],
+  dumbloid: ["drive", "accent", "tone", "volume"],
+  dm2: ["repeat_rate", "intensity", "echo"],
+  octavia: ["boost", "volume"],
 };
 
 function visiblePedalParams(product: Product | undefined): ParamSpec[] {
   if (!product) return [];
-  const visible = product.params.filter((p) => !p.advanced);
+  const visible = product.params.filter((p) => !p.advanced && p.display !== "switch");
   const order = PEDAL_KNOB_ORDER[product.id];
   if (!order) return visible;
   const rank = new Map(order.map((id, i) => [id, i]));
@@ -130,7 +136,9 @@ function visiblePedalParams(product: Product | undefined): ParamSpec[] {
 }
 
 function pedalKnobGridClass(productId: string, count: number): string {
-  if (productId === "ts808" || productId === "bd2") return "pedal-knobs-tri";
+  if (productId === "ts808" || productId === "bd2" || productId === "monica") {
+    return "pedal-knobs-tri";
+  }
   if (count <= 1) return "pedal-knobs-1";
   if (count === 2 || count === 4) return "pedal-knobs-2";
   return "pedal-knobs-3";
@@ -305,6 +313,9 @@ function PedalBox({
       ? `product-${productId.replace(/[^a-z0-9_-]/gi, "-")}`
       : "";
   const knobParams = isPedal || isAmp ? visiblePedalParams(product) : [];
+  const switchParams = isPedal
+    ? (product?.params ?? []).filter((p) => !p.advanced && p.display === "switch")
+    : [];
   const knobTicks: KnobTicks =
     productId === "ts808" ? "dots" : ampSkin === "fender" ? "numbers" : "none";
 
@@ -312,13 +323,15 @@ function PedalBox({
   const title =
     productId === "stella"
       ? "Stella"
-      : product
-        ? getGearDisplayName(product)
-        : isInput
-          ? "入力"
-          : isOutput
-            ? "出力"
-            : node.kind;
+      : productId === "monica"
+        ? "monica"
+        : product
+          ? getGearDisplayName(product)
+          : isInput
+            ? "入力"
+            : isOutput
+              ? "出力"
+              : node.kind;
   const hasTopHandle = isAmp || cabSkin === "marshall";
   const hasAmpBadge = ampSkin === "fender" || ampSkin === "marshall";
   const headLabel =
@@ -503,6 +516,22 @@ function PedalBox({
                   />
                 ))}
               </div>
+              {switchParams.length > 0 && (
+                <div className="pedal-switches">
+                  {switchParams.map((p) => {
+                    const on = (node.params[p.id] ?? p.default) >= 0.5;
+                    return (
+                      <div key={p.id} className={`pedal-toggle ${on ? "on" : ""}`}>
+                        <span className={`pedal-toggle-end ${!on ? "active" : ""}`}>ROCK</span>
+                        <span className="pedal-toggle-body" aria-hidden="true">
+                          <span className="pedal-toggle-bat" />
+                        </span>
+                        <span className={`pedal-toggle-end ${on ? "active" : ""}`}>JAZZ</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
             <div className="pedal-footswitch" aria-hidden="true">
               <div className="pedal-footswitch-cap" />

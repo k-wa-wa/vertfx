@@ -12,11 +12,17 @@ use serde::Serialize;
 use super::bd2::{BASE_RATE, Bd2, Bd2Param};
 use super::convolver::{Convolver, Ir};
 use super::deluxe::{Deluxe, DeluxeKnobs};
+use super::dm2::{Dm2, Dm2Knobs};
+use super::dumbloid::{Dumbloid, DumbloidKnobs};
 use super::janray::{JanRay, JanRayKnobs};
+use super::monica::{Monica, MonicaKnobs};
 use super::nam::NamModel;
+use super::octavia::{Octavia, OctaviaKnobs};
+use super::spring::{Spring, SpringKnobs};
 use super::stella::{Stella, StellaKnobs};
 use super::ts808::{Ts808, Ts808Knobs};
 use super::xotic::{XoticKnobs, XoticPedal, XoticVariant};
+use super::zendrive::{Zendrive, ZendriveKnobs};
 use crate::faust::cab::Cab;
 use crate::faust::delay::Delay;
 use crate::faust::reverb::Reverb;
@@ -252,6 +258,50 @@ pub const STELLA_PARAMS: &[ParamSpec] = &[
     dial("bass", "Bass", 0.5),
 ];
 
+/// スプリングリバーブのつまみ。並びは SpringNode::set_param の番号と合わせる（Fender 6G15 の並び）
+pub const SPRING_PARAMS: &[ParamSpec] = &[
+    dial("dwell", "DWELL", 0.5),
+    dial("mix", "MIX", 0.35),
+    dial("tone", "TONE", 0.6),
+];
+
+/// Virtues monica（推定）のつまみと上面トリム。並びは MonicaNode::set_param の番号と合わせる
+pub const MONICA_PARAMS: &[ParamSpec] = &[
+    dial("volume", "Volume", 0.55),
+    dial("tone", "Tone", 0.5),
+    dial("gain", "Gain", 0.5),
+    spec(
+        "low_boost",
+        "Low Boost",
+        "",
+        (0.0, 1.0, 0.5),
+        Scale::Linear,
+        Display::Dial,
+        true,
+    ),
+];
+
+/// Zendrive のつまみ。並びは ZendriveNode::set_param の番号と合わせる（実機表記）
+pub const ZENDRIVE_PARAMS: &[ParamSpec] = &[
+    dial("volume", "Volume", 0.1),
+    dial("gain", "Gain", 0.5),
+    dial("tone", "Tone", 0.5),
+    dial("voice", "Voice", 0.5),
+];
+
+/// Dumbloid Special のつまみとスイッチ。並びは DumbloidNode::set_param の番号と合わせる
+pub const DUMBLOID_PARAMS: &[ParamSpec] = &[
+    dial("volume", "Volume", 0.025),
+    dial("drive", "Drive", 0.5),
+    dial("tone", "Tone", 0.5),
+    dial("accent", "Accent", 0.5),
+    switch("jazz", "JAZZ"),
+];
+
+/// Octavia のつまみ。並びは OctaviaNode::set_param の番号と合わせる（実機表記・左から BOOST・VOLUME）
+pub const OCTAVIA_PARAMS: &[ParamSpec] =
+    &[dial("boost", "BOOST", 0.5), dial("volume", "VOLUME", 0.5)];
+
 /// リバーブのつまみ。並びは ReverbNode::set_param の番号と合わせる
 pub const REVERB_PARAMS: &[ParamSpec] = &[
     spec(
@@ -281,6 +331,13 @@ pub const DELAY_PARAMS: &[ParamSpec] = &[
     dial("feedback", "繰り返し", 0.37),
     dial("tone", "トーン", 0.5),
     dial("mix", "ミックス", 0.3),
+];
+
+/// DM-2 のつまみ。並びは Dm2Node::set_param の番号と合わせる
+pub const DM2_PARAMS: &[ParamSpec] = &[
+    dial("repeat_rate", "REPEAT RATE", 0.35),
+    dial("echo", "ECHO", 0.5),
+    dial("intensity", "INTENSITY", 0.35),
 ];
 
 #[derive(Clone, Debug, Serialize)]
@@ -449,6 +506,38 @@ impl Resources {
                 params: STELLA_PARAMS,
                 presets: vec![],
             },
+            Product {
+                id: "monica".into(),
+                genre: "drive",
+                name: "monica（推定）".into(),
+                subtitle: "Virtues monica を想定した推定回路".into(),
+                params: MONICA_PARAMS,
+                presets: vec![],
+            },
+            Product {
+                id: "zendrive".into(),
+                genre: "drive",
+                name: "Zendrive".into(),
+                subtitle: "Hermida Audio · DK 法の回路モデル".into(),
+                params: ZENDRIVE_PARAMS,
+                presets: vec![],
+            },
+            Product {
+                id: "dumbloid".into(),
+                genre: "drive",
+                name: "Dumbloid Special".into(),
+                subtitle: "Shin's Music · 互換基板の回路モデル".into(),
+                params: DUMBLOID_PARAMS,
+                presets: vec![],
+            },
+            Product {
+                id: "octavia".into(),
+                genre: "drive",
+                name: "Octavia".into(),
+                subtitle: "Tycobrahe 系 · オクターブファズの回路モデル".into(),
+                params: OCTAVIA_PARAMS,
+                presets: vec![],
+            },
         ];
         for m in &self.nams {
             list.push(Product {
@@ -495,11 +584,27 @@ impl Resources {
             presets: vec![],
         });
         list.push(Product {
+            id: "spring".into(),
+            genre: "space",
+            name: "スプリングリバーブ".into(),
+            subtitle: "Fender タンク風 · ばねの物理モデル".into(),
+            params: SPRING_PARAMS,
+            presets: vec![],
+        });
+        list.push(Product {
             id: "delay".into(),
             genre: "space",
             name: "ディレイ".into(),
             subtitle: "最大 2 秒 · 繰り返すたびに高域が落ちる".into(),
             params: DELAY_PARAMS,
+            presets: vec![],
+        });
+        list.push(Product {
+            id: "dm2".into(),
+            genre: "space",
+            name: "DM-2".into(),
+            subtitle: "BOSS Delay · BBD アナログディレイの回路モデル".into(),
+            params: DM2_PARAMS,
             presets: vec![],
         });
         list.push(Product {
@@ -526,9 +631,15 @@ impl Resources {
             "rcbooster" => RCBOOSTER_PARAMS,
             "bbpreamp" => BBPREAMP_PARAMS,
             "stella" => STELLA_PARAMS,
+            "monica" => MONICA_PARAMS,
+            "zendrive" => ZENDRIVE_PARAMS,
+            "dumbloid" => DUMBLOID_PARAMS,
+            "octavia" => OCTAVIA_PARAMS,
             "cab_eq" => &[],
             "reverb" => REVERB_PARAMS,
+            "spring" => SPRING_PARAMS,
             "delay" => DELAY_PARAMS,
+            "dm2" => DM2_PARAMS,
             "switcher" => SWITCHER_PARAMS,
             k => {
                 if let Some(name) = k.strip_prefix("nam:") {
@@ -599,6 +710,53 @@ impl Resources {
                 st.jump_to_target();
                 Box::new(StellaNode { st, knobs })
             }
+            "monica" => {
+                let mut mn = Box::new(Monica::new(BASE_RATE as f64, max_block));
+                let knobs = MonicaKnobs {
+                    volume: MONICA_PARAMS[0].default,
+                    tone: MONICA_PARAMS[1].default,
+                    gain: MONICA_PARAMS[2].default,
+                    low_boost: MONICA_PARAMS[3].default,
+                };
+                mn.set_knobs(knobs);
+                mn.jump_to_target();
+                Box::new(MonicaNode { mn, knobs })
+            }
+            "zendrive" => {
+                let mut zd = Box::new(Zendrive::new(BASE_RATE as f64, max_block));
+                let knobs = ZendriveKnobs {
+                    volume: ZENDRIVE_PARAMS[0].default,
+                    gain: ZENDRIVE_PARAMS[1].default,
+                    tone: ZENDRIVE_PARAMS[2].default,
+                    voice: ZENDRIVE_PARAMS[3].default,
+                };
+                zd.set_knobs(knobs);
+                zd.jump_to_target();
+                Box::new(ZendriveNode { zd, knobs })
+            }
+            "dumbloid" => {
+                let mut dm = Box::new(Dumbloid::new(BASE_RATE as f64, max_block));
+                let knobs = DumbloidKnobs {
+                    volume: DUMBLOID_PARAMS[0].default,
+                    drive: DUMBLOID_PARAMS[1].default,
+                    tone: DUMBLOID_PARAMS[2].default,
+                    accent: DUMBLOID_PARAMS[3].default,
+                    jazz: DUMBLOID_PARAMS[4].default >= 0.5,
+                };
+                dm.set_knobs(knobs);
+                dm.jump_to_target();
+                Box::new(DumbloidNode { dm, knobs })
+            }
+            "octavia" => {
+                let mut oct = Box::new(Octavia::new(BASE_RATE as f64, max_block));
+                let knobs = OctaviaKnobs {
+                    boost: OCTAVIA_PARAMS[0].default,
+                    volume: OCTAVIA_PARAMS[1].default,
+                };
+                oct.set_knobs(knobs);
+                oct.jump_to_target();
+                Box::new(OctaviaNode { oct, knobs })
+            }
             "cab_eq" => {
                 let mut cab = Box::new(Cab::new());
                 cab.init(BASE_RATE as i32);
@@ -615,6 +773,17 @@ impl Resources {
                     dsp,
                 })
             }
+            "spring" => {
+                let mut dsp = Box::new(Spring::new(BASE_RATE as f64));
+                let knobs = SpringKnobs {
+                    dwell: SPRING_PARAMS[0].default,
+                    mix: SPRING_PARAMS[1].default,
+                    tone: SPRING_PARAMS[2].default,
+                };
+                dsp.set_knobs(knobs);
+                dsp.jump_to_target();
+                Box::new(SpringNode { dsp, knobs })
+            }
             "delay" => {
                 // SAFETY: Delay は Faust が生成した数値だけの構造体。init で全部の欄を設定する
                 let mut dsp: Box<Delay> = unsafe { boxed_zeroed() };
@@ -625,6 +794,17 @@ impl Resources {
                     idx: ["time", "feedback", "tone", "mix"].map(|n| map.index(n)),
                     dsp,
                 })
+            }
+            "dm2" => {
+                let mut dm2 = Box::new(Dm2::new(BASE_RATE as f64, max_block));
+                let knobs = Dm2Knobs {
+                    repeat_rate: DM2_PARAMS[0].default,
+                    echo: DM2_PARAMS[1].default,
+                    intensity: DM2_PARAMS[2].default,
+                };
+                dm2.set_knobs(knobs);
+                dm2.jump_to_target();
+                Box::new(Dm2Node { dm2, knobs })
             }
             k => {
                 if let Some(name) = k.strip_prefix("nam:") {
@@ -848,6 +1028,109 @@ impl NodeDsp for StellaNode {
     }
 }
 
+struct MonicaNode {
+    mn: Box<Monica>,
+    knobs: MonicaKnobs,
+}
+
+impl NodeDsp for MonicaNode {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        match idx {
+            0 => self.knobs.volume = v,
+            1 => self.knobs.tone = v,
+            2 => self.knobs.gain = v,
+            3 => self.knobs.low_boost = v,
+            _ => return,
+        }
+        self.mn.set_knobs(self.knobs);
+    }
+
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.mn.process(input, output);
+    }
+
+    fn failures(&self) -> u64 {
+        self.mn.newton_failures()
+    }
+}
+
+struct ZendriveNode {
+    zd: Box<Zendrive>,
+    knobs: ZendriveKnobs,
+}
+
+impl NodeDsp for ZendriveNode {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        match idx {
+            0 => self.knobs.volume = v,
+            1 => self.knobs.gain = v,
+            2 => self.knobs.tone = v,
+            3 => self.knobs.voice = v,
+            _ => return,
+        }
+        self.zd.set_knobs(self.knobs);
+    }
+
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.zd.process(input, output);
+    }
+
+    fn failures(&self) -> u64 {
+        self.zd.newton_failures()
+    }
+}
+
+struct DumbloidNode {
+    dm: Box<Dumbloid>,
+    knobs: DumbloidKnobs,
+}
+
+impl NodeDsp for DumbloidNode {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        match idx {
+            0 => self.knobs.volume = v,
+            1 => self.knobs.drive = v,
+            2 => self.knobs.tone = v,
+            3 => self.knobs.accent = v,
+            4 => self.knobs.jazz = v >= 0.5,
+            _ => return,
+        }
+        self.dm.set_knobs(self.knobs);
+    }
+
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.dm.process(input, output);
+    }
+
+    fn failures(&self) -> u64 {
+        self.dm.newton_failures()
+    }
+}
+
+struct OctaviaNode {
+    oct: Box<Octavia>,
+    knobs: OctaviaKnobs,
+}
+
+impl NodeDsp for OctaviaNode {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        match idx {
+            0 => self.knobs.boost = v,
+            1 => self.knobs.volume = v,
+            _ => return,
+        }
+        self.oct.set_knobs(self.knobs);
+    }
+
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.oct.process(input, output);
+    }
+
+    fn failures(&self) -> u64 {
+        self.oct.newton_failures()
+    }
+}
+
 struct IrNode {
     conv: Convolver,
 }
@@ -887,6 +1170,26 @@ impl NodeDsp for ReverbNode {
     }
 }
 
+struct SpringNode {
+    dsp: Box<Spring>,
+    knobs: SpringKnobs,
+}
+
+impl NodeDsp for SpringNode {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        match idx {
+            0 => self.knobs.dwell = v,
+            1 => self.knobs.mix = v,
+            2 => self.knobs.tone = v,
+            _ => return,
+        }
+        self.dsp.set_knobs(self.knobs);
+    }
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.dsp.process(input, output);
+    }
+}
+
 struct DelayNode {
     dsp: Box<Delay>,
     /// DELAY_PARAMS の並びに対応する Faust のつまみ
@@ -902,5 +1205,26 @@ impl NodeDsp for DelayNode {
     }
     fn process(&mut self, input: &[f64], output: &mut [f64]) {
         self.dsp.compute(input.len(), &[input], &mut [output]);
+    }
+}
+
+struct Dm2Node {
+    dm2: Box<Dm2>,
+    knobs: Dm2Knobs,
+}
+
+impl NodeDsp for Dm2Node {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        match idx {
+            0 => self.knobs.repeat_rate = v,
+            1 => self.knobs.echo = v,
+            2 => self.knobs.intensity = v,
+            _ => return,
+        }
+        self.dm2.set_knobs(self.knobs);
+    }
+
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.dm2.process(input, output);
     }
 }
