@@ -1,4 +1,4 @@
-* Shin's Music Dumbloid Special（vertfx の回路モデル src/dsp/dumbloid.rs と突き合わせる参照回路）
+* Shin's Music Dumbloid Special（vertfx の回路モデル crates/vertfx-dsp/src/circuits/dumbloid.rs と突き合わせる参照回路）
 *
 * 部品の定数と接続は PedalPCB「Special Overdrive」（Revision 09.05.18）による（resources/gear/dumbloid/model.md）。
 * 仮定:
@@ -9,7 +9,7 @@
 *   - 実装の確認: BUF1 は利得 1 の理想 VCVS、BUF2 は寄生容量なし BC548B、OPAMP はモデルと同じ 9V 電源クリップのみ、DLED は RS=0・CJO=0、PWR は 9V・4.5V 理想電圧源
 *   - 近似の確認: BUF1・BUF2 は寄生容量付き BC548B、OPAMP は OPA2134 相当（GBW 8MHz・9V 電源クリップ）、DLED は RS・CJO 付き、PWR は 1N5817＋10k 分圧＋47uF 平滑
 *
-* ポットの抵抗（.param rdrive rtp rtm raccent rvolt rvolb rsw）・入力源 VIN・副回路はテスト（tests/spice_dumbloid.rs）が後ろに足す。
+* ポットの抵抗（.param rdrive rtp rtm raccent rvolt rvolb rsw）・入力源 VIN・副回路はテスト（crates/vertfx-dsp/tests/spice_dumbloid.rs）が後ろに足す。
 
 XPWR vcc vref PWR
 

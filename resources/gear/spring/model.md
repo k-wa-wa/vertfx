@@ -1,6 +1,6 @@
 # スプリングリバーブのモデル
 
-Fender 6G15（単体スプリングリバーブユニット）と Accutronics Type 4 系のロングタンクを想定した、ばねの物理モデルである（`src/dsp/spring.rs`）。
+Fender 6G15（単体スプリングリバーブユニット）と Accutronics Type 4 系のロングタンクを想定した、ばねの物理モデルである（`crates/vertfx-dsp/src/spring.rs`）。
 既存の `reverb`（`zita-rev1` による一般的な空間残響）とは別の製品 `spring` として置いている。
 インパルス応答の分散（chirp）・残響時間・各つまみの効き・無音への収束を `tests/space.rs` で、音声スレッドのヒープ無確保を `tests/no_alloc.rs` で確かめている。
 

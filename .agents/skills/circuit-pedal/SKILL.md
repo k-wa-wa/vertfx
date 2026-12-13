@@ -6,13 +6,13 @@ description: 実在のエフェクター（ペダル）を、公開されてい�
 # 回路図からペダルを作る
 
 公開されている回路図から、ペダルを vertfx のエフェクトとして足す手順である。
-回路図を DK 法のソルバ（`src/dsp/dk.rs`）にそのまま渡して解き、ngspice で解いた参照回路と突き合わせて合否を決める。
+回路図を DK 法のソルバ（`crates/vertfx-dsp/src/solver/dk.rs`）にそのまま渡して解き、ngspice で解いた参照回路と突き合わせて合否を決める。
 
-手本は TS808 である。新しいペダルは `resources/gear/<id>/` に `gear.toml`・`model.md`・`<id>.cir` を置き、`src/dsp/<id>.rs` と `tests/spice_<id>.rs` を書く。次のファイルを、ペダルの名前を変えて写すところから始める。
-- モデル: `src/dsp/ts808.rs`
+手本は TS808 である。新しいペダルは `resources/gear/<id>/` に `gear.toml`・`model.md`・`<id>.cir` を置き、`crates/vertfx-dsp/src/circuits/<id>.rs` と `crates/vertfx-dsp/tests/spice_<id>.rs` を書く。次のファイルを、ペダルの名前を変えて写すところから始める。
+- モデル: `crates/vertfx-dsp/src/circuits/ts808.rs`
 - 製品定義: `resources/gear/ts808/gear.toml`
 - 参照回路: `resources/gear/ts808/ts808.cir`
-- 突き合わせのテスト: `tests/spice_ts808.rs`
+- 突き合わせのテスト: `crates/vertfx-dsp/tests/spice_ts808.rs`
 - モデルの記録: `resources/gear/ts808/model.md`
 
 以下では `<id>` をペダルの短い名前（例: `rat`、`bigmuff`）とする。
@@ -55,7 +55,7 @@ description: 実在のエフェクター（ペダル）を、公開されてい�
   - 実物の版: 近似の確認に使う。
 - ポットの抵抗は `.param` にし、テストがモデルと同じ関数（`pot_values`）で値を入れる。
 
-## 4. モデルを書く（`src/dsp/<id>.rs`）
+## 4. モデルを書く（`crates/vertfx-dsp/src/circuits/<id>.rs`）
 
 `Circuit` に素子を足していく。
 
@@ -73,11 +73,11 @@ description: 実在のエフェクター（ペダル）を、公開されてい�
   - まず「音を決めている非線形」（クリップ用のダイオード、歪ませるトランジスタ）だけをポートにする。
   - バッファの非線形は近似で落とし、差を 5. で測る。
 - `Devices::step_limit` は、ポートの電圧の実際の振れ幅に合わせる（ダイオードなら 0.1V）。
-- `src/dsp/mod.rs` に `pub mod <id>;` を足す。
+- `crates/vertfx-dsp/src/circuits/mod.rs` に `pub mod <id>;` を足す。
 
-## 5. 突き合わせる（`tests/spice_<id>.rs`）
+## 5. 突き合わせる（`crates/vertfx-dsp/tests/spice_<id>.rs`）
 
-`tests/spice_ts808.rs` を写す。比べるのは次の 2 種類である。
+`crates/vertfx-dsp/tests/spice_ts808.rs` を写す。比べるのは次の 2 種類である。
 - **小信号の周波数特性:** つまみの端と中央の組み合わせ。
 - **歪ませた波形:** 定常になった区間の差と、2〜5 次の高調波。
 
@@ -102,7 +102,7 @@ description: 実在のエフェクター（ペダル）を、公開されてい�
 - `resources/gear/<id>/gear.toml` に `[[product]]` を書く（`id`・`name`・`subtitle`・`genre = "drive"`・`knob_order`・必要に応じて `knob_layout`・`knob_ticks`・`face_title`・`preview_size`・`dk_solver = true`）。
   - DK 法で毎サンプル解く部品は `dk_solver = true` を付ける（未収束の回数をデバッグバーに出すため）。
   - 筐体の見た目を変えるときは `resources/gear/<id>/face.css` を置き、回路図を出すときは `resources/gear/<id>/schematic.tsx` を置いて `web/src/schematics/index.ts` に登録する。
-- `src/dsp/nodes.rs` に足す。
+- `src/nodes/`（`params.rs`・`impls.rs`・`catalog.rs`）に足す。
   - つまみ: `<ID>_PARAMS`。ラベルは実機の表記にする。
   - `params_of`・`create` と、`NodeDsp` の部品。`failures` で未収束の回数を返す。
 - `tests/no_alloc.rs` の配線に挟み、つまみを動かしても確保しないことを確かめる。
@@ -111,7 +111,7 @@ description: 実在のエフェクター（ペダル）を、公開されてい�
 
 ## 7. 仕上げ
 
-- `cargo test --release`・`cargo clippy --release --all-targets`・`cargo fmt`・`npm --prefix web run typecheck` を通す。
+- `cargo test --release --workspace`・`cargo clippy --release --workspace --all-targets -- -D warnings`・`cargo fmt`・`npm --prefix web run typecheck` を通す。
 - README の「置けるもの」に足す。
 - コミットは「DK ソルバの変更（あれば）」「モデル＋参照回路＋テスト＋記録」「製品への登録」に分ける。
 

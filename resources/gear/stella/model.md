@@ -1,8 +1,8 @@
 # Stella（推定回路）の回路モデル
 
-Virtues Stella を、公開されているメーカー・販売店の製品説明、ProCo RAT の回路図、および実機の基板写真から**推定回路**として組み立てる（`src/dsp/stella.rs`）。
+Virtues Stella を、公開されているメーカー・販売店の製品説明、ProCo RAT の回路図、および実機の基板写真から**推定回路**として組み立てる（`crates/vertfx-dsp/src/circuits/stella.rs`）。
 **注意: Virtues Stella の実機回路図は公開されていない。** 本モデルは実機の完全な写しではなく、ProCo RAT（ElectroSmash の解析記事）を骨格としつつ、実機基板写真で確認したオペアンプ（TI MC1458 1 個＝2 回路）と赤色 LED 2 本を反映し、RAT の受動 `FILTER` に代えてクリップ段から直接駆動する Xotic 型のアクティブ・バクサンドール 2 バンド EQ を置いて **Volume・Gain・Treble・Bass の 4 つまみ**にした推定回路である。
-ngspice で解いた同じ推定回路の参照ネットリスト（`resources/gear/stella/stella.cir`）と突き合わせて、実装の一致を確かめている（`tests/spice_stella.rs`）。
+ngspice で解いた同じ推定回路の参照ネットリスト（`resources/gear/stella/stella.cir`）と突き合わせて、実装の一致を確かめている（`crates/vertfx-dsp/tests/spice_stella.rs`）。
 
 ## 参照した資料
 

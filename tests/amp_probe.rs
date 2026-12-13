@@ -1,6 +1,6 @@
 use std::f64::consts::PI;
 use std::time::{Duration, Instant};
-use vertfx::dsp::deluxe::{AMP_FACTOR, Deluxe, DeluxeKnobs};
+use vertfx_dsp::circuits::deluxe::{AMP_FACTOR, Deluxe, DeluxeKnobs};
 
 #[test]
 #[ignore]
@@ -170,7 +170,7 @@ fn overdriven_square_converges() {
 #[test]
 #[ignore]
 fn real_riffs() {
-    use vertfx::dsp::bd2::{Bd2, Bd2Param};
+    use vertfx_dsp::circuits::bd2::{Bd2, Bd2Param};
     let fs = 48000.0;
     let settings: &[(&str, f64, f64, f64, f64)] = &[
         // 名前, BD-2 を使う(1)か, GAIN, LEVEL, アンプ VOLUME
@@ -183,7 +183,8 @@ fn real_riffs() {
     ];
     for f in ["riff2", "riff4"] {
         let s =
-            vertfx::wav::load(std::path::Path::new(&format!("resources/samples/{f}.wav"))).unwrap();
+            vertfx::assets::wav::load(std::path::Path::new(&format!("resources/samples/{f}.wav")))
+                .unwrap();
         let lim: usize = std::env::var("SECS")
             .map(|v| (v.parse::<f64>().unwrap() * 48000.0) as usize)
             .unwrap_or(usize::MAX);

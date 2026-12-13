@@ -6,13 +6,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use vertfx::dsp::convolver::Ir;
-use vertfx::dsp::nam::NamModel;
-use vertfx::dsp::nodes::Resources;
-use vertfx::engine::{Engine, MAX_BLOCK, Shared};
-use vertfx::graph::GraphStore;
-use vertfx::rig::Capture;
-use vertfx::wav::Sample;
+use vertfx::assets::wav::Sample;
+use vertfx::control::{Engine, GraphStore, Shared};
+use vertfx::nodes::Resources;
+use vertfx::realtime::MAX_BLOCK;
+use vertfx::realtime::rig::Capture;
+use vertfx_dsp::core::convolver::Ir;
+use vertfx_dsp::nam::NamModel;
 
 struct CountingAlloc;
 

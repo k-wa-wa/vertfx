@@ -4,12 +4,12 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use vertfx::dsp::convolver::Ir;
-use vertfx::dsp::nodes::Resources;
-use vertfx::engine::MAX_BLOCK;
-use vertfx::graph::{CableSpec, GraphStore, NodeLink};
-use vertfx::rig::{Capture, Rig};
-use vertfx::wav::Sample;
+use vertfx::assets::wav::Sample;
+use vertfx::control::{CableSpec, GraphStore, NodeLink};
+use vertfx::nodes::Resources;
+use vertfx::realtime::MAX_BLOCK;
+use vertfx::realtime::rig::{Capture, Rig};
+use vertfx_dsp::core::convolver::Ir;
 
 const FS: f64 = 48000.0;
 /// 0.1V の正弦波の RMS
@@ -258,8 +258,8 @@ fn interface_capture_trims_initial_and_excess_lag() {
     g2.set_port(&in2, "ch:1@device:x").unwrap();
     g2.set_port(OUT, "ch:1@device:x").unwrap();
     g2.connect(&in2, OUT).unwrap();
-    let shared = Arc::new(vertfx::engine::Shared::new(g2));
-    let mut engine = vertfx::engine::Engine::new(
+    let shared = Arc::new(vertfx::control::Shared::new(g2));
+    let mut engine = vertfx::control::Engine::new(
         shared.clone(),
         Some(Capture {
             ring: {

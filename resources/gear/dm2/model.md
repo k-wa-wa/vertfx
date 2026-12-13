@@ -1,7 +1,7 @@
 # DM-2 の回路モデル
 
-BOSS DM-2 Analog Delay（初期型 MN3005 + MN3101 版）を、サービスノートと復刻資料の部品定数から組み立てる（`src/dsp/dm2.rs`）。
-BBD の前後の線形フィルタ部は DK 法のソルバ（`src/dsp/dk.rs`）で解き、ngspice の参照回路（`resources/gear/dm2/dm2.cir`）と周波数特性を突き合わせている（`tests/spice_dm2.rs`）。
+BOSS DM-2 Analog Delay（初期型 MN3005 + MN3101 版）を、サービスノートと復刻資料の部品定数から組み立てる（`crates/vertfx-dsp/src/circuits/dm2.rs`）。
+BBD の前後の線形フィルタ部は DK 法のソルバ（`crates/vertfx-dsp/src/solver/dk.rs`）で解き、ngspice の参照回路（`resources/gear/dm2/dm2.cir`）と周波数特性を突き合わせている（`crates/vertfx-dsp/tests/spice_dm2.rs`）。
 BBD（MN3005: 4096 段）とクロック（MN3101）は、遅延時間 `4096 / (2 × f_clk)` を守るクロック駆動サンプル＆ホールド遅延線として組んでいる。
 
 ## 参照した資料

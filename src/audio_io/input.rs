@@ -1,0 +1,149 @@
+//! オーディオインターフェースの録音。
+//!
+//! 専用のスレッドで録音のストリームを開き、全チャンネルを交互に並べてリングバッファに書く。
+//! 読む側（`crate::realtime::rig::Capture`）は Rig へ渡し、入力ノードが自分のチャンネルを取り出す。
+
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+
+use anyhow::{Context, Result, anyhow, bail};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, SizedSample};
+
+use vertfx_dsp::core::BASE_RATE;
+
+use super::buffer::resolve_buffer_size;
+use crate::realtime::rig::{Capture, MAX_CHANNELS};
+
+/// 開いている録音のストリーム。落とすと止まる
+pub struct CaptureStream {
+    stop: Option<mpsc::Sender<()>>,
+    join: Option<JoinHandle<()>>,
+}
+
+impl Drop for CaptureStream {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if let Some(j) = self.join.take() {
+            let _ = j.join();
+        }
+    }
+}
+
+/// cpal の入力デバイスを id で探す
+pub fn find_input(dev_id: &str) -> Option<cpal::Device> {
+    cpal::default_host()
+        .input_devices()
+        .ok()?
+        .find(|d| d.id().map(|id| id.to_string() == dev_id).unwrap_or(false))
+}
+
+/// 入力デバイスのチャンネル数（入力を持たなければ 0）
+pub fn input_channels(dev_id: &str) -> usize {
+    find_input(dev_id)
+        .and_then(|d| d.default_input_config().ok())
+        .map_or(0, |c| (c.channels() as usize).min(MAX_CHANNELS))
+}
+
+/// 録音を始める。ストリームと、Rig へ渡す受け口を返す
+pub fn start_capture(dev_id: &str, buffer_size: u32) -> Result<(CaptureStream, Capture)> {
+    let dev_id = dev_id.to_string();
+    let (stop_tx, stop_rx) = mpsc::channel::<()>();
+    let (ready_tx, ready_rx) = mpsc::channel::<Result<Capture>>();
+    // cpal の Stream は Send でない環境があるので、専用スレッドで持ち続ける
+    let join = std::thread::Builder::new()
+        .name("audio-input".into())
+        .spawn(move || match open_stream(&dev_id, buffer_size) {
+            Ok((stream, cap)) => {
+                let _ = ready_tx.send(Ok(cap));
+                // 送り手が落ちる（CaptureStream が落ちる）まで待つ
+                let _ = stop_rx.recv();
+                drop(stream);
+            }
+            Err(e) => {
+                let _ = ready_tx.send(Err(e));
+            }
+        })?;
+    match ready_rx.recv() {
+        Ok(Ok(cap)) => Ok((
+            CaptureStream {
+                stop: Some(stop_tx),
+                join: Some(join),
+            },
+            cap,
+        )),
+        Ok(Err(e)) => {
+            let _ = join.join();
+            Err(e)
+        }
+        Err(_) => Err(anyhow!("入力デバイスのスレッドが応答しない")),
+    }
+}
+
+fn open_stream(dev_id: &str, buffer_size: u32) -> Result<(cpal::Stream, Capture)> {
+    let device =
+        find_input(dev_id).ok_or_else(|| anyhow!("入力デバイスが見つからない: {dev_id}"))?;
+    let default = device
+        .default_input_config()
+        .context("入力デバイスの既定設定を取れない")?;
+    let channels = default.channels() as usize;
+    if channels == 0 || channels > MAX_CHANNELS {
+        bail!("入力のチャンネル数 {channels} は扱えない（1〜{MAX_CHANNELS}）");
+    }
+    let resolved_buf = resolve_buffer_size(default.buffer_size(), buffer_size);
+    let config = cpal::StreamConfig {
+        channels: default.channels(),
+        sample_rate: BASE_RATE,
+        buffer_size: resolved_buf,
+    };
+    // 1 秒分
+    let (prod, cons) = rtrb::RingBuffer::new(BASE_RATE as usize * channels);
+    let stream = match default.sample_format() {
+        cpal::SampleFormat::F32 => build::<f32>(&device, config, channels, prod)?,
+        cpal::SampleFormat::I16 => build::<i16>(&device, config, channels, prod)?,
+        cpal::SampleFormat::I32 => build::<i32>(&device, config, channels, prod)?,
+        other => bail!("この入力デバイスのサンプル形式 {other} には対応していない"),
+    };
+    stream.play()?;
+    tracing::info!(
+        "入力ストリーム: {}Hz, {channels}ch, {:?}, buffer_size={resolved_buf:?}",
+        BASE_RATE,
+        default.sample_format()
+    );
+    Ok((
+        stream,
+        Capture {
+            ring: cons,
+            channels,
+        },
+    ))
+}
+
+/// 全チャンネルをそのままリングバッファに書く。いっぱいなら、フレームの途中で切らずに捨てる（読む側が止まっているとき）
+fn build<T>(
+    device: &cpal::Device,
+    config: cpal::StreamConfig,
+    channels: usize,
+    mut prod: rtrb::Producer<f32>,
+) -> Result<cpal::Stream>
+where
+    T: SizedSample,
+    f32: FromSample<T>,
+{
+    let err_fn = |e: cpal::Error| tracing::warn!("入力ストリームのエラー: {e}");
+    Ok(device.build_input_stream(
+        config,
+        move |data: &[T], _: &cpal::InputCallbackInfo| {
+            let n = data.len().min(prod.slots() / channels * channels);
+            if let Ok(mut chunk) = prod.write_chunk(n) {
+                let (a, b) = chunk.as_mut_slices();
+                for (d, s) in a.iter_mut().chain(b.iter_mut()).zip(data) {
+                    *d = s.to_sample::<f32>();
+                }
+                chunk.commit_all();
+            }
+        },
+        err_fn,
+        None,
+    )?)
+}

@@ -1,4 +1,4 @@
-* Virtues Stella 推定回路（vertfx の回路モデル src/dsp/stella.rs と突き合わせる参照回路）
+* Virtues Stella 推定回路（vertfx の回路モデル crates/vertfx-dsp/src/circuits/stella.rs と突き合わせる参照回路）
 *
 * 注意: Stella の実機回路図は公開されていないため、ProCo RAT（ElectroSmash 解析記事）を骨格とし、
 * メーカー・販売店の公開説明および実機基板写真（TI MC1458 デュアルオペアンプ 1 個＝2 回路、赤色 LED 2 本等）
@@ -12,7 +12,7 @@
 *     バクサンドール 2 バンド EQ（U2B: 4k7 / 33n / 33k / 4n7 / 10k / 50kB、Xotic 型定数）を直接駆動する
 *   - 出力段の JFET ソースフォロワ（Q_OUT）は利得 1 の理想バッファ（E 素子）で近似する
 *
-* ポットの抵抗（.param rgain rbi rbf rti rtf rvt rvb）と入力源 VIN はテスト（tests/spice_stella.rs）が後ろに足す。
+* ポットの抵抗（.param rgain rbi rbf rti rtf rvt rvb）と入力源 VIN はテスト（crates/vertfx-dsp/tests/spice_stella.rs）が後ろに足す。
 
 V9 v9 0 9
 VB vb 0 4.5

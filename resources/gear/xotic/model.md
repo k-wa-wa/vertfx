@@ -1,8 +1,8 @@
 # Xotic 3 兄弟（AC Booster・RC Booster・BB Preamp）の回路モデル
 
-Xotic の「3 兄弟」である **AC Booster（初代 V1）**・**RC Booster（初代 V1）**・**BB Preamp（初代 pre-2007 / BB-AT 相当）** を、回路図の部品定数から 1 つの回路モデル（`src/dsp/xotic.rs`）として組み立てる。
+Xotic の「3 兄弟」である **AC Booster（初代 V1）**・**RC Booster（初代 V1）**・**BB Preamp（初代 pre-2007 / BB-AT 相当）** を、回路図の部品定数から 1 つの回路モデル（`crates/vertfx-dsp/src/circuits/xotic.rs`）として組み立てる。
 3 機種とも入力バッファ（2SC1815）＋オペアンプ帰還クリッピング段＋バクサンドール 2 バンド EQ＋出力バッファ（2SC1815）を共有しており、クリッピング段の極性（AC/RC は反転、BB は非反転）と段間フィルタ／固定トーン段の有無、部品定数・ダイオード本数だけが違うため、`XoticVariant` で切り替える設計にした。
-ngspice で解いた参照回路（`resources/gear/xotic/acbooster.cir`・`resources/gear/xotic/rcbooster.cir`・`resources/gear/xotic/bbpreamp.cir`）と突き合わせて、組み間違いと近似の大きさを確かめている（`tests/spice_xotic.rs`）。
+ngspice で解いた参照回路（`resources/gear/xotic/acbooster.cir`・`resources/gear/xotic/rcbooster.cir`・`resources/gear/xotic/bbpreamp.cir`）と突き合わせて、組み間違いと近似の大きさを確かめている（`crates/vertfx-dsp/tests/spice_xotic.rs`）。
 
 ## 参照した資料
 

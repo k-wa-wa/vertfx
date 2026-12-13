@@ -1,6 +1,6 @@
 //! 空間系（リバーブ・ディレイ）の部品が、つまみどおりに鳴るかを確かめる。
 
-use vertfx::dsp::nodes::{NodeDsp, Resources};
+use vertfx::nodes::{NodeDsp, Resources};
 
 const FS: usize = 48000;
 

@@ -1,31 +1,15 @@
-[package]
-name = "vertfx"
-version = "0.1.0"
-edition = "2024"
+[workspace]
+members = ["crates/vertfx-dsp"]
 
-[dependencies]
+[workspace.dependencies]
 anyhow = "1.0.105"
-axum = { version = "0.8.9", features = ["ws"] }
-bytes = "1.12.2"
-clap = { version = "4.6.10", features = ["derive", "env"] }
-cpal = "0.18.2"
-futures-util = "0.3.34"
 hound = "3.5.1"
-mime_guess = "2.0.5"
 realfft = "3.5.1"
-rtrb = "0.4.1"
-rust-embed = "8.14.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
-tracing = "0.1.44"
-tracing-subscriber = "0.3.23"
+vertfx-dsp = { path = "crates/vertfx-dsp" }
 
-[build-dependencies]
-serde = { version = "1.0.230", features = ["derive"] }
-toml = "1.2.3"
-
-[lints.clippy]
+[workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 uninlined_format_args = "warn"
 semicolon_if_nothing_returned = "warn"
@@ -35,3 +19,33 @@ needless_pass_by_value = "warn"
 undocumented_unsafe_blocks = "warn"
 dbg_macro = "warn"
 todo = "warn"
+
+[package]
+name = "vertfx"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = { workspace = true }
+axum = { version = "0.8.9", features = ["ws"] }
+bytes = "1.12.2"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+cpal = "0.18.2"
+futures-util = "0.3.34"
+hound = { workspace = true }
+mime_guess = "2.0.5"
+rtrb = "0.4.1"
+rust-embed = "8.14.0"
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
+vertfx-dsp = { workspace = true }
+
+[build-dependencies]
+serde = { workspace = true }
+toml = "1.2.3"
+
+[lints]
+workspace = true

@@ -1,8 +1,8 @@
 # monica（推定回路）の回路モデル
 
-Virtues monica を、公開されているメーカー・販売店の製品説明と TS808 Tube Screamer の回路図から**推定回路**として組み立てる（`src/dsp/monica.rs`）。
+Virtues monica を、公開されているメーカー・販売店の製品説明と TS808 Tube Screamer の回路図から**推定回路**として組み立てる（`crates/vertfx-dsp/src/circuits/monica.rs`）。
 **注意: Virtues monica の実機回路図は公開されていない。** 本モデルは実機の写しではなく、古典的なオペアンプ・オーバードライブである Ibanez TS808（ElectroSmash の解析記事）を骨格としつつ、公開説明に沿って JFET 入力オペアンプ受け・帰還のバイポーラトランジスタ（BJT）クリッピング・ワイドレンジ化したアクティブトーン・ポストゲインの **Low Boost** 段を組み込んだ推定回路である。
-ngspice で解いた同じ推定回路の参照ネットリスト（`resources/gear/monica/monica.cir`）と突き合わせて、実装の一致を確かめている（`tests/spice_monica.rs`）。
+ngspice で解いた同じ推定回路の参照ネットリスト（`resources/gear/monica/monica.cir`）と突き合わせて、実装の一致を確かめている（`crates/vertfx-dsp/tests/spice_monica.rs`）。
 
 ## 参照した資料
 

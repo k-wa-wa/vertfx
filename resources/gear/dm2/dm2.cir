@@ -1,4 +1,4 @@
-* BOSS DM-2 Analog Delay（線形のフィルタ部分: BBD の前後のフィルタを src/dsp/dm2.rs と突き合わせる参照回路）
+* BOSS DM-2 Analog Delay（線形のフィルタ部分: BBD の前後のフィルタを crates/vertfx-dsp/src/circuits/dm2.rs と突き合わせる参照回路）
 *
 * 部品の定数は BOSS DM-2 Service Notes（ET5214-510）と Aion FX Amethyst BOM による（resources/gear/dm2/model.md）。
 * BBD（MN3005）・コンパンダ（NE570）の非線形／時変動作を除いた線形フィルタ経路の周波数特性を確かめるため、
@@ -8,7 +8,7 @@
 *   - 実装の確認: BUF は利得 1 の E 素子、OPAMP は利得 1e5 の E 素子（モデルと同じ近似）
 *   - 近似の確認: BUF は 2SC732 相当の NPN トランジスタ、OPAMP は uPC4558 相当の 1 次極（GBW 3MHz）
 *
-* 入力源 VIN と副回路 BUF / OPAMP はテスト（tests/spice_dm2.rs）が後ろに足す。
+* 入力源 VIN と副回路 BUF / OPAMP はテスト（crates/vertfx-dsp/tests/spice_dm2.rs）が後ろに足す。
 
 V9 v9 0 9
 VB vb 0 4.5

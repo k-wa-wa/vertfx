@@ -1,4 +1,4 @@
-* Xotic BB Preamp（初代 pre-2007 / BB-AT。vertfx の回路モデル src/dsp/xotic.rs と突き合わせる参照回路）
+* Xotic BB Preamp（初代 pre-2007 / BB-AT。vertfx の回路モデル crates/vertfx-dsp/src/circuits/xotic.rs と突き合わせる参照回路）
 *
 * 定数・接続は Aion FX Perelandra V2（2021 実機トレース）を主とし、La Révolution Deux / Madbean（2012）と突き合わせた:
 *   - クリップは初代（2007 年以前 / BB-AT）の対称 1対1（1N4148）
@@ -6,7 +6,7 @@
 *     ※ 回路図上の C7(1u) と C8(100n) の間に DC 経路が無いため、SPICE 収束用に 1GΩ を接地へ入れる
 *   - バクサンドール EQ（IC2B）→ VOLUME A（100kB）→ 出力バッファ（470Ω）
 *
-* 副回路 BUF / OPAMP と .param（rpre を含む）/ VIN はテスト（tests/spice_xotic.rs）が足す。
+* 副回路 BUF / OPAMP と .param（rpre を含む）/ VIN はテスト（crates/vertfx-dsp/tests/spice_xotic.rs）が足す。
 
 V9 v9 0 9
 VB vb 0 4.5
