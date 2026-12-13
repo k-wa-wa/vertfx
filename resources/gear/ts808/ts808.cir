@@ -1,6 +1,6 @@
-* Ibanez TS808 Tube Screamer（vertfx の回路モデル src/dsp/ts808.rs と突き合わせる参照回路）
+* Ibanez TS808 Tube Screamer（vertfx の回路モデル crates/vertfx-dsp/src/circuits/ts808.rs と突き合わせる参照回路）
 *
-* 部品の定数は src/dsp/ts808.rs の part と同じ（ElectroSmash の部品表）。
+* 部品の定数は crates/vertfx-dsp/src/circuits/ts808.rs の part と同じ（ElectroSmash の部品表）。
 * 入出力のエミッタフォロワは副回路 BUF（入力, 出力, 電源 9V）にしてあり、テストが後ろで定義する:
 *   - 実装の確認: 利得 1 の E 素子（モデルと同じ近似）。モデルと厳しく一致するはず
 *   - 近似の確認: 2SC1815 相当のトランジスタ（β = 350、モデル Q2SC1815）。モデルの近似による差を測る
@@ -8,7 +8,7 @@
 *   - オペアンプは利得 1e5 の電圧制御電圧源（E 素子）
 *   - ダイオードは 1N4148 の Is と n だけ（直列抵抗・容量なし）
 *
-* ポットの抵抗（.param rdrive rtp rtm rlt rlb）・入力源 VIN・副回路 BUF は、テスト（tests/spice_ts808.rs）が後ろに足す。
+* ポットの抵抗（.param rdrive rtp rtm rlt rlb）・入力源 VIN・副回路 BUF は、テスト（crates/vertfx-dsp/tests/spice_ts808.rs）が後ろに足す。
 
 V9 v9 0 9
 VB vb 0 4.5

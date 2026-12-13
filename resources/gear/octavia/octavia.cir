@@ -1,8 +1,8 @@
-* Tycobrahe Octavia（vertfx の回路モデル src/dsp/octavia.rs と突き合わせる参照回路）
+* Tycobrahe Octavia（vertfx の回路モデル crates/vertfx-dsp/src/circuits/octavia.rs と突き合わせる参照回路）
 *
 * 部品の定数は Aion FX Octagon と Fuzz Central（負接地版・正接地版）を突き合わせて採った（resources/gear/octavia/model.md）。
 * 副回路 XFM_OCT（一次側 xfm_p, 二次側 sec_a, sec_b）と、モデル定義（Q2N3904, Q2N3906, D1N34A）は
-* テスト（tests/spice_octavia.rs）が後ろで差し替えて 2 段で比べる:
+* テスト（crates/vertfx-dsp/tests/spice_octavia.rs）が後ろで差し替えて 2 段で比べる:
 *   - 実装の確認: 理想トランス + Lp(570mH) + 巻線抵抗、容量・RB/RC/RE 無しの BJT と CJO 無しの 1N34A
 *   - 近似の確認: 結合インダクタ（k=0.99）、寄生容量・RB/RC/RE/TR/TF 付きの BJT、CJO 付きの 1N34A
 *

@@ -1,12 +1,11 @@
 //! vertfx: WDF ギタープロセッサー（Faust + Rust）
 
-pub mod dsp;
-pub mod engine;
-pub mod faust;
-pub mod graph;
-pub mod input;
-pub mod output;
-pub mod params;
-pub mod rig;
+pub mod app;
+pub mod assets;
+pub mod audio_io;
+pub mod control;
+pub mod nodes;
+pub mod offline;
+pub mod realtime;
 pub mod server;
-pub mod wav;
+pub mod sync;

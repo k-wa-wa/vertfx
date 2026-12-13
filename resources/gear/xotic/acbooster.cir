@@ -1,4 +1,4 @@
-* Xotic AC Booster（初代 V1。vertfx の回路モデル src/dsp/xotic.rs と突き合わせる参照回路）
+* Xotic AC Booster（初代 V1。vertfx の回路モデル crates/vertfx-dsp/src/circuits/xotic.rs と突き合わせる参照回路）
 *
 * 定数・接続は La Révolution Deux（2008）と Aion FX Malacandra（V1/V2）の突き合わせによる:
 *   - 入力結合 20nF（Aion トレース・2008 回路図）、クリッピング入力結合 100nF・GAIN 500kB・非対称クリップ 2対1（初代 V1）

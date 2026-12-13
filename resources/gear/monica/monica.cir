@@ -1,4 +1,4 @@
-* Virtues monica 推定回路（vertfx の回路モデル src/dsp/monica.rs と突き合わせる参照回路）
+* Virtues monica 推定回路（vertfx の回路モデル crates/vertfx-dsp/src/circuits/monica.rs と突き合わせる参照回路）
 *
 * 注意: monica の実機回路図は公開されていないため、TS808（ElectroSmash 解析記事）の
 * 非反転クリッピング増幅段＋アクティブトーン段を骨格とし、メーカー・販売店の公開説明
@@ -11,7 +11,7 @@
 *   - クリップは帰還のダイオード接続 2SC1815 逆並列（B-C 短絡の B-E 接合、IS=1e-14）
 *   - トーン段（U1B）後ろに、中域の利得を変えずに低域を持ち上げる反転加算型ローシェルフ（U2: Low Boost）を置く
 *
-* ポットの抵抗（.param rgain rtp rtm rlbt rlbb rvt rvb）と入力源 VIN はテスト（tests/spice_monica.rs）が後ろに足す。
+* ポットの抵抗（.param rgain rtp rtm rlbt rlbb rvt rvb）と入力源 VIN はテスト（crates/vertfx-dsp/tests/spice_monica.rs）が後ろに足す。
 
 V9 v9 0 9
 VB vb 0 4.5

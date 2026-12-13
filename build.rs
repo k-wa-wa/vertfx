@@ -1,6 +1,4 @@
-//! resources/gear/*/*.dsp を `faust -lang rust` で Rust に変換し、OUT_DIR に置く。
-//! .dsp が唯一の原本であり、生成物はコミットしない。
-//! また、resources/gear/*/gear.toml から製品カタログのメタデータを生成し、
+//! resources/gear/*/gear.toml から製品カタログのメタデータを生成し、
 //! Web UI のビルド成果物 (web/dist) が無ければビルドを止める（バイナリに埋め込むため）。
 
 use std::collections::BTreeMap;
@@ -8,7 +6,6 @@ use std::env;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::Deserialize;
 
@@ -33,67 +30,6 @@ struct GearProductToml {
     preview_size: Option<[u16; 2]>,
     #[serde(default)]
     dk_solver: bool,
-}
-
-fn to_pascal_case(stem: &str) -> String {
-    stem.split('_')
-        .filter(|s| !s.is_empty())
-        .map(|part| {
-            let mut chars = part.chars();
-            match chars.next() {
-                Some(first) => {
-                    let mut out = first.to_uppercase().to_string();
-                    out.push_str(chars.as_str());
-                    out
-                }
-                None => String::new(),
-            }
-        })
-        .collect()
-}
-
-fn compile_faust_dsps(gear_dirs: &[PathBuf], out_dir: &Path) {
-    let faust = env::var("FAUST").unwrap_or_else(|_| "faust".to_string());
-    println!("cargo:rerun-if-env-changed=FAUST");
-    println!("cargo:rerun-if-changed=dsp");
-
-    let mut dsp_files = Vec::new();
-    for dir in gear_dirs {
-        let entries =
-            fs::read_dir(dir).unwrap_or_else(|e| panic!("{} を読めない: {e}", dir.display()));
-        for entry in entries {
-            let path = entry.unwrap().path();
-            if path.extension().is_some_and(|e| e == "dsp") {
-                dsp_files.push(path);
-            }
-        }
-    }
-    dsp_files.sort();
-
-    for dsp in dsp_files {
-        println!("cargo:rerun-if-changed={}", dsp.display());
-        let stem = dsp
-            .file_stem()
-            .expect("dsp file stem")
-            .to_string_lossy()
-            .to_string();
-        let class = to_pascal_case(&stem);
-        let out = out_dir.join(format!("{stem}.rs"));
-        let status = Command::new(&faust)
-            .args(["-double", "-lang", "rust", "-cn", &class, "-I", "dsp"])
-            .arg(&dsp)
-            .arg("-o")
-            .arg(&out)
-            .status()
-            .unwrap_or_else(|e| {
-                panic!(
-                    "faust を起動できない ({faust}): {e}\n`nix develop` の中でビルドするか、FAUST 環境変数で faust の場所を指定する"
-                )
-            });
-        if !status.success() {
-            panic!("faust が {} の変換に失敗した ({status})", dsp.display());
-        }
-    }
 }
 
 fn opt_str(v: Option<&str>) -> String {
@@ -284,7 +220,6 @@ fn main() {
         println!("cargo:rerun-if-changed={}", dir.display());
     }
 
-    compile_faust_dsps(&gear_dirs, &out_dir);
     generate_gear_catalog(&gear_dirs, &out_dir);
 
     println!("cargo:rerun-if-changed=web/dist");

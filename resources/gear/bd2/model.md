@@ -24,7 +24,7 @@ WAV ─(入力レベル, 1.0FS = 1V)─▶ ┌───────────�
                                    ─▶ 48kHz: トーン回路＋LEVEL（WDF）→ ピークフィルタ段（X1）→ 出力
 ```
 
-- オーバーサンプリング: Rust 側のポリフェーズ FIR（カイザー窓 512 タップ、カットオフ 21kHz）で 8 倍に上げて戻す（`src/dsp/oversample.rs`）。往復の遅延は約 64 サンプル（1.3ms）。
+- オーバーサンプリング: Rust 側のポリフェーズ FIR（カイザー窓 512 タップ、カットオフ 21kHz）で 8 倍に上げて戻す（`crates/vertfx-dsp/src/core/oversample.rs`）。往復の遅延は約 64 サンプル（1.3ms）。
 - 歪む部分（ゲイン段・ダイオード）だけを 384kHz で回し、歪みの後の線形な部分は 48kHz で回す。
 - 回路のモデルは Faust で書く。`resources/gear/bd2/bd2_core.dsp`（384kHz）、`resources/gear/bd2/bd2_post.dsp`（48kHz）、`dsp/common.lib`。
 - stdfaust の `ma.SR` は 192kHz で頭打ちになる（platform.lib）。そのため 384kHz の部分ではフィルタに `ma.SR` を使わず、`common.lib` の頭打ちの無い `SR` を使う。

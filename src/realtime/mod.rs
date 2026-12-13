@@ -1,0 +1,32 @@
+//! 音声スレッドで回す部分（ヒープ確保・ロック・I/O 禁止）。
+
+pub mod rig;
+
+pub use rig::*;
+
+use std::sync::atomic::AtomicU64;
+
+use crate::sync::AtomicF32;
+
+/// 一度に処理する最大のフレーム数
+pub const MAX_BLOCK: usize = 512;
+
+/// 状態表示用の計測値。音声スレッドが書き、状態配信のタスクが読んで戻す
+pub struct Meters {
+    /// 実時間に対する DSP の処理時間の比（最大値）
+    pub dsp_load: AtomicF32,
+    /// アンプの回路の解が収束しなかった回数（エンジンを作ってからの累計）
+    pub amp_failures: AtomicU64,
+    /// インターフェースの入力が足りなかったフレーム数（累計）
+    pub input_underruns: AtomicU64,
+}
+
+impl Default for Meters {
+    fn default() -> Self {
+        Self {
+            dsp_load: AtomicF32::new(0.0),
+            amp_failures: AtomicU64::new(0),
+            input_underruns: AtomicU64::new(0),
+        }
+    }
+}

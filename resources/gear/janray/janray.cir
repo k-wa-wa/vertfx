@@ -1,4 +1,4 @@
-* Vemuram Jan Ray（vertfx の回路モデル src/dsp/janray.rs と突き合わせる参照回路）
+* Vemuram Jan Ray（vertfx の回路モデル crates/vertfx-dsp/src/circuits/janray.rs と突き合わせる参照回路）
 *
 * 部品の定数と接続は Coda Effects の回路図による（resources/gear/janray/model.md）。
 * 仮定:
@@ -10,7 +10,7 @@
 *   - 実装の確認: 利得 1e5 の理想 VCVS、ダイオードは RS=0・CJO=0（モデルと同じ近似）
 *   - 近似の確認: LM4558 相当の 1 次極（GBW 3MHz）と出力電圧範囲（約 1.2V〜7.8V）、1N4148 の RS・CJO を入れた版
 *
-* ポットの抵抗（.param rgain rbass rtreble rvolt rvolb）・入力源 VIN・OPAMP 副回路・.model DCLIP はテスト（tests/spice_janray.rs）が後ろに足す。
+* ポットの抵抗（.param rgain rbass rtreble rvolt rvolb）・入力源 VIN・OPAMP 副回路・.model DCLIP はテスト（crates/vertfx-dsp/tests/spice_janray.rs）が後ろに足す。
 
 VB vref 0 4.5
 

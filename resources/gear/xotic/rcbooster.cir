@@ -1,11 +1,11 @@
-* Xotic RC Booster（初代 V1。vertfx の回路モデル src/dsp/xotic.rs と突き合わせる参照回路）
+* Xotic RC Booster（初代 V1。vertfx の回路モデル crates/vertfx-dsp/src/circuits/xotic.rs と突き合わせる参照回路）
 *
 * 定数・接続は Tagboard Effects（2012）・La Révolution Deux（2008）・Aion FX Malacandra（V1/V2）による:
 *   - 入力結合 47nF（初期 V1 の定数。後期 V1 の 1uF は別案として記録）
 *   - クリッピング入力結合 1uF・R4 22k・GAIN 250kB・対称クリップ 3対3（1N4148）
 *   - ローパス無し（直結）、VOLUME は 100kB（Aion 直接トレース）
 *
-* 副回路 BUF / OPAMP と .param / VIN はテスト（tests/spice_xotic.rs）が足す。
+* 副回路 BUF / OPAMP と .param / VIN はテスト（crates/vertfx-dsp/tests/spice_xotic.rs）が足す。
 
 V9 v9 0 9
 VB vb 0 4.5

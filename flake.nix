@@ -35,7 +35,7 @@
                 pkgs.clippy
                 pkgs.rustfmt
                 pkgs.faust
-                # 回路モデルを SPICE と突き合わせる（tests/spice_*.rs）
+                # 回路モデルを SPICE と突き合わせる（crates/vertfx-dsp/tests/spice_*.rs）
                 pkgs.ngspice
                 pkgs.nodejs_22
                 pkgs.pkg-config

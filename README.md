@@ -56,14 +56,16 @@ vertfx devices                                                     # オーデ�
 | 場所 | 中身 |
 | :-- | :-- |
 | `dsp/` | 全モデルで共通の Faust ライブラリ（`common.lib`）と、`scripts/gen_networks.py` が生成する状態空間（`dsp/gen/`） |
-| `resources/gear/` | 機材ごとのディレクトリ（`gear.toml`・`model.md`・`*.cir`・`schematic.tsx`・`face.css`・`*.dsp`）。`build.rs` が `gear.toml` からカタログを生成し、`*.dsp` を `faust -lang rust` で Rust に変換する |
-| `src/dsp/` | オーバーサンプリング、BD-2 のつなぎ、NAM（`nam.rs`）、アンプの回路（`deluxe.rs`・`tubes.rs`・`dk.rs`）、TS808（`ts808.rs`）、Jan Ray（`janray.rs`）、Xotic 3 兄弟（`xotic.rs`）、Stella 推定回路（`stella.rs`）、monica 推定回路（`monica.rs`）、Zendrive（`zendrive.rs`）、Dumbloid Special（`dumbloid.rs`）、Octavia（`octavia.rs`）、DM-2（`dm2.rs`）、スプリングリバーブ（`spring.rs`）、IR の畳み込み、エフェクトチェーン |
-| `src/engine.rs` | 入力（音源の再生か USB 入力）と配線を回すエンジン（音声スレッド側） |
-| `src/graph.rs`・`src/rig.rs` | 配線の管理（制御スレッド）と、配線を音声スレッドで回す部分 |
-| `src/dsp/nodes.rs` | 配線に置ける部品（ノード）と製品の一覧 |
-| `src/input.rs` | オーディオインターフェースの録音 |
-| `src/output.rs` | 音を作る時計（サーバーの時計か、インターフェースのコールバック）と、ブラウザ出力の配信 |
-| `src/server.rs` | HTTP・WebSocket（axum） |
+| `resources/gear/` | 機材ごとのディレクトリ（`gear.toml`・`model.md`・`*.cir`・`schematic.tsx`・`face.css`・`*.dsp`）。ルートの `build.rs` が `gear.toml` からカタログを生成し、`crates/vertfx-dsp/build.rs` が `*.dsp` を `faust -lang rust` で Rust に変換する |
+| `crates/vertfx-dsp/` | 信号処理の専用クレート（`core/` 共通定数・オーバーサンプリング・IR 畳み込み・Faust 取り込み、`solver/` DK 法・真空管、`circuits/` 各回路モデル、`nam.rs`・`spring.rs`） |
+| `src/assets/` | WAV 音源・キャビ IR・NAM モデルの読み込み |
+| `src/nodes/` | 配線に置ける部品（`NodeDsp`）・`ParamSpec`・製品カタログ・製品ごとのつなぎ |
+| `src/realtime/` | 音声スレッドで回す部分（ヒープ確保禁止: `rig.rs`、`Meters`、`MAX_BLOCK`） |
+| `src/control/` | 配線の管理（制御スレッド）と `Engine` |
+| `src/audio_io/` | オーディオインターフェースの一覧・録音・再生・時計・バッファサイズ |
+| `src/server/` | HTTP・WebSocket（axum）と UI との取り決め |
+| `src/offline/` | `render`・`bench`・`tests/dsp.rs` 専用の固定チェーン |
+| `src/app/`・`src/main.rs` | CLI（clap）と各サブコマンドの組み立て |
 | `web/` | 操作画面（React + TypeScript、Vite） |
 | `.agents/skills/` | エージェント向けの手順（`circuit-pedal`: 回路図からペダルを作る） |
 | `resources/samples/` | サンプル音源（WAV は取得スクリプトで置く） |

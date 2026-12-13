@@ -1,8 +1,8 @@
 # Dumbloid Special の回路モデル
 
-Shin's Music Dumbloid Special を、互換基板の回路図の部品定数から組み立てる（`src/dsp/dumbloid.rs`）。
-回路をそのまま DK 法のソルバ（`src/dsp/dk.rs`）に渡し、入力ジャックから出力ジャックまでを一つの非線形回路として解く。
-ngspice で解いた参照回路（`resources/gear/dumbloid/dumbloid.cir`）と突き合わせて、組み間違いと近似の大きさを確かめている（`tests/spice_dumbloid.rs`）。
+Shin's Music Dumbloid Special を、互換基板の回路図の部品定数から組み立てる（`crates/vertfx-dsp/src/circuits/dumbloid.rs`）。
+回路をそのまま DK 法のソルバ（`crates/vertfx-dsp/src/solver/dk.rs`）に渡し、入力ジャックから出力ジャックまでを一つの非線形回路として解く。
+ngspice で解いた参照回路（`resources/gear/dumbloid/dumbloid.cir`）と突き合わせて、組み間違いと近似の大きさを確かめている（`crates/vertfx-dsp/tests/spice_dumbloid.rs`）。
 
 ## 参照した資料
 

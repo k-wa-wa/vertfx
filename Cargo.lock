@@ -1630,7 +1630,6 @@ dependencies = [
  "futures-util",
  "hound",
  "mime_guess",
- "realfft",
  "rtrb",
  "rust-embed",
  "serde",
@@ -1639,6 +1638,17 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "vertfx-dsp",
+]
+
+[[package]]
+name = "vertfx-dsp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hound",
+ "realfft",
+ "serde_json",
 ]
 
 [[package]]

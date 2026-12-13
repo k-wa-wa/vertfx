@@ -1,8 +1,8 @@
 # Jan Ray の回路モデル
 
-Vemuram Jan Ray を、回路図の部品定数から組み立てる（`src/dsp/janray.rs`）。
-回路をそのまま DK 法のソルバ（`src/dsp/dk.rs`）に渡し、入力ジャックから出力ジャックまでを一つの非線形回路として解く。
-ngspice で解いた参照回路（`resources/gear/janray/janray.cir`）と突き合わせて、組み間違いと近似の大きさを確かめている（`tests/spice_janray.rs`）。
+Vemuram Jan Ray を、回路図の部品定数から組み立てる（`crates/vertfx-dsp/src/circuits/janray.rs`）。
+回路をそのまま DK 法のソルバ（`crates/vertfx-dsp/src/solver/dk.rs`）に渡し、入力ジャックから出力ジャックまでを一つの非線形回路として解く。
+ngspice で解いた参照回路（`resources/gear/janray/janray.cir`）と突き合わせて、組み間違いと近似の大きさを確かめている（`crates/vertfx-dsp/tests/spice_janray.rs`）。
 
 ## 参照した資料
 

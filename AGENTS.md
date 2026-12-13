@@ -13,26 +13,26 @@ vertfx で作業するエージェント向けのルールである。
 | :-- | :-- |
 | サンプル音源の取得 | `./scripts/fetch_samples.sh` |
 | キャビの IR の取得 | `./scripts/fetch_irs.sh` |
-| NAM の速さ（標準 WaveNet の単体） | `cargo test --release --lib bench_standard -- --ignored --nocapture` |
+| NAM の速さ（標準 WaveNet の単体） | `cargo test --release -p vertfx-dsp --lib bench_standard -- --ignored --nocapture` |
 | アンプの測定（出力・THD・速さ・未収束） | `cargo test --release --test amp_probe -- --ignored --nocapture` |
-| TS808 と SPICE の突き合わせ（表を出す） | `cargo test --release --test spice_ts808 -- --nocapture` |
-| TS808 の速さ | `cargo test --release --lib bench_ts808 -- --ignored --nocapture` |
-| スプリングリバーブの速さ | `cargo test --release --lib bench_spring -- --ignored --nocapture` |
-| monica と SPICE の突き合わせ | `cargo test --release --test spice_monica -- --nocapture` |
-| monica の速さ | `cargo test --release --lib bench_monica -- --ignored --nocapture` |
-| Zendrive と SPICE の突き合わせ（表を出す） | `cargo test --release --test spice_zendrive -- --nocapture` |
-| Zendrive の速さ | `cargo test --release --lib bench_zendrive -- --ignored --nocapture` |
-| DM-2 と SPICE の突き合わせ（表を出す） | `cargo test --release --test spice_dm2 -- --nocapture` |
-| DM-2 の速さ | `cargo test --release --lib bench_dm2 -- --ignored --nocapture` |
-| Octavia と SPICE の突き合わせ（表を出す） | `cargo test --release --test spice_octavia -- --nocapture` |
-| Octavia の速さ | `cargo test --release --lib bench_octavia -- --ignored --nocapture` |
-| Dumbloid と SPICE の突き合わせ（表を出す） | `cargo test --release --test spice_dumbloid -- --nocapture` |
-| Dumbloid の速さ | `cargo test --release --lib bench_dumbloid -- --ignored --nocapture` |
+| TS808 と SPICE の突き合わせ（表を出す） | `cargo test --release -p vertfx-dsp --test spice_ts808 -- --nocapture` |
+| TS808 の速さ | `cargo test --release -p vertfx-dsp --lib bench_ts808 -- --ignored --nocapture` |
+| スプリングリバーブの速さ | `cargo test --release -p vertfx-dsp --lib bench_spring -- --ignored --nocapture` |
+| monica と SPICE の突き合わせ | `cargo test --release -p vertfx-dsp --test spice_monica -- --nocapture` |
+| monica の速さ | `cargo test --release -p vertfx-dsp --lib bench_monica -- --ignored --nocapture` |
+| Zendrive と SPICE の突き合わせ（表を出す） | `cargo test --release -p vertfx-dsp --test spice_zendrive -- --nocapture` |
+| Zendrive の速さ | `cargo test --release -p vertfx-dsp --lib bench_zendrive -- --ignored --nocapture` |
+| DM-2 と SPICE の突き合わせ（表を出す） | `cargo test --release -p vertfx-dsp --test spice_dm2 -- --nocapture` |
+| DM-2 の速さ | `cargo test --release -p vertfx-dsp --lib bench_dm2 -- --ignored --nocapture` |
+| Octavia と SPICE の突き合わせ（表を出す） | `cargo test --release -p vertfx-dsp --test spice_octavia -- --nocapture` |
+| Octavia の速さ | `cargo test --release -p vertfx-dsp --lib bench_octavia -- --ignored --nocapture` |
+| Dumbloid と SPICE の突き合わせ（表を出す） | `cargo test --release -p vertfx-dsp --test spice_dumbloid -- --nocapture` |
+| Dumbloid の速さ | `cargo test --release -p vertfx-dsp --lib bench_dumbloid -- --ignored --nocapture` |
 | LTspice の回路図から接続を読み起こす | `python3 scripts/asc_netlist.py <回路図.asc>` |
 | 全体のビルド | `./scripts/build.sh` |
 | Web UI だけビルド | `npm --prefix web run build` |
-| テスト | `cargo test --release`（DSP のテストは release でないと遅い） |
-| 静的検査 | `cargo clippy --release --all-targets -- -D warnings` と `npm --prefix web run typecheck` |
+| テスト | `cargo test --release --workspace`（DSP のテストは release でないと遅い） |
+| 静的検査 | `cargo clippy --release --workspace --all-targets -- -D warnings` と `npm --prefix web run typecheck` |
 | 整形 | `cargo fmt` |
 | まとめて検査（CI と同じ） | `./scripts/check.sh` |
 | 状態空間の再生成 | `python3 scripts/gen_networks.py --check` |
@@ -40,27 +40,45 @@ vertfx で作業するエージェント向けのルールである。
 
 - `cargo build` は `web/dist/index.html` が無いと止まる（UI をバイナリに埋め込むため）。先に UI をビルドする。
 
+## 層と依存の向き
+
+上の層から下の層へだけ依存してよい（下の層から上の層への `use` を禁止する）。DSP は別クレート `vertfx-dsp` に切り出し、外の I/O・サーバー・cpal に依存できないようにしている。
+
+```text
+main.rs          CLI（clap）の定義と振り分けだけ
+app/             serve / render / bench の組み立て
+├ server/        HTTP・WebSocket と、UI との取り決め
+├ audio_io/      cpal（デバイス一覧・録音・再生・時計・バッファサイズ）
+└ control/       配線の管理（制御スレッド）と Engine
+   └ realtime/   音声スレッドで回す部分（ヒープ確保禁止）
+      └ nodes/   NodeDsp・ParamSpec・カタログ・製品ごとのつなぎ
+         ├ assets/   WAV（Sample）・IR・NAM の読み込み
+         └ vertfx-dsp（crates/vertfx-dsp/）  信号処理。外の I/O・サーバー・cpal に依存しない
+offline/         固定チェーン（chain・params）。render / bench / tests/dsp.rs 専用
+sync.rs          AtomicF32（どの層からも使う下回り）
+```
+
 ## ルール
 
-- DSP の原本は `resources/gear/*/*.dsp` である（共通ライブラリ `common.lib` と `gen/` は `dsp/` に置く）。Faust が生成した Rust はコミットしない（`build.rs` が毎回生成する）。
+- DSP の原本は `resources/gear/*/*.dsp` である（共通ライブラリ `common.lib` と `gen/` は `dsp/` に置く）。Faust が生成した Rust はコミットしない（`crates/vertfx-dsp/build.rs` が毎回生成する）。
 - `dsp/gen/` は `scripts/gen_networks.py` の生成物である。手で編集せず、スクリプトを直して生成し直す。
 - 384kHz で回す部分（`bd2_core.dsp`）では `ma.SR` を使わない（192kHz で頭打ちになる）。`common.lib` の `SR` / `K` を使う。
 - 音声スレッドで呼ばれる処理（`Engine::render` から下）では、ヒープ確保・ロック・I/O をしない。`tests/no_alloc.rs` で確かめている。
-  配線の変更は `src/graph.rs`（制御スレッド）で部品と順番を作り、命令の列で `src/rig.rs` へ渡す。要らなくなったものは、ごみの列で制御スレッドへ返して解放する。
-- 新しいエフェクトは `resources/gear/<モデル>/gear.toml` に製品情報（名前・副題・ジャンル・表示設定・DK 法かどうか等）を置き、`src/dsp/nodes.rs` に部品（`NodeDsp`）と `params_of`・`create` を足す。UI は `Product` と `ParamSpec` から描画とつまみを作るので、通常は Web 側を変えなくてよい（独自の筐体外観や回路図を足すときは `resources/gear/<モデル>/face.css` や `schematic.tsx` を置く）。
+  配線の変更は `src/control/`（制御スレッド）で部品と順番を作り、命令の列で `src/realtime/rig.rs` へ渡す。要らなくなったものは、ごみの列で制御スレッドへ返して解放する。
+- 新しいエフェクトは、回路を `crates/vertfx-dsp/src/circuits/` に、製品情報（名前・副題・ジャンル・表示設定・DK 法かどうか等）を `resources/gear/<モデル>/gear.toml` に置き、`src/nodes/`（`params.rs`・`impls.rs`・`catalog.rs`）に部品（`NodeDsp`）と `params_of`・`create` を足す。UI は `Product` と `ParamSpec` から描画とつまみを作るので、通常は Web 側を変えなくてよい（独自の筐体外観や回路図を足すときは `resources/gear/<モデル>/face.css` や `schematic.tsx` を置く）。
 - サーバーと UI の取り決め（状態・操作・計測値）を変えたら、`docs/graph.md` と `web/src/api.ts` を合わせて直す。
 - UI では、1 秒に 10 回変わる計測値を React Flow のノード・ケーブルのデータに入れない（`NodeLiveContext` から読む）。
   入れると更新のたびにケーブルの要素が作り直され、iOS の Safari がタップを押したことにしなくなる。
   計測値で要素を出し入れするのも同じ理由で避ける。確かめるときは、URL に `?debug` を付けて開くと、
   タップの前後に届いたイベントと画面の変化がサーバーのログ（`タップ:`）に出る。
-- `src/dsp/chain.rs` と `src/params.rs` は、`vertfx render` / `bench` と `tests/dsp.rs` が使う固定の連結である。サーバーは使わない。
+- `src/offline/chain.rs` と `src/offline/params.rs` は、`vertfx render` / `bench` と `tests/dsp.rs` が使う固定の連結である。サーバーは使わない。
 - 回路の定数や近似を変えたら、`resources/gear/<モデル>/model.md`（例: `resources/gear/bd2/model.md`・`resources/gear/deluxe/model.md`・`resources/gear/ts808/model.md`・`resources/gear/dm2/model.md`）を合わせて直す。参照した資料と、近似した理由を必ず残す。
 - 回路図からペダルを足すときは、スキル `.agents/skills/circuit-pedal/SKILL.md` の手順に従う。参照回路（`resources/gear/<モデル>/<id>.cir`）との突き合わせのテストを通すまでを一つの仕事とする。
 - TS808 の部品の定数を変えたら、`resources/gear/ts808/ts808.cir` も合わせて直す（突き合わせのテストが外れる）。
-- アンプのソルバー（`src/dsp/dk.rs`）を変えたら、`amp_probe` の `probe` と `real_riffs` で、出力・THD・未収束の回数・速さが悪くなっていないことを確かめる。
-- NAM の計算（`src/dsp/nam.rs`）を変えたら、公式の実装との一致のテスト（`cargo test --release --lib nam`）を通し、`docs/nam.md` の速さを測り直す。
+- アンプのソルバー（`crates/vertfx-dsp/src/solver/dk.rs`）を変えたら、`amp_probe` の `probe` と `real_riffs` で、出力・THD・未収束の回数・速さが悪くなっていないことを確かめる。
+- NAM の計算（`crates/vertfx-dsp/src/nam.rs`）を変えたら、公式の実装との一致のテスト（`cargo test --release -p vertfx-dsp --lib nam`）を通し、`docs/nam.md` の速さを測り直す。
   参照の出力（`tests/fixtures/nam/out_*.wav`）は、NeuralAmpModelerCore の `tools/render` で `in.wav` を処理して作り直せる。
 - NAM のモデル（`resources/nams/*.nam`）はコミットしない。作者ごとにライセンスが違う。
 - サンプル音源と IR はライセンスが確かなもの（CC0 など）だけを使い、出典を `resources/samples/README.md`・`resources/irs/README.md` に書く。WAV はコミットしない。
 - 文書とコメントは日本語の、である・する調で書く。
-- lint の設定は `Cargo.toml` の `[lints]` にある。警告を残さない（CI で `-D warnings` にしている）。
+- lint の設定はルート `Cargo.toml` の `[workspace.lints]` にある。警告を残さない（CI で `-D warnings` にしている）。

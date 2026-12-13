@@ -2,10 +2,10 @@
 
 use std::f64::consts::PI;
 
-use vertfx::dsp::bd2::BASE_RATE;
-use vertfx::dsp::chain::Chain;
-use vertfx::engine::MAX_BLOCK;
-use vertfx::params::{self, SharedParams};
+use vertfx::offline::chain::Chain;
+use vertfx::offline::params::{self, SharedParams};
+use vertfx::realtime::MAX_BLOCK;
+use vertfx_dsp::core::BASE_RATE;
 
 const FS: f64 = BASE_RATE as f64;
 
@@ -194,12 +194,12 @@ fn extreme_settings_stay_finite_and_bounded() {
     assert!(y.iter().all(|v| v.is_finite() && v.abs() <= 1.0));
 }
 
-fn fixture_nam(name: &str) -> vertfx::dsp::nam::NamModel {
+fn fixture_nam(name: &str) -> vertfx_dsp::nam::NamModel {
     let path = format!(
         "{}/tests/fixtures/nam/{name}.nam",
         env!("CARGO_MANIFEST_DIR")
     );
-    vertfx::dsp::nam::NamModel::load(std::path::Path::new(&path), MAX_BLOCK).unwrap()
+    vertfx_dsp::nam::NamModel::load(std::path::Path::new(&path), MAX_BLOCK).unwrap()
 }
 
 /// NAM を選ぶと音が変わり、OFF・NAM・回路モデルの切り替えで音が跳ねない
