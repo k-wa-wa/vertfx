@@ -1,0 +1,18 @@
+name: ui-validate
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+
+jobs:
+  validate-ui:
+    name: Validate UI
+    permissions:
+      contents: read
+    uses: k-wa-wa/nuage-workspace/.github/workflows/ui-validate.yml@master
+    with:
+      profile: "pwa"
+      target-dir: "web"
+      fail-on-policy: true

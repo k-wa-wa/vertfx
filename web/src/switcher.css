@@ -197,6 +197,10 @@
   transition: transform 0.08s;
 }
 
+.switcher-foot:active {
+  transform: none;
+}
+
 .switcher-foot:active .switcher-foot-cap {
   transform: scale(0.9);
 }
