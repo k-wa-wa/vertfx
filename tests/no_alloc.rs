@@ -6,13 +6,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use vertfx::assets::nam::load_nam;
 use vertfx::assets::wav::Sample;
 use vertfx::control::{Engine, GraphStore, Shared};
 use vertfx::nodes::Resources;
 use vertfx::realtime::MAX_BLOCK;
 use vertfx::realtime::rig::Capture;
 use vertfx_dsp::core::convolver::Ir;
-use vertfx_dsp::nam::NamModel;
 
 struct CountingAlloc;
 
@@ -71,7 +71,7 @@ fn render_does_not_allocate() {
             "{}/tests/fixtures/nam/{name}.nam",
             env!("CARGO_MANIFEST_DIR")
         );
-        NamModel::load(std::path::Path::new(&path), MAX_BLOCK).unwrap()
+        load_nam(std::path::Path::new(&path), MAX_BLOCK).unwrap()
     };
     let res = Arc::new(Resources {
         nams: vec![nam("wavenet_a1_standard"), nam("lstm")],

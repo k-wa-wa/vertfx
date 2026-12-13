@@ -10,6 +10,8 @@ use crate::sync::AtomicF32;
 
 /// 一度に処理する最大のフレーム数
 pub const MAX_BLOCK: usize = 512;
+/// オーディオインターフェースに設定できるバッファサイズの上限（`audio_io::output` の作業バッファ長 `MAX_BLOCK * 8` に合わせる）
+pub const MAX_BUFFER_SIZE: u32 = MAX_BLOCK as u32 * 8;
 
 /// 状態表示用の計測値。音声スレッドが書き、状態配信のタスクが読んで戻す
 pub struct Meters {

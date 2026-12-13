@@ -18,14 +18,14 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 use vertfx_dsp::core::BASE_RATE;
 
-use super::buffer::{MAX_BUFFER_SIZE, resolve_buffer_size};
+use super::buffer::resolve_buffer_size;
 use super::clock::{AudioTx, clock_loop, distribute};
 use super::devices::DEVICE_PREFIX;
 use super::input::{self, CaptureStream};
 use crate::control::NO_INTERFACE;
 use crate::control::engine::{Engine, Shared};
-use crate::realtime::MAX_BLOCK;
 use crate::realtime::rig::{Capture, MAX_CHANNELS};
+use crate::realtime::{MAX_BLOCK, MAX_BUFFER_SIZE};
 
 enum Running {
     Clock {
@@ -343,10 +343,9 @@ mod tests {
 
     use super::AudioManager;
     use crate::assets::wav::Sample;
-    use crate::audio_io::buffer::MAX_BUFFER_SIZE;
     use crate::control::{GraphStore, Shared};
     use crate::nodes::Resources;
-    use crate::realtime::MAX_BLOCK;
+    use crate::realtime::{MAX_BLOCK, MAX_BUFFER_SIZE};
 
     #[test]
     fn audio_manager_updates_and_clamps_buffer_size() {

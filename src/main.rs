@@ -5,8 +5,9 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 use vertfx::app;
-use vertfx::audio_io::{MAX_BUFFER_SIZE, list_devices};
+use vertfx::audio_io::list_devices;
 use vertfx::offline::params::PARAMS;
+use vertfx::realtime::MAX_BUFFER_SIZE;
 
 #[derive(Parser)]
 #[command(name = "vertfx", about = "WDF ギタープロセッサー（BD-2）")]
