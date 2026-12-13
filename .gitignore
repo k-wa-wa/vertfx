@@ -2,7 +2,13 @@
 /web/node_modules
 /web/dist
 /resources/samples/*.wav
+!/resources/samples/riff1.wav
+!/resources/samples/riff2.wav
+!/resources/samples/riff3.wav
+!/resources/samples/riff4.wav
 /out
 /resources/irs/*.wav
+!/resources/irs/01-greenback-sm57-a.wav
+!/resources/irs/04-greenback-e606.wav
 /resources/nams/*.nam
 /graph.json

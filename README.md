@@ -27,8 +27,6 @@ NAM の扱いは [docs/nam.md](docs/nam.md) にある。
 
 ```bash
 nix develop                    # faust・cargo・node が入った環境に入る
-./scripts/fetch_samples.sh     # サンプル音源（CC0）を取得する
-./scripts/fetch_irs.sh         # キャビの IR（CC0）を取得する
 # resources/nams/ に NAM のモデル（.nam）を各自で置く（resources/nams/README.md）
 ./scripts/build.sh             # Web UI とサーバーをビルドする
 ./target/release/vertfx serve  # 0.0.0.0:8787 で待ち受ける
@@ -68,8 +66,8 @@ vertfx devices                                                     # オーデ�
 | `src/app/`・`src/main.rs` | CLI（clap）と各サブコマンドの組み立て |
 | `web/` | 操作画面（React + TypeScript、Vite） |
 | `.agents/skills/` | エージェント向けの手順（`circuit-pedal`: 回路図からペダルを作る） |
-| `resources/samples/` | サンプル音源（WAV は取得スクリプトで置く） |
-| `resources/irs/` | キャビの IR（WAV は取得スクリプトで置く） |
+| `resources/samples/` | サンプル音源（CC0 の既定 4 本を同梱。再取得・検証は `scripts/fetch_samples.sh`） |
+| `resources/irs/` | キャビの IR（CC0 の既定 2 本を同梱。再取得・検証は `scripts/fetch_irs.sh`） |
 | `resources/nams/` | NAM のモデル（各自で置く。コミットしない） |
 | `tests/fixtures/nam/` | NAM の計算が公式の実装と一致するかを確かめるモデルと参照の出力（MIT） |
 | `docs/` | 仕様（`spec.md`）、自由配線（`graph.md`）、NAM の扱い（`nam.md`）。機材ごとの記録は `resources/gear/*/model.md` |
