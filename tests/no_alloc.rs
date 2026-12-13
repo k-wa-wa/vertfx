@@ -95,7 +95,7 @@ fn render_does_not_allocate() {
     graph.connect(&cab, out).unwrap();
     graph.connect(input, &eq).unwrap();
     // 簡易キャビの後ろにディレイとリバーブを直列に挟む
-    // ディレイの前に TS808 と Jan Ray と Xotic 3 兄弟と Stella（推定）と monica（推定）と Zendrive と Dumbloid と DM-2 と Octavia を挟む
+    // ディレイの前に TS808 と Jan Ray と Xotic 3 兄弟と Stella（推定）と monica（推定）と Zendrive と Dumbloid と DM-2 と Octavia と Big Muff を挟む
     let ts = graph.add_node("ts808", 0.0, 0.0).unwrap();
     let janray = graph.add_node("janray", 0.0, 0.0).unwrap();
     let ac = graph.add_node("acbooster", 0.0, 0.0).unwrap();
@@ -107,6 +107,7 @@ fn render_does_not_allocate() {
     let dumbloid = graph.add_node("dumbloid", 0.0, 0.0).unwrap();
     let dm2 = graph.add_node("dm2", 0.0, 0.0).unwrap();
     let octavia = graph.add_node("octavia", 0.0, 0.0).unwrap();
+    let bigmuff = graph.add_node("bigmuff", 0.0, 0.0).unwrap();
     let delay = graph.add_node("delay", 0.0, 0.0).unwrap();
     let reverb = graph.add_node("reverb", 0.0, 0.0).unwrap();
     let spring = graph.add_node("spring", 0.0, 0.0).unwrap();
@@ -121,7 +122,8 @@ fn render_does_not_allocate() {
     graph.connect(&zendrive, &dumbloid).unwrap();
     graph.connect(&dumbloid, &dm2).unwrap();
     graph.connect(&dm2, &octavia).unwrap();
-    graph.connect(&octavia, &delay).unwrap();
+    graph.connect(&octavia, &bigmuff).unwrap();
+    graph.connect(&bigmuff, &delay).unwrap();
     graph.connect(&delay, &reverb).unwrap();
     graph.connect(&reverb, &spring).unwrap();
     graph.connect(&spring, out).unwrap();
@@ -197,6 +199,22 @@ fn render_does_not_allocate() {
         g.set_param(&octavia, "boost", (i % 10) as f64 / 10.0)
             .unwrap();
         g.set_param(&octavia, "volume", ((i + 3) % 10) as f64 / 10.0)
+            .unwrap();
+        g.set_param(&bigmuff, "sustain", (i % 10) as f64 / 10.0)
+            .unwrap();
+        g.set_param(&bigmuff, "tone", ((i + 5) % 10) as f64 / 10.0)
+            .unwrap();
+        // 部品を交換しても確保しない（コンデンサ・抵抗・ダイオード・hFE）
+        g.set_param(&bigmuff, "c9", 1.0 + (i % 10) as f64).unwrap();
+        g.set_param(&bigmuff, "r8", 10.0 + (i % 7) as f64 * 5.0)
+            .unwrap();
+        g.set_param(
+            &bigmuff,
+            "diode_is",
+            if (i / 20) % 2 == 0 { 2.52e-9 } else { 1.4e-7 },
+        )
+        .unwrap();
+        g.set_param(&bigmuff, "hfe", 150.0 + (i % 5) as f64 * 100.0)
             .unwrap();
         g.set_param(&reverb, "decay", 0.5 + (i % 7) as f64).unwrap();
         g.set_param(&spring, "dwell", (i % 10) as f64 / 10.0)

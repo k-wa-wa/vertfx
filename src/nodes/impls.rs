@@ -1,6 +1,7 @@
 //! 各製品と `vertfx-dsp` とのつなぎ（`NodeDsp` の実装）。
 
 use vertfx_dsp::circuits::bd2::{Bd2, Bd2Param};
+use vertfx_dsp::circuits::bigmuff::{BigMuff, BigMuffKnobs, BigMuffMods, PART_COUNT};
 use vertfx_dsp::circuits::deluxe::{Deluxe, DeluxeKnobs};
 use vertfx_dsp::circuits::dm2::{Dm2, Dm2Knobs};
 use vertfx_dsp::circuits::dumbloid::{Dumbloid, DumbloidKnobs};
@@ -312,6 +313,40 @@ impl NodeDsp for OctaviaNode {
 
     fn failures(&self) -> u64 {
         self.oct.newton_failures()
+    }
+}
+
+pub(crate) struct BigMuffNode {
+    pub(crate) bm: Box<BigMuff>,
+    pub(crate) knobs: BigMuffKnobs,
+    pub(crate) mods: BigMuffMods,
+    /// 部品パラメータ（3 番から）の単位を SI に直す倍率（作るときに BIGMUFF_PARAMS の単位から求める）
+    pub(crate) part_scale: [f64; PART_COUNT],
+}
+
+impl NodeDsp for BigMuffNode {
+    fn set_param(&mut self, idx: usize, v: f64) {
+        const SEMI: usize = 3 + PART_COUNT;
+        match idx {
+            0 => self.knobs.volume = v,
+            1 => self.knobs.tone = v,
+            2 => self.knobs.sustain = v,
+            i if (3..SEMI).contains(&i) => self.mods.parts.0[i - 3] = v * self.part_scale[i - 3],
+            i if i == SEMI => self.mods.diode_is = v,
+            i if i == SEMI + 1 => self.mods.diode_n = v,
+            i if i == SEMI + 2 => self.mods.hfe = v,
+            _ => return,
+        }
+        self.bm.set_knobs(self.knobs);
+        self.bm.set_mods(self.mods);
+    }
+
+    fn process(&mut self, input: &[f64], output: &mut [f64]) {
+        self.bm.process(input, output);
+    }
+
+    fn failures(&self) -> u64 {
+        self.bm.newton_failures()
     }
 }
 

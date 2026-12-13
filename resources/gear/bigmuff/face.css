@@ -1,0 +1,64 @@
+/* Big Muff π（V3）: 銀色の地に、黒と赤の大きな題字。黒いつまみが上に横一列で 3 つ（VOLUME・TONE・SUSTAIN）、
+   赤い LED、下にクロームのフットスイッチ（Big Muff Page の V3 76#3 の写真）。ロゴの図案は写さない */
+.pedal-node.is-pedal.product-bigmuff {
+  --c: #c9ccd0;
+  --hi: #eef0f2;
+  --lo: #9da2a8;
+  --side: #6d7278;
+  --ink: #15161a;
+}
+
+.pedal-node.is-pedal.product-bigmuff .pedal-node-title {
+  text-transform: none;
+  letter-spacing: 0.02em;
+  font-size: 15px;
+  font-weight: 900;
+  color: #111;
+  text-shadow:
+    1px 1px 0 #c8202a,
+    -1px 0 0 #c8202a;
+}
+
+.pedal-node.is-pedal.product-bigmuff .node-led {
+  position: absolute;
+  right: 14px;
+  top: 14px;
+}
+
+.pedal-node.is-pedal.product-bigmuff .pedal-knobs-3 {
+  gap: 0 2px;
+}
+
+.pedal-node.is-pedal.product-bigmuff .pedal-knob-svg {
+  width: 28px;
+  height: 28px;
+}
+
+.pedal-node.is-pedal.product-bigmuff .pedal-knob-skirt {
+  fill: #121214;
+  r: 14px;
+}
+
+.pedal-node.is-pedal.product-bigmuff .pedal-knob-cap {
+  fill: #1d1d20;
+  stroke: #3a3a40;
+  stroke-width: 0.7;
+  r: 10px;
+}
+
+.pedal-node.is-pedal.product-bigmuff .pedal-knob-pointer {
+  stroke: #f2f2f2;
+  stroke-width: 2;
+}
+
+.pedal-node.is-pedal.product-bigmuff .pedal-knob-label {
+  font-size: 5.4px;
+  letter-spacing: 0.02em;
+  fill: #c8202a;
+  font-weight: 700;
+}
+
+.pedal-node.is-pedal.product-bigmuff .pedal-node-load {
+  background: rgba(20, 22, 26, 0.75);
+  color: #f2f2f2;
+}

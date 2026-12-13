@@ -68,12 +68,27 @@ export function ModifyModal({
     [schematic, selectedPartId],
   );
 
+  // 回路図の 2 つ以上のパーツにまたがるプリセット（年代違いの定数など）は、パーツごとの候補に混ぜず
+  // 回路図の上に「回路ごと替える」として出す
+  const groupPresets = useMemo(() => {
+    if (!schematic || isReadOnly) return [];
+    return modPresets.filter((preset) => {
+      const keys = Object.keys(preset.values);
+      const touched = schematic.parts.filter((part) =>
+        part.paramIds.some((id) => keys.includes(id)),
+      );
+      return touched.length > 1;
+    });
+  }, [schematic, isReadOnly, modPresets]);
+
   const selectedPartPresets = useMemo(() => {
     if (!selectedPart) return [];
-    return modPresets.filter((preset) =>
-      Object.keys(preset.values).some((k) => selectedPart.paramIds.includes(k)),
+    return modPresets.filter(
+      (preset) =>
+        !groupPresets.includes(preset) &&
+        Object.keys(preset.values).some((k) => selectedPart.paramIds.includes(k)),
     );
-  }, [modPresets, selectedPart]);
+  }, [modPresets, groupPresets, selectedPart]);
 
   const selectedPartSpecs = useMemo(() => {
     if (!selectedPart) return [];
@@ -188,6 +203,25 @@ export function ModifyModal({
                     </span>
                   </div>
                 )}
+                {groupPresets.length > 0 && (
+                  <div className="mod-part-section mod-group-presets">
+                    <div className="section-caption">回路ごと替える</div>
+                    <div className="chips">
+                      {groupPresets.map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          className={`chip ${
+                            presetMatches(preset, currentValues, specMap) ? "sel" : ""
+                          }`}
+                          onClick={() => onApplyPreset(node.id, preset.values)}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <Diagram
                   selectedPartId={selectedPartId}
                   onSelectPart={handleSelectPart}
@@ -285,7 +319,8 @@ export function ModifyModal({
                     {isReadOnly
                       ? (schematic.hint ??
                         `光っている部品（${schematic.parts.map((p) => p.ref).join(" / ")}）をタップすると、働きと詳細を確認できる。`)
-                      : `光っている部品（${schematic.parts.map((p) => p.ref).join(" / ")}）をタップすると、パーツの候補や細かい定数を調整できる。`}
+                      : (schematic.hint ??
+                        `光っている部品（${schematic.parts.map((p) => p.ref).join(" / ")}）をタップすると、パーツの候補や細かい定数を調整できる。`)}
                   </div>
                 )}
               </div>

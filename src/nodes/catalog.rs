@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use vertfx_dsp::circuits::bd2::Bd2;
+use vertfx_dsp::circuits::bigmuff::{BigMuff, BigMuffKnobs, BigMuffMods, PART_COUNT};
 use vertfx_dsp::circuits::deluxe::{Deluxe, DeluxeKnobs};
 use vertfx_dsp::circuits::dm2::{Dm2, Dm2Knobs};
 use vertfx_dsp::circuits::dumbloid::{Dumbloid, DumbloidKnobs};
@@ -24,15 +25,15 @@ use vertfx_dsp::nam::NamModel;
 use vertfx_dsp::spring::{Spring, SpringKnobs};
 
 use super::impls::{
-    Bd2Node, CabEqNode, DelayNode, DeluxeNode, Dm2Node, DumbloidNode, IrNode, JanRayNode,
-    MonicaNode, NamNode, OctaviaNode, ReverbNode, SpringNode, StellaNode, Ts808Node, XoticNode,
-    ZendriveNode,
+    Bd2Node, BigMuffNode, CabEqNode, DelayNode, DeluxeNode, Dm2Node, DumbloidNode, IrNode,
+    JanRayNode, MonicaNode, NamNode, OctaviaNode, ReverbNode, SpringNode, StellaNode, Ts808Node,
+    XoticNode, ZendriveNode,
 };
 use super::params::{
-    ACBOOSTER_PARAMS, BBPREAMP_PARAMS, BD2_PARAMS, DELAY_PARAMS, DELUXE_PARAMS, DM2_PARAMS,
-    DUMBLOID_PARAMS, INPUT_PARAMS, JANRAY_PARAMS, MONICA_PARAMS, NAM_PARAMS, OCTAVIA_PARAMS,
-    OUTPUT_PARAMS, RCBOOSTER_PARAMS, REVERB_PARAMS, SPRING_PARAMS, STELLA_PARAMS, SWITCHER_PARAMS,
-    TS808_PARAMS, ZENDRIVE_PARAMS,
+    ACBOOSTER_PARAMS, BBPREAMP_PARAMS, BD2_PARAMS, BIGMUFF_PARAMS, DELAY_PARAMS, DELUXE_PARAMS,
+    DM2_PARAMS, DUMBLOID_PARAMS, INPUT_PARAMS, JANRAY_PARAMS, MONICA_PARAMS, NAM_PARAMS,
+    OCTAVIA_PARAMS, OUTPUT_PARAMS, RCBOOSTER_PARAMS, REVERB_PARAMS, SPRING_PARAMS, STELLA_PARAMS,
+    SWITCHER_PARAMS, TS808_PARAMS, ZENDRIVE_PARAMS, bigmuff_unit_scale,
 };
 use super::presets::{Preset, presets_of};
 use super::{AMP_PREROLL_SEC, NodeDsp, ParamSpec};
@@ -205,6 +206,7 @@ impl Resources {
             "zendrive" => ZENDRIVE_PARAMS,
             "dumbloid" => DUMBLOID_PARAMS,
             "octavia" => OCTAVIA_PARAMS,
+            "bigmuff" => BIGMUFF_PARAMS,
             "cab_eq" => &[],
             "reverb" => REVERB_PARAMS,
             "spring" => SPRING_PARAMS,
@@ -326,6 +328,29 @@ impl Resources {
                 oct.set_knobs(knobs);
                 oct.jump_to_target();
                 Box::new(OctaviaNode { oct, knobs })
+            }
+            "bigmuff" => {
+                let mut bm = Box::new(BigMuff::new(BASE_RATE as f64, max_block));
+                let knobs = BigMuffKnobs {
+                    volume: BIGMUFF_PARAMS[0].default,
+                    tone: BIGMUFF_PARAMS[1].default,
+                    sustain: BIGMUFF_PARAMS[2].default,
+                };
+                let part_scale: [f64; PART_COUNT] = std::array::from_fn(|i| {
+                    let p = &BIGMUFF_PARAMS[3 + i];
+                    bigmuff_unit_scale(p.unit)
+                        .unwrap_or_else(|| panic!("{} の単位 {} を SI に直せない", p.id, p.unit))
+                });
+                let mods = BigMuffMods::default();
+                bm.set_knobs(knobs);
+                bm.set_mods(mods);
+                bm.jump_to_target();
+                Box::new(BigMuffNode {
+                    bm,
+                    knobs,
+                    mods,
+                    part_scale,
+                })
             }
             "cab_eq" => {
                 let mut cab = Box::new(Cab::new());
