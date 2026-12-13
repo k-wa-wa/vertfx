@@ -1,0 +1,36 @@
+name: sd-image
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - flake.nix
+      - flake.lock
+      - nix/**
+      - Cargo.toml
+      - Cargo.lock
+      - build.rs
+      - src/**
+      - crates/**
+      - dsp/**
+      - resources/**
+      - web/**
+      - .github/workflows/sd-image.yml
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: DeterminateSystems/nix-installer-action@v23
+        with:
+          extra-conf: |
+            extra-substituters = https://nixos-raspberrypi.cachix.org
+            extra-trusted-public-keys = nixos-raspberrypi.cachix.org-1:4iMO9LXa8BqhU+Rpg6LQKiGa2lsNh/j2oiYLNOQ5sPI=
+      - uses: DeterminateSystems/magic-nix-cache-action@v15
+      - run: nix build --accept-flake-config .#packages.aarch64-linux.sdImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vertfx-raspi5-sd-image
+          path: result/sd-image/*.img*
+          if-no-files-found: error

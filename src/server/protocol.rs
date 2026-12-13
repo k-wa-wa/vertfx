@@ -107,6 +107,7 @@ pub(super) fn state_json(app: &App) -> Value {
             })
         })
         .collect();
+    let devices = app.devices.read().unwrap().clone();
     json!({
         "t": "state",
         "catalog": {
@@ -115,8 +116,9 @@ pub(super) fn state_json(app: &App) -> Value {
         },
         "graph": sh.graph.view(),
         "samples": samples,
-        "devices": app.devices,
+        "devices": devices,
         "interface": app.audio.current(),
+        "interface_error": app.audio.last_error(),
         "buffer_size": app.audio.buffer_size(),
         "audio": { "sample_rate": BASE_RATE, "channels": 1, "frame_samples": FRAME_SAMPLES, "format": "s16le", "header_bytes": 4 },
     })

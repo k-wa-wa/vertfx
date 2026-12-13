@@ -8,7 +8,7 @@ use crate::realtime::rig::MAX_CHANNELS;
 
 pub(crate) const DEVICE_PREFIX: &str = "device:";
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DeviceInfo {
     pub id: String,
     pub label: String,

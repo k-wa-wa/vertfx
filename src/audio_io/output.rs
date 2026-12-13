@@ -18,6 +18,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 use vertfx_dsp::core::BASE_RATE;
 
+use super::FailureTx;
 use super::buffer::resolve_buffer_size;
 use super::clock::{AudioTx, clock_loop, distribute};
 use super::devices::DEVICE_PREFIX;
@@ -66,38 +67,59 @@ impl Running {
     }
 }
 
+pub type FailureRx = tokio::sync::mpsc::Receiver<(u64, String)>;
+
 struct State {
     id: String,
+    epoch: u64,
     channels_in: usize,
     channels_out: usize,
     buffer_size: u32,
+    last_error: Option<String>,
     running: Option<Running>,
 }
 
 pub struct AudioManager {
     shared: Arc<Shared>,
     audio_tx: AudioTx,
+    fail_tx: FailureTx,
     state: Mutex<State>,
 }
 
 impl AudioManager {
-    pub fn new(shared: Arc<Shared>, audio_tx: AudioTx, buffer_size: u32) -> Self {
-        Self {
+    pub fn new(shared: Arc<Shared>, audio_tx: AudioTx, buffer_size: u32) -> (Self, FailureRx) {
+        let (fail_tx, fail_rx) = tokio::sync::mpsc::channel(16);
+        let mgr = Self {
             shared,
             audio_tx,
+            fail_tx,
             state: Mutex::new(State {
                 id: NO_INTERFACE.into(),
+                epoch: 0,
                 channels_in: 0,
                 channels_out: 0,
                 buffer_size: buffer_size.min(MAX_BUFFER_SIZE),
+                last_error: None,
                 running: None,
             }),
-        }
+        };
+        (mgr, fail_rx)
     }
 
     /// 今のインターフェースの id
     pub fn current(&self) -> String {
         self.state.lock().unwrap().id.clone()
+    }
+
+    /// 直近のインターフェースエラー（開けた・なしへ戻したら None）
+    pub fn last_error(&self) -> Option<String> {
+        self.state.lock().unwrap().last_error.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_open_device_for_test(&self, id: &str) {
+        let mut st = self.state.lock().unwrap();
+        st.id = id.to_string();
     }
 
     /// 今のバッファサイズ（サンプル数。0 はデバイスの既定値）
@@ -116,6 +138,24 @@ impl AudioManager {
         let mut st = self.state.lock().unwrap();
         let buffer_size = st.buffer_size;
         self.apply_selection(&mut st, id, buffer_size)
+    }
+
+    /// 再生・録音ストリームが切断等の致命的エラーを起こしたときに「なし」へ戻す
+    pub fn handle_stream_failure(&self, err_epoch: u64, msg: &str) -> bool {
+        let mut st = self.state.lock().unwrap();
+        if st.epoch != err_epoch || st.id == NO_INTERFACE {
+            return false;
+        }
+        let dev_id = st.id.clone();
+        tracing::warn!("インターフェース {dev_id} が切断またはエラーのため停止した: {msg}");
+        if let Some(r) = st.running.take() {
+            r.stop();
+        }
+        st.epoch += 1;
+        let epoch = st.epoch;
+        let buffer_size = st.buffer_size;
+        *st = self.clock_state(epoch, buffer_size, Some(msg.to_string()));
+        true
     }
 
     /// バッファサイズを変える。インターフェースを使用中なら開き直す（一瞬途切れる）
@@ -137,10 +177,12 @@ impl AudioManager {
         if let Some(r) = st.running.take() {
             r.stop();
         }
+        st.epoch += 1;
+        let epoch = st.epoch;
         let r = if id == NO_INTERFACE {
             Ok(None)
         } else if let Some(dev) = id.strip_prefix(DEVICE_PREFIX) {
-            self.start_device(dev, buffer_size).map(Some)
+            self.start_device(dev, buffer_size, epoch).map(Some)
         } else {
             Err(anyhow!("知らないインターフェース: {id}"))
         };
@@ -148,27 +190,31 @@ impl AudioManager {
             Ok(Some((running, ch_in, ch_out))) => {
                 *st = State {
                     id: id.to_string(),
+                    epoch,
                     channels_in: ch_in,
                     channels_out: ch_out,
                     buffer_size,
+                    last_error: None,
                     running: Some(running),
                 };
                 tracing::info!("インターフェース: {id}（入力 {ch_in}・出力 {ch_out} チャンネル）");
                 Ok(())
             }
             Ok(None) => {
-                *st = self.clock_state(buffer_size);
+                *st = self.clock_state(epoch, buffer_size, None);
                 tracing::info!("インターフェース: なし");
                 Ok(())
             }
             Err(e) => {
-                *st = self.clock_state(buffer_size);
-                Err(e.context(format!("インターフェース {id} を開けない。なしにした")))
+                let err = e.context(format!("インターフェース {id} を開けない。なしにした"));
+                let msg = format!("{err:#}");
+                *st = self.clock_state(epoch, buffer_size, Some(msg));
+                Err(err)
             }
         }
     }
 
-    fn clock_state(&self, buffer_size: u32) -> State {
+    fn clock_state(&self, epoch: u64, buffer_size: u32, last_error: Option<String>) -> State {
         let stop = Arc::new(AtomicBool::new(false));
         let shared = self.shared.clone();
         let tx = self.audio_tx.clone();
@@ -179,17 +225,25 @@ impl AudioManager {
             .expect("spawn audio thread");
         State {
             id: NO_INTERFACE.into(),
+            epoch,
             channels_in: 0,
             channels_out: 0,
             buffer_size,
+            last_error,
             running: Some(Running::Clock { stop, join }),
         }
     }
 
-    fn start_device(&self, dev_id: &str, buffer_size: u32) -> Result<(Running, usize, usize)> {
+    fn start_device(
+        &self,
+        dev_id: &str,
+        buffer_size: u32,
+        epoch: u64,
+    ) -> Result<(Running, usize, usize)> {
         // 入力を持つデバイスなら録音を先に始める
         let (capture, ch_in) = if input::input_channels(dev_id) > 0 {
-            let (stream, cap) = input::start_capture(dev_id, buffer_size)?;
+            let (stream, cap) =
+                input::start_capture(dev_id, buffer_size, epoch, self.fail_tx.clone())?;
             let ch = cap.channels;
             (Some((stream, cap)), ch)
         } else {
@@ -201,21 +255,24 @@ impl AudioManager {
         };
         let shared = self.shared.clone();
         let dev = dev_id.to_string();
+        let fail_tx = self.fail_tx.clone();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<usize>>();
         // cpal の Stream は Send でない環境があるので、専用スレッドで持ち続ける
         let join = std::thread::Builder::new()
             .name("audio-device".into())
-            .spawn(move || match open_output(shared, &dev, cap, buffer_size) {
-                Ok((stream, ch_out)) => {
-                    let _ = ready_tx.send(Ok(ch_out));
-                    let _ = stop_rx.recv();
-                    drop(stream);
-                }
-                Err(e) => {
-                    let _ = ready_tx.send(Err(e));
-                }
-            })?;
+            .spawn(
+                move || match open_output(shared, &dev, cap, buffer_size, epoch, fail_tx) {
+                    Ok((stream, ch_out)) => {
+                        let _ = ready_tx.send(Ok(ch_out));
+                        let _ = stop_rx.recv();
+                        drop(stream);
+                    }
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e));
+                    }
+                },
+            )?;
         let ch_out = match ready_rx.recv() {
             Ok(Ok(ch)) => ch,
             Ok(Err(e)) => {
@@ -258,6 +315,8 @@ fn open_output(
     dev_id: &str,
     capture: Option<Capture>,
     buffer_size: u32,
+    epoch: u64,
+    fail_tx: FailureTx,
 ) -> Result<(cpal::Stream, usize)> {
     let host = cpal::default_host();
     let device = host
@@ -279,9 +338,15 @@ fn open_output(
     };
     let engine = Engine::new(shared.clone(), capture);
     let stream = match default.sample_format() {
-        cpal::SampleFormat::F32 => build::<f32>(&device, config, channels, engine, shared)?,
-        cpal::SampleFormat::I16 => build::<i16>(&device, config, channels, engine, shared)?,
-        cpal::SampleFormat::I32 => build::<i32>(&device, config, channels, engine, shared)?,
+        cpal::SampleFormat::F32 => {
+            build::<f32>(&device, config, channels, engine, shared, epoch, fail_tx)?
+        }
+        cpal::SampleFormat::I16 => {
+            build::<i16>(&device, config, channels, engine, shared, epoch, fail_tx)?
+        }
+        cpal::SampleFormat::I32 => {
+            build::<i32>(&device, config, channels, engine, shared, epoch, fail_tx)?
+        }
         other => bail!("この出力デバイスのサンプル形式 {other} には対応していない"),
     };
     stream.play()?;
@@ -299,13 +364,15 @@ fn build<T>(
     channels: usize,
     mut engine: Engine,
     shared: Arc<Shared>,
+    epoch: u64,
+    fail_tx: FailureTx,
 ) -> Result<cpal::Stream>
 where
     T: SizedSample + FromSample<f32>,
 {
     // コールバックの中で確保しないよう、先に取っておく（長いコールバックは分けて回す）
     let mut buf = vec![0f32; MAX_BLOCK * 8 * channels];
-    let err_fn = |e: cpal::Error| tracing::warn!("出力ストリームのエラー: {e}");
+    let err_fn = move |e: cpal::Error| super::report_stream_error(&e, "出力", epoch, &fail_tx);
     Ok(device.build_output_stream(
         config,
         move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
@@ -363,7 +430,7 @@ mod tests {
         let graph = GraphStore::load(None, res, samples, MAX_BLOCK).unwrap();
         let shared = Arc::new(Shared::new(graph));
         let (tx, _) = broadcast::channel(4);
-        let audio = AudioManager::new(shared, tx, 128);
+        let (audio, _fail_rx) = AudioManager::new(shared, tx, 128);
         assert_eq!(audio.buffer_size(), 128);
 
         audio.set_buffer_size(64).unwrap();
@@ -371,5 +438,66 @@ mod tests {
 
         audio.set_buffer_size(99999).unwrap();
         assert_eq!(audio.buffer_size(), MAX_BUFFER_SIZE);
+    }
+
+    #[test]
+    fn failed_selection_records_error_and_falls_back_to_none() {
+        let res = Arc::new(Resources {
+            nams: vec![],
+            irs: vec![],
+        });
+        let samples = Arc::new(vec![Arc::new(Sample {
+            name: "s".into(),
+            path: PathBuf::from("s"),
+            frames: vec![0.0; 128],
+            source_rate: 48000,
+            source_channels: 1,
+        })]);
+        let graph = GraphStore::load(None, res, samples, MAX_BLOCK).unwrap();
+        let shared = Arc::new(Shared::new(graph));
+        let (tx, _) = broadcast::channel(4);
+        let (audio, _fail_rx) = AudioManager::new(shared, tx, 128);
+
+        let err = audio.select("device:missing-interface").unwrap_err();
+        assert!(err.to_string().contains("開けない"));
+        assert_eq!(audio.current(), "none");
+        assert!(audio.last_error().is_some());
+
+        audio.select("none").unwrap();
+        assert_eq!(audio.current(), "none");
+        assert!(audio.last_error().is_none());
+    }
+
+    #[test]
+    fn handle_stream_failure_falls_back_to_none_and_ignores_stale_gen() {
+        let res = Arc::new(Resources {
+            nams: vec![],
+            irs: vec![],
+        });
+        let samples = Arc::new(vec![Arc::new(Sample {
+            name: "s".into(),
+            path: PathBuf::from("s"),
+            frames: vec![0.0; 128],
+            source_rate: 48000,
+            source_channels: 1,
+        })]);
+        let graph = GraphStore::load(None, res, samples, MAX_BLOCK).unwrap();
+        let shared = Arc::new(Shared::new(graph));
+        let (tx, _) = broadcast::channel(4);
+        let (audio, _fail_rx) = AudioManager::new(shared, tx, 128);
+
+        {
+            let mut st = audio.state.lock().unwrap();
+            *st = audio.clock_state(7, 128, None);
+            st.id = "device:dummy".into();
+        }
+        assert!(!audio.handle_stream_failure(6, "stale"));
+        assert_eq!(audio.current(), "device:dummy");
+
+        assert!(audio.handle_stream_failure(7, "unplugged"));
+        assert_eq!(audio.current(), "none");
+        assert_eq!(audio.last_error().as_deref(), Some("unplugged"));
+        // 同じ世代に対する 2 回目の通知は無視する
+        assert!(!audio.handle_stream_failure(7, "unplugged again"));
     }
 }

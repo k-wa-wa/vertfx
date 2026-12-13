@@ -12,6 +12,7 @@ use cpal::{FromSample, SizedSample};
 
 use vertfx_dsp::core::BASE_RATE;
 
+use super::FailureTx;
 use super::buffer::resolve_buffer_size;
 use crate::realtime::rig::{Capture, MAX_CHANNELS};
 
@@ -46,24 +47,31 @@ pub fn input_channels(dev_id: &str) -> usize {
 }
 
 /// 録音を始める。ストリームと、Rig へ渡す受け口を返す
-pub fn start_capture(dev_id: &str, buffer_size: u32) -> Result<(CaptureStream, Capture)> {
+pub fn start_capture(
+    dev_id: &str,
+    buffer_size: u32,
+    epoch: u64,
+    fail_tx: FailureTx,
+) -> Result<(CaptureStream, Capture)> {
     let dev_id = dev_id.to_string();
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let (ready_tx, ready_rx) = mpsc::channel::<Result<Capture>>();
     // cpal の Stream は Send でない環境があるので、専用スレッドで持ち続ける
     let join = std::thread::Builder::new()
         .name("audio-input".into())
-        .spawn(move || match open_stream(&dev_id, buffer_size) {
-            Ok((stream, cap)) => {
-                let _ = ready_tx.send(Ok(cap));
-                // 送り手が落ちる（CaptureStream が落ちる）まで待つ
-                let _ = stop_rx.recv();
-                drop(stream);
-            }
-            Err(e) => {
-                let _ = ready_tx.send(Err(e));
-            }
-        })?;
+        .spawn(
+            move || match open_stream(&dev_id, buffer_size, epoch, fail_tx) {
+                Ok((stream, cap)) => {
+                    let _ = ready_tx.send(Ok(cap));
+                    // 送り手が落ちる（CaptureStream が落ちる）まで待つ
+                    let _ = stop_rx.recv();
+                    drop(stream);
+                }
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e));
+                }
+            },
+        )?;
     match ready_rx.recv() {
         Ok(Ok(cap)) => Ok((
             CaptureStream {
@@ -80,7 +88,12 @@ pub fn start_capture(dev_id: &str, buffer_size: u32) -> Result<(CaptureStream, C
     }
 }
 
-fn open_stream(dev_id: &str, buffer_size: u32) -> Result<(cpal::Stream, Capture)> {
+fn open_stream(
+    dev_id: &str,
+    buffer_size: u32,
+    epoch: u64,
+    fail_tx: FailureTx,
+) -> Result<(cpal::Stream, Capture)> {
     let device =
         find_input(dev_id).ok_or_else(|| anyhow!("入力デバイスが見つからない: {dev_id}"))?;
     let default = device
@@ -99,9 +112,9 @@ fn open_stream(dev_id: &str, buffer_size: u32) -> Result<(cpal::Stream, Capture)
     // 1 秒分
     let (prod, cons) = rtrb::RingBuffer::new(BASE_RATE as usize * channels);
     let stream = match default.sample_format() {
-        cpal::SampleFormat::F32 => build::<f32>(&device, config, channels, prod)?,
-        cpal::SampleFormat::I16 => build::<i16>(&device, config, channels, prod)?,
-        cpal::SampleFormat::I32 => build::<i32>(&device, config, channels, prod)?,
+        cpal::SampleFormat::F32 => build::<f32>(&device, config, channels, prod, epoch, fail_tx)?,
+        cpal::SampleFormat::I16 => build::<i16>(&device, config, channels, prod, epoch, fail_tx)?,
+        cpal::SampleFormat::I32 => build::<i32>(&device, config, channels, prod, epoch, fail_tx)?,
         other => bail!("この入力デバイスのサンプル形式 {other} には対応していない"),
     };
     stream.play()?;
@@ -125,12 +138,14 @@ fn build<T>(
     config: cpal::StreamConfig,
     channels: usize,
     mut prod: rtrb::Producer<f32>,
+    epoch: u64,
+    fail_tx: FailureTx,
 ) -> Result<cpal::Stream>
 where
     T: SizedSample,
     f32: FromSample<T>,
 {
-    let err_fn = |e: cpal::Error| tracing::warn!("入力ストリームのエラー: {e}");
+    let err_fn = move |e: cpal::Error| super::report_stream_error(&e, "入力", epoch, &fail_tx);
     Ok(device.build_input_stream(
         config,
         move |data: &[T], _: &cpal::InputCallbackInfo| {

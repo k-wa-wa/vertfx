@@ -621,11 +621,30 @@ impl GraphStore {
             let g = self.inner.lock().unwrap();
             serde_json::to_string_pretty(&g.file).expect("配線は JSON にできる")
         };
-        let tmp = path.with_extension("json.tmp");
-        if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)) {
+        if let Err(e) = write_atomic(path, &text) {
             tracing::warn!("配線を保存できない（{}）: {e}", path.display());
         }
     }
+}
+
+fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("json.tmp");
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)?;
+    #[cfg(unix)]
+    {
+        let dir = match path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        std::fs::File::open(dir)?.sync_all()?;
+    }
+    Ok(())
 }
 
 fn make_shared(res: &Resources, samples: &[Arc<Sample>], n: &NodeDesc) -> NodeShared {
@@ -710,4 +729,39 @@ fn send(g: &mut Inner, c: Cmd) -> Result<()> {
     link.cmd
         .push(c)
         .map_err(|_| anyhow!("音声スレッドが命令を受け取れない（詰まっている）"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_writes_atomically_and_reloads() {
+        let dir = std::env::temp_dir().join(format!("vertfx-store-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("graph.json");
+
+        let res = Arc::new(Resources {
+            nams: vec![],
+            irs: vec![],
+        });
+        let samples = Arc::new(vec![Arc::new(Sample {
+            name: "s".into(),
+            path: PathBuf::from("s"),
+            frames: vec![0.0; 128],
+            source_rate: 48000,
+            source_channels: 1,
+        })]);
+
+        let store = GraphStore::load(Some(&path), res.clone(), samples.clone(), 512).unwrap();
+        store.set_buffer_size(256);
+        assert!(path.exists());
+        assert!(!path.with_extension("json.tmp").exists());
+
+        let reloaded = GraphStore::load(Some(&path), res, samples, 512).unwrap();
+        assert_eq!(reloaded.buffer_size(), Some(256));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

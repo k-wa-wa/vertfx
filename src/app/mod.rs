@@ -97,14 +97,15 @@ pub fn serve(
     let shared = Arc::new(Shared::new(graph));
     let (audio_tx, _) = broadcast::channel(256);
     let (events_tx, _) = broadcast::channel(256);
+    let (audio, fail_rx) = AudioManager::new(shared.clone(), audio_tx.clone(), initial_buffer_size);
     let app = Arc::new(App {
-        shared: shared.clone(),
-        audio: AudioManager::new(shared, audio_tx.clone(), initial_buffer_size),
+        shared,
+        audio,
         audio_tx,
         events_tx,
-        devices: list_devices(),
+        devices: std::sync::RwLock::new(list_devices()),
     });
-    // 開けなければ「なし」で回して知らせる（箱の選択は書き換えない。挿し直してサーバーを起動し直せばよい）
+    // 開けなければ「なし」で回し、数秒ごとに再試行して見えたら開く（箱の選択は書き換えない）
     if let Err(e) = app.audio.select(&interface) {
         tracing::warn!("{e:#}");
     }
@@ -112,7 +113,7 @@ pub fn serve(
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    rt.block_on(server::serve(app, listen))
+    rt.block_on(server::serve(app, listen, fail_rx))
 }
 
 pub fn render(

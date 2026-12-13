@@ -99,6 +99,8 @@ export interface ServerState {
   devices: DeviceInfo[];
   /** 今開いているインターフェース（入出力の箱が選んだチャンネルから決まる。使っていなければ none） */
   interface: string;
+  /** インターフェースを開けない・切断された理由（正常時は null / 省略） */
+  interface_error?: string | null;
   /** オーディオインターフェースのバッファサイズ（サンプル数。0 はデバイスの既定値） */
   buffer_size: number;
   audio: {

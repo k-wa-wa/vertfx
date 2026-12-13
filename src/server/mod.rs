@@ -8,8 +8,8 @@ pub mod commands;
 pub mod protocol;
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -26,7 +26,8 @@ use tokio::sync::broadcast;
 
 use self::commands::apply_command;
 use self::protocol::{Command, state_json};
-use crate::audio_io::{AudioManager, AudioPacket, DeviceInfo};
+use crate::audio_io::{AudioManager, AudioPacket, DeviceInfo, FailureRx, list_devices};
+use crate::control::NO_INTERFACE;
 use crate::control::engine::Shared;
 
 #[derive(RustEmbed)]
@@ -39,12 +40,13 @@ pub struct App {
     pub audio_tx: broadcast::Sender<Arc<AudioPacket>>,
     /// 全クライアントへ配る JSON（状態の変化と、定期的な計測値）
     pub events_tx: broadcast::Sender<String>,
-    /// 起動時に列挙したインターフェース（ALSA の列挙は遅く、ログも出すので毎回はしない）
-    pub devices: Vec<DeviceInfo>,
+    /// 使えるインターフェースの一覧（接続状況に応じて更新する）
+    pub devices: RwLock<Vec<DeviceInfo>>,
 }
 
-pub async fn serve(app: Arc<App>, addr: SocketAddr) -> Result<()> {
+pub async fn serve(app: Arc<App>, addr: SocketAddr, fail_rx: FailureRx) -> Result<()> {
     tokio::spawn(status_loop(app.clone()));
+    tokio::spawn(device_watch_loop(app.clone(), fail_rx));
     let router = Router::new()
         .route("/api/state", get(api_state))
         .route("/api/samples/{id}/original", get(api_sample_original))
@@ -110,7 +112,107 @@ async fn api_sample_original(State(app): State<Arc<App>>, Path(id): Path<usize>)
 }
 
 async fn api_state(State(app): State<Arc<App>>) -> Json<Value> {
+    reconcile_devices(&app, false).await;
     Json(state_json(&app))
+}
+
+fn needs_device_poll(app: &App) -> bool {
+    let want = app
+        .shared
+        .graph
+        .required_device()
+        .unwrap_or_else(|| NO_INTERFACE.to_string());
+    want != NO_INTERFACE && app.audio.current() != want
+}
+
+async fn refresh_devices_with<F>(app: &App, list_fn: F) -> bool
+where
+    F: FnOnce() -> Vec<DeviceInfo> + Send + 'static,
+{
+    let Ok(new_devices) = tokio::task::spawn_blocking(list_fn).await else {
+        return false;
+    };
+    let mut cur = app.devices.write().unwrap();
+    if *cur == new_devices {
+        return false;
+    }
+    *cur = new_devices;
+    true
+}
+
+async fn reconcile_devices(app: &App, force_broadcast: bool) {
+    reconcile_devices_with(app, force_broadcast, list_devices).await;
+}
+
+async fn reconcile_devices_with<F>(app: &App, force_broadcast: bool, list_fn: F)
+where
+    F: FnOnce() -> Vec<DeviceInfo> + Send + 'static,
+{
+    // デバイスを開いている間は ALSA を再列挙しない（使用中の PCM を開いて一覧がちらついたりログが出たりするのを防ぐ）
+    if app.audio.current() != NO_INTERFACE {
+        if force_broadcast {
+            let _ = app.events_tx.send(state_json(app).to_string());
+        }
+        return;
+    }
+    let mut changed = refresh_devices_with(app, list_fn).await;
+    let want = app
+        .shared
+        .graph
+        .required_device()
+        .unwrap_or_else(|| NO_INTERFACE.to_string());
+    if want != NO_INTERFACE && app.audio.current() != want {
+        let present = app.devices.read().unwrap().iter().any(|d| d.id == want);
+        if present {
+            let prev_err = app.audio.last_error();
+            let res = tokio::task::block_in_place(|| app.audio.select(&want));
+            match res {
+                Ok(()) => {
+                    tracing::info!("待機していたインターフェース {want} を開いた");
+                    changed = true;
+                }
+                Err(e) => {
+                    let msg = format!("{e:#}");
+                    if prev_err.as_deref() != Some(msg.as_str()) {
+                        tracing::warn!("{msg}");
+                        let _ = app
+                            .events_tx
+                            .send(json!({"t": "error", "message": e.to_string()}).to_string());
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    if force_broadcast || changed {
+        let _ = app.events_tx.send(state_json(app).to_string());
+    }
+}
+
+/// デバイスの抜き差しや遅れて見えた USB オーディオに追従する
+async fn device_watch_loop(app: Arc<App>, mut fail_rx: FailureRx) {
+    let mut tick = tokio::time::interval(Duration::from_secs(2));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // 起動直後は app::serve で列挙済みなので、最初の 1 拍目は飛ばす
+    tick.tick().await;
+    loop {
+        tokio::select! {
+            Some((epoch, msg)) = fail_rx.recv() => {
+                let stopped = tokio::task::block_in_place(|| app.audio.handle_stream_failure(epoch, &msg));
+                if stopped {
+                    let _ = app
+                        .events_tx
+                        .send(json!({"t": "error", "message": msg}).to_string());
+                    reconcile_devices(&app, true).await;
+                }
+            }
+            _ = tick.tick() => {
+                if needs_device_poll(&app) {
+                    reconcile_devices(&app, false).await;
+                }
+            }
+        }
+    }
 }
 
 /// 計測値を 10Hz で全クライアントに配る
@@ -168,6 +270,8 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
             }
         }
     });
+
+    reconcile_devices(&app, false).await;
 
     let _ = out_tx
         .send(Message::Text(state_json(&app).to_string().into()))
@@ -256,4 +360,103 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
     events_task.abort();
     drop(out_tx);
     let _ = send_task.await;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, RwLock};
+
+    use tokio::sync::broadcast;
+
+    use super::{App, needs_device_poll, reconcile_devices_with};
+    use crate::assets::wav::Sample;
+    use crate::audio_io::{AudioManager, DeviceInfo};
+    use crate::control::{GraphStore, Shared};
+    use crate::nodes::Resources;
+    use crate::realtime::MAX_BLOCK;
+
+    fn test_app() -> App {
+        let res = Arc::new(Resources {
+            nams: vec![],
+            irs: vec![],
+        });
+        let samples = Arc::new(vec![Arc::new(Sample {
+            name: "s".into(),
+            path: PathBuf::from("s"),
+            frames: vec![0.0; 128],
+            source_rate: 48000,
+            source_channels: 1,
+        })]);
+        let graph = GraphStore::load(None, res, samples, MAX_BLOCK).unwrap();
+        let shared = Arc::new(Shared::new(graph));
+        let (audio_tx, _) = broadcast::channel(4);
+        let (events_tx, _) = broadcast::channel(4);
+        let (audio, _fail_rx) = AudioManager::new(shared.clone(), audio_tx.clone(), 128);
+        App {
+            shared,
+            audio,
+            audio_tx,
+            events_tx,
+            devices: RwLock::new(Vec::new()),
+        }
+    }
+
+    #[tokio::test]
+    async fn reconcile_skips_enumeration_when_device_is_open() {
+        let app = test_app();
+        app.audio.set_open_device_for_test("device:hx");
+
+        let called = Arc::new(AtomicBool::new(false));
+        let called2 = called.clone();
+        reconcile_devices_with(&app, false, move || {
+            called2.store(true, Ordering::Relaxed);
+            vec![DeviceInfo {
+                id: "device:other".into(),
+                label: "Other".into(),
+                inputs: 2,
+                outputs: 2,
+            }]
+        })
+        .await;
+
+        assert!(!called.load(Ordering::Relaxed));
+        assert!(app.devices.read().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn reconcile_enumerates_when_no_device_is_open() {
+        let app = test_app();
+        let called = Arc::new(AtomicBool::new(false));
+        let called2 = called.clone();
+        reconcile_devices_with(&app, false, move || {
+            called2.store(true, Ordering::Relaxed);
+            vec![DeviceInfo {
+                id: "device:hx".into(),
+                label: "HX Stomp".into(),
+                inputs: 2,
+                outputs: 2,
+            }]
+        })
+        .await;
+
+        assert!(called.load(Ordering::Relaxed));
+        assert_eq!(app.devices.read().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn needs_device_poll_only_when_waiting_for_required_device() {
+        let app = test_app();
+        assert!(!needs_device_poll(&app));
+
+        app.shared
+            .graph
+            .set_port("n1", "ch:1@device:hx")
+            .expect("n1 is input");
+        assert!(needs_device_poll(&app));
+
+        app.audio.set_open_device_for_test("device:hx");
+        assert!(!needs_device_poll(&app));
+    }
 }
