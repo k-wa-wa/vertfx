@@ -38,20 +38,8 @@ export function TopBar({
   // タップの直後に要素が現れると、iOS の Safari がタップを押したことにしないため
   const showUnderruns = state.interface !== "none";
   // 回路を毎サンプル解く部品（DK 法）だけが未収束を数える
-  const showAmpFailures = graph.nodes.some(
-    (n) =>
-      n.kind === "deluxe" ||
-      n.kind === "ts808" ||
-      n.kind === "janray" ||
-      n.kind === "acbooster" ||
-      n.kind === "rcbooster" ||
-      n.kind === "bbpreamp" ||
-      n.kind === "stella" ||
-      n.kind === "monica" ||
-      n.kind === "zendrive" ||
-      n.kind === "dumbloid" ||
-      n.kind === "octavia",
-  );
+  const dkKinds = new Set(state.catalog.products.filter((p) => p.dk_solver).map((p) => p.id));
+  const showAmpFailures = graph.nodes.some((n) => dkKinds.has(n.kind));
   const underruns = status?.input_underruns ?? 0;
   const ampFailures = status?.amp_failures ?? 0;
 

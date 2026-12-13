@@ -1,0 +1,53 @@
+* Vemuram Jan Ray（vertfx の回路モデル src/dsp/janray.rs と突き合わせる参照回路）
+*
+* 部品の定数と接続は Coda Effects の回路図による（resources/gear/janray/model.md）。
+* 仮定:
+*   - VREF は 4.5V の理想電圧源（回路図には V+ から 9.1k のみで接地側抵抗の記載が無いため）
+*   - 内部の TRIM (10k) は中央 (5k) 固定
+*   - 電源の逆接保護ダイオードとフィルタ (100R, 47uF, 0.1uF) は入れない
+*
+* オペアンプは副回路 OPAMP（+入力, -入力, 出力）にし、ダイオードのモデル DCLIP と合わせてテストが後ろで定義する:
+*   - 実装の確認: 利得 1e5 の理想 VCVS、ダイオードは RS=0・CJO=0（モデルと同じ近似）
+*   - 近似の確認: LM4558 相当の 1 次極（GBW 3MHz）と出力電圧範囲（約 1.2V〜7.8V）、1N4148 の RS・CJO を入れた版
+*
+* ポットの抵抗（.param rgain rbass rtreble rvolt rvolb）・入力源 VIN・OPAMP 副回路・.model DCLIP はテスト（tests/spice_janray.rs）が後ろに足す。
+
+VB vref 0 4.5
+
+* 入力段
+R1 input 0 1Meg
+C1 input in_ac 0.047u
+C3 in_ac 0 22p
+R2 in_ac vref 1Meg
+
+* クリッピング段（U1A）
+C5 bass_bot vref 1u
+RBASS bass_bot bass_top {rbass}
+C4 bass_top vref 0.047u
+R3 bass_top r3_trim 680
+RTRIM r3_trim inv1 5k
+R4 bass_top inv1 9.1k
+
+R5 inv1 gain_r5 3.3k
+RGAIN gain_r5 out1 {rgain}
+D1 inv1 d1_d2 DCLIP
+D2 d1_d2 out1 DCLIP
+D3 d3_d4 inv1 DCLIP
+D4 out1 d3_d4 DCLIP
+C2 inv1 out1 47p
+XU1A in_ac inv1 out1 OPAMP
+
+* トーン段（TREBLE）と第 2 増幅段（U1B）
+RTREBLE out1 treble_r6 {rtreble}
+R6 treble_r6 tone_5 1.2k
+C6 tone_5 0 0.047u
+
+XU1B tone_5 inv2 out2 OPAMP
+R7 inv2 vref 3.3k
+R8 inv2 out2 3.3k
+C7 inv2 out2 150p
+
+* 出力段（VOLUME）
+C8 out2 c8_vol 1u
+RVOLT c8_vol out {rvolt}
+RVOLB out 0 {rvolb}

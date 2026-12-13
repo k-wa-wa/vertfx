@@ -1,0 +1,10 @@
+[[product]]
+id = "ts808"
+name = "TS808"
+subtitle = "Ibanez Tube Screamer · DK 法の回路モデル"
+genre = "drive"
+order = 20
+knob_order = ["drive", "level", "tone"]
+knob_layout = "tri"
+knob_ticks = "dots"
+dk_solver = true

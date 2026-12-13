@@ -48,21 +48,11 @@ function groupRuleFor(p: Product): GroupRule | undefined {
 
 /** 各機材の元の描画サイズ（PedalNode / SwitcherNode の CSS と合わせる） */
 function previewRawSize(p: Product): { w: number; h: number } {
-  if (p.id === "switcher") return { w: 380, h: 196 };
-  if (p.id === "janray" || p.id === "dumbloid") return { w: 132, h: 236 };
-  if (
-    p.id === "acbooster" ||
-    p.id === "rcbooster" ||
-    p.id === "bbpreamp" ||
-    p.id === "stella" ||
-    p.id === "zendrive"
-  ) {
-    return { w: 132, h: 224 };
-  }
+  if (p.preview_size) return { w: p.preview_size[0], h: p.preview_size[1] };
   if (p.genre === "drive" || p.genre === "space") return { w: 132, h: 200 };
   if (p.genre === "amp") return { w: 204, h: 160 };
   if (p.genre === "cab" && getCabSkin(p) === "marshall") return { w: 176, h: 162 };
-  if (p.genre === "cab" && p.id !== "cab_eq") return { w: 152, h: 152 };
+  if (p.genre === "cab") return { w: 152, h: 152 };
   return { w: 184, h: 94 };
 }
 

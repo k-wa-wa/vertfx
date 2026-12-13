@@ -1,0 +1,8 @@
+/* リバーブ: 藍 */
+.pedal-node.is-pedal.product-reverb {
+  --c: #3d3f86;
+  --hi: #6466b4;
+  --lo: #2a2c63;
+  --side: #191a40;
+  --ink: #eef0ff;
+}

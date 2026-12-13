@@ -1,0 +1,6 @@
+[[product]]
+id = "nam:*"
+name = "{name}"
+subtitle = "NAM（{architecture}）"
+genre = "amp"
+order = 100

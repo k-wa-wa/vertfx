@@ -1,0 +1,9 @@
+[[product]]
+id = "janray"
+name = "Jan Ray"
+subtitle = "Vemuram · DK 法の回路モデル"
+genre = "drive"
+order = 30
+knob_order = ["volume", "gain", "bass", "treble"]
+preview_size = [132, 236]
+dk_solver = true

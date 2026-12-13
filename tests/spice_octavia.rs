@@ -1,10 +1,10 @@
-//! Octavia の回路モデル（src/dsp/octavia.rs）を、ngspice で解いた参照回路（spice/octavia.cir）と突き合わせる。
+//! Octavia の回路モデル（src/dsp/octavia.rs）を、ngspice で解いた参照回路（resources/gear/octavia/octavia.cir）と突き合わせる。
 //!
 //! 突き合わせは 2 段に分ける。
 //! - 実装の確認（Variant::Ideal）: 参照回路もモデルと同じ近似（理想トランス + Lp 570mH + 巻線抵抗、
 //!   寄生容量・直列抵抗無しの BJT と CJO 無しの 1N34A）で解く。配線や式を間違えると、ここで外れる。
 //! - 近似の確認（Variant::Real）: 結合インダクタ（k=0.99）と寄生容量・RB/RC/RE/TR/TF 付き BJT、
-//!   CJO 付き 1N34A にした参照回路と比べ、近似による差が docs/octavia-model.md に書いた範囲に収まっていることを確かめる。
+//!   CJO 付き 1N34A にした参照回路と比べ、近似による差が resources/gear/octavia/model.md に書いた範囲に収まっていることを確かめる。
 //!
 //! ngspice は `nix develop` に入っている。無ければ失敗する（黙って飛ばさない）。
 
@@ -108,8 +108,8 @@ fn run_spice(
     name: &str,
 ) -> Vec<Vec<f64>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let template =
-        std::fs::read_to_string(root.join("spice/octavia.cir")).expect("spice/octavia.cir");
+    let template = std::fs::read_to_string(root.join("resources/gear/octavia/octavia.cir"))
+        .expect("resources/gear/octavia/octavia.cir");
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("spice_octavia");
     std::fs::create_dir_all(&dir).unwrap();
     let name = format!("{name}_{variant:?}");

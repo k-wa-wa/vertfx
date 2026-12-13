@@ -1,0 +1,6 @@
+[[product]]
+id = "delay"
+name = "ディレイ"
+subtitle = "最大 2 秒 · 繰り返すたびに高域が落ちる"
+genre = "space"
+order = 160

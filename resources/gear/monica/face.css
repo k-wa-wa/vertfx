@@ -1,0 +1,57 @@
+/* Virtues monica（推定）: 黒筐体、白文字・黒つまみ・緑 LED・逆三角形 3 つまみ */
+.pedal-node.is-pedal.product-monica {
+  --c: #1c1e22;
+  --hi: #2f333a;
+  --lo: #121417;
+  --side: #08090a;
+  --ink: #f4f6f8;
+}
+
+.pedal-node.is-pedal.product-monica .pedal-node-title {
+  text-transform: none;
+  letter-spacing: 0.08em;
+}
+
+.pedal-node.is-pedal.product-monica .node-led {
+  position: absolute;
+  left: 50%;
+  top: 37px;
+  transform: translateX(-50%);
+  background: radial-gradient(circle at 40% 35%, #19442a, #08180e);
+}
+
+.pedal-node.is-pedal.product-monica .node-led.on {
+  background: radial-gradient(circle at 40% 35%, #e6fff0, #34e87a 55%, #0c9c46);
+  box-shadow:
+    0 0 0 1.5px #b9c0c7,
+    0 0 0 2.5px rgba(0, 0, 0, 0.35),
+    0 0 10px 3px rgba(52, 232, 122, 0.65);
+}
+
+.pedal-node.is-pedal.product-monica .pedal-face {
+  margin-top: 8px;
+}
+
+.pedal-node.is-pedal.product-monica .pedal-knobs-tri {
+  gap: 2px 6px;
+}
+
+.pedal-node.is-pedal.product-monica .pedal-knob-svg {
+  width: 31px;
+  height: 31px;
+}
+
+.pedal-node.is-pedal.product-monica .pedal-knobs-tri .pedal-knob:nth-child(3) {
+  margin-top: -2px;
+}
+
+.pedal-node.is-pedal.product-monica .pedal-knob-label {
+  font-size: 6.5px;
+  letter-spacing: 0.05em;
+  opacity: 0.92;
+}
+
+.pedal-node.is-pedal.product-monica .pedal-node-load {
+  background: rgba(244, 246, 248, 0.16);
+  color: #f4f6f8;
+}

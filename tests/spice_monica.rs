@@ -1,4 +1,4 @@
-//! Virtues monica（推定回路: src/dsp/monica.rs）を、ngspice で解いた参照回路（spice/monica.cir）と突き合わせる。
+//! Virtues monica（推定回路: src/dsp/monica.rs）を、ngspice で解いた参照回路（resources/gear/monica/monica.cir）と突き合わせる。
 //!
 //! 公開回路図が存在しないため、実物との比較（近似の確認）は行わず、推定回路の参照ネットリストとの一致
 //! （実装の確認）を GAIN・TONE・LOW BOOST の端と中央の組み合わせを含めて厳しい基準で検証する。
@@ -31,8 +31,8 @@ const HARMONIC_TOL_DB: f64 = 0.3;
 
 fn run_spice(k: MonicaKnobs, vin: &str, analysis: &str, name: &str) -> Vec<Vec<f64>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let template =
-        std::fs::read_to_string(root.join("spice/monica.cir")).expect("spice/monica.cir");
+    let template = std::fs::read_to_string(root.join("resources/gear/monica/monica.cir"))
+        .expect("resources/gear/monica/monica.cir");
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("spice_monica");
     std::fs::create_dir_all(&dir).unwrap();
     let data = dir.join(format!("{name}.txt"));

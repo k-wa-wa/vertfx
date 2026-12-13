@@ -1,4 +1,4 @@
-//! Dumbloid Special の回路モデル（src/dsp/dumbloid.rs）を、ngspice で解いた参照回路（spice/dumbloid.cir）と突き合わせる。
+//! Dumbloid Special の回路モデル（src/dsp/dumbloid.rs）を、ngspice で解いた参照回路（resources/gear/dumbloid/dumbloid.cir）と突き合わせる。
 //!
 //! 突き合わせは 2 段に分ける。
 //! - 実装の確認（Variant::Ideal）: 参照回路もモデルと同じ近似（理想 VCVS エミッタフォロワ、
@@ -6,7 +6,7 @@
 //!   配線や式を間違えると、ここで外れる。基準は厳しい。
 //! - 近似の確認（Variant::Real）: 実物の BC548B トランジスタ（Q1・Q2）、OPA2134 相当の GBW 8MHz、
 //!   LED の RS・CJO、1N5817＋10k 分圧電源を入れた参照回路と比べ、近似による差が
-//!   docs/dumbloid-model.md に書いた範囲に収まっていることを確かめる。
+//!   resources/gear/dumbloid/model.md に書いた範囲に収まっていることを確かめる。
 //!
 //! ngspice は `nix develop` に入っている。無ければ失敗する（黙って飛ばさない）。
 
@@ -151,8 +151,8 @@ fn run_spice(
     name: &str,
 ) -> Vec<Vec<f64>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let template =
-        std::fs::read_to_string(root.join("spice/dumbloid.cir")).expect("spice/dumbloid.cir");
+    let template = std::fs::read_to_string(root.join("resources/gear/dumbloid/dumbloid.cir"))
+        .expect("resources/gear/dumbloid/dumbloid.cir");
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("spice_dumbloid");
     std::fs::create_dir_all(&dir).unwrap();
     let name = format!("{name}_{variant:?}");

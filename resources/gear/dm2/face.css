@@ -1,0 +1,82 @@
+/* DM-2: 深いワインレッド（あずき色）、白い文字。横一列 3 つの黒×臙脂つまみ、下半分は平らな黒いゴムの踏み板 */
+.pedal-node.is-pedal.product-dm2 {
+  --c: #8e1e2c;
+  --hi: #b53444;
+  --lo: #68131d;
+  --side: #410a10;
+  --ink: #f7f4ee;
+}
+
+/* つまみと重ならないよう、題字の右に置く */
+.pedal-node.is-pedal.product-dm2 .node-led {
+  position: absolute;
+  right: 16px;
+  top: 18px;
+}
+
+.pedal-node.is-pedal.product-dm2 .pedal-face {
+  margin-top: 10px;
+}
+
+.pedal-node.is-pedal.product-dm2 .pedal-knobs-3 {
+  gap: 0 2px;
+}
+
+.pedal-node.is-pedal.product-dm2 .pedal-knob {
+  gap: 3px;
+}
+
+.pedal-node.is-pedal.product-dm2 .pedal-knob-svg {
+  width: 26px;
+  height: 26px;
+}
+
+.pedal-node.is-pedal.product-dm2 .pedal-knob-skirt {
+  fill: #111316;
+  r: 14px;
+}
+
+.pedal-node.is-pedal.product-dm2 .pedal-knob-cap {
+  fill: #241014;
+  stroke: #491b24;
+  stroke-width: 0.7;
+  r: 9.5px;
+}
+
+.pedal-node.is-pedal.product-dm2 .pedal-knob-pointer {
+  stroke: #f7f4ee;
+  stroke-width: 2;
+}
+
+.pedal-node.is-pedal.product-dm2 .pedal-knob-label {
+  font-size: 5.2px;
+  letter-spacing: 0.01em;
+  opacity: 0.96;
+}
+
+.pedal-node.is-pedal.product-dm2 .pedal-footswitch {
+  height: 86px;
+  margin: auto -12px 0;
+  border-radius: 0 0 12px 12px;
+  background: linear-gradient(180deg, #a62b3a, var(--c) 26%, var(--lo));
+  box-shadow:
+    0 -1px 0 rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.3);
+}
+
+.pedal-node.is-pedal.product-dm2 .pedal-footswitch-cap {
+  width: 84%;
+  height: 60px;
+  border-radius: 5px;
+  clip-path: none;
+  background: linear-gradient(180deg, #22252a, #141619);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 1px 0 rgba(255, 255, 255, 0.14),
+    0 0 0 1px rgba(0, 0, 0, 0.55);
+}
+
+.pedal-node.is-pedal.product-dm2 .pedal-footswitch-cap::after {
+  content: none;
+}

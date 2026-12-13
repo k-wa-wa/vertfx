@@ -1,6 +1,6 @@
 import { createContext, memo, useContext, useRef } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
-import type { DeviceInfo, GraphNode, ParamSpec, Product, Status } from "./api";
+import type { DeviceInfo, GraphNode, KnobTicks, ParamSpec, Product, Status } from "./api";
 import { getAmpSkin, getCabSkin, getGearDisplayName, getGearNameParts } from "./gearLooks";
 import { formatInputPort, formatOutputPort, genreToneClass, parsePort, toNorm } from "./params";
 
@@ -107,27 +107,10 @@ function formatLoad(load: number): string {
   return `${Math.round(pct)}%`;
 }
 
-/** 実機の並び順に合わせてつまみを並べる（未指定の製品や未知の項目は定義順） */
-const PEDAL_KNOB_ORDER: Record<string, readonly string[]> = {
-  bd2: ["level", "gain", "tone"],
-  ts808: ["drive", "level", "tone"],
-  janray: ["volume", "gain", "bass", "treble"],
-  acbooster: ["gain", "treble", "volume", "bass"],
-  rcbooster: ["gain", "treble", "volume", "bass"],
-  bbpreamp: ["gain", "treble", "volume", "bass"],
-  stella: ["volume", "gain", "treble", "bass"],
-  spring: ["dwell", "mix", "tone"],
-  monica: ["volume", "gain", "tone"],
-  zendrive: ["volume", "gain", "tone", "voice"],
-  dumbloid: ["drive", "accent", "tone", "volume"],
-  dm2: ["repeat_rate", "intensity", "echo"],
-  octavia: ["boost", "volume"],
-};
-
 function visiblePedalParams(product: Product | undefined): ParamSpec[] {
   if (!product) return [];
   const visible = product.params.filter((p) => !p.advanced && p.display !== "switch");
-  const order = PEDAL_KNOB_ORDER[product.id];
+  const order = product.knob_order;
   if (!order) return visible;
   const rank = new Map(order.map((id, i) => [id, i]));
   return [...visible].sort(
@@ -135,8 +118,8 @@ function visiblePedalParams(product: Product | undefined): ParamSpec[] {
   );
 }
 
-function pedalKnobGridClass(productId: string, count: number): string {
-  if (productId === "ts808" || productId === "bd2" || productId === "monica") {
+function pedalKnobGridClass(product: Product | undefined, count: number): string {
+  if (product?.knob_layout === "tri") {
     return "pedal-knobs-tri";
   }
   if (count <= 1) return "pedal-knobs-1";
@@ -181,8 +164,6 @@ export function PedalDefs() {
     </svg>
   );
 }
-
-type KnobTicks = "none" | "dots" | "numbers";
 
 /** 270 度目盛り弧（7 時半〜4 時半、中心 18,18、半径 16.2） */
 const KNOB_TICK_ARC = "M 6.54 29.46 A 16.2 16.2 0 1 1 29.46 29.46";
@@ -309,7 +290,7 @@ function PedalBox({
   const skinClass =
     ampSkin !== "default" ? `amp-${ampSkin}` : cabSkin !== "default" ? `cab-${cabSkin}` : "";
   const productClass =
-    (isPedal || productId === "deluxe") && productId
+    (isPedal || isAmp) && productId
       ? `product-${productId.replace(/[^a-z0-9_-]/gi, "-")}`
       : "";
   const knobParams = isPedal || isAmp ? visiblePedalParams(product) : [];
@@ -317,21 +298,18 @@ function PedalBox({
     ? (product?.params ?? []).filter((p) => !p.advanced && p.display === "switch")
     : [];
   const knobTicks: KnobTicks =
-    productId === "ts808" ? "dots" : ampSkin === "fender" ? "numbers" : "none";
+    product?.knob_ticks ?? (ampSkin === "fender" ? "numbers" : "none");
 
   const nameParts = product ? getGearNameParts(product) : undefined;
   const title =
-    productId === "stella"
-      ? "Stella"
-      : productId === "monica"
-        ? "monica"
-        : product
-          ? getGearDisplayName(product)
-          : isInput
-            ? "入力"
-            : isOutput
-              ? "出力"
-              : node.kind;
+    product?.face_title ??
+    (product
+      ? getGearDisplayName(product)
+      : isInput
+        ? "入力"
+        : isOutput
+          ? "出力"
+          : node.kind);
   const hasTopHandle = isAmp || cabSkin === "marshall";
   const hasAmpBadge = ampSkin === "fender" || ampSkin === "marshall";
   const headLabel =
@@ -506,7 +484,7 @@ function PedalBox({
         ) : isPedal ? (
           <div className="pedal-stomp">
             <div className="pedal-face">
-              <div className={`pedal-knobs ${pedalKnobGridClass(productId, knobParams.length)}`}>
+              <div className={`pedal-knobs ${pedalKnobGridClass(product, knobParams.length)}`}>
                 {knobParams.map((p) => (
                   <PedalKnob
                     key={p.id}

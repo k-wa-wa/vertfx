@@ -1,6 +1,6 @@
 //! BOSS DM-2 Analog Delay の回路モデル（`src/dsp/dm2.rs`）。
 //!
-//! BOSS DM-2 Service Notes（ET5214-510）と Aion FX Amethyst（DM-2 復刻）の部品定数による（出典と仮定は docs/dm2-model.md）。
+//! BOSS DM-2 Service Notes（ET5214-510）と Aion FX Amethyst（DM-2 復刻）の部品定数による（出典と仮定は resources/gear/dm2/model.md）。
 //! 構成:
 //!   入力バッファ（Q1）─┬─ 原音（Dry）─────────────────────────────────────────┬─→ 出力（Dry + ECHO·Wet）
 //!                      └─ 帰還加算 ─→ 前段フィルタ（IC1A・Q2）→ コンプレッサー（NE570）
@@ -32,7 +32,7 @@ pub const BBD_CELLS: usize = BBD_STAGES / 2;
 /// 実機の仕様上の遅延時間範囲（REPEAT RATE 最大=20ms、最小=300ms）
 pub const MIN_DELAY_SEC: f64 = 0.020;
 pub const MAX_DELAY_SEC: f64 = 0.300;
-/// MN3005 の飽和レベル（V。15V 時 1.0Vrms@THD2.5% を 9V 電源へ換算した目安からの仮定。docs/dm2-model.md）
+/// MN3005 の飽和レベル（V。15V 時 1.0Vrms@THD2.5% を 9V 電源へ換算した目安からの仮定。resources/gear/dm2/model.md）
 pub const BBD_VSAT: f64 = 1.5;
 
 /// NE570 コンパンダの基準電圧と包絡線時定数（R_rect=10k, C_rect=220n → 2.2ms）

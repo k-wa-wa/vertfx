@@ -1,0 +1,10 @@
+[[product]]
+id = "stella"
+name = "Stella（推定）"
+face_title = "Stella"
+subtitle = "Virtues Stella を想定した推定回路・RAT 系"
+genre = "drive"
+order = 50
+knob_order = ["volume", "gain", "treble", "bass"]
+preview_size = [132, 224]
+dk_solver = true

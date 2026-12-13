@@ -1,6 +1,6 @@
 //! Vemuram Jan Ray を、回路図の部品定数から DK 法（`dk.rs`）で解く。
 //!
-//! 回路図は Coda Effects の解析記事・製作記事による（出典と仮定・近似は docs/janray-model.md）。
+//! 回路図は Coda Effects の解析記事・製作記事による（出典と仮定・近似は resources/gear/janray/model.md）。
 //! 入力段 → クリッピング段（U1A 非反転増幅・BASS・帰還に 1N4148×4 対称クリップ）
 //! → TREBLE ローパス → 第 2 増幅段（U1B 2 倍増幅）→ VOLUME を、
 //! 一つの回路として 4 倍オーバーサンプリング（192kHz）で解く。
