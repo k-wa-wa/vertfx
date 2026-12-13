@@ -71,6 +71,7 @@
   "samples": [ { "id": 0, "name": "riff1", "duration": 16.8, … } ],
   "devices": [ { "id": "device:…", "label": "…", "inputs": 2, "outputs": 2 } ],  // 起動時に列挙したインターフェース
   "interface": "none",                 // 今開いているインターフェース（箱が選んだチャンネルから決まる）
+  "buffer_size": 128,                  // オーディオインターフェースのバッファサイズ（サンプル数。0 はデバイスの既定値）
   "audio": { "sample_rate": 48000, "channels": 1, "frame_samples": 480, "format": "s16le", "header_bytes": 4 }
 }
 ```
@@ -124,6 +125,7 @@ Graph:
 | ループ区間 | `{ t: "loop", id, start, end }`（秒。end 0 は最後まで） | 計測値に出る |
 | 位置 | `{ t: "seek", id, pos }`（秒） | 計測値に出る |
 | 聴く | `{ t: "listen", on, out? }`（out はブラウザ出力のノード id。省くと最初のブラウザ出力） | — |
+| バッファサイズ | `{ t: "set_buffer_size", size }`（サンプル数。0 はデバイスの既定値） | `{ t: "state", … }` |
 
 失敗したときは、送った端末へ `{ t: "error", message }` を返す（ループになるケーブル、2 台目のインターフェース、範囲外のチャンネル、開けないインターフェースなど）。
 
