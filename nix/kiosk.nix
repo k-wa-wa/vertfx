@@ -75,6 +75,11 @@ in
   # Pi 5 の GPU（v3d）と Wayland（cage）に必要なグラフィックス環境を有効化する
   hardware.graphics.enable = true;
 
+  # UI は日本語なので、キオスクの Chromium 用に CJK のフォントを入れる（既定ではフォントが 1 つも無い）。
+  # iPad のヒラギノに近い見た目にするため Noto Sans CJK にする（IPAex より大きいが 62 MB 程度）
+  fonts.packages = [ pkgs.noto-fonts-cjk-sans ];
+  fonts.fontconfig.defaultFonts.sansSerif = [ "Noto Sans CJK JP" ];
+
   # キオスク表示専用の一般ユーザー
   users.users.kiosk = {
     isNormalUser = true;

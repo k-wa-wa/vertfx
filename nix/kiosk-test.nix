@@ -49,6 +49,10 @@ pkgs.testers.runNixOSTest {
     assert "--ozone-platform=wayland" in cmdline, f"missing --ozone-platform=wayland in {cmdline}"
     assert "http://localhost:8787" in cmdline, f"missing URL in {cmdline}"
 
+    # キオスクの日本語表示に使う CJK フォントが既定の sans-serif になっていることを確かめる
+    sans = pi.succeed("${pkgs.fontconfig.bin}/bin/fc-match -f '%{family}' 'sans-serif:lang=ja'")
+    assert "Noto Sans CJK JP" in sans, f"unexpected sans-serif font: {sans}"
+
     # vertfx-tty が tty2 に移っていることを確かめる
     tty_path = pi.succeed("systemctl show -p TTYPath --value vertfx-tty.service").strip()
     assert tty_path == "/dev/tty2", f"expected /dev/tty2, got {tty_path}"
