@@ -1,0 +1,6 @@
+# preview 隔離ガードレール（preview-network-policy.yaml）の対象にしないため、
+# pod-security.kubernetes.io/enforce: baseline ラベルは付与しない。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: vertfx-demo

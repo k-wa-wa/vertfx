@@ -1,0 +1,35 @@
+# バージョン管理・作業ディレクトリ
+.git
+.github
+.agents
+.autopilot
+.sops.yaml
+secrets
+
+# ビルド成果物・依存キャッシュ
+target
+web/node_modules
+web/dist
+out
+graph.json
+
+# 実行イメージへ入れない開発・検証用ファイル
+docs
+k8s
+nix
+scripts
+tests
+*.md
+!resources/samples/README.md
+!resources/irs/README.md
+
+# サンプル音源・IR は同梱対象の CC0 ファイルのみ許可し、NAM モデルは除外する
+resources/samples/*.wav
+!resources/samples/riff1.wav
+!resources/samples/riff2.wav
+!resources/samples/riff3.wav
+!resources/samples/riff4.wav
+resources/irs/*.wav
+!resources/irs/01-greenback-sm57-a.wav
+!resources/irs/04-greenback-e606.wav
+resources/nams
