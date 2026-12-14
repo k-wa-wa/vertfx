@@ -95,8 +95,9 @@ journalctl -u vertfx-wifi-watch -f
 # tty2 の QR 表示サービス
 journalctl -u vertfx-tty -f
 
-# キオスク表示サービス
+# キオスク表示サービス（起動・停止と PAM セッション）と cage / Chromium コンソール出力
 journalctl -u cage-tty1 -f
+journalctl -t cage -f
 
 # NetworkManager の接続状況と保存済み一覧
 nmcli device status
@@ -142,10 +143,11 @@ Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数�
   - initrd（Pi 5 と Freenove 4.3 インチ DSI 向けに `rp1`・`drm-rp1-dsi`・`tc358762`・`panel-raspberrypi-touchscreen` 等の KMS/DSI モジュールを含める。`vc4` 等は `nixos-raspberrypi` 側で同梱される）から `vertfx` Plymouth テーマを起動し、黒背景（`#000000`）に `web/icons/icon.svg` 由来のロゴと「起動中…」を表示する。ロゴ・テキスト PNG はビルド時に `Noto Sans CJK JP` で生成しておくため、initrd に巨大な CJK フォントを含めずに済む。
   - `plymouth-quit.service` で `plymouth quit --retain-splash` を実行し、`cage-tty1.service` が DRM 画面を引き継ぐまで最後のロゴ画面を保持する。
 - **キオスク（`cage-tty1.service`）と起動画面ページ**:
-  - Wayland コンポジタ `cage` の上で Chromium（`--kiosk --ozone-platform=wayland --force-dark-mode`）を専用の一般ユーザー `kiosk` として動かす（デスクトップ環境は入れない）。落ちた場合は systemd（`Restart = "always"`）で再起動する。
+  - Wayland コンポジタ `cage` の上で Chromium（`--kiosk --app=file:///etc/vertfx-kiosk/index.html --ozone-platform=wayland --force-dark-mode`）を専用の一般ユーザー `kiosk` として動かす（デスクトップ環境は入れない）。落ちた場合は systemd（`Restart = "always"`）で再起動する。`--kiosk` に加えて `--app=` でアプリ窓として開くことで、実機での出力構成変化などにより万が一全画面が外れた場合でもタブ列・アドレスバー・⋮ メニューが出ないようにしている。
   - Chromium は最初にローカルの起動画面ページ（`file:///etc/vertfx-kiosk/index.html`、黒背景・ロゴ・「起動中…」）を開く。このページが `http://localhost:8787/` の応答を待ってから内部の `<iframe>` で `http://localhost:8787/?kiosk=1` を読み込み、UI が WebSocket 接続と初期状態の受信を終えて `postMessage` で通知した時点でスプラッシュを外す。これにより白い画面のチラつきや接続失敗画面を防いでいる。
+  - 起動画面ページでは `window.innerWidth` / `innerHeight`・`outerWidth` / `outerHeight` と `screen` の一致、および `display-mode: fullscreen` を監視しており、全画面が外れて食い違いが生じたときだけ `[vertfx-kiosk] 全画面が外れている可能性を検出 ...`（および復帰時のログ）を出力する。Chromium は `--enable-logging=stderr --log-level=0` で起動しており、`cage-tty1.service` は `PAMName=cage` によりログインセッションスコープ内で動くため、これらのログは `journalctl -t cage`（`journalctl -t cage | grep vertfx-kiosk`）から確認できる（サービス単位の起動・停止は `journalctl -u cage-tty1`）。
   - 使用中に `vertfx` が停止・再起動した場合は、UI 側の既存の WebSocket 再接続（`web/src/api.ts`）に任せたまま、`App.tsx` からの切断通知を受けて起動画面ページが「再接続中…」を前面に出し、再接続と状態同期が終わったら元の UI へ戻す。万が一 `iframe` の読み込み自体が失敗した場合も Chromium のエラーページを見せず、`vertfx` の応答を待って再読み込みする。
-  - 本体のタッチ画面にマウスカーソルを出さないよう、`cage` と Chromium 双方に 1×1 透明の Xcursor テーマ（`XCURSOR_THEME=empty`）を適用し、キオスク `iframe` 内（`?kiosk=1`）でも `cursor: none` を設定している（PC・iPad ブラウザでの表示には影響しない）。
+  - 本体のタッチ画面にマウスカーソルを出さないよう、1×1 透明の Xcursor テーマを `empty` に加えて `default` という名前でも `XCURSOR_PATH` に配置している。`cage`（wlroots）は `XCURSOR_THEME` を参照せず `default` のみを探すため `default` テーマが `cage` 側で読まれ、Chromium 側は `XCURSOR_THEME=empty` およびキオスク `iframe` 内（`?kiosk=1`）の `cursor: none` で非表示にしている（PC・iPad ブラウザでの表示には影響しない）。また `services.cage` の `PAMName=cage`（`pam_env.so`）が systemd 側の `XCURSOR_PATH` を上書きするため、`cage` ラッパー側で先頭に透明テーマのディレクトリを補っている。
   - 初回起動案内・翻訳バー・復元バー（電源断対策として起動前に `Preferences` の `exit_type` を `Normal` へ整える）・キーリング問い合わせ（`--password-store=basic`）・ピンチズーム等のキオスクに不要な表示・操作を抑止している。
 - **更新・再起動・電源断時のスプラッシュ**:
   - `plymouth-reboot.service`・`plymouth-poweroff.service`・`plymouth-halt.service` に `After=cage-tty1.service` を設定し、`cage` 終了後に Plymouth が画面を取る。またシステム全体の停止中（`systemctl is-system-running` が `stopping`）は、`vertfx.service` の `ExecStop` で `cage-tty1.service` の停止を待ってから `vertfx` を終了させ、Plymouth 表示前に「再接続中…」が一瞬出るのを防いでいる。

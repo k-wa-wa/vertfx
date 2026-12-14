@@ -40,36 +40,42 @@ pkgs.testers.runNixOSTest {
         memorySize = 2048;
         qemu.options = [
           "-vga none"
-          "-device virtio-gpu-pci"
+          "-device virtio-gpu-pci,xres=800,yres=480"
         ];
       };
     };
 
   testScript = ''
     import json
+    import re
+    import textwrap
     import time
 
-    import re
-
-    CDP_TEMPLATE = """
-    import base64, json, os, socket, struct, urllib.request
+    CDP_WS_TEMPLATE = """
+    import base64, json, os, socket, struct, time, urllib.request
     from urllib.parse import urlparse
 
+    mode = __MODE__
     url_prefix = __URL_PREFIX__
-    expr = __EXPR__
+    method = __METHOD__
+    params = json.loads(__PARAMS__)
     allow_error = __ALLOW_ERROR__
+    hold_secs = __HOLD_SECS__
 
-    targets = json.loads(urllib.request.urlopen("http://127.0.0.1:9222/json", timeout=2).read())
-    if not allow_error:
-        for t in targets:
-            if "chrome-error://" in t.get("url", ""):
-                raise AssertionError(f"unexpected chromium error page: {t}")
+    if mode == "browser":
+        ver = json.loads(urllib.request.urlopen("http://127.0.0.1:9222/json/version", timeout=2).read())
+        ws_url = ver["webSocketDebuggerUrl"]
+    else:
+        targets = json.loads(urllib.request.urlopen("http://127.0.0.1:9222/json", timeout=2).read())
+        if not allow_error:
+            for t in targets:
+                if "chrome-error://" in t.get("url", ""):
+                    raise AssertionError(f"unexpected chromium error page: {t}")
+        matched = [t for t in targets if t.get("url", "").startswith(url_prefix)]
+        assert matched, f"target not found for {url_prefix} in {[t.get('url') for t in targets]}"
+        ws_url = matched[0]["webSocketDebuggerUrl"]
 
-    matched = [t for t in targets if t.get("url", "").startswith(url_prefix)]
-    assert matched, f"target not found for {url_prefix} in {[t.get('url') for t in targets]}"
-    ws_url = matched[0]["webSocketDebuggerUrl"]
     u = urlparse(ws_url)
-
     sock = socket.create_connection((u.hostname, u.port), timeout=5)
     key = base64.b64encode(os.urandom(16)).decode()
     req = (
@@ -140,32 +146,69 @@ pkgs.testers.runNixOSTest {
                 continue
             return raw.decode()
 
-    send_text(json.dumps({
-        "id": 1,
-        "method": "Runtime.evaluate",
-        "params": {"expression": expr, "returnByValue": True},
-    }))
+    send_text(json.dumps({"id": 1, "method": method, "params": params}))
     while True:
         msg = json.loads(recv_text())
         if msg.get("id") == 1:
+            if hold_secs > 0:
+                time.sleep(hold_secs)
             sock.close()
-            res = msg.get("result", {})
-            if "exceptionDetails" in res:
-                raise AssertionError(f"eval exception: {res}")
-            print(json.dumps(res.get("result", {}).get("value")))
+            if "error" in msg:
+                raise AssertionError(f"CDP error: {msg['error']}")
+            print(json.dumps(msg.get("result", {})))
             break
     """
 
-    def cdp_eval(url_prefix: str, expr: str, allow_error: bool = False):
-        import textwrap
+    def cdp_call(
+        mode: str,
+        method: str,
+        params=None,
+        url_prefix: str = "",
+        allow_error: bool = False,
+        hold_secs: float = 0.0,
+    ):
         script = (
-            textwrap.dedent(CDP_TEMPLATE)
+            textwrap.dedent(CDP_WS_TEMPLATE)
+            .replace("__MODE__", json.dumps(mode))
             .replace("__URL_PREFIX__", json.dumps(url_prefix))
-            .replace("__EXPR__", json.dumps(expr))
+            .replace("__METHOD__", json.dumps(method))
+            .replace("__PARAMS__", json.dumps(json.dumps(params or {})))
             .replace("__ALLOW_ERROR__", "True" if allow_error else "False")
+            .replace("__HOLD_SECS__", str(hold_secs))
         )
         out = pi.succeed(f"python3 - <<'VERTFX_CDP_PY'\n{script}\nVERTFX_CDP_PY")
         return json.loads(out)
+
+    def cdp_eval(url_prefix: str, expr: str, allow_error: bool = False):
+        res = cdp_call(
+            "page",
+            "Runtime.evaluate",
+            {"expression": expr, "returnByValue": True},
+            url_prefix=url_prefix,
+            allow_error=allow_error,
+        )
+        if "exceptionDetails" in res:
+            raise AssertionError(f"eval exception: {res}")
+        return res.get("result", {}).get("value")
+
+    def cdp_page_call(
+        url_prefix: str,
+        method: str,
+        params=None,
+        allow_error: bool = False,
+        hold_secs: float = 0.0,
+    ):
+        return cdp_call(
+            "page",
+            method,
+            params=params,
+            url_prefix=url_prefix,
+            allow_error=allow_error,
+            hold_secs=hold_secs,
+        )
+
+    def cdp_browser_call(method: str, params=None):
+        return cdp_call("browser", method, params=params)
 
     pi.start(allow_reboot=True)
     pi.wait_for_unit("vertfx-tty.service")
@@ -177,30 +220,41 @@ pkgs.testers.runNixOSTest {
     pi.wait_until_succeeds("pgrep -u kiosk -x chromium", timeout=60)
     cmdline = pi.succeed("tr '\\0' ' ' < /proc/$(pgrep -u kiosk -x chromium | head -n1)/cmdline")
     assert "--kiosk" in cmdline, f"missing --kiosk in {cmdline}"
+    assert "--app=file:///etc/vertfx-kiosk/index.html" in cmdline, f"missing --app flag in {cmdline}"
     assert "--ozone-platform=wayland" in cmdline, f"missing --ozone-platform=wayland in {cmdline}"
     assert "--force-dark-mode" in cmdline, f"missing --force-dark-mode in {cmdline}"
-    assert "file:///etc/vertfx-kiosk/index.html" in cmdline, f"missing splash URL in {cmdline}"
+    assert "--enable-logging=stderr" in cmdline, f"missing --enable-logging=stderr in {cmdline}"
+    assert "--log-level=0" in cmdline, f"missing --log-level=0 in {cmdline}"
 
     # 1. vertfx 起動前でも Chromium エラーにならず、黒背景の起動画面「起動中…」が出ていることを確かめる
     pi.fail("curl -sf --max-time 1 http://127.0.0.1:8787/")
     pi.wait_until_succeeds("curl -sf http://127.0.0.1:9222/json | grep -q '/etc/vertfx-kiosk/index.html'", timeout=30)
-    boot_info = cdp_eval(
-        "file:///etc/vertfx-kiosk/index.html",
-        """(() => {
-            const splash = document.getElementById("splash");
-            const status = document.getElementById("status");
-            const frame = document.getElementById("app");
-            return {
-                state: splash?.dataset.state,
-                hidden: splash?.classList.contains("hidden"),
-                text: status?.textContent?.trim(),
-                bg: getComputedStyle(document.body).backgroundColor,
-                cursor: getComputedStyle(document.body).cursor,
-                hasLogo: Boolean(document.querySelector(".logo svg")),
-                frameSrc: frame?.getAttribute("src") || "",
-            };
-        })()""",
-    )
+    boot_info = None
+    for _ in range(30):
+        candidate = cdp_eval(
+            "file:///etc/vertfx-kiosk/index.html",
+            """(() => {
+                if (document.readyState !== "complete") return null;
+                const splash = document.getElementById("splash");
+                const status = document.getElementById("status");
+                const frame = document.getElementById("app");
+                if (!splash || !status || !frame) return null;
+                return {
+                    state: splash.dataset.state,
+                    hidden: splash.classList.contains("hidden"),
+                    text: status.textContent?.trim(),
+                    bg: getComputedStyle(document.body).backgroundColor,
+                    cursor: getComputedStyle(document.body).cursor,
+                    hasLogo: Boolean(document.querySelector(".logo svg")),
+                    frameSrc: frame.getAttribute("src") || "",
+                };
+            })()""",
+        )
+        if candidate is not None:
+            boot_info = candidate
+            break
+        time.sleep(0.2)
+    assert boot_info is not None, "splash element did not appear in index.html"
     assert boot_info["state"] == "booting", f"unexpected boot state: {boot_info}"
     assert boot_info["hidden"] is False, f"splash should be visible during boot: {boot_info}"
     assert boot_info["text"] == "起動中…", f"unexpected boot text: {boot_info}"
@@ -296,6 +350,92 @@ pkgs.testers.runNixOSTest {
     assert ui_info["cursor"] == "none", f"UI cursor should be hidden in kiosk: {ui_info}"
     assert ui_info["hasTopbar"] is True and ui_info["connectedDot"] is True and ui_info["hasCanvas"] is True, f"UI not ready: {ui_info}"
 
+    # 2-b. ウィンドウが全画面かつタブの無いアプリ窓であること、および全画面外れ時のログ出力を確かめる
+    targets = json.loads(pi.succeed("curl -sf http://127.0.0.1:9222/json"))
+    page_targets = [t for t in targets if t.get("type") == "page"]
+    assert len(page_targets) == 1 and page_targets[0].get("url") == "file:///etc/vertfx-kiosk/index.html", (
+        f"expected single app page target without browser tabs, got: {targets}"
+    )
+    splash_target = page_targets[0]
+
+    win_info = cdp_browser_call("Browser.getWindowForTarget", {"targetId": splash_target["id"]})
+    bounds = win_info.get("bounds", {})
+    assert bounds.get("windowState") == "fullscreen", f"expected fullscreen window, got: {win_info}"
+    assert (bounds.get("left"), bounds.get("top"), bounds.get("width"), bounds.get("height")) == (0, 0, 800, 480), (
+        f"unexpected fullscreen bounds: {win_info}"
+    )
+
+    win_metrics = cdp_eval(
+        "file:///etc/vertfx-kiosk/index.html",
+        """(() => ({
+            inner: [window.innerWidth, window.innerHeight],
+            outer: [window.outerWidth, window.outerHeight],
+            screen: [window.screen.width, window.screen.height],
+            fsMatch: window.matchMedia("(display-mode: fullscreen)").matches,
+        }))()""",
+    )
+    assert win_metrics["inner"] == [800, 480], f"unexpected inner size: {win_metrics}"
+    assert win_metrics["outer"] == [800, 480], f"unexpected outer size: {win_metrics}"
+    assert win_metrics["screen"] == [800, 480], f"unexpected screen size: {win_metrics}"
+    assert win_metrics["fsMatch"] is True, f"display-mode: fullscreen should match: {win_metrics}"
+
+    # 全画面が外れても（--app の効果で）タブやアドレスバーは増えず inner サイズが保たれること
+    cdp_browser_call(
+        "Browser.setWindowBounds",
+        {
+            "windowId": win_info["windowId"],
+            "bounds": {"windowState": "normal", "left": 20, "top": 20, "width": 640, "height": 360},
+        },
+    )
+    win_after_normal = cdp_browser_call("Browser.getWindowForTarget", {"targetId": splash_target["id"]})
+    assert win_after_normal.get("bounds", {}).get("windowState") in ("maximized", "fullscreen"), (
+        f"unexpected state after normal request: {win_after_normal}"
+    )
+    app_inner_after = cdp_eval("file:///etc/vertfx-kiosk/index.html", "[window.innerWidth, window.innerHeight]")
+    assert app_inner_after == [800, 480], f"app window lost viewport height (browser chrome appeared?): {app_inner_after}"
+
+    cdp_browser_call(
+        "Browser.setWindowBounds",
+        {"windowId": win_info["windowId"], "bounds": {"windowState": "fullscreen"}},
+    )
+    win_restored = None
+    for _ in range(20):
+        win_restored = cdp_browser_call("Browser.getWindowForTarget", {"targetId": splash_target["id"]})
+        if win_restored.get("bounds", {}).get("windowState") == "fullscreen":
+            break
+        time.sleep(0.2)
+    assert win_restored is not None and win_restored.get("bounds", {}).get("windowState") == "fullscreen", (
+        f"failed to restore fullscreen: {win_restored}"
+    )
+
+    # 通常起動時は全画面外れの誤検出ログが出ないこと
+    initial_cage_log = pi.succeed("journalctl -t cage --no-pager")
+    assert "全画面が外れている可能性を検出" not in initial_cage_log, (
+        f"unexpected mismatch log on healthy fullscreen startup:\n{initial_cage_log}"
+    )
+
+    # 画面サイズと窓サイズの食い違いを擬似的に起こすと、journal に記録され、復帰も記録されること
+    # CDP の Emulation.setDeviceMetricsOverride はセッション終了で解除されるため、1 秒間接続を保持して発火させる
+    cdp_page_call(
+        "file:///etc/vertfx-kiosk/index.html",
+        "Emulation.setDeviceMetricsOverride",
+        {
+            "width": 800,
+            "height": 400,
+            "screenWidth": 800,
+            "screenHeight": 480,
+            "deviceScaleFactor": 1,
+            "mobile": False,
+        },
+        hold_secs=1.0,
+    )
+    pi.wait_until_succeeds(
+        "journalctl -t cage --no-pager | grep -q '全画面が外れている可能性を検出' && "
+        "journalctl -t cage --no-pager | grep -q 'inner=800x400' && "
+        "journalctl -t cage --no-pager | grep -q '全画面へ復帰'",
+        timeout=15,
+    )
+
     # 3. vertfx を止めてもエラーページにならず「再接続中…」になり、再開すると UI に戻ることを確かめる
     pi.succeed("systemctl stop vertfx.service")
     reconn_info = wait_splash_state("reconnecting", False)
@@ -330,6 +470,61 @@ pkgs.testers.runNixOSTest {
 
     cage_env = pi.succeed("systemctl show -p Environment --value cage-tty1.service")
     assert "XCURSOR_THEME=empty" in cage_env, f"missing XCURSOR_THEME=empty in cage-tty1: {cage_env}"
+
+    # cage が実際に引き継いだ XCURSOR_PATH を先頭から辿ったとき、"default" と "empty" 双方のカーソルが
+    # 他テーマに上書きされず vertfx-empty-cursor の 1x1 完全透明 Xcursor ファイルへ解決されることを確かめる
+    xcursor_check = textwrap.dedent("""
+        import pathlib, struct, subprocess
+
+        cage_pid = subprocess.check_output(["pgrep", "-u", "kiosk", "-f", "/bin/cage"], text=True).splitlines()[0].strip()
+        raw_env = pathlib.Path(f"/proc/{cage_pid}/environ").read_bytes().split(b"\\0")
+        env_map = {}
+        for item in raw_env:
+            if b"=" in item:
+                k, v = item.split(b"=", 1)
+                env_map[k.decode()] = v.decode()
+
+        assert env_map.get("XCURSOR_THEME") == "empty", f"unexpected cage XCURSOR_THEME: {env_map}"
+        search_dirs = [pathlib.Path(p) for p in env_map.get("XCURSOR_PATH", "").split(":") if p]
+        assert any("vertfx-empty-cursor" in str(d) for d in search_dirs), (
+            f"missing vertfx-empty-cursor in cage XCURSOR_PATH: {search_dirs}"
+        )
+
+        def resolve_theme_dir(theme: str) -> pathlib.Path:
+            for d in search_dirs:
+                candidate = d / theme
+                if candidate.is_dir():
+                    return candidate
+            raise AssertionError(f"theme {theme!r} not found in XCURSOR_PATH: {search_dirs}")
+
+        default_dir = resolve_theme_dir("default")
+        empty_dir = resolve_theme_dir("empty")
+        assert "vertfx-empty-cursor" in str(default_dir), f"default resolved to unexpected dir: {default_dir}"
+        assert "vertfx-empty-cursor" in str(empty_dir), f"empty resolved to unexpected dir: {empty_dir}"
+
+        default_theme = (default_dir / "index.theme").read_text()
+        assert "Name=default" in default_theme and "Inherits=empty" in default_theme, default_theme
+
+        for theme_dir in (default_dir, empty_dir):
+            for name in ("default", "left_ptr"):
+                cur = theme_dir / "cursors" / name
+                assert cur.exists(), f"missing cursor {cur}"
+                data = cur.read_bytes()
+                magic, hdr_size, _ver, ntoc = struct.unpack_from("<4sIII", data, 0)
+                assert magic == b"Xcur" and ntoc >= 1, f"invalid Xcursor header in {cur}: {magic!r}, ntoc={ntoc}"
+                img_pos = None
+                for i in range(ntoc):
+                    ctype, _subtype, pos = struct.unpack_from("<III", data, hdr_size + i * 12)
+                    if ctype == 0xFFFD0002:
+                        img_pos = pos
+                        break
+                assert img_pos is not None, f"no image chunk in {cur}"
+                chdr, _ctype, _csub, _cver, width, height, _xh, _yh, _delay = struct.unpack_from("<9I", data, img_pos)
+                pixels = data[img_pos + chdr : img_pos + chdr + width * height * 4]
+                assert (width, height) == (1, 1), f"expected 1x1 cursor in {cur}, got {width}x{height}"
+                assert pixels == b"\\x00\\x00\\x00\\x00", f"expected transparent cursor in {cur}, got {pixels!r}"
+    """).strip()
+    pi.succeed(f"python3 - <<'VERTFX_XCURSOR_PY'\n{xcursor_check}\nVERTFX_XCURSOR_PY")
 
     # キオスクの日本語表示に使う CJK フォントが既定の sans-serif になっていることを確かめる
     sans = pi.succeed("${pkgs.fontconfig.bin}/bin/fc-match -f '%{family}' 'sans-serif:lang=ja'")
