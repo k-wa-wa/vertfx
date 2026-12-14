@@ -143,7 +143,9 @@ let
         EOF
       '';
 
-  # cage・Chromium 双方でマウスカーソルを出さないための 1x1 透明 Xcursor テーマ
+  # cage・Chromium 双方でマウスカーソルを出さないための 1x1 透明 Xcursor テーマ。
+  # cage（wlroots の wlr_xcursor_manager_create(NULL, ...)）は XCURSOR_THEME を読まず
+  # "default" のみを探すため、"empty" に加えて "default" テーマとしても配置する
   emptyCursorTheme =
     pkgs.runCommand "vertfx-empty-cursor"
       {
@@ -176,6 +178,28 @@ let
         do
           ln -s default "$curDir/$name"
         done
+
+        defaultDir="$out/share/icons/default"
+        mkdir -p "$defaultDir"
+        cat > "$defaultDir/index.theme" <<'EOF'
+        [Icon Theme]
+        Name=default
+        Inherits=empty
+        EOF
+        ln -s ../empty/cursors "$defaultDir/cursors"
+      '';
+
+  # services.cage は PAMName = "cage"（pam_env.so）経由でシステムの XCURSOR_PATH を上書きするため、
+  # 起動ラッパー側でも先頭に emptyCursorTheme を補って cage・Chromium 双方が確実に読めるようにする
+  cageWithEmptyCursor =
+    pkgs.runCommand "vertfx-cage"
+      {
+        nativeBuildInputs = [ pkgs.makeWrapper ];
+      }
+      ''
+        mkdir -p "$out/bin"
+        makeWrapper ${pkgs.cage}/bin/cage "$out/bin/cage" \
+          --prefix XCURSOR_PATH : "${emptyCursorTheme}/share/icons"
       '';
 
   # Chromium が最初に開くローカル起動画面ページ（白フラッシュ・エラーページを抑止し、再接続中も案内を出す）
@@ -266,6 +290,7 @@ let
             const splash = document.getElementById("splash");
             const statusEl = document.getElementById("status");
 
+            const fullscreenQuery = window.matchMedia("(display-mode: fullscreen)");
             let phase = "booting";
             let appReadyOnce = false;
             let sawAppMessageInLoad = false;
@@ -273,6 +298,102 @@ let
             let loadStartedAt = 0;
             let probeTimer = null;
             let loadGuardTimer = null;
+            let lastLayoutLogKey = "";
+            let layoutCheckTimer = null;
+
+            function checkWindowLayout() {
+              layoutCheckTimer = null;
+              const sw = window.screen ? window.screen.width : 0;
+              const sh = window.screen ? window.screen.height : 0;
+              const iw = window.innerWidth;
+              const ih = window.innerHeight;
+              const ow = window.outerWidth;
+              const oh = window.outerHeight;
+              const isFs = fullscreenQuery.matches;
+              const mismatch =
+                !isFs ||
+                (sw > 0 && sh > 0 && (iw !== sw || ih !== sh || ow !== sw || oh !== sh));
+              const key =
+                (mismatch ? "mismatch" : "ok") +
+                ":" +
+                iw +
+                "x" +
+                ih +
+                "/" +
+                ow +
+                "x" +
+                oh +
+                "/" +
+                sw +
+                "x" +
+                sh +
+                "/" +
+                isFs;
+
+              if (mismatch) {
+                if (key !== lastLayoutLogKey) {
+                  lastLayoutLogKey = key;
+                  console.error(
+                    "[vertfx-kiosk] 全画面が外れている可能性を検出 " +
+                      "(inner=" +
+                      iw +
+                      "x" +
+                      ih +
+                      ", outer=" +
+                      ow +
+                      "x" +
+                      oh +
+                      ", screen=" +
+                      sw +
+                      "x" +
+                      sh +
+                      ", avail=" +
+                      (window.screen ? window.screen.availWidth : 0) +
+                      "x" +
+                      (window.screen ? window.screen.availHeight : 0) +
+                      ", dpr=" +
+                      window.devicePixelRatio +
+                      ", displayFullscreen=" +
+                      isFs +
+                      ", phase=" +
+                      phase +
+                      ")",
+                  );
+                }
+              } else if (lastLayoutLogKey !== "") {
+                lastLayoutLogKey = "";
+                console.warn(
+                  "[vertfx-kiosk] 全画面へ復帰 " +
+                    "(inner=" +
+                    iw +
+                    "x" +
+                    ih +
+                    ", outer=" +
+                    ow +
+                    "x" +
+                    oh +
+                    ", screen=" +
+                    sw +
+                    "x" +
+                    sh +
+                    ", phase=" +
+                    phase +
+                    ")",
+                );
+              }
+            }
+
+            function scheduleLayoutCheck(delayMs = 250) {
+              if (layoutCheckTimer !== null) clearTimeout(layoutCheckTimer);
+              layoutCheckTimer = setTimeout(checkWindowLayout, delayMs);
+            }
+
+            window.addEventListener("resize", () => scheduleLayoutCheck(250));
+            if (typeof fullscreenQuery.addEventListener === "function") {
+              fullscreenQuery.addEventListener("change", () => scheduleLayoutCheck(250));
+            }
+            scheduleLayoutCheck(1500);
+            setInterval(checkWindowLayout, 10000);
 
             function setSplash(visible, text, state) {
               statusEl.textContent = text;
@@ -451,6 +572,7 @@ let
 
     exec ${chromium}/libexec/chromium/chromium \
       --kiosk \
+      --app=file:///etc/vertfx-kiosk/index.html \
       --ozone-platform=wayland \
       --user-data-dir="$PROFILE_DIR" \
       --no-first-run \
@@ -472,10 +594,9 @@ let
       --disable-pinch \
       --overscroll-history-navigation=0 \
       --touch-events=enabled \
-      ${
-        lib.optionalString (cfg.debugPort != null) "--remote-debugging-port=${toString cfg.debugPort}"
-      } \
-      file:///etc/vertfx-kiosk/index.html
+      --enable-logging=stderr \
+      --log-level=0 \
+      ${lib.optionalString (cfg.debugPort != null) "--remote-debugging-port=${toString cfg.debugPort}"}
   '';
 in
 {
@@ -552,6 +673,7 @@ in
     # Wayland の cage 上で Chromium を全画面キオスク起動する
     services.cage = {
       enable = true;
+      package = cageWithEmptyCursor;
       user = "kiosk";
       # -d: ウィンドウ枠を描画しない / -s: Ctrl+Alt+F2 等での VT 切り替えを許可する
       extraArguments = [
