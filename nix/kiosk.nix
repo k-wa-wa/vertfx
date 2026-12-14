@@ -1,9 +1,15 @@
 {
+  lib,
   pkgs,
   ...
 }:
 
 let
+  # nixpkgs の chromium ラッパーは gtk4（→ gst-plugins-bad → flite/wildmidi 等）と
+  # pipewire（→ bluez/libcamera/ffmpeg）を連れてくるため、chromium-unwrapped を直接起動する
+  chromium = pkgs.chromium.browser;
+  sandboxExecutableName = chromium.passthru.sandboxExecutableName;
+
   kioskProgram = pkgs.writeShellScript "vertfx-kiosk" ''
     set -euo pipefail
 
@@ -27,7 +33,21 @@ let
       fi
     fi
 
-    exec ${pkgs.chromium}/bin/chromium \
+    if [ -x "/run/wrappers/bin/${sandboxExecutableName}" ]; then
+      export CHROME_DEVEL_SANDBOX="/run/wrappers/bin/${sandboxExecutableName}"
+    else
+      export CHROME_DEVEL_SANDBOX="${chromium.sandbox}/bin/${sandboxExecutableName}"
+    fi
+    export CHROME_WRAPPER="chromium"
+    export LD_LIBRARY_PATH="${
+      lib.makeLibraryPath [ pkgs.wayland ]
+    }''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+    if [ -n "''${LD_PRELOAD:-}" ]; then
+      export LD_PRELOAD="$(echo -n "$LD_PRELOAD" | ${pkgs.coreutils}/bin/tr ':' '\n' | ${pkgs.gnugrep}/bin/grep -v '/lib/libredirect\.so$' | ${pkgs.coreutils}/bin/tr '\n' ':')"
+    fi
+
+    exec ${chromium}/libexec/chromium/chromium \
       --kiosk \
       --ozone-platform=wayland \
       --user-data-dir="$PROFILE_DIR" \

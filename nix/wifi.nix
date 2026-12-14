@@ -1,4 +1,5 @@
 {
+  lib,
   options,
   pkgs,
   vertfx,
@@ -8,6 +9,22 @@
 let
   # 全台共通の初期設定用 AP パスフレーズ（公開の既定値。docs/raspi.md に記載）
   apPassphrase = "vertfx-setup";
+  # モデム（WWAN）・Bluetooth（DUN）を使わないため modemmanager（libqmi 等）と bluez を外した NetworkManager
+  nmPackage = pkgs.networkmanager.overrideAttrs (old: {
+    mesonFlags = (builtins.filter (f: !(lib.hasPrefix "-Dmodem_manager=" f)) old.mesonFlags) ++ [
+      "-Dmodem_manager=false"
+    ];
+    buildInputs = builtins.filter (
+      p: (p.pname or "") != "modemmanager" && (p.pname or "") != "bluez"
+    ) old.buildInputs;
+  });
+  # ALSA プラグイン（alsa-plugins → ffmpeg、pipewire → bluez/libcamera/ffmpeg）を入れない版
+  alsaUtilsNoPlugins = pkgs.alsa-utils.override {
+    withPipewireLib = false;
+    alsa-plugins = pkgs.runCommand "empty-alsa-plugins" { } ''
+      mkdir -p $out/lib/alsa-lib
+    '';
+  };
 in
 {
   networking.hostName = "vertfx";
@@ -19,8 +36,11 @@ in
   networking.usePredictableInterfaceNames = false;
   networking.networkmanager = {
     enable = true;
+    package = nmPackage;
     wifi.powersave = false;
   };
+  # USB モデムは使わないため modemmanager（libqmi 等）を外す
+  networking.modemmanager.enable = false;
 
   # mDNS で vertfx.local を公開する
   services.avahi = {
@@ -122,7 +142,7 @@ in
       pkgs.coreutils
       pkgs.gnugrep
       pkgs.gnused
-      pkgs.networkmanager
+      nmPackage
       pkgs.qrencode
     ];
     environment = {
@@ -151,7 +171,7 @@ in
     after = [ "NetworkManager.service" ];
     wants = [ "NetworkManager.service" ];
     path = [
-      pkgs.networkmanager
+      nmPackage
       pkgs.iw
       pkgs.util-linux
     ];
@@ -182,7 +202,7 @@ in
       "NetworkManager.service"
       "sound.target"
     ];
-    path = [ pkgs.networkmanager ];
+    path = [ nmPackage ];
     environment = {
       VERTFX_LISTEN = "0.0.0.0:8787";
       VERTFX_GRAPH = "/var/lib/vertfx/graph.json";
@@ -208,7 +228,7 @@ in
 
   environment.systemPackages = [
     vertfx
-    pkgs.alsa-utils
+    alsaUtilsNoPlugins
     pkgs.qrencode
     pkgs.iw
   ];

@@ -48,7 +48,6 @@
       nixosConfigurations = {
         vertfx-pi = nixos-raspberrypi.lib.nixosSystem {
           specialArgs = {
-            vertfx = self.packages.aarch64-linux.vertfx;
             gitCommit = self.rev or self.dirtyRev or "unknown";
           };
           modules = with nixos-raspberrypi.nixosModules; [

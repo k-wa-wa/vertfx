@@ -234,3 +234,22 @@ Pi 5 の `kernelboot` / `kernel` ブートローダーには起動時の世代�
    - 登録後、平文の一時ファイル（`/tmp/cache-signing-key.sec`・`/tmp/cache-key.json`）を必ず削除する。
 4. **公開鍵をリポジトリへコミットする**
    - 手順 1 で表示された公開鍵（`vertfx-cache-1:...`）を `nix/ota.nix` の `publicKey` の既定値と `.github/workflows/pi-cache.yml` / `.github/workflows/sd-image.yml` の `extra-trusted-public-keys` に反映し、コミットして `master` へ取り込む。
+
+## 10. イメージ軽量化（外したものと理由）
+
+SD イメージのサイズと OTA 更新時の閉包サイズを抑えるため、`nix/raspi5.nix`・`nix/kiosk.nix`・`nix/wifi.nix` で以下を外している。なお、端末からの OTA 更新に必要な `nix` 本体・`substituter`・署名検証用公開鍵・`switch-to-configuration` はすべて残している。
+
+| 外したもの | 構成・設定 | 理由 |
+| :--- | :--- | :--- |
+| `linux-firmware` 全体・Bluetooth ファームウェア | `hardware.enableRedistributableFirmware = false` とし、`raspberrypiWirelessFirmware` から Pi 5 Wi-Fi（`brcmfmac43455` / `cyfmac43455`）と `rpi-brcmfmac.conf` のみを切り出して `wireless-regdb` と共に導入 | 他機種・他デバイス向けの巨大ファームウェア群と使わない Bluetooth ファームウェアを除くため |
+| Bluetooth スタック | `hardware.bluetooth.enable = false` および `config.txt` の `dtoverlay=disable-bt` | 本機では Bluetooth を使わないため |
+| Mesa の汎用 GPU ドライバー群と `llvm-lib` | `hardware.graphics.package` のみを `v3d` / `vc4`（`kmsro` は自動有効）・LLVM 無効ビルドへ差し替え | ソフトウェアレンダラー（`llvmpipe`）等が引き込む LLVM を除くため（`pkgs.mesa` 自体は変えないため `chromium-unwrapped` 等の再ビルドは起きない） |
+| Chromium ラッパー（`gtk4`・`pipewire`） | `nix/kiosk.nix` で `pkgs.chromium` ラッパーを使わず `chromium-unwrapped`（`pkgs.chromium.browser`）を直接起動 | `gtk4`（→ `gst-plugins-bad` 等）と `pipewire`（→ `bluez`・`libcamera`・`ffmpeg` 等）を外すため。キオスクは Wayland 単一画面で音を鳴らさず、Wayland・タッチ・フォント・ポリシーだけを維持する |
+| `nixpkgs` ソース（flake registry・`NIX_PATH`・channel） | `nixpkgs.flake.setFlakeRegistry = false`・`nixpkgs.flake.setNixPath = false`・`nix.channel.enable = false` | OTA 更新は `nix-store --realise`・`nix-env`・`switch-to-configuration` のみで完結し、端末上で `nixpkgs` 式を評価しないため |
+| `modemmanager`（`libqmi` 等）・NetworkManager の `bluez` 依存 | `networking.modemmanager.enable = false` に加え、`networking.networkmanager.package` から `modem_manager` と `bluez` を無効化 | セルラーモデムや Bluetooth DUN を使わないため（サービス無効化だけでは `libmm-glib` 経由で `modemmanager` が残るためパッケージ側も外す） |
+| `vertfx` 用の別世代 `nixpkgs` 依存 | `nix/raspi5.nix` 内で `pkgs.callPackage ./package.nix { }` を呼び、OS（`nixos-raspberrypi` 側）と同じ `nixpkgs` でビルド | `glibc` や共有ライブラリの二重持ちを防ぐため（`nixos-26.05` の `faust` 2.85.5 用に `nix/package.nix` へ `which` を追加） |
+| `alsa-utils` のプラグイン群 | `withPipewireLib = false` と空の `alsa-plugins` でビルド | `pipewire`・`ffmpeg` 等を引き込まずに `aplay -l`・`arecord -l` 等を残すため |
+| ドキュメント一式 | `documentation.{enable,man,info,doc,nixos}.enable = false` | `nixos-manual`・`nix-manual`・`man-db`・`texinfo` 等を省くため |
+| インストーラー道具・汎用既定パッケージ | `system.disableInstallerTools = true`・`environment.defaultPackages = [ ]` | `nixos-generate-config`・`nixos-rebuild` 等とそれに付随する `perl`・`rsync`・`strace` を省くため |
+| `profiles/base.nix`（`vim` 等）・使わないファイルシステム | `disabledModules = [ "${modulesPath}/profiles/base.nix" ]` と `boot.supportedFilesystems = { vfat = true; ext4 = true; }` | `vim` やインストール CD 向け復旧ツール群、`cifs-utils`・`xfsprogs`・`btrfs-progs`・`ntfs3g`・`f2fs-tools`・`zfs` を省くため |
+| `systemd-importd` | `systemd.package = pkgs.systemd.override { withImportd = false; withSysupdate = false; }` | コンテナイメージ取り込み機能（およびそれに依存する `sysupdate`）と `gnupg` を省くため |
