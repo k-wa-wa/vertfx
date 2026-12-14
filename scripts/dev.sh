@@ -7,7 +7,7 @@
 # 使い方:
 #   ./scripts/dev.sh
 #   VERTFX_WIFI_FAKE=ap ./scripts/dev.sh
-#   ./scripts/dev.sh --wifi-fake client
+#   ./scripts/dev.sh --wifi-fake client --system-fake
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -16,10 +16,11 @@ cd "${SCRIPT_DIR}/.."
 
 usage() {
   cat <<'EOF'
-使い方: ./scripts/dev.sh [--wifi-fake ap|client]
+使い方: ./scripts/dev.sh [--wifi-fake ap|client] [--system-fake]
 
 オプション:
   --wifi-fake <ap|client>  Wi-Fi 設定画面の擬似モードを指定する（環境変数 VERTFX_WIFI_FAKE でも可）
+  --system-fake            システム設定の擬似モードを有効にする（環境変数 VERTFX_SYSTEM_FAKE=1 でも可）
   -h, --help               このヘルプを表示する
 EOF
 }
@@ -36,6 +37,10 @@ while [ $# -gt 0 ]; do
       ;;
     --wifi-fake=*)
       export VERTFX_WIFI_FAKE="${1#*=}"
+      shift
+      ;;
+    --system-fake)
+      export VERTFX_SYSTEM_FAKE=1
       shift
       ;;
     -h|--help)
@@ -219,6 +224,7 @@ echo "  作業ディレクトリ: $PWD"
 echo "  配線ファイル:   $PWD/graph.json"
 echo "  サーバー:       http://$BACKEND_ADDR/"
 echo "  Wi-Fi 擬似:     ${VERTFX_WIFI_FAKE:-なし}"
+echo "  システム擬似:   ${VERTFX_SYSTEM_FAKE:-なし}"
 echo "  開く URL:       http://${LAN_HOST}:${UI_PORT}/"
 echo "  終了:           Ctrl+C"
 echo "=========================================="
