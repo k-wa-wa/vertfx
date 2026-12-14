@@ -1,6 +1,6 @@
 # Raspberry Pi 5 用 SD イメージの使い方
 
-Raspberry Pi 5 に SD カードを刺して電源を入れるだけで、`vertfx serve`（`0.0.0.0:8787`）と Wi-Fi 管理（NetworkManager + Avahi）が立ち上がる。普段は自宅の Wi-Fi や iPhone のテザリングにつないだまま `http://vertfx.local:8787` で操作し、つなげる Wi-Fi が無い場所や初回設定時だけ Pi 自身が設定用のアクセスポイント（AP）を出す。
+Raspberry Pi 5 に SD カードを刺して電源を入れるだけで、`vertfx serve`（`0.0.0.0:8787`）、本体の DSI タッチ画面へのキオスク表示（`http://localhost:8787`）、Wi-Fi 管理（NetworkManager + Avahi）が立ち上がる。普段は自宅の Wi-Fi や iPhone のテザリングにつないだまま `http://vertfx.local:8787` や本体画面から操作し、つなげる Wi-Fi が無い場所や初回設定時だけ Pi 自身が設定用のアクセスポイント（AP）を出す。
 
 ## 1. リリース版と調査版のイメージ
 
@@ -15,6 +15,8 @@ Raspberry Pi 5 に SD カードを刺して電源を入れるだけで、`vertfx
 - 本番・持ち出し用途にはリリース版を使う。
 
 ## 2. イメージの入手と SD カードへの焼き方
+
+Mac で焼くときのコマンドの並びは [sd-flash.md](sd-flash.md) にある。
 
 x86_64 環境（atelier）および M1 Mac では `aarch64-linux` の SD イメージをそのままビルドできないため、GitHub Actions の `ubuntu-24.04-arm` ランナーでビルドする。
 
@@ -39,8 +41,8 @@ cp ~/.ssh/id_ed25519.pub /Volumes/FIRMWARE/vertfx-authorized_keys
 
 起動すると、まず保存済みの Wi-Fi（初回は空）へ 30 秒間接続を試み、どれにもつながらない場合に設定用の AP を自動で起動する。
 
-1. **画面（tty1）を見る**
-   - 公式 7 インチ DSI タッチ画面に、2 つの QR コードと次の情報が出る。
+1. **画面（tty2）を見る**
+   - 本体の画面（tty1）はキオスク（vertfx の操作画面）が使うため、USB キーボードで `Ctrl+Alt+F2` を押して tty2 へ切り替える（`Ctrl+Alt+F1` でキオスク画面に戻る）。tty2 に 2 つの QR コードと次の情報が出る。
      - SSID: `vertfx-XXXX`（`XXXX` は `wlan0` の MAC アドレス下 4 桁の 16 進・大文字）
      - パスフレーズ（全台共通の固定値）: **`vertfx-setup`**（WPA2-PSK）
 2. **AP につなぐ**
@@ -94,8 +96,11 @@ journalctl -u vertfx -f
 # Wi-Fi 監視（起動待機・AP 切り替え・2 分タイムアウト）のログ
 journalctl -u vertfx-wifi-watch -f
 
-# tty1 の QR 表示サービス
+# tty2 の QR 表示サービス
 journalctl -u vertfx-tty -f
+
+# キオスク表示サービス
+journalctl -u cage-tty1 -f
 
 # NetworkManager の接続状況と保存済み一覧
 nmcli device status
@@ -129,3 +134,45 @@ Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数�
   ```sh
   VERTFX_IRS=/run/current-system/sw/share/vertfx/irs vertfx bench
   ```
+
+## 8. 画面（キオスク）・tty2 の QR・コア分け・メモリ設定
+
+音声処理と画面描画が互いに邪魔しないよう、リリース版・調査版ともに次の分離を入れている（`nix/kiosk.nix`・`nix/raspi5-common.nix`）。
+
+### 画面（キオスク）と tty2 の QR
+
+- **キオスク（`cage-tty1.service`）**: Wayland コンポジタ `cage` の上で Chromium（`--kiosk --ozone-platform=wayland`）を専用の一般ユーザー `kiosk` として動かし、`http://localhost:8787` を全画面表示する（デスクトップ環境は入れない）。
+  - 起動スクリプト内で `http://127.0.0.1:8787/` の応答を待ってから Chromium を開くため、起動直後に接続失敗画面が残らない。落ちた場合は systemd（`Restart = "always"`）で再起動する。
+  - 初回起動案内・翻訳バー・復元バー（電源断対策として起動前に `Preferences` の `exit_type` を `Normal` へ整える）・キーリング問い合わせ（`--password-store=basic`）・ピンチズーム等のキオスクに不要な表示・操作を抑止している。
+- **tty2 の QR（`vertfx-tty.service`）**: `tty1` をキオスクに譲り、`vertfx-tty` は `tty2` に移している。キーボードで `Ctrl+Alt+F2` を押すと Wi-Fi 設定用の QR と状態を確認でき、`Ctrl+Alt+F1` でキオスクへ戻れる。
+
+### コア分け（4 コア）
+
+- **音声処理（コア 2・3）**: `vertfx.service` を専用の `vertfx.slice`（`AllowedCPUs=2-3`）に入れ、音声処理用の 2 コアを確保する。
+- **その他と割り込み（コア 0・1）**: `system.slice`・`user.slice`・`init.scope`（キオスクを含む）には `AllowedCPUs=0-1` を設定し、カーネル引数 `irqaffinity=0-1`（既存の `threadirqs` と併用）で割り込みもコア 0・1 に寄せる。
+
+### メモリ（8GB）
+
+- **キオスク（`cage-tty1.service`）**: `MemoryHigh=1536M`・`MemoryMax=2G` で上限を設け、`OOMScoreAdjust=500` を付けてメモリ逼迫時に先に終了するようにしている。
+- **音声処理（`vertfx.service`）**: `MemoryMin=512M`（`vertfx.slice` にも同じ下限を設定）と `OOMScoreAdjust=-500` で保護し、既存のリアルタイム優先度・メモリロック上限（`LimitRTPRIO=95`・`LimitMEMLOCK=infinity`）を維持している。
+
+### 確かめ方
+
+調査版へ SSH で入り、サービス状態と cgroup の設定値を確かめる。
+
+```sh
+# キオスク・音声処理・QR 表示の状態
+systemctl status cage-tty1 vertfx vertfx-tty
+
+# コア割り当ての実効値（vertfx.slice は 2-3、他は 0-1）
+cat /sys/fs/cgroup/vertfx.slice/cpuset.cpus.effective
+cat /sys/fs/cgroup/system.slice/cpuset.cpus.effective
+cat /sys/fs/cgroup/user.slice/cpuset.cpus.effective
+cat /sys/fs/cgroup/init.scope/cpuset.cpus.effective
+grep Cpus_allowed_list /proc/$(systemctl show -p MainPID --value vertfx.service)/status
+
+# カーネル引数（threadirqs と irqaffinity=0-1 が入っていること）
+cat /proc/cmdline
+```
+
+画面やブラウザ上で `?debug` を付けて開くと、上部バーの `DSP %`・`未収束`・`入力途切` からキオスク表示中・操作中の負荷の余裕を確かめられる。

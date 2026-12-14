@@ -107,12 +107,12 @@ in
   # 半角ブロック文字（▀ ▄ █）を表示できるフォントを選ぶ
   console.font = "lat0-12";
 
-  # tty1 はログインではなく QR コードと接続状態を表示する専用画面にする
-  systemd.services."getty@tty1".enable = false;
-  systemd.services."autovt@tty1".enable = false;
+  # tty2 はログインではなく QR コードと接続状態を表示する専用画面にする（Ctrl+Alt+F2 で切り替え可）
+  systemd.services."getty@tty2".enable = false;
+  systemd.services."autovt@tty2".enable = false;
 
   systemd.services.vertfx-tty = {
-    description = "vertfx tty1 QR code and status display";
+    description = "vertfx tty2 QR code and status display";
     wantedBy = [ "multi-user.target" ];
     after = [
       "NetworkManager.service"
@@ -136,7 +136,7 @@ in
       StandardInput = "tty";
       StandardOutput = "tty";
       StandardError = "journal";
-      TTYPath = "/dev/tty1";
+      TTYPath = "/dev/tty2";
       TTYReset = true;
       TTYVHangup = true;
       TTYVTDisallocate = true;

@@ -4,7 +4,10 @@
 }:
 
 {
-  imports = [ ./wifi.nix ];
+  imports = [
+    ./wifi.nix
+    ./kiosk.nix
+  ];
 
   system.stateVersion = "26.05";
   time.timeZone = "Asia/Tokyo";
@@ -13,6 +16,7 @@
   powerManagement.cpuFreqGovernor = "performance";
   boot.kernelParams = [
     "threadirqs"
+    "irqaffinity=0-1"
     "cfg80211.ieee80211_regdom=JP"
   ];
   # 使わない ZFS を外す（Pi のカーネル向けのモジュールをビルドしないで済むようにする）

@@ -67,9 +67,15 @@
           vertfx-pi-debug = mkPiConfig ./nix/raspi5-debug.nix;
         };
 
-      checks.x86_64-linux.wifi = import ./nix/wifi-test.nix {
-        pkgs = nixpkgs.legacyPackages.x86_64-linux;
-        vertfx = self.packages.x86_64-linux.vertfx;
+      checks.x86_64-linux = {
+        wifi = import ./nix/wifi-test.nix {
+          pkgs = nixpkgs.legacyPackages.x86_64-linux;
+          vertfx = self.packages.x86_64-linux.vertfx;
+        };
+        kiosk = import ./nix/kiosk-test.nix {
+          pkgs = nixpkgs.legacyPackages.x86_64-linux;
+          vertfx = self.packages.x86_64-linux.vertfx;
+        };
       };
 
       devShells = forAllSystems (

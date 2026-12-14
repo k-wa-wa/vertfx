@@ -189,7 +189,7 @@ pkgs.testers.runNixOSTest {
     pi.succeed("ssh -i /tmp/test_key -o StrictHostKeyChecking=no -o PasswordAuthentication=no root@127.0.0.1 true")
     pi.fail("ssh -o StrictHostKeyChecking=no -o PubkeyAuthentication=no -o BatchMode=yes root@127.0.0.1 true")
 
-    # 5. tty1 QR 表示スクリプトが AP / 接続中どちらも出力できること
+    # 5. tty2 QR 表示スクリプトが AP / 接続中どちらも出力できること
     ap_screen = pi.succeed("bash ${./vertfx-tty-display.sh} --ap vertfx-1234 vertfx-setup")
     assert "vertfx-1234" in ap_screen and "vertfx-setup" in ap_screen and "192.168.4.1:8787" in ap_screen
     conn_screen = pi.succeed("bash ${./vertfx-tty-display.sh} --connected HomeWiFi 10.42.0.50")
