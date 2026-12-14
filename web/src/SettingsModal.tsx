@@ -1,6 +1,7 @@
 import { useState } from "react";
 
-import type { Settings } from "./settings";
+import type { SystemState } from "./api";
+import { SystemSettings } from "./SystemSettings";
 import { WifiSettings } from "./WifiSettings";
 
 const BUFFER_SIZES: { value: number; label: string }[] = [
@@ -12,26 +13,26 @@ const BUFFER_SIZES: { value: number; label: string }[] = [
   { value: 0, label: "デバイスの既定" },
 ];
 
-export type SettingsTab = "general" | "wifi";
+export type SettingsTab = "general" | "wifi" | "system";
 
 interface Props {
-  settings: Settings;
   bufferSize: number;
+  system: SystemState | null;
   initialTab?: SettingsTab;
   isCaptiveLaunch?: boolean;
-  onChange: (patch: Partial<Settings>) => void;
   onChangeBufferSize: (size: number) => void;
+  onSystemChange: (s: SystemState) => void;
   onClose: () => void;
 }
 
-/** 設定（デバッグモードはこの端末だけ、バッファサイズ・Wi-Fi は本体側） */
+/** 設定（一般・Wi-Fi・本体更新と開発者モード。すべて本体側に保存される） */
 export function SettingsModal({
-  settings,
   bufferSize,
+  system,
   initialTab = "general",
   isCaptiveLaunch = false,
-  onChange,
   onChangeBufferSize,
+  onSystemChange,
   onClose,
 }: Props) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
@@ -75,6 +76,16 @@ export function SettingsModal({
           >
             Wi-Fi
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "system"}
+            className={`settings-tab ${tab === "system" ? "is-active" : ""}`}
+            onClick={() => setTab("system")}
+          >
+            システム
+            {system?.update.rollback && <span className="settings-tab-dot" aria-label="通知あり" />}
+          </button>
         </div>
         <div className="settings-body">
           {tab === "general" ? (
@@ -100,26 +111,14 @@ export function SettingsModal({
                   ))}
                 </select>
               </div>
-
-              <label className="settings-row">
-                <span className="settings-text">
-                  <span className="settings-label">デバッグモード</span>
-                  <span className="settings-desc">
-                    上のバーに、リミッター・DSP 負荷・未収束を出し、箱に処理負荷を出す
-                  </span>
-                </span>
-                <input
-                  type="checkbox"
-                  className="settings-switch"
-                  role="switch"
-                  checked={settings.debug}
-                  onChange={(e) => onChange({ debug: e.target.checked })}
-                />
-              </label>
-              <p className="settings-note">デバッグモードはこの端末だけに効く。</p>
+              <p className="settings-note">
+                計測表示・SSH・OS の更新は「システム」タブにある。
+              </p>
             </>
-          ) : (
+          ) : tab === "wifi" ? (
             <WifiSettings isCaptiveLaunch={isCaptiveLaunch} />
+          ) : (
+            <SystemSettings system={system} onSystemChange={onSystemChange} />
           )}
         </div>
       </div>

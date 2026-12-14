@@ -1,0 +1,542 @@
+//! root 権限の systemd サービスから実行する特権処理（SSH 同期・OTA 更新・自動ロールバック）。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+
+use super::{
+    PendingUpdate, RollbackInfo, SystemConfig, UpdatePhaseState, UpdateStatus, is_sshd_active,
+    is_valid_commit, is_valid_store_path, is_valid_system_store_path, read_current_commit,
+    unix_now, write_atomic_bytes, write_update_status,
+};
+
+const SYSTEM_PROFILE: &str = "/nix/var/nix/profiles/system";
+
+#[derive(Deserialize)]
+struct UpdateRequestFile {
+    channel: String,
+    commit: String,
+    toplevel: String,
+}
+
+/// `/var/lib/vertfx/ssh-state/enabled` を読み、`sshd.service` を起動または停止する。
+pub fn run_ssh_sync(cfg: &SystemConfig) -> Result<()> {
+    let want_enabled = match fs::read_to_string(cfg.ssh_enabled_path()) {
+        Ok(raw) => match raw.trim() {
+            "1" => true,
+            "0" | "" => false,
+            other => bail!("ssh-state/enabled の値が不正である: {other:?}"),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e).context("ssh-state/enabled を読めない"),
+    };
+
+    let active = is_sshd_active();
+    if want_enabled && !active {
+        tracing::info!("開発者モード: sshd.service を起動する");
+        run_cmd("systemctl", &["start", "sshd.service"])?;
+    } else if !want_enabled && active {
+        tracing::info!("開発者モード: sshd.service を停止する");
+        run_cmd("systemctl", &["stop", "sshd.service"])?;
+    }
+
+    let status_body = serde_json::to_vec_pretty(&serde_json::json!({
+        "enabled": want_enabled,
+        "active": is_sshd_active(),
+        "updated_at": unix_now(),
+    }))?;
+    let _ = write_atomic_bytes(
+        &cfg.run_dir,
+        &cfg.run_dir.join("ssh-status.json"),
+        &status_body,
+        0o644,
+    );
+    Ok(())
+}
+
+/// 更新要求を受け取り、`/boot/firmware` の確認・ダウンロード・世代切り替え・再起動を行う。
+pub fn run_ota_apply(cfg: &SystemConfig) -> Result<()> {
+    let req_path = cfg.update_request_path();
+    if !req_path.exists() {
+        return Ok(());
+    }
+
+    let raw = fs::read(&req_path).with_context(|| format!("{} を読めない", req_path.display()))?;
+    // 2 度起動や再起動後の再実行を防ぐため、読み取ったら即座に消す
+    let _ = fs::remove_file(&req_path);
+
+    let req: UpdateRequestFile =
+        serde_json::from_slice(&raw).context("更新要求 JSON の解析に失敗した")?;
+
+    let set_status =
+        |state: UpdatePhaseState, stage: &str, message: Option<&str>, error: Option<&str>| {
+            let st = UpdateStatus {
+                state,
+                stage: Some(stage.to_string()),
+                message: message.map(str::to_string),
+                error: error.map(str::to_string),
+                target_commit: Some(req.commit.clone()),
+                target_channel: Some(req.channel.clone()),
+            };
+            if let Err(e) = write_update_status(cfg, &st) {
+                tracing::warn!("更新状態の書き出しに失敗: {e:#}");
+            }
+        };
+
+    if !is_valid_commit(&req.commit) || !is_valid_system_store_path(&req.toplevel) {
+        let msg = "更新要求の commit または toplevel の形式が不正である";
+        set_status(UpdatePhaseState::Failed, "validate", None, Some(msg));
+        bail!("{msg}");
+    }
+
+    set_status(
+        UpdatePhaseState::Running,
+        "checking_boot",
+        Some("起動区画（/boot/firmware）を確認している..."),
+        None,
+    );
+    if let Err(e) = verify_firmware_mount(&cfg.firmware_path) {
+        let msg = format!("{e:#}");
+        tracing::error!("起動区画の確認に失敗: {msg}");
+        set_status(UpdatePhaseState::Failed, "checking_boot", None, Some(&msg));
+        return Err(e);
+    }
+
+    let previous_system = fs::canonicalize("/run/current-system")
+        .context("/run/current-system を解決できない")?
+        .to_string_lossy()
+        .into_owned();
+    let previous_gen = read_current_system_gen();
+    let previous_commit = read_current_commit(&cfg.version_file);
+
+    set_status(
+        UpdatePhaseState::Running,
+        "downloading",
+        Some("キャッシュから新しい OS をダウンロードしている..."),
+        None,
+    );
+    if let Err(e) = fetch_and_verify_toplevel(cfg, &req.toplevel) {
+        let msg = format!("OS の取得に失敗した: {e:#}");
+        tracing::error!("{msg}");
+        set_status(UpdatePhaseState::Failed, "downloading", None, Some(&msg));
+        return Err(e);
+    }
+
+    set_status(
+        UpdatePhaseState::Running,
+        "switching",
+        Some("新しい世代を起動設定へ反映している..."),
+        None,
+    );
+    if let Err(e) = activate_boot_generation(&req.toplevel, &previous_system, previous_gen) {
+        let msg = format!("起動世代の切り替えに失敗した: {e:#}");
+        tracing::error!("{msg}");
+        set_status(UpdatePhaseState::Failed, "switching", None, Some(&msg));
+        return Err(e);
+    }
+
+    let pending = PendingUpdate {
+        target_system: req.toplevel.clone(),
+        target_commit: req.commit.clone(),
+        target_channel: req.channel.clone(),
+        previous_system,
+        previous_gen,
+        previous_commit,
+        started_at: unix_now(),
+    };
+    if let Err(e) = write_atomic_bytes(
+        &cfg.ota_priv_dir,
+        &cfg.pending_path(),
+        &serde_json::to_vec_pretty(&pending)?,
+        0o600,
+    ) {
+        let msg = format!("ロールバック情報の保存に失敗した: {e:#}");
+        set_status(UpdatePhaseState::Failed, "switching", None, Some(&msg));
+        return Err(e);
+    }
+
+    // 新しい更新を始めるので古いロールバック通知は消す
+    let _ = fs::remove_file(cfg.rollback_path());
+
+    set_status(
+        UpdatePhaseState::Rebooting,
+        "rebooting",
+        Some("更新を反映するため再起動している..."),
+        None,
+    );
+    run_sync();
+    // UI が最終状態をポーリングで拾えるよう少し待ってから再起動する
+    std::thread::sleep(Duration::from_millis(800));
+    run_cmd("systemctl", &["reboot"])?;
+    Ok(())
+}
+
+/// 更新後の初回起動で HTTP 応答を待ち、時間内に応答しなければ前の世代へ戻して再起動する。
+pub fn run_ota_boot_guard(cfg: &SystemConfig) -> Result<()> {
+    let pending_path = cfg.pending_path();
+    if !pending_path.exists() {
+        return Ok(());
+    }
+
+    let raw = fs::read(&pending_path)
+        .with_context(|| format!("{} を読めない", pending_path.display()))?;
+    let pending: PendingUpdate = match serde_json::from_slice(&raw) {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!("pending.json が壊れているため破棄する: {e}");
+            let _ = fs::remove_file(&pending_path);
+            return Ok(());
+        }
+    };
+
+    let current_system = fs::canonicalize("/run/current-system")
+        .context("/run/current-system を解決できない")?
+        .to_string_lossy()
+        .into_owned();
+
+    if current_system != pending.target_system {
+        tracing::warn!(
+            "起動中システム ({current_system}) が更新先 ({}) と異なるため確認を終了する",
+            pending.target_system
+        );
+        let _ = fs::remove_file(&pending_path);
+        return Ok(());
+    }
+
+    let timeout = Duration::from_secs(cfg.boot_timeout_secs);
+    tracing::info!(
+        "更新後の確認を開始する（commit={}, 猶予={}秒）",
+        pending.target_commit,
+        timeout.as_secs()
+    );
+
+    let deadline = Instant::now() + timeout;
+    loop {
+        if check_health_http(&cfg.health_url) {
+            tracing::info!(
+                "vertfx の HTTP 応答を確認したため新しい世代（{}）を確定する",
+                pending.target_commit
+            );
+            let _ = fs::remove_file(&pending_path);
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+
+    tracing::error!(
+        "{} 秒以内に {} が応答しないため、前の世代（{}）へ戻して再起動する",
+        timeout.as_secs(),
+        cfg.health_url,
+        pending.previous_system
+    );
+
+    if !is_valid_store_path(&pending.previous_system)
+        || !Path::new(&pending.previous_system)
+            .join("bin/switch-to-configuration")
+            .exists()
+    {
+        bail!(
+            "戻り先のシステム（{}）が見つからないためロールバックできない",
+            pending.previous_system
+        );
+    }
+
+    // automount を起こしてから boot 切り替えを実行する（上限 5 秒）
+    trigger_automount(&cfg.firmware_path);
+
+    if let Some(gen_num) = pending.previous_gen
+        && generation_matches(gen_num, &pending.previous_system)
+    {
+        run_cmd(
+            "nix-env",
+            &[
+                "-p",
+                SYSTEM_PROFILE,
+                "--switch-generation",
+                &gen_num.to_string(),
+            ],
+        )?;
+    } else {
+        run_cmd(
+            "nix-env",
+            &["-p", SYSTEM_PROFILE, "--set", &pending.previous_system],
+        )?;
+    }
+
+    let switch_bin = Path::new(&pending.previous_system).join("bin/switch-to-configuration");
+    run_cmd_path(&switch_bin, &["boot"])?;
+
+    let rollback = RollbackInfo {
+        from_commit: pending.target_commit,
+        from_channel: pending.target_channel,
+        to_commit: pending.previous_commit,
+        reason: format!(
+            "更新後の起動で {} 秒以内に vertfx の HTTP が応答しなかったため、前の世代へ戻した",
+            timeout.as_secs()
+        ),
+        at: unix_now(),
+    };
+    write_atomic_bytes(
+        &cfg.state_dir.join("ota"),
+        &cfg.rollback_path(),
+        &serde_json::to_vec_pretty(&rollback)?,
+        0o644,
+    )?;
+
+    let _ = fs::remove_file(&pending_path);
+    run_sync();
+    run_cmd("systemctl", &["reboot"])?;
+    Ok(())
+}
+
+fn trigger_automount(path: &Path) {
+    let _ = Command::new("timeout")
+        .args(["5", "ls", "-A"])
+        .arg(path)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+fn resolve_fstab_device(src: &str) -> Option<PathBuf> {
+    if src.starts_with('/') {
+        return Some(PathBuf::from(src));
+    }
+    if let Some(label) = src.strip_prefix("LABEL=") {
+        return Some(PathBuf::from(format!("/dev/disk/by-label/{label}")));
+    }
+    if let Some(uuid) = src.strip_prefix("UUID=") {
+        return Some(PathBuf::from(format!("/dev/disk/by-uuid/{uuid}")));
+    }
+    if let Some(partlabel) = src.strip_prefix("PARTLABEL=") {
+        return Some(PathBuf::from(format!("/dev/disk/by-partlabel/{partlabel}")));
+    }
+    if let Some(partuuid) = src.strip_prefix("PARTUUID=") {
+        return Some(PathBuf::from(format!("/dev/disk/by-partuuid/{partuuid}")));
+    }
+    None
+}
+
+fn proc_mounts_has_vfat(target: &str) -> bool {
+    let Ok(raw) = fs::read_to_string("/proc/mounts") else {
+        return false;
+    };
+    raw.lines().any(|line| {
+        let mut cols = line.split_whitespace();
+        let _dev = cols.next();
+        let mnt = cols.next();
+        let fstype = cols.next();
+        mnt == Some(target) && fstype == Some("vfat")
+    })
+}
+
+fn fstab_source_for(target: &str) -> Option<String> {
+    let raw = fs::read_to_string("/etc/fstab").ok()?;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut cols = trimmed.split_whitespace();
+        let src = cols.next()?;
+        let mnt = cols.next()?;
+        if mnt == target {
+            return Some(src.to_string());
+        }
+    }
+    None
+}
+
+/// `/boot/firmware`（または設定した起動区画）が FAT（vfat）としてマウント済みかつ書き込み可能か確かめる。
+pub fn verify_firmware_mount(firmware_path: &Path) -> Result<()> {
+    let target = firmware_path.to_string_lossy();
+
+    // direct autofs マウントは stat / lstat だけで 90 秒のデバイス待ちが走るため、
+    // まず /proc/mounts と /etc/fstab（平文）だけで実体デバイスの有無を確かめる
+    if !proc_mounts_has_vfat(&target) {
+        let Some(src) = fstab_source_for(&target) else {
+            bail!("{target}（FAT 区画）がマウントされていないため更新できない");
+        };
+        if let Some(dev_path) = resolve_fstab_device(&src)
+            && !dev_path.exists()
+        {
+            bail!("{target}（FAT 区画: {src}）が見つからないため更新できない");
+        }
+    }
+
+    // systemd.automount の環境では一度触ってマウントを発動させる
+    trigger_automount(firmware_path);
+
+    let out = Command::new("findmnt")
+        .args(["-n", "-M"])
+        .arg(firmware_path)
+        .args(["-o", "FSTYPE"])
+        .output()
+        .context("findmnt の実行に失敗した")?;
+    if !out.status.success() {
+        bail!(
+            "{}（FAT 区画）がマウントされていないため更新できない",
+            firmware_path.display()
+        );
+    }
+    let fstypes = String::from_utf8_lossy(&out.stdout);
+    let has_vfat = fstypes.lines().any(|line| line.trim() == "vfat");
+    if !has_vfat {
+        bail!(
+            "{} のファイルシステムが vfat ではない（{}）ため更新できない",
+            firmware_path.display(),
+            fstypes.trim()
+        );
+    }
+
+    let probe = firmware_path.join(format!(".vertfx-ota-probe-{}", std::process::id()));
+    fs::write(&probe, b"ok").with_context(|| {
+        format!(
+            "{} に書き込めない（読み取り専用または権限不足）ため更新できない",
+            firmware_path.display()
+        )
+    })?;
+    let _ = fs::remove_file(&probe);
+    Ok(())
+}
+
+fn fetch_and_verify_toplevel(cfg: &SystemConfig, toplevel: &str) -> Result<()> {
+    let mut cmd = Command::new("nix-store");
+    cmd.args(["--realise", toplevel, "--option", "require-sigs", "true"]);
+    if let Some(sub) = &cfg.substituter {
+        cmd.args(["--option", "extra-substituters", sub]);
+    }
+    if let Some(pubkey) = &cfg.ota_public_key {
+        cmd.args(["--option", "extra-trusted-public-keys", pubkey]);
+    }
+    let out = cmd
+        .output()
+        .context("nix-store --realise の起動に失敗した")?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        bail!("{}", stderr.trim());
+    }
+
+    if let Some(pubkey) = &cfg.ota_public_key {
+        let verify_out = Command::new("nix")
+            .args([
+                "store",
+                "verify",
+                "--no-contents",
+                "--sigs-needed",
+                "1",
+                "--trusted-public-keys",
+                pubkey,
+                toplevel,
+            ])
+            .output()
+            .context("nix store verify の起動に失敗した")?;
+        if !verify_out.status.success() {
+            let stderr = String::from_utf8_lossy(&verify_out.stderr);
+            bail!("署名の検証に失敗した: {}", stderr.trim());
+        }
+    }
+
+    let switch_bin = Path::new(toplevel).join("bin/switch-to-configuration");
+    if !switch_bin.exists() {
+        bail!("{toplevel} に switch-to-configuration が無い");
+    }
+    Ok(())
+}
+
+fn activate_boot_generation(
+    toplevel: &str,
+    previous_system: &str,
+    previous_gen: Option<u64>,
+) -> Result<()> {
+    run_cmd("nix-env", &["-p", SYSTEM_PROFILE, "--set", toplevel])?;
+
+    let switch_bin = Path::new(toplevel).join("bin/switch-to-configuration");
+    if let Err(e) = run_cmd_path(&switch_bin, &["boot"]) {
+        tracing::warn!("switch-to-configuration boot が失敗したため元の世代へ戻す: {e:#}");
+        if let Some(gen_num) = previous_gen
+            && generation_matches(gen_num, previous_system)
+        {
+            let _ = run_cmd(
+                "nix-env",
+                &[
+                    "-p",
+                    SYSTEM_PROFILE,
+                    "--switch-generation",
+                    &gen_num.to_string(),
+                ],
+            );
+        } else {
+            let _ = run_cmd("nix-env", &["-p", SYSTEM_PROFILE, "--set", previous_system]);
+        }
+        let prev_switch = Path::new(previous_system).join("bin/switch-to-configuration");
+        if prev_switch.exists() {
+            let _ = run_cmd_path(&prev_switch, &["boot"]);
+        }
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn read_current_system_gen() -> Option<u64> {
+    let target = fs::read_link(SYSTEM_PROFILE).ok()?;
+    let name = target.file_name()?.to_str()?;
+    let num = name.strip_prefix("system-")?.strip_suffix("-link")?;
+    num.parse().ok()
+}
+
+fn generation_matches(gen_num: u64, expected_system: &str) -> bool {
+    let link = format!("/nix/var/nix/profiles/system-{gen_num}-link");
+    fs::canonicalize(link)
+        .ok()
+        .is_some_and(|p| p.to_string_lossy() == expected_system)
+}
+
+fn check_health_http(url: &str) -> bool {
+    Command::new("curl")
+        .args(["-sf", "--max-time", "2", url])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+fn run_sync() {
+    let _ = Command::new("sync").status();
+}
+
+fn run_cmd(bin: &str, args: &[&str]) -> Result<()> {
+    let out = Command::new(bin)
+        .args(args)
+        .output()
+        .with_context(|| format!("{bin} の起動に失敗した"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        bail!("{bin} {} が失敗した: {}", args.join(" "), stderr.trim());
+    }
+    Ok(())
+}
+
+fn run_cmd_path(bin: &Path, args: &[&str]) -> Result<()> {
+    let out = Command::new(bin)
+        .args(args)
+        .output()
+        .with_context(|| format!("{} の起動に失敗した", bin.display()))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        bail!(
+            "{} {} が失敗した: {}",
+            bin.display(),
+            args.join(" "),
+            stderr.trim()
+        );
+    }
+    Ok(())
+}

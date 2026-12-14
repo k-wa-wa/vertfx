@@ -3,6 +3,7 @@
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU16;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
@@ -18,6 +19,7 @@ use crate::offline::chain::Chain;
 use crate::offline::params::{self, PARAMS, SharedParams};
 use crate::realtime::MAX_BLOCK;
 use crate::server::{self, App};
+use crate::system::{SystemConfig, SystemManager};
 use crate::wifi::WifiConfig;
 
 fn apply_sets(params: &SharedParams, sets: &[String]) -> Result<()> {
@@ -99,14 +101,17 @@ pub fn serve(
     let (audio_tx, _) = broadcast::channel(256);
     let (events_tx, _) = broadcast::channel(256);
     let (audio, fail_rx) = AudioManager::new(shared.clone(), audio_tx.clone(), initial_buffer_size);
+    let wifi = WifiConfig::from_env()?;
+    let system = SystemManager::load(SystemConfig::from_env(Some(graph_path)));
     let app = Arc::new(App {
         shared,
         audio,
         audio_tx,
         events_tx,
         devices: std::sync::RwLock::new(list_devices()),
-        wifi: WifiConfig::default(),
-        listen_port: listen.port(),
+        wifi,
+        system,
+        listen_port: AtomicU16::new(listen.port()),
     });
     // 開けなければ「なし」で回し、数秒ごとに再試行して見えたら開く（箱の選択は書き換えない）
     if let Err(e) = app.audio.select(&interface) {

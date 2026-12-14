@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# tty1 に現在のネットワーク状態と QR コードを表示するスクリプト。
-# Linux コンソール（tty1）は日本語フォントを持たないため、表示文字は ASCII に統一する。
+# tty2 に現在のネットワーク状態と QR コードを表示するスクリプト。
+# Linux コンソール（tty2）は日本語フォントを持たないため、表示文字は ASCII に統一する。
 set -uo pipefail
 
 IFACE="${VERTFX_WIFI_IFACE:-wlan0}"
@@ -114,7 +114,7 @@ case "${1:-}" in
     ;;
 esac
 
-# tty1 常駐表示モード: 状態が変わったときだけ再描画する
+# tty2 常駐表示モード: 状態が変わったときだけ再描画する
 prev_key=""
 while true; do
   dev_line=$(nmcli -t -f DEVICE,STATE,CONNECTION device status 2>/dev/null | grep "^${IFACE}:" | head -n 1 || true)

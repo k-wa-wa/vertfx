@@ -5,15 +5,19 @@
 //! （`/etc/NetworkManager/system-connections/`）やプロファイル管理を NetworkManager に
 //! 一任でき、polkit の権限判定も同じ経路で働くためである。
 
+pub mod fake;
 pub mod nmcli;
 pub mod watch;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+
+use self::fake::{FakeWifiMode, FakeWifiState};
 
 pub const AP_CON_NAME: &str = "vertfx-ap";
 pub const AP_IP: &str = "192.168.4.1";
@@ -102,11 +106,12 @@ pub struct ScanCache {
     pub networks: Vec<WifiNetwork>,
 }
 
-/// Wi-Fi 操作の設定（環境変数でテスト用に差し替えられる）。
+/// Wi-Fi 操作の設定（環境変数でテスト・擬似モード用に差し替えられる）。
 #[derive(Clone, Debug)]
 pub struct WifiConfig {
     pub iface: String,
     pub run_dir: PathBuf,
+    pub fake: Option<Arc<Mutex<FakeWifiState>>>,
 }
 
 impl Default for WifiConfig {
@@ -119,7 +124,26 @@ impl Default for WifiConfig {
             .ok()
             .filter(|s| !s.is_empty())
             .map_or_else(|| PathBuf::from(DEFAULT_RUN_DIR), PathBuf::from);
-        Self { iface, run_dir }
+        Self {
+            iface,
+            run_dir,
+            fake: None,
+        }
+    }
+}
+
+impl WifiConfig {
+    /// 環境変数から設定を読む（`VERTFX_WIFI_FAKE=ap|client` の検証を含む）。
+    pub fn from_env() -> Result<Self> {
+        let mut cfg = Self::default();
+        if let Ok(raw) = std::env::var("VERTFX_WIFI_FAKE")
+            && !raw.trim().is_empty()
+        {
+            let mode = FakeWifiMode::parse(&raw)?;
+            tracing::info!("Wi-Fi 擬似モード（VERTFX_WIFI_FAKE={raw}）で起動する");
+            cfg.fake = Some(Arc::new(Mutex::new(FakeWifiState::new(mode))));
+        }
+        Ok(cfg)
     }
 }
 
@@ -254,6 +278,14 @@ pub fn clear_error_info(run_dir: &Path) {
     let _ = fs::remove_file(run_dir.join(ERROR_FILE));
 }
 
+pub fn clear_error_info_for(cfg: &WifiConfig) {
+    if let Some(fake) = &cfg.fake {
+        fake.lock().unwrap().dismiss_error();
+        return;
+    }
+    clear_error_info(&cfg.run_dir);
+}
+
 pub fn set_switching_marker(run_dir: &Path, on: bool) {
     let path = run_dir.join(SWITCHING_FILE);
     if on {
@@ -288,7 +320,18 @@ pub fn set_ap_active_marker(run_dir: &Path, active: bool) {
 
 /// 現在 AP モードが動作中かを高速に判定する（captive portal リダイレクト用）。
 pub fn is_ap_active(cfg: &WifiConfig) -> bool {
+    if cfg.fake.is_some() {
+        return false;
+    }
     cfg.run_dir.join(AP_ACTIVE_FILE).exists()
+}
+
+/// Wi-Fi 操作が利用可能かを判定する（擬似モード時は常に利用可能）。
+pub fn check_available(cfg: &WifiConfig) -> Result<(), String> {
+    if cfg.fake.is_some() {
+        return Ok(());
+    }
+    nmcli::check_nm_available(&cfg.iface)
 }
 
 fn unavailable_state(reason: String) -> WifiState {
@@ -335,6 +378,9 @@ pub fn list_saved_wifi() -> Result<Vec<SavedWifi>> {
 
 /// 現在の Wi-Fi 状態を取得する。`force_rescan` が true なら周辺をスキャンする。
 pub fn get_state(cfg: &WifiConfig, force_rescan: bool) -> WifiState {
+    if let Some(fake) = &cfg.fake {
+        return fake.lock().unwrap().get_state(force_rescan);
+    }
     if let Err(reason) = nmcli::check_nm_available(&cfg.iface) {
         return unavailable_state(reason);
     }
@@ -467,6 +513,9 @@ fn resolve_scan_networks(
 
 /// 指定した SSID/パスワードを保存（既存プロファイルがあれば更新）し、作成した UUID を返す。
 pub fn save_wifi_profile(cfg: &WifiConfig, req: &ConnectRequest) -> Result<(String, String)> {
+    if let Some(fake) = &cfg.fake {
+        return fake.lock().unwrap().save_profile(req);
+    }
     nmcli::check_nm_available(&cfg.iface).map_err(anyhow::Error::msg)?;
     let ssid = validate_ssid(&req.ssid)?;
     validate_password(&req.password)?;
@@ -557,6 +606,9 @@ fn unique_con_name(ssid: &str) -> String {
 
 /// 既存プロファイルの UUID を検証して `(uuid, ssid)` を返す。
 pub fn lookup_saved_wifi(cfg: &WifiConfig, uuid: &str) -> Result<(String, String)> {
+    if let Some(fake) = &cfg.fake {
+        return fake.lock().unwrap().lookup_saved(uuid);
+    }
     nmcli::check_nm_available(&cfg.iface).map_err(anyhow::Error::msg)?;
     let target = list_saved_wifi()?
         .into_iter()
@@ -567,6 +619,9 @@ pub fn lookup_saved_wifi(cfg: &WifiConfig, uuid: &str) -> Result<(String, String
 
 /// 保存済み Wi-Fi プロファイルを削除する（AP 用プロファイルは削除できない）。
 pub fn delete_saved_wifi(cfg: &WifiConfig, uuid: &str) -> Result<()> {
+    if let Some(fake) = &cfg.fake {
+        return fake.lock().unwrap().delete_saved(uuid);
+    }
     nmcli::check_nm_available(&cfg.iface).map_err(anyhow::Error::msg)?;
     let saved = list_saved_wifi()?;
     if !saved.iter().any(|c| c.uuid == uuid) {
@@ -581,6 +636,11 @@ pub fn delete_saved_wifi(cfg: &WifiConfig, uuid: &str) -> Result<()> {
 pub async fn switch_to_profile_after_reply(cfg: WifiConfig, uuid: String, ssid: String) {
     // 先に HTTP 応答をクライアントへ届け切ってから AP を落とす
     tokio::time::sleep(Duration::from_millis(800)).await;
+    if let Some(fake) = &cfg.fake {
+        tracing::info!("擬似モード: Wi-Fi '{ssid}' へ切り替える");
+        fake.lock().unwrap().switch_to(&uuid, &ssid);
+        return;
+    }
     let _ = tokio::task::spawn_blocking(move || {
         tracing::info!("Wi-Fi '{ssid}' へ切り替える");
         set_switching_marker(&cfg.run_dir, true);

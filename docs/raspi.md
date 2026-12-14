@@ -1,25 +1,25 @@
 # Raspberry Pi 5 用 SD イメージの使い方
 
-Raspberry Pi 5 に SD カードを刺して電源を入れるだけで、`vertfx serve`（`0.0.0.0:8787`）と Wi-Fi 管理（NetworkManager + Avahi）が立ち上がる。普段は自宅の Wi-Fi や iPhone のテザリングにつないだまま `http://vertfx.local:8787` で操作し、つなげる Wi-Fi が無い場所や初回設定時だけ Pi 自身が設定用のアクセスポイント（AP）を出す。
+Raspberry Pi 5 に SD カードを刺して電源を入れるだけで、`vertfx serve`（`0.0.0.0:8787`）、本体の DSI タッチ画面へのキオスク表示（`http://localhost:8787`）、Wi-Fi 管理（NetworkManager + Avahi）が立ち上がる。普段は自宅の Wi-Fi や iPhone のテザリングにつないだまま `http://vertfx.local:8787` や本体画面から操作し、つなげる Wi-Fi が無い場所や初回設定時だけ Pi 自身が設定用のアクセスポイント（AP）を出す。
 
-## 1. リリース版と調査版のイメージ
+## 1. Raspberry Pi 5 用イメージ（1 種類に統一）
 
-用途に応じて 2 種類のイメージをビルドしている。
+用途ごとにイメージを分けることはせず、`vertfx-pi`（Artifact 名: `vertfx-raspi5-sd-image`、ファイル名: `vertfx-raspi5-*.img.zst`）の 1 種類だけをビルドしている。
 
-| 種類 | Artifact 名 | イメージ名 | root ログインと SSH |
-| :-- | :-- | :-- | :-- |
-| リリース版（`vertfx-pi`） | `vertfx-raspi5-sd-image` | `vertfx-raspi5-*.img.zst` | root はロック済み（`hashedPassword = "!"`）、SSH 無効、自動ログイン無し。root へログインする手段を持たない |
-| 調査版（`vertfx-pi-debug`） | `vertfx-raspi5-sd-image-debug` | `vertfx-raspi5-debug-*.img.zst` | パスワードログイン無効（`hashedPassword = "*"`）、OpenSSH を鍵認証のみで有効化。SD カードの FAT 区画の `vertfx-authorized_keys` から公開鍵を読む |
-
-- 調査版で `hashedPassword = "*"` にしているのは、OpenSSH が `!` を「ロック済みアカウント」として公開鍵認証まで拒むためである。`*` にすることでパスワードによるログインをすべて拒みつつ、公開鍵認証だけを受け付ける。
-- 本番・持ち出し用途にはリリース版を使う。
+- **パスワードログイン・自動ログイン**: 無効（`users.mutableUsers = false`、`services.getty.autologinUser = null`、`users.users.root.hashedPassword = "*"`）。
+- **OpenSSH**: 組み込み済みだが普段は停止している（`sshd.service` の `wantedBy = []`）。設定画面の「開発者モード」で「SSH を許可」を ON にしたときだけ起動し、組み込み済みの公開鍵（秘密鍵は `secrets/pi-login-key.yaml` で管理）による鍵認証だけを受け付ける。
+- `hashedPassword = "*"` にしているのは、OpenSSH が `!` を「ロック済みアカウント」として公開鍵認証まで拒むためである。`*` にすることでパスワードによるログインをすべて拒みつつ、公開鍵認証だけを受け付ける。
 
 ## 2. イメージの入手と SD カードへの焼き方
+
+初回導入時だけ Mac から SD カードへイメージを焼く。2 回目以降は本体画面（キオスク）や iPad の UI から OS ごと更新できる（「9. 端末からの OS 更新と開発者モード」を参照）。
+
+Mac で焼くときのコマンドの並びは [sd-flash.md](sd-flash.md) にある。
 
 x86_64 環境（atelier）および M1 Mac では `aarch64-linux` の SD イメージをそのままビルドできないため、GitHub Actions の `ubuntu-24.04-arm` ランナーでビルドする。
 
 1. GitHub リポジトリの Actions タブから **sd-image** ワークフローを開く（`master` へのマージ前は、pull request の更新時に自動実行された結果から取得する）。
-2. Artifacts から目的のイメージ（`vertfx-raspi5-sd-image` または `vertfx-raspi5-sd-image-debug`）をダウンロードし、zstd で展開する。
+2. Artifacts から `vertfx-raspi5-sd-image` をダウンロードし、zstd で展開する。
    ```sh
    zstd -d vertfx-raspi5-*.img.zst
    ```
@@ -27,20 +27,12 @@ x86_64 環境（atelier）および M1 Mac では `aarch64-linux` の SD イメ�
 
 Mac から事前に Wi-Fi の接続先を書き込む仕組みは持たない（FAT 区画への書き込みによる起動区画の破損を防ぐため、Wi-Fi 設定はルート区画 `/etc/NetworkManager/system-connections/` にのみ保存する）。
 
-### 調査版で SSH を使う場合のみ
-
-調査版イメージを焼いたあと、SD カードの FAT 区画（ラベル `FIRMWARE`、Mac では通常 `/Volumes/FIRMWARE`）に SSH 公開鍵ファイル `vertfx-authorized_keys` を置く（リリース版では読まれない）。
-
-```sh
-cp ~/.ssh/id_ed25519.pub /Volumes/FIRMWARE/vertfx-authorized_keys
-```
-
 ## 3. 初回の設定の流れ（画面の QR から Wi-Fi をつなぐ）
 
 起動すると、まず保存済みの Wi-Fi（初回は空）へ 30 秒間接続を試み、どれにもつながらない場合に設定用の AP を自動で起動する。
 
-1. **画面（tty1）を見る**
-   - 公式 7 インチ DSI タッチ画面に、2 つの QR コードと次の情報が出る。
+1. **画面（tty2）を見る**
+   - 本体の画面（tty1）はキオスク（vertfx の操作画面）が使うため、USB キーボードで `Ctrl+Alt+F2` を押して tty2 へ切り替える（`Ctrl+Alt+F1` でキオスク画面に戻る）。tty2 に 2 つの QR コードと次の情報が出る。
      - SSID: `vertfx-XXXX`（`XXXX` は `wlan0` の MAC アドレス下 4 桁の 16 進・大文字）
      - パスフレーズ（全台共通の固定値）: **`vertfx-setup`**（WPA2-PSK）
 2. **AP につなぐ**
@@ -61,7 +53,7 @@ cp ~/.ssh/id_ed25519.pub /Volumes/FIRMWARE/vertfx-authorized_keys
 
 - **起動時・切断時**: NetworkManager が保存済み Wi-Fi への接続を試みる。30 秒以内に接続できなければ、`vertfx-XXXX`（`192.168.4.1/24`、NetworkManager の `ipv4.method shared` による DHCP）を起動する。
 - **AP 無接続の自動復帰**: AP 起動中にどの端末も接続していない状態が **2 分** 続くと、一度 AP を止めて周辺の Wi-Fi を再探索し、保存済み Wi-Fi が見つかれば自動で切り替わる（見つからなければ再び AP に戻る）。
-- **有線 LAN（`eth0`）**: NetworkManager の DHCP でアドレスを取得し、同じネットワークから `http://vertfx.local:8787`（調査版では SSH も可）で到達できる。Wi-Fi が未接続なら AP の待機動作は有線接続の有無にかかわらず動く。
+- **有線 LAN（`eth0`）**: NetworkManager の DHCP でアドレスを取得し、同じネットワークから `http://vertfx.local:8787`（SSH 許可時は SSH も可）で到達できる。Wi-Fi が未接続なら AP の待機動作は有線接続の有無にかかわらず動く。
 
 ## 5. Captive Portal の設計と判断理由
 
@@ -77,13 +69,19 @@ cp ~/.ssh/id_ed25519.pub /Volumes/FIRMWARE/vertfx-authorized_keys
   - `vertfx` サーバーからは D-Bus ライブラリを追加せず `nmcli` を呼び出す方式を採った（SSH での調査手順とコマンドが一致し、NetworkManager のキーファイル保存と polkit 判定をそのまま使えるため）。
   - polkit では `vertfx` ユーザーに `networkmanager` グループ全体ではなく Wi-Fi のスキャン・接続制御・設定変更に必要な 4 つの権限（`wifi.scan` / `network-control` / `settings.modify.system` / `settings.modify.own`）だけを許可している。
 
-## 6. 調査版での SSH と運用
+## 6. SSH と運用
 
-Mac を同じ Wi-Fi または有線 LAN（あるいは AP `vertfx-XXXX` の `192.168.4.1`）につないで `root` へ SSH する。
+設定画面の「システム」タブ →「開発者モード」で「SSH を許可」を ON にした状態で、Mac を同じ Wi-Fi または有線 LAN（あるいは AP `vertfx-XXXX` の `192.168.4.1`）につなぎ、`secrets/pi-login-key.yaml` から `sops` で秘密鍵を取り出して `root` へ SSH する。
 
 ```sh
-ssh root@vertfx.local
+KEY=$(mktemp)
+chmod 600 "$KEY"
+sops -d --extract '["pi_debug_ssh_key"]' secrets/pi-login-key.yaml > "$KEY"
+ssh -i "$KEY" root@vertfx.local
+rm -f "$KEY"
 ```
+
+鍵を作り直す場合は `bash scripts/gen-pi-login-key.sh` を実行し、出力された公開鍵を `nix/raspi5.nix` の `users.users.root.openssh.authorizedKeys.keys` に反映する。
 
 主な確認コマンドは次のとおりである。
 
@@ -94,8 +92,11 @@ journalctl -u vertfx -f
 # Wi-Fi 監視（起動待機・AP 切り替え・2 分タイムアウト）のログ
 journalctl -u vertfx-wifi-watch -f
 
-# tty1 の QR 表示サービス
+# tty2 の QR 表示サービス
 journalctl -u vertfx-tty -f
+
+# キオスク表示サービス
+journalctl -u cage-tty1 -f
 
 # NetworkManager の接続状況と保存済み一覧
 nmcli device status
@@ -124,8 +125,131 @@ Web UI で組んだ配線やツマミの値は `/var/lib/vertfx/graph.json` に�
 
 Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数つないだときの余裕、128 サンプルバッファでの音切れ有無）は**未計測**である。実機で動かしたあと、次の方法で確かめる。
 
-- 設定画面の「一般」タブで「デバッグモード」を有効にするか URL に `?debug` を付けて開き、上部バーの `DSP %`・`未収束`・`入力途切` を見る。
-- SSH 上（調査版）でベンチマークを実行し、実時間の何倍で処理できるか測る。
+- 設定画面の「システム」タブ →「開発者モード」で「計測表示」を有効にするか URL に `?debug` を付けて開き、上部バーの `DSP %`・`未収束`・`入力途切` を見る。
+- SSH 上でベンチマークを実行し、実時間の何倍で処理できるか測る。
   ```sh
   VERTFX_IRS=/run/current-system/sw/share/vertfx/irs vertfx bench
   ```
+
+## 8. 画面（キオスク）・tty2 の QR・コア分け・メモリ設定
+
+音声処理と画面描画が互いに邪魔しないよう、次の分離を入れている（`nix/kiosk.nix`・`nix/raspi5.nix`）。
+
+### 画面（キオスク）と tty2 の QR
+
+- **キオスク（`cage-tty1.service`）**: Wayland コンポジタ `cage` の上で Chromium（`--kiosk --ozone-platform=wayland`）を専用の一般ユーザー `kiosk` として動かし、`http://localhost:8787` を全画面表示する（デスクトップ環境は入れない）。
+  - 起動スクリプト内で `http://127.0.0.1:8787/` の応答を待ってから Chromium を開くため、起動直後に接続失敗画面が残らない。落ちた場合は systemd（`Restart = "always"`）で再起動する。
+  - 初回起動案内・翻訳バー・復元バー（電源断対策として起動前に `Preferences` の `exit_type` を `Normal` へ整える）・キーリング問い合わせ（`--password-store=basic`）・ピンチズーム等のキオスクに不要な表示・操作を抑止している。
+- **tty2 の QR（`vertfx-tty.service`）**: `tty1` をキオスクに譲り、`vertfx-tty` は `tty2` に移している。キーボードで `Ctrl+Alt+F2` を押すと Wi-Fi 設定用の QR と状態を確認でき、`Ctrl+Alt+F1` でキオスクへ戻れる。
+
+### コア分け（4 コア）
+
+- **音声処理（コア 2・3）**: `vertfx.service` を専用の `vertfx.slice`（`AllowedCPUs=2-3`）に入れ、音声処理用の 2 コアを確保する。
+- **その他と割り込み（コア 0・1）**: `system.slice`・`user.slice`・`init.scope`（キオスクを含む）には `AllowedCPUs=0-1` を設定し、カーネル引数 `irqaffinity=0-1`（既存の `threadirqs` と併用）で割り込みもコア 0・1 に寄せる。
+
+### メモリ（8GB）
+
+- **キオスク（`cage-tty1.service`）**: `MemoryHigh=1536M`・`MemoryMax=2G` で上限を設け、`OOMScoreAdjust=500` を付けてメモリ逼迫時に先に終了するようにしている。
+- **音声処理（`vertfx.service`）**: `MemoryMin=512M`（`vertfx.slice` にも同じ下限を設定）と `OOMScoreAdjust=-500` で保護し、既存のリアルタイム優先度・メモリロック上限（`LimitRTPRIO=95`・`LimitMEMLOCK=infinity`）を維持している。
+
+### 確かめ方
+
+「システム」タブで「SSH を許可」を ON にしたあと SSH で入り、サービス状態と cgroup の設定値を確かめる。
+
+```sh
+# キオスク・音声処理・QR 表示の状態
+systemctl status cage-tty1 vertfx vertfx-tty
+
+# コア割り当ての実効値（vertfx.slice は 2-3、他は 0-1）
+cat /sys/fs/cgroup/vertfx.slice/cpuset.cpus.effective
+cat /sys/fs/cgroup/system.slice/cpuset.cpus.effective
+cat /sys/fs/cgroup/user.slice/cpuset.cpus.effective
+cat /sys/fs/cgroup/init.scope/cpuset.cpus.effective
+grep Cpus_allowed_list /proc/$(systemctl show -p MainPID --value vertfx.service)/status
+
+# カーネル引数（threadirqs と irqaffinity=0-1 が入っていること）
+cat /proc/cmdline
+```
+
+画面やブラウザ上で開発者モードの「計測表示」を ON にすると（URL の `?debug` でも有効）、上部バーの `DSP %`・`未収束`・`入力途切` からキオスク表示中・操作中の負荷の余裕を確かめられる。
+
+## 9. 端末からの OS 更新と開発者モード
+
+SD カードを Mac から焼き直さずに、Pi 本体のキオスク画面や iPad の UI（設定モーダル「システム」タブ）から OS ごと更新できる（`src/system/`・`nix/ota.nix`）。
+
+### 開発者モード
+
+UI にログインは無いため、どの端末からでも「システム」タブ内の「開発者モード」を操作できる。設定は `/var/lib/vertfx/system-settings.json` 等に保存され、再起動後も残る。
+
+- **計測表示**: 上部バーの `LIM` / `DSP %` / `未収束` / `入力途切`、ノードの処理負荷、タップ記録（旧 `?debug` 相当）を切り替える。
+- **SSH を許可**: `vertfx` ユーザーは特権を持たず、`/var/lib/vertfx/ssh-state/enabled` を書き換えるだけである。root 権限の `vertfx-ssh-sync.path` / `vertfx-ssh-sync.service` が変更と起動を検知し、`sshd.service` だけを起動・停止する。
+- **更新のチャンネル**: 既定は `master` である。「更新を確認」を押したあと、開いている PR を `#番号: タイトル` のドロップダウンから選べる。
+
+### 更新の流れ
+
+1. **確認（「更新を確認」ボタン）**: 自動では確認しない。ボタンを押したときだけ `vertfx` が公開 Release API（`https://api.github.com/repos/k-wa-wa/vertfx/releases/tags/cache`、認証なし）を 1 回取得し、`channel-master-<commit>.json` と `channel-pr-<番号>-<commit>.json` のうち各チャンネル最新のものを読む。
+2. **確認画面と実行（「更新」ボタン）**: 更新対象と再起動の確認画面を挟んで実行すると、`vertfx` が `/var/lib/vertfx/update-request/request.json` を書き出し、root 権限の `vertfx-update.path` / `vertfx-update.service`（`vertfx ota-apply`）が起動する。
+3. **起動区画の事前検査**: `vertfx ota-apply` は最初に `/boot/firmware` の automount を発動し、`vfat` としてマウント済みかつ書き込み可能であることを確かめる。付いていなければ何も変えずに失敗させる。
+4. **差分取得と世代切り替え**: `nix-store --realise` で `cache.nixos.org`・`nixos-raspberrypi.cachix.org`・Release `cache` から不足分だけを署名検証付きで取得し、`nix-env -p /nix/var/nix/profiles/system --set <toplevel>` と `<toplevel>/bin/switch-to-configuration boot` で `/boot/firmware/nixos/default` を書き換えたあと、`/var/lib/vertfx-ota/pending.json` を書いて再起動する。途中で失敗した場合は元のまま動き続ける。
+
+### 自動で戻す仕組み（ロールバック）
+
+Pi 5 の `kernelboot` / `kernel` ブートローダーには起動時の世代選択メニューが無いため、起動後の自己確認で復旧する。
+
+1. 更新後の初回起動時に `vertfx-ota-boot-guard.service`（`vertfx ota-boot-guard`）が `/var/lib/vertfx-ota/pending.json` を検出し、現在起動している `/run/current-system` が更新先の `toplevel` と一致する場合だけ監視を始める。
+2. 起動から **180 秒（3 分）** 以内に `http://127.0.0.1:8787/api/state` が HTTP 200 を返せば、`pending.json` を消して新しい世代を確定する。
+3. 180 秒以内に応答しなければ、保存していた前の世代番号・ストアパスへ `nix-env` と `<previous>/bin/switch-to-configuration boot` で戻し、`/var/lib/vertfx/ota/rollback.json` を残して再起動する。
+4. 再起動後に UI を開くと「システム」タブおよび設定アイコンの通知点に、前の世代へ戻した理由と版が出る（「確認」で消去できる）。
+
+### バイナリキャッシュと CI の仕組み
+
+- **キャッシュの置き場所**: 公開リポジトリの Release（固定タグ `cache`）を Nix のバイナリキャッシュ（`https://github.com/k-wa-wa/vertfx/releases/download/cache`）として使う。
+- **平らな資産名**: GitHub Release の資産名にはスラッシュを含められないため、`.github/workflows/pi-cache.yml`（`scripts/ci_publish_cache.py`）が `narinfo` の `URL: nar/<file>` を `URL: <file>` へ書き換え、`.narinfo`・`.nar.zst`・`nix-cache-info` をすべて平らな資産として上げる（Nix は 302 リダイレクト越しでも取り込める）。
+- **差分ビルドと署名**: `master` への push と PR の更新のたびに `ubuntu-24.04-arm` ランナーで `vertfx-pi` の `toplevel` をビルドし、`cache.nixos.org` と `nixos-raspberrypi.cachix.org` に無いパスだけを `nix store sign`（`NIX_CACHE_SIGNING_KEY`）で署名して `cache` Release へ追加する（同名資産があれば飛ばす）。同一ブランチ・PR は `concurrency`（`cancel-in-progress: false`）で順番に動かす。
+- **チャンネル情報**: 共有インデックスは置かず、ビルドごとに `channel-master-<commit>.json` または `channel-pr-<番号>-<commit>.json`（チャンネル名・PR 番号・PR タイトル・commit・`toplevel`・作成日時）を置く。
+- **Secrets が無い場合と fork PR の扱い**:
+  - `master` への push および同一リポジトリ内の PR で `NIX_CACHE_SIGNING_KEY` Secret が未設定のときは、公開ステップを明示的に失敗させる（黙って飛ばさない）。
+  - fork からの PR では GitHub Actions の仕様上 Secrets が渡らないため、`toplevel` のビルド検証だけを行いキャッシュ公開ステップはスキップする。
+- **日次片付け（`.github/workflows/pi-cache-cleanup.yml`）**: 1 日 1 回 `scripts/ci_cleanup_cache.py` を動かし、閉じた PR の `channel-pr-*` 資産を削除する。あわせて、保持するチャンネル（開いている PR の最新・`master` の直近 3 件等）の `.narinfo` 参照グラフから辿れない 1 日以上前のキャッシュ資産を削除し、Release 資産数の上限（1000 件）を超えないよう維持する。
+
+### バイナリキャッシュ用署名鍵の作り方（人間が行う作業）
+
+署名の鍵は作成済みである（公開鍵 `vertfx-cache-1:V4aF…` を `nix/ota.nix` と CI に入れ、秘密鍵を `secrets/nix-cache-key.yaml`（SOPS）と GitHub Secrets の `NIX_CACHE_SIGNING_KEY` に置いている）。鍵を作り直すときは、Mac で次の手順を行う。
+
+1. **秘密鍵と公開鍵を生成する（Mac）**
+   ```sh
+   nix key generate-secret --key-name vertfx-cache-1 > /tmp/cache-signing-key.sec
+   chmod 600 /tmp/cache-signing-key.sec
+   nix key convert-secret-to-public < /tmp/cache-signing-key.sec
+   ```
+2. **秘密鍵を SOPS で暗号化して `secrets/` に保管する**
+   - `.sops.yaml` の `creation_rules` に `secrets/nix-cache-key.yaml`（または既存ルールと同等の age 鍵グループ）を追加し、秘密鍵文字列を暗号化して保存する。
+   ```sh
+   jq -Rs '{nix_cache_signing_key: .}' /tmp/cache-signing-key.sec > /tmp/cache-key.json
+   sops encrypt --filename-override secrets/nix-cache-key.yaml --input-type json --output-type yaml /tmp/cache-key.json > secrets/nix-cache-key.yaml
+   ```
+3. **GitHub Secrets に秘密鍵を登録する**
+   - GitHub リポジトリの **Settings → Secrets and variables → Actions → New repository secret** を開く。
+   - Name に `NIX_CACHE_SIGNING_KEY`、Secret に `/tmp/cache-signing-key.sec` の中身（`vertfx-cache-1:...` の 1 行）を貼り付けて保存する。
+   - 登録後、平文の一時ファイル（`/tmp/cache-signing-key.sec`・`/tmp/cache-key.json`）を必ず削除する。
+4. **公開鍵をリポジトリへコミットする**
+   - 手順 1 で表示された公開鍵（`vertfx-cache-1:...`）を `nix/ota.nix` の `publicKey` の既定値と `.github/workflows/pi-cache.yml` / `.github/workflows/sd-image.yml` の `extra-trusted-public-keys` に反映し、コミットして `master` へ取り込む。
+
+## 10. イメージ軽量化（外したものと理由）
+
+SD イメージのサイズと OTA 更新時の閉包サイズを抑えるため、`nix/raspi5.nix`・`nix/kiosk.nix`・`nix/wifi.nix` で以下を外している。なお、端末からの OTA 更新に必要な `nix` 本体・`substituter`・署名検証用公開鍵・`switch-to-configuration` はすべて残している。
+
+| 外したもの | 構成・設定 | 理由 |
+| :--- | :--- | :--- |
+| `linux-firmware` 全体・Bluetooth ファームウェア | `hardware.enableRedistributableFirmware = false` とし、`raspberrypiWirelessFirmware` から Pi 5 Wi-Fi（`brcmfmac43455` / `cyfmac43455`）と `rpi-brcmfmac.conf` のみを切り出して `wireless-regdb` と共に導入 | 他機種・他デバイス向けの巨大ファームウェア群と使わない Bluetooth ファームウェアを除くため |
+| Bluetooth スタック | `hardware.bluetooth.enable = false` および `config.txt` の `dtoverlay=disable-bt` | 本機では Bluetooth を使わないため |
+| Mesa の汎用 GPU ドライバー群と `llvm-lib` | `hardware.graphics.package` のみを `v3d` / `vc4`（`kmsro` は自動有効）・LLVM 無効ビルドへ差し替え | ソフトウェアレンダラー（`llvmpipe`）等が引き込む LLVM を除くため（`pkgs.mesa` 自体は変えないため `chromium-unwrapped` 等の再ビルドは起きない） |
+| Chromium ラッパー（`gtk4`・`pipewire`） | `nix/kiosk.nix` で `pkgs.chromium` ラッパーを使わず `chromium-unwrapped`（`pkgs.chromium.browser`）を直接起動 | `gtk4`（→ `gst-plugins-bad` 等）と `pipewire`（→ `bluez`・`libcamera`・`ffmpeg` 等）を外すため。キオスクは Wayland 単一画面で音を鳴らさず、Wayland・タッチ・フォント・ポリシーだけを維持する |
+| `nixpkgs` ソース（flake registry・`NIX_PATH`・channel） | `nixpkgs.flake.setFlakeRegistry = false`・`nixpkgs.flake.setNixPath = false`・`nix.channel.enable = false` | OTA 更新は `nix-store --realise`・`nix-env`・`switch-to-configuration` のみで完結し、端末上で `nixpkgs` 式を評価しないため |
+| `modemmanager`（`libqmi` 等）・NetworkManager の `bluez` 依存 | `networking.modemmanager.enable = false` に加え、`networking.networkmanager.package` から `modem_manager` と `bluez` を無効化 | セルラーモデムや Bluetooth DUN を使わないため（サービス無効化だけでは `libmm-glib` 経由で `modemmanager` が残るためパッケージ側も外す） |
+| `vertfx` 用の別世代 `nixpkgs` 依存 | `nix/raspi5.nix` 内で `pkgs.callPackage ./package.nix { }` を呼び、OS（`nixos-raspberrypi` 側）と同じ `nixpkgs` でビルド | `glibc` や共有ライブラリの二重持ちを防ぐため（`nixos-26.05` の `faust` 2.85.5 用に `nix/package.nix` へ `which` を追加） |
+| `alsa-utils` のプラグイン群 | `withPipewireLib = false` と空の `alsa-plugins` でビルド | `pipewire`・`ffmpeg` 等を引き込まずに `aplay -l`・`arecord -l` 等を残すため |
+| ドキュメント一式 | `documentation.{enable,man,info,doc,nixos}.enable = false` | `nixos-manual`・`nix-manual`・`man-db`・`texinfo` 等を省くため |
+| インストーラー道具・汎用既定パッケージ | `system.disableInstallerTools = true`・`environment.defaultPackages = [ ]` | `nixos-generate-config`・`nixos-rebuild` 等とそれに付随する `perl`・`rsync`・`strace` を省くため |
+| `profiles/base.nix`（`vim` 等）・使わないファイルシステム | `disabledModules = [ "${modulesPath}/profiles/base.nix" ]` と `boot.supportedFilesystems = { vfat = true; ext4 = true; }` | `vim` やインストール CD 向け復旧ツール群、`cifs-utils`・`xfsprogs`・`btrfs-progs`・`ntfs3g`・`f2fs-tools`・`zfs` を省くため |
+| `systemd-importd` | `systemd.package = pkgs.systemd.override { withImportd = false; withSysupdate = false; }` | コンテナイメージ取り込み機能（およびそれに依存する `sysupdate`）と `gnupg` を省くため |

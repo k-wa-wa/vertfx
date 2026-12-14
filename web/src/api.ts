@@ -173,9 +173,76 @@ export interface Handlers {
   onGraph: (g: Graph) => void;
   onNodeParam: (id: string, param: string, v: number) => void;
   onStatus: (s: Status) => void;
+  onSystem?: (s: SystemState) => void;
   onAudio: (buf: ArrayBuffer) => void;
   onError: (message: string) => void;
   onConnection: (connected: boolean) => void;
+}
+
+export interface DeveloperSettings {
+  metrics: boolean;
+  ssh_enabled: boolean;
+  channel: string;
+}
+
+export interface DeveloperSettingsPatch {
+  metrics?: boolean;
+  ssh_enabled?: boolean;
+  channel?: string;
+}
+
+export interface SshState {
+  available: boolean;
+  unavailable_reason?: string | null;
+  active: boolean;
+}
+
+export interface ChannelInfo {
+  id: string;
+  label: string;
+  pr_number?: number | null;
+  pr_title?: string | null;
+  commit: string;
+  toplevel: string;
+  created_at: string;
+}
+
+export type UpdatePhaseState = "idle" | "running" | "rebooting" | "failed";
+
+export interface UpdateStatus {
+  state: UpdatePhaseState;
+  stage?: string | null;
+  message?: string | null;
+  error?: string | null;
+  target_commit?: string | null;
+  target_channel?: string | null;
+}
+
+export interface RollbackInfo {
+  from_commit: string;
+  from_channel: string;
+  to_commit: string;
+  reason: string;
+  at: number;
+}
+
+export interface UpdateState {
+  available: boolean;
+  unavailable_reason?: string | null;
+  checking: boolean;
+  last_checked_at?: number | null;
+  check_error?: string | null;
+  channels: ChannelInfo[];
+  status: UpdateStatus;
+  rollback?: RollbackInfo | null;
+}
+
+export interface SystemState {
+  current_commit: string;
+  current_toplevel?: string | null;
+  developer: DeveloperSettings;
+  ssh: SshState;
+  update: UpdateState;
 }
 
 export type WifiMode = "ap" | "client" | "disconnected" | "unavailable";
@@ -274,6 +341,48 @@ export async function dismissWifiError(): Promise<void> {
   );
 }
 
+export async function fetchSystemState(): Promise<SystemState> {
+  return readJsonOrThrow<SystemState>(await fetch("/api/system", { cache: "no-store" }));
+}
+
+export async function updateDeveloperSettings(
+  patch: DeveloperSettingsPatch,
+): Promise<SystemState> {
+  return readJsonOrThrow<SystemState>(
+    await fetch("/api/system/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    }),
+  );
+}
+
+export async function checkSystemUpdates(): Promise<SystemState> {
+  return readJsonOrThrow<SystemState>(
+    await fetch("/api/system/update/check", { method: "POST" }),
+  );
+}
+
+export async function applySystemUpdate(req: {
+  channel: string;
+  commit: string;
+  toplevel: string;
+}): Promise<{ ok: boolean; system: SystemState }> {
+  return readJsonOrThrow<{ ok: boolean; system: SystemState }>(
+    await fetch("/api/system/update/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+    }),
+  );
+}
+
+export async function dismissSystemRollback(): Promise<{ ok: boolean; system: SystemState }> {
+  return readJsonOrThrow<{ ok: boolean; system: SystemState }>(
+    await fetch("/api/system/rollback/dismiss", { method: "POST" }),
+  );
+}
+
 export class Connection {
   private ws: WebSocket | null = null;
   private retry = 0;
@@ -318,6 +427,9 @@ export class Connection {
           break;
         case "status":
           this.h.onStatus(msg as Status);
+          break;
+        case "system":
+          this.h.onSystem?.(msg.system as SystemState);
           break;
         case "error":
           this.h.onError(msg.message);

@@ -1,0 +1,1002 @@
+//! 開発者モード設定・SSH 制御・OTA 更新・自動ロールバック管理。
+//!
+//! 音声スレッドには一切関わらない。一般ユーザー（`vertfx`）で動くサーバーは
+//! 設定ファイルの保存と状態確認、GitHub Release API からのチャンネル一覧取得を行い、
+//! 特権操作（`sshd` 起動停止・`/boot/firmware` 検証・`nix-store` 取得・
+//! `switch-to-configuration boot`・再起動）は systemd の path ユニット等で起動される
+//! 専用の root サービス（`system-ssh-sync` / `ota-apply` / `ota-boot-guard`）へ委ねる。
+
+pub mod ops;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+
+pub const DEFAULT_STATE_DIR: &str = "/var/lib/vertfx";
+pub const DEFAULT_VERSION_FILE: &str = "/etc/vertfx-version.json";
+pub const DEFAULT_SYSTEM_RUN_DIR: &str = "/run/vertfx-system";
+pub const DEFAULT_OTA_PRIV_DIR: &str = "/var/lib/vertfx-ota";
+pub const DEFAULT_FIRMWARE_PATH: &str = "/boot/firmware";
+pub const DEFAULT_HEALTH_URL: &str = "http://127.0.0.1:8787/api/state";
+pub const DEFAULT_BOOT_TIMEOUT_SECS: u64 = 180;
+pub const DEFAULT_RELEASE_API_URL: &str =
+    "https://api.github.com/repos/k-wa-wa/vertfx/releases/tags/cache";
+pub const DEFAULT_SUBSTITUTER: &str = "https://github.com/k-wa-wa/vertfx/releases/download/cache";
+
+const SETTINGS_FILE: &str = "system-settings.json";
+const SSH_STATE_DIR: &str = "ssh-state";
+const SSH_ENABLED_FILE: &str = "enabled";
+const UPDATE_REQUEST_DIR: &str = "update-request";
+const UPDATE_REQUEST_FILE: &str = "request.json";
+const OTA_DIR: &str = "ota";
+const ROLLBACK_FILE: &str = "rollback.json";
+const UPDATE_STATUS_FILE: &str = "update-status.json";
+const PENDING_FILE: &str = "pending.json";
+
+#[derive(Clone, Debug)]
+pub struct SystemConfig {
+    pub state_dir: PathBuf,
+    pub version_file: PathBuf,
+    pub run_dir: PathBuf,
+    pub ota_priv_dir: PathBuf,
+    pub firmware_path: PathBuf,
+    pub health_url: String,
+    pub boot_timeout_secs: u64,
+    pub release_api_url: String,
+    pub substituter: Option<String>,
+    pub ota_public_key: Option<String>,
+    pub ota_enabled: bool,
+    pub ssh_control_enabled: bool,
+}
+
+impl SystemConfig {
+    /// 環境変数と既定の配線ファイル位置から設定を組み立てる。
+    pub fn from_env(graph_path: Option<&Path>) -> Self {
+        let fallback_state_dir = graph_path
+            .and_then(|p| p.parent())
+            .filter(|p| !p.as_os_str().is_empty())
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+        let state_dir = env_path("VERTFX_STATE_DIR").unwrap_or(fallback_state_dir);
+        let version_file =
+            env_path("VERTFX_VERSION_FILE").unwrap_or_else(|| PathBuf::from(DEFAULT_VERSION_FILE));
+        let run_dir = env_path("VERTFX_SYSTEM_RUN_DIR")
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_SYSTEM_RUN_DIR));
+        let ota_priv_dir =
+            env_path("VERTFX_OTA_PRIV_DIR").unwrap_or_else(|| PathBuf::from(DEFAULT_OTA_PRIV_DIR));
+        let firmware_path = env_path("VERTFX_FIRMWARE_PATH")
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_FIRMWARE_PATH));
+        let health_url =
+            env_str("VERTFX_HEALTH_URL").unwrap_or_else(|| DEFAULT_HEALTH_URL.to_string());
+        let boot_timeout_secs = env_str("VERTFX_BOOT_TIMEOUT_SECS")
+            .and_then(|s| s.parse::<u64>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(DEFAULT_BOOT_TIMEOUT_SECS);
+        let release_api_url = env_str("VERTFX_RELEASE_API_URL")
+            .unwrap_or_else(|| DEFAULT_RELEASE_API_URL.to_string());
+        let substituter = env_str("VERTFX_SUBSTITUTER");
+        let ota_public_key = env_str("VERTFX_OTA_PUBLIC_KEY");
+        let ota_enabled = env_bool("VERTFX_OTA_ENABLED");
+        let ssh_control_enabled = env_bool("VERTFX_SSH_CONTROL_ENABLED");
+
+        Self {
+            state_dir,
+            version_file,
+            run_dir,
+            ota_priv_dir,
+            firmware_path,
+            health_url,
+            boot_timeout_secs,
+            release_api_url,
+            substituter,
+            ota_public_key,
+            ota_enabled,
+            ssh_control_enabled,
+        }
+    }
+
+    pub fn ssh_enabled_path(&self) -> PathBuf {
+        self.state_dir.join(SSH_STATE_DIR).join(SSH_ENABLED_FILE)
+    }
+
+    pub fn update_request_path(&self) -> PathBuf {
+        self.state_dir
+            .join(UPDATE_REQUEST_DIR)
+            .join(UPDATE_REQUEST_FILE)
+    }
+
+    pub fn rollback_path(&self) -> PathBuf {
+        self.state_dir.join(OTA_DIR).join(ROLLBACK_FILE)
+    }
+
+    pub fn update_status_path(&self) -> PathBuf {
+        self.run_dir.join(UPDATE_STATUS_FILE)
+    }
+
+    pub fn pending_path(&self) -> PathBuf {
+        self.ota_priv_dir.join(PENDING_FILE)
+    }
+}
+
+fn env_str(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|s| !s.trim().is_empty())
+}
+
+fn env_path(name: &str) -> Option<PathBuf> {
+    env_str(name).map(PathBuf::from)
+}
+
+fn env_bool(name: &str) -> bool {
+    matches!(
+        env_str(name).as_deref(),
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
+    )
+}
+
+pub fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// 開発者モードの永続設定（`/var/lib/vertfx/system-settings.json` に保存する）。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct DeveloperSettings {
+    #[serde(default)]
+    pub metrics: bool,
+    #[serde(default)]
+    pub ssh_enabled: bool,
+    #[serde(default = "default_channel")]
+    pub channel: String,
+}
+
+fn default_channel() -> String {
+    "master".to_string()
+}
+
+impl Default for DeveloperSettings {
+    fn default() -> Self {
+        Self {
+            metrics: false,
+            ssh_enabled: false,
+            channel: default_channel(),
+        }
+    }
+}
+
+/// 開発者モード設定の変更要求（指定された項目だけ更新する）。
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct DeveloperSettingsPatch {
+    pub metrics: Option<bool>,
+    pub ssh_enabled: Option<bool>,
+    pub channel: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct SshState {
+    pub available: bool,
+    pub unavailable_reason: Option<String>,
+    pub active: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ChannelInfo {
+    pub id: String,
+    pub label: String,
+    pub pr_number: Option<u64>,
+    pub pr_title: Option<String>,
+    pub commit: String,
+    pub toplevel: String,
+    pub created_at: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdatePhaseState {
+    Idle,
+    Running,
+    Rebooting,
+    Failed,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct UpdateStatus {
+    pub state: UpdatePhaseState,
+    pub stage: Option<String>,
+    pub message: Option<String>,
+    pub error: Option<String>,
+    pub target_commit: Option<String>,
+    pub target_channel: Option<String>,
+}
+
+impl Default for UpdateStatus {
+    fn default() -> Self {
+        Self {
+            state: UpdatePhaseState::Idle,
+            stage: None,
+            message: None,
+            error: None,
+            target_commit: None,
+            target_channel: None,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct RollbackInfo {
+    pub from_commit: String,
+    pub from_channel: String,
+    pub to_commit: String,
+    pub reason: String,
+    pub at: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct UpdateState {
+    pub available: bool,
+    pub unavailable_reason: Option<String>,
+    pub checking: bool,
+    pub last_checked_at: Option<u64>,
+    pub check_error: Option<String>,
+    pub channels: Vec<ChannelInfo>,
+    pub status: UpdateStatus,
+    pub rollback: Option<RollbackInfo>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct SystemState {
+    pub current_commit: String,
+    pub current_toplevel: Option<String>,
+    pub developer: DeveloperSettings,
+    pub ssh: SshState,
+    pub update: UpdateState,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct ApplyUpdateRequest {
+    pub channel: String,
+    pub commit: String,
+    pub toplevel: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct PendingUpdate {
+    pub target_system: String,
+    pub target_commit: String,
+    pub target_channel: String,
+    pub previous_system: String,
+    pub previous_gen: Option<u64>,
+    pub previous_commit: String,
+    pub started_at: u64,
+}
+
+#[derive(Default)]
+struct CheckCache {
+    checking: bool,
+    last_checked_at: Option<u64>,
+    check_error: Option<String>,
+    channels: Vec<ChannelInfo>,
+}
+
+pub struct SystemManager {
+    pub config: SystemConfig,
+    settings: RwLock<DeveloperSettings>,
+    check_cache: RwLock<CheckCache>,
+}
+
+impl SystemManager {
+    pub fn load(config: SystemConfig) -> Arc<Self> {
+        let settings = load_settings_from_disk(&config.state_dir);
+        Arc::new(Self {
+            config,
+            settings: RwLock::new(settings),
+            check_cache: RwLock::new(CheckCache::default()),
+        })
+    }
+
+    pub fn for_test(dir: &Path) -> Arc<Self> {
+        let cfg = SystemConfig {
+            state_dir: dir.to_path_buf(),
+            version_file: dir.join("version.json"),
+            run_dir: dir.join("run"),
+            ota_priv_dir: dir.join("priv"),
+            firmware_path: dir.join("firmware"),
+            health_url: DEFAULT_HEALTH_URL.to_string(),
+            boot_timeout_secs: 10,
+            release_api_url: DEFAULT_RELEASE_API_URL.to_string(),
+            substituter: None,
+            ota_public_key: None,
+            ota_enabled: false,
+            ssh_control_enabled: false,
+        };
+        Self::load(cfg)
+    }
+
+    /// 現在の設定・SSH 状態・更新状態・ロールバック通知を組み立てる。
+    pub fn snapshot(&self) -> SystemState {
+        let developer = self.settings.read().unwrap().clone();
+        let current_commit = read_current_commit(&self.config.version_file);
+        let current_toplevel = read_current_toplevel();
+        let ssh = read_ssh_state(&self.config);
+        let cache = self.check_cache.read().unwrap();
+        let status = read_update_status(&self.config);
+        let rollback = read_rollback_info(&self.config);
+
+        let (ota_available, ota_reason) = if self.config.ota_enabled {
+            (true, None)
+        } else {
+            (
+                false,
+                Some("Raspberry Pi 5（NixOS）実機環境でのみ OS 更新を実行できる".to_string()),
+            )
+        };
+
+        SystemState {
+            current_commit,
+            current_toplevel,
+            developer,
+            ssh,
+            update: UpdateState {
+                available: ota_available,
+                unavailable_reason: ota_reason,
+                checking: cache.checking,
+                last_checked_at: cache.last_checked_at,
+                check_error: cache.check_error.clone(),
+                channels: cache.channels.clone(),
+                status,
+                rollback,
+            },
+        }
+    }
+
+    /// 開発者モード設定を更新して永続化し、必要なら SSH 状態を同期する。
+    pub fn update_settings(
+        &self,
+        patch: DeveloperSettingsPatch,
+    ) -> Result<SystemState, (u16, String)> {
+        let mut next = self.settings.read().unwrap().clone();
+
+        if let Some(metrics) = patch.metrics {
+            next.metrics = metrics;
+        }
+        if let Some(ch) = patch.channel {
+            let trimmed = ch.trim();
+            if !is_valid_channel_id(trimmed) {
+                return Err((400, format!("更新チャンネルの指定が不正である: {trimmed}")));
+            }
+            next.channel = trimmed.to_string();
+        }
+        let mut ssh_changed_to: Option<bool> = None;
+        if let Some(ssh) = patch.ssh_enabled {
+            if ssh != next.ssh_enabled && !self.config.ssh_control_enabled {
+                return Err((
+                    501,
+                    "この環境では SSH の起動・停止を制御できない".to_string(),
+                ));
+            }
+            if ssh != next.ssh_enabled || self.config.ssh_control_enabled {
+                ssh_changed_to = Some(ssh);
+            }
+            next.ssh_enabled = ssh;
+        }
+
+        save_settings_to_disk(&self.config.state_dir, &next)
+            .map_err(|e| (500, format!("設定の保存に失敗した: {e:#}")))?;
+        *self.settings.write().unwrap() = next.clone();
+
+        if let Some(want_ssh) = ssh_changed_to
+            && self.config.ssh_control_enabled
+        {
+            write_ssh_desired_state(&self.config, want_ssh)
+                .map_err(|e| (500, format!("SSH 設定の反映に失敗した: {e:#}")))?;
+            wait_for_ssh_state(want_ssh, Duration::from_secs(5))
+                .map_err(|e| (500, format!("sshd の切り替えを確認できなかった: {e:#}")))?;
+        }
+
+        Ok(self.snapshot())
+    }
+
+    /// 明示的に「更新を確認」が押されたときだけ Release API からチャンネル一覧を取得する。
+    pub fn check_updates(&self) -> Result<SystemState, String> {
+        {
+            let mut cache = self.check_cache.write().unwrap();
+            cache.checking = true;
+            cache.check_error = None;
+        }
+
+        let res = fetch_channels_from_release(&self.config.release_api_url);
+        let mut cache = self.check_cache.write().unwrap();
+        cache.checking = false;
+        cache.last_checked_at = Some(unix_now());
+        match res {
+            Ok(channels) => {
+                cache.channels = channels;
+                cache.check_error = None;
+                drop(cache);
+                Ok(self.snapshot())
+            }
+            Err(e) => {
+                let msg = format!("{e:#}");
+                cache.check_error = Some(msg.clone());
+                drop(cache);
+                Err(msg)
+            }
+        }
+    }
+
+    /// root の `vertfx-update.service` へ更新要求ファイルを書き出す。
+    pub fn request_update(&self, req: &ApplyUpdateRequest) -> Result<SystemState, (u16, String)> {
+        if !self.config.ota_enabled {
+            return Err((
+                501,
+                "この環境では OS 更新を実行できない（Raspberry Pi 5 実機専用）".to_string(),
+            ));
+        }
+        if !is_valid_channel_id(&req.channel) {
+            return Err((400, format!("チャンネル名が不正である: {}", req.channel)));
+        }
+        if !is_valid_commit(&req.commit) {
+            return Err((400, format!("commit が不正である: {}", req.commit)));
+        }
+        if !is_valid_system_store_path(&req.toplevel) {
+            return Err((
+                400,
+                format!("toplevel のパスが不正である: {}", req.toplevel),
+            ));
+        }
+
+        let cur_status = read_update_status(&self.config);
+        if matches!(
+            cur_status.state,
+            UpdatePhaseState::Running | UpdatePhaseState::Rebooting
+        ) {
+            return Err((409, "すでに更新を実行中である".to_string()));
+        }
+
+        // 初期表示で古い失敗が残らないよう開始前に状態を初期化する
+        let initial_status = UpdateStatus {
+            state: UpdatePhaseState::Running,
+            stage: Some("queued".to_string()),
+            message: Some("更新の準備をしている...".to_string()),
+            error: None,
+            target_commit: Some(req.commit.clone()),
+            target_channel: Some(req.channel.clone()),
+        };
+        let _ = write_update_status(&self.config, &initial_status);
+
+        write_update_request(&self.config, req)
+            .map_err(|e| (500, format!("更新要求の書き出しに失敗した: {e:#}")))?;
+
+        Ok(self.snapshot())
+    }
+
+    pub fn dismiss_rollback(&self) -> Result<SystemState> {
+        let path = self.config.rollback_path();
+        if path.exists() {
+            fs::remove_file(&path).with_context(|| format!("{} の削除に失敗", path.display()))?;
+        }
+        Ok(self.snapshot())
+    }
+}
+
+pub fn is_valid_channel_id(id: &str) -> bool {
+    if id == "master" {
+        return true;
+    }
+    let Some(num) = id.strip_prefix("pr-") else {
+        return false;
+    };
+    !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit())
+}
+
+pub fn is_valid_commit(commit: &str) -> bool {
+    (7..=64).contains(&commit.len()) && commit.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub fn is_valid_nix_hash(h: &str) -> bool {
+    h.len() == 32
+        && h.bytes().all(
+            |b| matches!(b, b'0'..=b'9' | b'a'..=b'd' | b'f'..=b'n' | b'p'..=b's' | b'v'..=b'z'),
+        )
+}
+
+fn is_valid_store_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'_' | b'-' | b'?'))
+}
+
+pub fn is_valid_system_store_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/nix/store/") else {
+        return false;
+    };
+    if rest.contains('/') || rest.contains("..") {
+        return false;
+    }
+    let Some((hash, name)) = rest.split_once('-') else {
+        return false;
+    };
+    is_valid_nix_hash(hash) && name.starts_with("nixos-system-") && is_valid_store_name(name)
+}
+
+pub fn is_valid_store_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/nix/store/") else {
+        return false;
+    };
+    if rest.contains('/') || rest.contains("..") {
+        return false;
+    }
+    let Some((hash, name)) = rest.split_once('-') else {
+        return false;
+    };
+    is_valid_nix_hash(hash) && is_valid_store_name(name)
+}
+
+fn load_settings_from_disk(state_dir: &Path) -> DeveloperSettings {
+    let path = state_dir.join(SETTINGS_FILE);
+    let Ok(bytes) = fs::read(path) else {
+        return DeveloperSettings::default();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+fn save_settings_to_disk(state_dir: &Path, settings: &DeveloperSettings) -> Result<()> {
+    write_atomic_bytes(
+        state_dir,
+        &state_dir.join(SETTINGS_FILE),
+        &serde_json::to_vec_pretty(settings)?,
+        0o644,
+    )
+}
+
+fn write_ssh_desired_state(config: &SystemConfig, enabled: bool) -> Result<()> {
+    let val = if enabled { b"1\n" } else { b"0\n" };
+    // tmp ファイルを別ディレクトリに作って rename し、path ユニットの重複発火を防ぐ
+    write_atomic_bytes(&config.state_dir, &config.ssh_enabled_path(), val, 0o644)
+}
+
+fn write_update_request(config: &SystemConfig, req: &ApplyUpdateRequest) -> Result<()> {
+    let body = serde_json::to_vec_pretty(&serde_json::json!({
+        "channel": req.channel,
+        "commit": req.commit,
+        "toplevel": req.toplevel,
+        "requested_at": unix_now(),
+    }))?;
+    write_atomic_bytes(
+        &config.state_dir,
+        &config.update_request_path(),
+        &body,
+        0o644,
+    )
+}
+
+pub fn write_update_status(config: &SystemConfig, status: &UpdateStatus) -> Result<()> {
+    write_atomic_bytes(
+        &config.run_dir,
+        &config.update_status_path(),
+        &serde_json::to_vec_pretty(status)?,
+        0o644,
+    )
+}
+
+pub fn write_atomic_bytes(tmp_dir: &Path, target: &Path, body: &[u8], mode: u32) -> Result<()> {
+    fs::create_dir_all(tmp_dir)?;
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let file_name = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file");
+    let tmp = tmp_dir.join(format!(".{file_name}.{}.tmp", std::process::id()));
+    fs::write(&tmp, body)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(mode));
+    }
+    fs::rename(&tmp, target)?;
+    Ok(())
+}
+
+fn read_current_commit(version_file: &Path) -> String {
+    #[derive(Deserialize)]
+    struct VersionFile {
+        commit: Option<String>,
+    }
+    if let Ok(bytes) = fs::read(version_file)
+        && let Ok(v) = serde_json::from_slice::<VersionFile>(&bytes)
+        && let Some(c) = v.commit.filter(|s| !s.trim().is_empty())
+    {
+        return c;
+    }
+    option_env!("VERTFX_GIT_COMMIT")
+        .filter(|s| !s.is_empty())
+        .unwrap_or("dev")
+        .to_string()
+}
+
+fn read_current_toplevel() -> Option<String> {
+    fs::canonicalize("/run/current-system")
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+fn read_ssh_state(config: &SystemConfig) -> SshState {
+    if !config.ssh_control_enabled {
+        return SshState {
+            available: false,
+            unavailable_reason: Some(
+                "Raspberry Pi 5 実機環境でのみ SSH 切り替えを利用できる".to_string(),
+            ),
+            active: false,
+        };
+    }
+    SshState {
+        available: true,
+        unavailable_reason: None,
+        active: is_sshd_active(),
+    }
+}
+
+pub fn is_sshd_active() -> bool {
+    Command::new("systemctl")
+        .args(["is-active", "--quiet", "sshd.service"])
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+fn wait_for_ssh_state(want_active: bool, timeout: Duration) -> Result<()> {
+    let start = std::time::Instant::now();
+    loop {
+        if is_sshd_active() == want_active {
+            return Ok(());
+        }
+        if start.elapsed() >= timeout {
+            bail!(
+                "sshd.service が {} 秒以内に {} にならなかった",
+                timeout.as_secs(),
+                if want_active { "起動" } else { "停止" }
+            );
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn read_update_status(config: &SystemConfig) -> UpdateStatus {
+    let Ok(bytes) = fs::read(config.update_status_path()) else {
+        return UpdateStatus::default();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+fn read_rollback_info(config: &SystemConfig) -> Option<RollbackInfo> {
+    let bytes = fs::read(config.rollback_path()).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+#[derive(Deserialize)]
+struct ReleasePayload {
+    assets: Option<Vec<ReleaseAsset>>,
+    assets_url: Option<String>,
+}
+
+#[derive(Deserialize, Clone)]
+struct ReleaseAsset {
+    #[serde(default)]
+    id: u64,
+    name: String,
+    browser_download_url: String,
+    #[serde(default)]
+    updated_at: String,
+    #[serde(default)]
+    created_at: String,
+}
+
+#[derive(Deserialize)]
+struct ChannelAssetBody {
+    channel: String,
+    #[serde(default)]
+    pr_number: Option<u64>,
+    #[serde(default)]
+    pr_title: Option<String>,
+    commit: String,
+    toplevel: String,
+    created_at: String,
+}
+
+fn curl_get_text(url: &str) -> Result<String> {
+    let out = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--connect-timeout",
+            "10",
+            "--max-time",
+            "20",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            "User-Agent: vertfx-ota",
+            url,
+        ])
+        .output()
+        .context("curl の起動に失敗した")?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        bail!("HTTP 取得に失敗した ({url}): {}", stderr.trim());
+    }
+    String::from_utf8(out.stdout).context("応答が UTF-8 ではない")
+}
+
+/// 資産名 `channel-master-<commit>.json` または `channel-pr-<番号>-<commit>.json` からチャンネル ID を取り出す。
+pub fn parse_channel_asset_name(name: &str) -> Option<String> {
+    let stem = name.strip_prefix("channel-")?.strip_suffix(".json")?;
+    if let Some(commit) = stem.strip_prefix("master-") {
+        if is_valid_commit(commit) {
+            return Some("master".to_string());
+        }
+        return None;
+    }
+    if let Some(rest) = stem.strip_prefix("pr-")
+        && let Some((num, commit)) = rest.split_once('-')
+        && !num.is_empty()
+        && num.bytes().all(|b| b.is_ascii_digit())
+        && is_valid_commit(commit)
+    {
+        return Some(format!("pr-{num}"));
+    }
+    None
+}
+
+fn fetch_channels_from_release(release_api_url: &str) -> Result<Vec<ChannelInfo>> {
+    let raw = curl_get_text(release_api_url)?;
+    let release: ReleasePayload =
+        serde_json::from_str(&raw).context("Release JSON の解析に失敗した")?;
+    let mut assets = release.assets.unwrap_or_default();
+
+    // GitHub API の /releases/tags/{tag} が 100 件で切られた場合のみ /assets をページング取得する
+    if assets.len() >= 100
+        && let Some(assets_url) = release.assets_url.as_deref()
+    {
+        let mut all = Vec::new();
+        for page in 1..=10 {
+            let sep = if assets_url.contains('?') { '&' } else { '?' };
+            let url = format!("{assets_url}{sep}per_page=100&page={page}");
+            let page_raw = curl_get_text(&url)?;
+            let page_assets: Vec<ReleaseAsset> = serde_json::from_str(&page_raw)
+                .context("Release assets ページ JSON の解析に失敗した")?;
+            let count = page_assets.len();
+            all.extend(page_assets);
+            if count < 100 {
+                break;
+            }
+        }
+        if !all.is_empty() {
+            assets = all;
+        }
+    }
+
+    select_channels_from_assets(&assets, curl_get_text)
+}
+
+fn select_channels_from_assets<F>(assets: &[ReleaseAsset], mut fetch: F) -> Result<Vec<ChannelInfo>>
+where
+    F: FnMut(&str) -> Result<String>,
+{
+    let mut newest_by_channel: BTreeMap<String, &ReleaseAsset> = BTreeMap::new();
+    for asset in assets {
+        let Some(channel_id) = parse_channel_asset_name(&asset.name) else {
+            continue;
+        };
+        let key_ts = if asset.updated_at.is_empty() {
+            &asset.created_at
+        } else {
+            &asset.updated_at
+        };
+        match newest_by_channel.get(&channel_id) {
+            Some(prev) => {
+                let prev_ts = if prev.updated_at.is_empty() {
+                    &prev.created_at
+                } else {
+                    &prev.updated_at
+                };
+                if (key_ts, asset.id) > (prev_ts, prev.id) {
+                    newest_by_channel.insert(channel_id, asset);
+                }
+            }
+            None => {
+                newest_by_channel.insert(channel_id, asset);
+            }
+        }
+    }
+
+    let mut channels = Vec::with_capacity(newest_by_channel.len());
+    for (channel_id, asset) in newest_by_channel {
+        let body_raw = fetch(&asset.browser_download_url)?;
+        let body: ChannelAssetBody = serde_json::from_str(&body_raw)
+            .with_context(|| format!("{} の JSON 解析に失敗した", asset.name))?;
+        if body.channel != channel_id {
+            bail!(
+                "{} の channel ({}) がファイル名 ({channel_id}) と一致しない",
+                asset.name,
+                body.channel
+            );
+        }
+        if !is_valid_commit(&body.commit) || !is_valid_system_store_path(&body.toplevel) {
+            bail!("{} の commit または toplevel が不正である", asset.name);
+        }
+        let label = match (body.pr_number, body.pr_title.as_deref()) {
+            (Some(num), Some(title)) if !title.trim().is_empty() => format!("#{num}: {title}"),
+            (Some(num), _) => format!("PR #{num}"),
+            _ => channel_id.clone(),
+        };
+        channels.push(ChannelInfo {
+            id: channel_id,
+            label,
+            pr_number: body.pr_number,
+            pr_title: body.pr_title,
+            commit: body.commit,
+            toplevel: body.toplevel,
+            created_at: body.created_at,
+        });
+    }
+
+    channels.sort_by(|a, b| {
+        let rank_a = if a.id == "master" {
+            (0, 0)
+        } else {
+            (1, a.pr_number.unwrap_or(u64::MAX))
+        };
+        let rank_b = if b.id == "master" {
+            (0, 0)
+        } else {
+            (1, b.pr_number.unwrap_or(u64::MAX))
+        };
+        rank_a.cmp(&rank_b)
+    });
+
+    Ok(channels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn channel_asset_name_parsing_validates_strictly() {
+        assert_eq!(
+            parse_channel_asset_name("channel-master-abcdef1234567.json"),
+            Some("master".to_string())
+        );
+        assert_eq!(
+            parse_channel_asset_name("channel-pr-18-0123456789abcdef.json"),
+            Some("pr-18".to_string())
+        );
+        assert_eq!(parse_channel_asset_name("channel-master-short.json"), None);
+        assert_eq!(
+            parse_channel_asset_name("channel-pr-abc-0123456.json"),
+            None
+        );
+        assert_eq!(parse_channel_asset_name("abc.narinfo"), None);
+    }
+
+    #[test]
+    fn system_store_path_validation_rejects_traversal_and_non_system_paths() {
+        assert!(is_valid_system_store_path(
+            "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nixos-system-vertfx-26.05"
+        ));
+        assert!(!is_valid_system_store_path(
+            "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-hello-2.12"
+        ));
+        assert!(!is_valid_system_store_path(
+            "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nixos-system-vertfx/bin/sh"
+        ));
+        assert!(!is_valid_system_store_path("/tmp/nixos-system-vertfx"));
+    }
+
+    #[test]
+    fn select_channels_picks_newest_per_channel() {
+        let assets = vec![
+            ReleaseAsset {
+                id: 1,
+                name: "channel-master-1111111.json".into(),
+                browser_download_url: "http://example/m1".into(),
+                updated_at: "2026-12-14T01:00:00Z".into(),
+                created_at: "2026-12-14T01:00:00Z".into(),
+            },
+            ReleaseAsset {
+                id: 2,
+                name: "channel-master-2222222.json".into(),
+                browser_download_url: "http://example/m2".into(),
+                updated_at: "2026-12-14T02:00:00Z".into(),
+                created_at: "2026-12-14T02:00:00Z".into(),
+            },
+            ReleaseAsset {
+                id: 3,
+                name: "channel-pr-18-3333333.json".into(),
+                browser_download_url: "http://example/pr18".into(),
+                updated_at: "2026-12-14T03:00:00Z".into(),
+                created_at: "2026-12-14T03:00:00Z".into(),
+            },
+            ReleaseAsset {
+                id: 4,
+                name: "0123456789abcdfghijklmnpqrsvwxyz.narinfo".into(),
+                browser_download_url: "http://example/nar".into(),
+                updated_at: "2026-12-14T04:00:00Z".into(),
+                created_at: "2026-12-14T04:00:00Z".into(),
+            },
+        ];
+
+        let channels = select_channels_from_assets(&assets, |url| match url {
+            "http://example/m2" => Ok(serde_json::json!({
+                "channel": "master",
+                "pr_number": null,
+                "pr_title": null,
+                "commit": "2222222",
+                "toplevel": "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nixos-system-vertfx-2",
+                "created_at": "2026-12-14T02:00:00Z"
+            })
+            .to_string()),
+            "http://example/pr18" => Ok(serde_json::json!({
+                "channel": "pr-18",
+                "pr_number": 18,
+                "pr_title": "Pi 更新対応",
+                "commit": "3333333",
+                "toplevel": "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nixos-system-vertfx-3",
+                "created_at": "2026-12-14T03:00:00Z"
+            })
+            .to_string()),
+            other => bail!("unexpected fetch: {other}"),
+        })
+        .unwrap();
+
+        assert_eq!(channels.len(), 2);
+        assert_eq!(channels[0].id, "master");
+        assert_eq!(channels[0].commit, "2222222");
+        assert_eq!(channels[1].id, "pr-18");
+        assert_eq!(channels[1].label, "#18: Pi 更新対応");
+    }
+
+    #[test]
+    fn settings_persist_and_reject_unavailable_ssh_toggle() {
+        let dir = std::env::temp_dir().join(format!("vertfx-sys-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mgr = SystemManager::for_test(&dir);
+        let st = mgr
+            .update_settings(DeveloperSettingsPatch {
+                metrics: Some(true),
+                ssh_enabled: None,
+                channel: Some("pr-18".to_string()),
+            })
+            .unwrap();
+        assert!(st.developer.metrics);
+        assert_eq!(st.developer.channel, "pr-18");
+
+        // 再読み込みしても残る
+        let mgr2 = SystemManager::for_test(&dir);
+        let st2 = mgr2.snapshot();
+        assert!(st2.developer.metrics);
+        assert_eq!(st2.developer.channel, "pr-18");
+
+        // SSH 制御非対応環境では 501 を返す
+        let err = mgr2
+            .update_settings(DeveloperSettingsPatch {
+                metrics: None,
+                ssh_enabled: Some(true),
+                channel: None,
+            })
+            .unwrap_err();
+        assert_eq!(err.0, 501);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

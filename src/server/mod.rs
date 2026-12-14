@@ -8,7 +8,7 @@ pub mod commands;
 pub mod protocol;
 
 use std::net::SocketAddr;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -29,6 +29,7 @@ use self::protocol::{Command, state_json};
 use crate::audio_io::{AudioManager, AudioPacket, DeviceInfo, FailureRx, list_devices};
 use crate::control::NO_INTERFACE;
 use crate::control::engine::Shared;
+use crate::system::{ApplyUpdateRequest, DeveloperSettingsPatch, SystemManager};
 use crate::wifi::{self, ConnectRequest, UseSavedRequest, WifiConfig};
 
 #[derive(RustEmbed)]
@@ -44,7 +45,14 @@ pub struct App {
     /// 使えるインターフェースの一覧（接続状況に応じて更新する）
     pub devices: RwLock<Vec<DeviceInfo>>,
     pub wifi: WifiConfig,
-    pub listen_port: u16,
+    pub system: Arc<SystemManager>,
+    pub listen_port: AtomicU16,
+}
+
+impl App {
+    pub fn listen_port(&self) -> u16 {
+        self.listen_port.load(Ordering::Relaxed)
+    }
 }
 
 pub async fn serve(app: Arc<App>, addr: SocketAddr, fail_rx: FailureRx) -> Result<()> {
@@ -59,11 +67,21 @@ pub async fn serve(app: Arc<App>, addr: SocketAddr, fail_rx: FailureRx) -> Resul
         .route("/api/wifi/use", post(api_wifi_use))
         .route("/api/wifi/connections/{uuid}", delete(api_wifi_delete))
         .route("/api/wifi/error/dismiss", post(api_wifi_dismiss_error))
+        .route("/api/system", get(api_system_state))
+        .route("/api/system/settings", post(api_system_settings))
+        .route("/api/system/update/check", post(api_system_update_check))
+        .route("/api/system/update/apply", post(api_system_update_apply))
+        .route(
+            "/api/system/rollback/dismiss",
+            post(api_system_rollback_dismiss),
+        )
         .route("/ws", get(ws_handler))
         .fallback(static_handler)
-        .with_state(app);
+        .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    tracing::info!("http://{addr}/ で待ち受ける");
+    let local_addr = listener.local_addr()?;
+    app.listen_port.store(local_addr.port(), Ordering::Relaxed);
+    tracing::info!("http://{local_addr}/ で待ち受ける");
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
@@ -144,13 +162,9 @@ fn captive_redirect_response(listen_port: u16) -> Response {
 
 async fn static_handler(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri) -> Response {
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
-    if is_captive_redirect(
-        wifi::is_ap_active(&app.wifi),
-        app.listen_port,
-        host,
-        uri.path(),
-    ) {
-        return captive_redirect_response(app.listen_port);
+    let listen_port = app.listen_port();
+    if is_captive_redirect(wifi::is_ap_active(&app.wifi), listen_port, host, uri.path()) {
+        return captive_redirect_response(listen_port);
     }
 
     let path = uri.path().trim_start_matches('/');
@@ -217,7 +231,7 @@ async fn api_wifi_state(State(app): State<Arc<App>>) -> Response {
 async fn api_wifi_scan(State(app): State<Arc<App>>) -> Response {
     let cfg = app.wifi.clone();
     let res = tokio::task::spawn_blocking(move || {
-        wifi::nmcli::check_nm_available(&cfg.iface)?;
+        wifi::check_available(&cfg)?;
         Ok::<_, String>(wifi::get_state(&cfg, true))
     })
     .await;
@@ -235,7 +249,7 @@ async fn api_wifi_connect(
     let cfg = app.wifi.clone();
     if let Err(reason) = tokio::task::spawn_blocking({
         let cfg = cfg.clone();
-        move || wifi::nmcli::check_nm_available(&cfg.iface)
+        move || wifi::check_available(&cfg)
     })
     .await
     .unwrap_or_else(|e| Err(e.to_string()))
@@ -262,7 +276,7 @@ async fn api_wifi_use(State(app): State<Arc<App>>, Json(req): Json<UseSavedReque
     let cfg = app.wifi.clone();
     if let Err(reason) = tokio::task::spawn_blocking({
         let cfg = cfg.clone();
-        move || wifi::nmcli::check_nm_available(&cfg.iface)
+        move || wifi::check_available(&cfg)
     })
     .await
     .unwrap_or_else(|e| Err(e.to_string()))
@@ -289,7 +303,7 @@ async fn api_wifi_delete(State(app): State<Arc<App>>, Path(uuid): Path<String>) 
     let cfg = app.wifi.clone();
     if let Err(reason) = tokio::task::spawn_blocking({
         let cfg = cfg.clone();
-        move || wifi::nmcli::check_nm_available(&cfg.iface)
+        move || wifi::check_available(&cfg)
     })
     .await
     .unwrap_or_else(|e| Err(e.to_string()))
@@ -306,8 +320,86 @@ async fn api_wifi_delete(State(app): State<Arc<App>>, Path(uuid): Path<String>) 
 
 async fn api_wifi_dismiss_error(State(app): State<Arc<App>>) -> Response {
     let cfg = app.wifi.clone();
-    let _ = tokio::task::spawn_blocking(move || wifi::clear_error_info(&cfg.run_dir)).await;
+    let _ = tokio::task::spawn_blocking(move || wifi::clear_error_info_for(&cfg)).await;
     Json(json!({ "ok": true })).into_response()
+}
+
+fn broadcast_system(app: &App, state: &crate::system::SystemState) {
+    let _ = app
+        .events_tx
+        .send(json!({ "t": "system", "system": state }).to_string());
+}
+
+async fn api_system_state(State(app): State<Arc<App>>) -> Response {
+    let sys = app.system.clone();
+    match tokio::task::spawn_blocking(move || sys.snapshot()).await {
+        Ok(state) => Json(state).into_response(),
+        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn api_system_settings(
+    State(app): State<Arc<App>>,
+    Json(patch): Json<DeveloperSettingsPatch>,
+) -> Response {
+    let sys = app.system.clone();
+    let res = tokio::task::spawn_blocking(move || sys.update_settings(patch)).await;
+    match res {
+        Ok(Ok(state)) => {
+            broadcast_system(&app, &state);
+            Json(state).into_response()
+        }
+        Ok(Err((code, msg))) => {
+            let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            wifi_error_response(status, msg)
+        }
+        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn api_system_update_check(State(app): State<Arc<App>>) -> Response {
+    let sys = app.system.clone();
+    let res = tokio::task::spawn_blocking(move || sys.check_updates()).await;
+    match res {
+        Ok(Ok(state)) => {
+            broadcast_system(&app, &state);
+            Json(state).into_response()
+        }
+        Ok(Err(msg)) => wifi_error_response(StatusCode::BAD_GATEWAY, msg),
+        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn api_system_update_apply(
+    State(app): State<Arc<App>>,
+    Json(req): Json<ApplyUpdateRequest>,
+) -> Response {
+    let sys = app.system.clone();
+    let res = tokio::task::spawn_blocking(move || sys.request_update(&req)).await;
+    match res {
+        Ok(Ok(state)) => {
+            broadcast_system(&app, &state);
+            Json(json!({ "ok": true, "system": state })).into_response()
+        }
+        Ok(Err((code, msg))) => {
+            let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            wifi_error_response(status, msg)
+        }
+        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn api_system_rollback_dismiss(State(app): State<Arc<App>>) -> Response {
+    let sys = app.system.clone();
+    let res = tokio::task::spawn_blocking(move || sys.dismiss_rollback()).await;
+    match res {
+        Ok(Ok(state)) => {
+            broadcast_system(&app, &state);
+            Json(json!({ "ok": true, "system": state })).into_response()
+        }
+        Ok(Err(e)) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
 }
 
 fn needs_device_poll(app: &App) -> bool {
@@ -559,7 +651,7 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
     use std::sync::{Arc, RwLock};
 
     use tokio::sync::broadcast;
@@ -570,6 +662,7 @@ mod tests {
     use crate::control::{GraphStore, Shared};
     use crate::nodes::Resources;
     use crate::realtime::MAX_BLOCK;
+    use crate::system::SystemManager;
     use crate::wifi::WifiConfig;
 
     fn test_app() -> App {
@@ -589,6 +682,7 @@ mod tests {
         let (audio_tx, _) = broadcast::channel(4);
         let (events_tx, _) = broadcast::channel(4);
         let (audio, _fail_rx) = AudioManager::new(shared.clone(), audio_tx.clone(), 128);
+        let test_dir = std::env::temp_dir().join(format!("vertfx-srv-test-{}", std::process::id()));
         App {
             shared,
             audio,
@@ -596,7 +690,8 @@ mod tests {
             events_tx,
             devices: RwLock::new(Vec::new()),
             wifi: WifiConfig::default(),
-            listen_port: 8787,
+            system: SystemManager::for_test(&test_dir),
+            listen_port: AtomicU16::new(8787),
         }
     }
 

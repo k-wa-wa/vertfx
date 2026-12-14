@@ -5,6 +5,7 @@
   rustPlatform,
   faust,
   pkg-config,
+  which,
   alsa-lib,
 }:
 
@@ -81,6 +82,8 @@ rustPlatform.buildRustPackage {
 
   nativeBuildInputs = [
     faust
+    # nixos-26.05 の faust 2.85.5 は内部で which を呼んで stdfaust.lib の場所を探す
+    which
   ]
   ++ lib.optionals stdenv.hostPlatform.isLinux [
     pkg-config

@@ -1,0 +1,50 @@
+name: pi-cache
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+  pull_request:
+
+concurrency:
+  group: pi-cache-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # PR では GitHub が master と仮に合わせた commit ではなく、PR の先頭の commit をビルドする（画面の版の表示と合わせる）
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: DeterminateSystems/nix-installer-action@v23
+        with:
+          extra-conf: |
+            extra-substituters = https://nixos-raspberrypi.cachix.org https://github.com/k-wa-wa/vertfx/releases/download/cache
+            extra-trusted-public-keys = nixos-raspberrypi.cachix.org-1:4iMO9LXa8BqhU+Rpg6LQKiGa2lsNh/j2oiYLNOQ5sPI= vertfx-cache-1:V4aFBZSMBSpXe953mM8iPvgJEzxWb79flKvS+pcLUpg=
+      - uses: DeterminateSystems/magic-nix-cache-action@v15
+      - name: Build Raspberry Pi 5 toplevel
+        run: |
+          nix build --accept-flake-config -o result-toplevel .#nixosConfigurations.vertfx-pi.config.system.build.toplevel
+      - name: Publish cache and channel metadata
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIX_CACHE_SIGNING_KEY: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'master' }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          TOPLEVEL=$(readlink -f result-toplevel)
+          COMMIT=$(git rev-parse HEAD)
+          TOPLEVEL="$TOPLEVEL" COMMIT="$COMMIT" python3 scripts/ci_publish_cache.py
+      - name: Skip publish on fork PR
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "Fork からの PR では NIX_CACHE_SIGNING_KEY Secret が渡らないため、toplevel のビルド検証のみ行いキャッシュ公開は行わない"
