@@ -74,6 +74,25 @@ in
   system.stateVersion = "26.05";
   time.timeZone = "Asia/Tokyo";
 
+  # Pi 5 ファームウェアの虹色スプラッシュを抑止する
+  hardware.raspberry-pi.config.all.options.disable_splash = {
+    enable = true;
+    value = true;
+  };
+
+  # initrd 段階から Freenove 4.3 インチ DSI（公式 7 インチ互換: vc4-kms-dsi-7inch / tc358762）へ
+  # Plymouth を出力できるよう KMS・DSI 関連モジュールを含める（allowMissing = true 前提）。
+  # vc4・panel-simple・dw-mipi-dsi・pcie_brcmstb・i2c_brcmstb は nixos-raspberrypi 側で既に入り、
+  # v3d は 3D 描画専用で KMS 表示には不要なため入れない。
+  boot.initrd.availableKernelModules = [
+    "rp1"
+    "drm-rp1-dsi"
+    "i2c-designware-platform"
+    "tc358762"
+    "panel-raspberrypi-touchscreen"
+    "rpi-panel-attiny-regulator"
+  ];
+
   # 低遅延音声処理向け（PREEMPT_RT カーネルは見送り、最小限の調整を入れる）
   powerManagement.cpuFreqGovernor = "performance";
   boot.kernelParams = [

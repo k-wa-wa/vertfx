@@ -23,6 +23,18 @@ pkgs.testers.runNixOSTest {
       users.allowNoPasswordLogin = true;
       services.getty.autologinUser = lib.mkForce null;
 
+      # テスト中だけ Chromium の CDP ポートを開き、起動画面と再接続画面の DOM を直接確かめる
+      vertfx.kiosk.debugPort = 9222;
+      environment.systemPackages = [ pkgs.python3 ];
+
+      # 再起動後の journalctl -b -1 で終了順を検証できるよう journald を永続化する
+      services.journald.settings.Journal.Storage = "persistent";
+
+      # テスト側で合図を出すまで vertfx の起動を遅らせ、Chromium 起動画面の待機を確実に観測する
+      systemd.services.vertfx.serviceConfig.ExecStartPre = lib.mkBefore [
+        "${pkgs.bash}/bin/bash -c 'while [ ! -f /var/lib/vertfx-test-allow ]; do sleep 0.2; done'"
+      ];
+
       virtualisation = {
         cores = 4;
         memorySize = 2048;
@@ -34,9 +46,128 @@ pkgs.testers.runNixOSTest {
     };
 
   testScript = ''
-    pi.start()
-    pi.wait_for_unit("vertfx.service")
-    pi.wait_for_open_port(8787)
+    import json
+    import time
+
+    import re
+
+    CDP_TEMPLATE = """
+    import base64, json, os, socket, struct, urllib.request
+    from urllib.parse import urlparse
+
+    url_prefix = __URL_PREFIX__
+    expr = __EXPR__
+    allow_error = __ALLOW_ERROR__
+
+    targets = json.loads(urllib.request.urlopen("http://127.0.0.1:9222/json", timeout=2).read())
+    if not allow_error:
+        for t in targets:
+            if "chrome-error://" in t.get("url", ""):
+                raise AssertionError(f"unexpected chromium error page: {t}")
+
+    matched = [t for t in targets if t.get("url", "").startswith(url_prefix)]
+    assert matched, f"target not found for {url_prefix} in {[t.get('url') for t in targets]}"
+    ws_url = matched[0]["webSocketDebuggerUrl"]
+    u = urlparse(ws_url)
+
+    sock = socket.create_connection((u.hostname, u.port), timeout=5)
+    key = base64.b64encode(os.urandom(16)).decode()
+    req = (
+        f"GET {u.path} HTTP/1.1\\r\\n"
+        f"Host: {u.hostname}:{u.port}\\r\\n"
+        f"Upgrade: websocket\\r\\n"
+        f"Connection: Upgrade\\r\\n"
+        f"Sec-WebSocket-Key: {key}\\r\\n"
+        f"Sec-WebSocket-Version: 13\\r\\n\\r\\n"
+    )
+    sock.sendall(req.encode())
+
+    buf = b""
+    while b"\\r\\n\\r\\n" not in buf:
+        chunk = sock.recv(4096)
+        if not chunk:
+            raise RuntimeError("EOF during websocket handshake")
+        buf += chunk
+    head, buf = buf.split(b"\\r\\n\\r\\n", 1)
+    assert b"101" in head.split(b"\\r\\n", 1)[0], f"handshake failed: {head!r}"
+
+    def send_text(text: str):
+        payload = text.encode()
+        mask = os.urandom(4)
+        header = bytearray([0x81])
+        n = len(payload)
+        if n < 126:
+            header.append(0x80 | n)
+        elif n < 65536:
+            header.append(0x80 | 126)
+            header.extend(struct.pack("!H", n))
+        else:
+            header.append(0x80 | 127)
+            header.extend(struct.pack("!Q", n))
+        header.extend(mask)
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        sock.sendall(bytes(header) + masked)
+
+    buf_list = [buf]
+
+    def recv_exact(n: int) -> bytes:
+        while len(buf_list[0]) < n:
+            c = sock.recv(4096)
+            if not c:
+                raise RuntimeError("EOF reading ws frame")
+            buf_list[0] += c
+        out = buf_list[0][:n]
+        buf_list[0] = buf_list[0][n:]
+        return out
+
+    def recv_text() -> str:
+        while True:
+            b1, b2 = recv_exact(2)
+            opcode = b1 & 0x0F
+            length = b2 & 0x7F
+            if length == 126:
+                length = struct.unpack("!H", recv_exact(2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", recv_exact(8))[0]
+            if b2 & 0x80:
+                mask = recv_exact(4)
+                raw = bytes(x ^ mask[i % 4] for i, x in enumerate(recv_exact(length)))
+            else:
+                raw = recv_exact(length)
+            if opcode == 0x8:
+                raise RuntimeError("websocket closed")
+            if opcode == 0x9:
+                continue
+            return raw.decode()
+
+    send_text(json.dumps({
+        "id": 1,
+        "method": "Runtime.evaluate",
+        "params": {"expression": expr, "returnByValue": True},
+    }))
+    while True:
+        msg = json.loads(recv_text())
+        if msg.get("id") == 1:
+            sock.close()
+            res = msg.get("result", {})
+            if "exceptionDetails" in res:
+                raise AssertionError(f"eval exception: {res}")
+            print(json.dumps(res.get("result", {}).get("value")))
+            break
+    """
+
+    def cdp_eval(url_prefix: str, expr: str, allow_error: bool = False):
+        import textwrap
+        script = (
+            textwrap.dedent(CDP_TEMPLATE)
+            .replace("__URL_PREFIX__", json.dumps(url_prefix))
+            .replace("__EXPR__", json.dumps(expr))
+            .replace("__ALLOW_ERROR__", "True" if allow_error else "False")
+        )
+        out = pi.succeed(f"python3 - <<'VERTFX_CDP_PY'\n{script}\nVERTFX_CDP_PY")
+        return json.loads(out)
+
+    pi.start(allow_reboot=True)
     pi.wait_for_unit("vertfx-tty.service")
     pi.wait_for_unit("cage-tty1.service")
 
@@ -47,7 +178,158 @@ pkgs.testers.runNixOSTest {
     cmdline = pi.succeed("tr '\\0' ' ' < /proc/$(pgrep -u kiosk -x chromium | head -n1)/cmdline")
     assert "--kiosk" in cmdline, f"missing --kiosk in {cmdline}"
     assert "--ozone-platform=wayland" in cmdline, f"missing --ozone-platform=wayland in {cmdline}"
-    assert "http://localhost:8787" in cmdline, f"missing URL in {cmdline}"
+    assert "--force-dark-mode" in cmdline, f"missing --force-dark-mode in {cmdline}"
+    assert "file:///etc/vertfx-kiosk/index.html" in cmdline, f"missing splash URL in {cmdline}"
+
+    # 1. vertfx 起動前でも Chromium エラーにならず、黒背景の起動画面「起動中…」が出ていることを確かめる
+    pi.fail("curl -sf --max-time 1 http://127.0.0.1:8787/")
+    pi.wait_until_succeeds("curl -sf http://127.0.0.1:9222/json | grep -q '/etc/vertfx-kiosk/index.html'", timeout=30)
+    boot_info = cdp_eval(
+        "file:///etc/vertfx-kiosk/index.html",
+        """(() => {
+            const splash = document.getElementById("splash");
+            const status = document.getElementById("status");
+            const frame = document.getElementById("app");
+            return {
+                state: splash?.dataset.state,
+                hidden: splash?.classList.contains("hidden"),
+                text: status?.textContent?.trim(),
+                bg: getComputedStyle(document.body).backgroundColor,
+                cursor: getComputedStyle(document.body).cursor,
+                hasLogo: Boolean(document.querySelector(".logo svg")),
+                frameSrc: frame?.getAttribute("src") || "",
+            };
+        })()""",
+    )
+    assert boot_info["state"] == "booting", f"unexpected boot state: {boot_info}"
+    assert boot_info["hidden"] is False, f"splash should be visible during boot: {boot_info}"
+    assert boot_info["text"] == "起動中…", f"unexpected boot text: {boot_info}"
+    assert boot_info["bg"] == "rgb(0, 0, 0)", f"unexpected background: {boot_info}"
+    assert boot_info["cursor"] == "none", f"cursor should be hidden: {boot_info}"
+    assert boot_info["hasLogo"] is True, f"missing inline SVG logo: {boot_info}"
+    assert boot_info["frameSrc"] == "", f"iframe src should wait for vertfx: {boot_info}"
+
+    # 1-b. probe 後に iframe 読み込みが失敗した場合（recoverFromFailedLoad）でも、
+    # エラー画面を見せず about:blank に戻して再試行から立ち直ることを確かめる
+    pi.succeed(
+        """setsid python3 -c 'import pathlib, socket; srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); srv.bind(("127.0.0.1", 8787)); srv.listen(4); srv.settimeout(15); pathlib.Path("/tmp/probe-fail-ready").write_text("1"); c, _ = srv.accept(); c.recv(4096); c.sendall(b"HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\nConnection: close\\r\\n\\r\\nok"); c.close(); srv.close()' >/tmp/probe-fail.log 2>&1 </dev/null &"""
+    )
+    pi.wait_for_file("/tmp/probe-fail-ready")
+
+    recovered = None
+    for _ in range(40):
+        info = cdp_eval(
+            "file:///etc/vertfx-kiosk/index.html",
+            """(() => {
+                const splash = document.getElementById("splash");
+                const status = document.getElementById("status");
+                const frame = document.getElementById("app");
+                return {
+                    state: splash?.dataset.state,
+                    hidden: splash?.classList.contains("hidden"),
+                    retryCount: splash?.dataset.retryCount || "0",
+                    lastError: splash?.dataset.lastError || "",
+                    text: status?.textContent?.trim(),
+                    frameSrc: frame?.getAttribute("src") || "",
+                };
+            })()""",
+            allow_error=True,
+        )
+        assert info["hidden"] is False, f"splash must stay visible while recovering: {info}"
+        if int(info["retryCount"]) >= 1 and info["frameSrc"] == "about:blank":
+            recovered = info
+            break
+        time.sleep(0.5)
+    assert recovered is not None, f"recoverFromFailedLoad did not trigger: {info}"
+    assert recovered["state"] == "booting", f"unexpected recovery state: {recovered}"
+    assert recovered["text"] == "起動中…", f"unexpected recovery text: {recovered}"
+    assert recovered["lastError"] in ("no-ready-message", "start-timeout"), f"unexpected lastError: {recovered}"
+    # 回復後は chrome-error:// ターゲットが消えていることも確かめる
+    assert cdp_eval("file:///etc/vertfx-kiosk/index.html", "true") is True
+
+    # 2. vertfx が応答すると UI へ切り替わることを確かめる
+    pi.succeed("touch /var/lib/vertfx-test-allow")
+    pi.wait_for_unit("vertfx.service")
+    pi.wait_for_open_port(8787)
+
+    pi.wait_until_succeeds(
+        """python3 -c 'import json, urllib.request; ts = json.loads(urllib.request.urlopen("http://127.0.0.1:9222/json", timeout=2).read()); assert any(t.get("url", "").startswith("http://localhost:8787/?kiosk=1") for t in ts)'""",
+        timeout=30,
+    )
+
+    def wait_splash_state(expected_state: str, expected_hidden: bool):
+        def _check():
+            info = cdp_eval(
+                "file:///etc/vertfx-kiosk/index.html",
+                """(() => {
+                    const splash = document.getElementById("splash");
+                    const status = document.getElementById("status");
+                    return {
+                        state: splash?.dataset.state,
+                        hidden: splash?.classList.contains("hidden"),
+                        text: status?.textContent?.trim(),
+                        bg: getComputedStyle(document.body).backgroundColor,
+                    };
+                })()""",
+            )
+            return info["state"] == expected_state and info["hidden"] is expected_hidden, info
+
+        for _ in range(60):
+            ok, info = _check()
+            if ok:
+                return info
+            time.sleep(0.5)
+        raise AssertionError(f"timed out waiting for splash state={expected_state}, hidden={expected_hidden}, last={info}")
+
+    wait_splash_state("ready", True)
+    ui_info = cdp_eval(
+        "http://localhost:8787/",
+        """(() => ({
+            isKioskClass: document.documentElement.classList.contains("is-kiosk"),
+            cursor: getComputedStyle(document.body).cursor,
+            hasTopbar: Boolean(document.querySelector(".topbar")),
+            connectedDot: Boolean(document.querySelector(".dot.on")),
+            hasCanvas: Boolean(document.querySelector(".canvas-wrap")),
+        }))()""",
+    )
+    assert ui_info["isKioskClass"] is True, f"missing is-kiosk class: {ui_info}"
+    assert ui_info["cursor"] == "none", f"UI cursor should be hidden in kiosk: {ui_info}"
+    assert ui_info["hasTopbar"] is True and ui_info["connectedDot"] is True and ui_info["hasCanvas"] is True, f"UI not ready: {ui_info}"
+
+    # 3. vertfx を止めてもエラーページにならず「再接続中…」になり、再開すると UI に戻ることを確かめる
+    pi.succeed("systemctl stop vertfx.service")
+    reconn_info = wait_splash_state("reconnecting", False)
+    assert reconn_info["text"] == "再接続中…", f"unexpected reconnect text: {reconn_info}"
+    assert reconn_info["bg"] == "rgb(0, 0, 0)", f"unexpected reconnect bg: {reconn_info}"
+
+    pi.succeed("systemctl start vertfx.service")
+    pi.wait_for_open_port(8787)
+    wait_splash_state("ready", True)
+    resumed_dot = cdp_eval("http://localhost:8787/", "Boolean(document.querySelector('.dot.on'))")
+    assert resumed_dot is True, "UI did not reconnect cleanly"
+
+    # Plymouth・カーネル引数・カーソル設定を確かめる
+    kernel_cmdline = pi.succeed("cat /proc/cmdline")
+    for param in ("quiet", "splash", "vt.global_cursor_default=0"):
+        assert param in kernel_cmdline, f"missing {param} in /proc/cmdline: {kernel_cmdline}"
+
+    plymouth_conf = pi.succeed("cat /etc/plymouth/plymouthd.conf")
+    assert "Theme=vertfx" in plymouth_conf, f"unexpected plymouthd.conf: {plymouth_conf}"
+    for asset in ("logo.png", "msg-boot.png", "msg-updates.png", "msg-reboot.png", "msg-shutdown.png", "vertfx.script"):
+        pi.succeed(f"test -f /etc/plymouth/themes/vertfx/{asset}")
+
+    quit_exec = pi.succeed("systemctl show -p ExecStart --value plymouth-quit.service")
+    assert "--retain-splash" in quit_exec, f"missing --retain-splash in plymouth-quit: {quit_exec}"
+
+    reboot_after = pi.succeed("systemctl show -p After --value plymouth-reboot.service")
+    reboot_post = pi.succeed("systemctl show -p ExecStartPost --value plymouth-reboot.service")
+    poweroff_after = pi.succeed("systemctl show -p After --value plymouth-poweroff.service")
+    assert "cage-tty1.service" in reboot_after, f"plymouth-reboot missing After=cage-tty1.service: {reboot_after}"
+    assert "vertfx-plymouth-reboot-splash" in reboot_post, f"plymouth-reboot missing updating splash hook: {reboot_post}"
+    assert "cage-tty1.service" in poweroff_after, f"plymouth-poweroff missing After=cage-tty1.service: {poweroff_after}"
+
+    cage_env = pi.succeed("systemctl show -p Environment --value cage-tty1.service")
+    assert "XCURSOR_THEME=empty" in cage_env, f"missing XCURSOR_THEME=empty in cage-tty1: {cage_env}"
 
     # キオスクの日本語表示に使う CJK フォントが既定の sans-serif になっていることを確かめる
     sans = pi.succeed("${pkgs.fontconfig.bin}/bin/fc-match -f '%{family}' 'sans-serif:lang=ja'")
@@ -101,5 +383,34 @@ pkgs.testers.runNixOSTest {
     memlock = pi.succeed("systemctl show -p LimitMEMLOCK --value vertfx.service").strip()
     assert rtprio == "95", f"unexpected LimitRTPRIO: {rtprio}"
     assert memlock == "infinity", f"unexpected LimitMEMLOCK: {memlock}"
+
+    # 4. OTA 目印があるとき vertfx-plymouth-reboot-splash が change-mode --updates を呼ぶことを確かめる
+    m = re.search(r"(/nix/store/\S+-vertfx-plymouth-reboot-splash)", reboot_post)
+    assert m, f"could not extract reboot splash script path from: {reboot_post}"
+    reboot_splash_bin = m.group(1)
+    pi.succeed(
+        "setsid plymouthd --mode=reboot --no-daemon --tty=/dev/tty3 --debug --debug-file=/tmp/plymouth-reboot.log >/dev/null 2>&1 </dev/null &"
+    )
+    pi.wait_until_succeeds("plymouth --ping", timeout=15)
+    pi.succeed("mkdir -p /run/vertfx-system && touch /run/vertfx-system/updating")
+    pi.succeed(reboot_splash_bin)
+    pi.succeed("rm -f /run/vertfx-system/updating")
+    pi.succeed("plymouth quit")
+    plymouth_log = pi.succeed("cat /tmp/plymouth-reboot.log")
+    assert "updates" in plymouth_log and "updating" in plymouth_log, f"updates mode was not applied: {plymouth_log}"
+
+    # 5. 再起動時は cage-tty1 が停止してから vertfx が停止することを確かめる
+    pi.succeed("systemctl reboot")
+    pi.wait_for_qmp_event(lambda e: e.get("event") == "RESET", timeout=120)
+    pi.connected = False
+    pi.connect()
+    pi.wait_for_unit("multi-user.target")
+    pi.wait_for_unit("cage-tty1.service")
+
+    stop_journal = pi.succeed("journalctl -b -1 --no-pager -u cage-tty1.service -u vertfx.service")
+    cage_deact = stop_journal.rfind("cage-tty1.service: Deactivated successfully.")
+    vertfx_stop = stop_journal.rfind("Stopped vertfx guitar processor.")
+    assert cage_deact != -1 and vertfx_stop != -1, f"missing stop entries in journal:\n{stop_journal}"
+    assert cage_deact < vertfx_stop, f"vertfx stopped before cage-tty1:\n{stop_journal}"
   '';
 }
