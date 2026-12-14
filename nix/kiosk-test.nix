@@ -379,7 +379,13 @@ pkgs.testers.runNixOSTest {
     assert win_metrics["screen"] == [800, 480], f"unexpected screen size: {win_metrics}"
     assert win_metrics["fsMatch"] is True, f"display-mode: fullscreen should match: {win_metrics}"
 
-    # 全画面が外れても（--app の効果で）タブやアドレスバーは増えず inner サイズが保たれること
+    # 通常起動時は全画面外れの誤検出ログが出ないこと（窓操作の前に確かめる）
+    initial_cage_log = pi.succeed("journalctl -t cage --no-pager")
+    assert "全画面が外れている可能性を検出" not in initial_cage_log, (
+        f"unexpected mismatch log on healthy fullscreen startup:\n{initial_cage_log}"
+    )
+
+    # 全画面が外れて（cage により maximized になって）も、タブやアドレスバーは出ず inner サイズが保たれること
     cdp_browser_call(
         "Browser.setWindowBounds",
         {
@@ -387,9 +393,14 @@ pkgs.testers.runNixOSTest {
             "bounds": {"windowState": "normal", "left": 20, "top": 20, "width": 640, "height": 360},
         },
     )
-    win_after_normal = cdp_browser_call("Browser.getWindowForTarget", {"targetId": splash_target["id"]})
-    assert win_after_normal.get("bounds", {}).get("windowState") in ("maximized", "fullscreen"), (
-        f"unexpected state after normal request: {win_after_normal}"
+    win_after_normal = None
+    for _ in range(20):
+        win_after_normal = cdp_browser_call("Browser.getWindowForTarget", {"targetId": splash_target["id"]})
+        if win_after_normal.get("bounds", {}).get("windowState") == "maximized":
+            break
+        time.sleep(0.2)
+    assert win_after_normal is not None and win_after_normal.get("bounds", {}).get("windowState") == "maximized", (
+        f"expected windowState to leave fullscreen for maximized, got: {win_after_normal}"
     )
     app_inner_after = cdp_eval("file:///etc/vertfx-kiosk/index.html", "[window.innerWidth, window.innerHeight]")
     assert app_inner_after == [800, 480], f"app window lost viewport height (browser chrome appeared?): {app_inner_after}"
@@ -406,12 +417,6 @@ pkgs.testers.runNixOSTest {
         time.sleep(0.2)
     assert win_restored is not None and win_restored.get("bounds", {}).get("windowState") == "fullscreen", (
         f"failed to restore fullscreen: {win_restored}"
-    )
-
-    # 通常起動時は全画面外れの誤検出ログが出ないこと
-    initial_cage_log = pi.succeed("journalctl -t cage --no-pager")
-    assert "全画面が外れている可能性を検出" not in initial_cage_log, (
-        f"unexpected mismatch log on healthy fullscreen startup:\n{initial_cage_log}"
     )
 
     # 画面サイズと窓サイズの食い違いを擬似的に起こすと、journal に記録され、復帰も記録されること
