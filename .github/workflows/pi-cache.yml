@@ -23,7 +23,7 @@ jobs:
         with:
           extra-conf: |
             extra-substituters = https://nixos-raspberrypi.cachix.org https://github.com/k-wa-wa/vertfx/releases/download/cache
-            extra-trusted-public-keys = nixos-raspberrypi.cachix.org-1:4iMO9LXa8BqhU+Rpg6LQKiGa2lsNh/j2oiYLNOQ5sPI= vertfx-cache-1:m5bBfgHKD36NSduQfqYRNubVOA0KXC3mPaFJoXP1rh8=
+            extra-trusted-public-keys = nixos-raspberrypi.cachix.org-1:4iMO9LXa8BqhU+Rpg6LQKiGa2lsNh/j2oiYLNOQ5sPI= vertfx-cache-1:V4aFBZSMBSpXe953mM8iPvgJEzxWb79flKvS+pcLUpg=
       - uses: DeterminateSystems/magic-nix-cache-action@v15
       - name: Build Raspberry Pi 5 toplevel
         run: |

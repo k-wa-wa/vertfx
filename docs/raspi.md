@@ -214,7 +214,7 @@ Pi 5 の `kernelboot` / `kernel` ブートローダーには起動時の世代�
 
 ### バイナリキャッシュ用署名鍵の作り方（人間が行う作業）
 
-リポジトリの `nix/ota.nix` には現在**テスト用の仮公開鍵**を入れている。本番運用を始める前に、Mac 上で本物の鍵を作って SOPS 保管・公開鍵コミット・GitHub Secrets 登録を行う。
+署名の鍵は作成済みである（公開鍵 `vertfx-cache-1:V4aF…` を `nix/ota.nix` と CI に入れ、秘密鍵を `secrets/nix-cache-key.yaml`（SOPS）と GitHub Secrets の `NIX_CACHE_SIGNING_KEY` に置いている）。鍵を作り直すときは、Mac で次の手順を行う。
 
 1. **秘密鍵と公開鍵を生成する（Mac）**
    ```sh

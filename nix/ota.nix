@@ -30,11 +30,11 @@ in
       description = "OTA 更新で参照する Nix バイナリキャッシュ（Release の cache タグ）の URL";
     };
 
-    # テスト用の仮公開鍵。本物の鍵を Mac で生成して GitHub Secrets（NIX_CACHE_SIGNING_KEY）へ登録したら、
-    # ここを本物の公開鍵に差し替えてコミットする（手順は docs/raspi.md を参照）。
+    # キャッシュの署名の公開鍵。秘密鍵は secrets/nix-cache-key.yaml（SOPS）と GitHub Secrets（NIX_CACHE_SIGNING_KEY）にある。
+    # 鍵を作り直したら、ここと CI の extra-trusted-public-keys を差し替える（手順は docs/raspi.md を参照）。
     publicKey = lib.mkOption {
       type = lib.types.str;
-      default = "vertfx-cache-1:m5bBfgHKD36NSduQfqYRNubVOA0KXC3mPaFJoXP1rh8=";
+      default = "vertfx-cache-1:V4aFBZSMBSpXe953mM8iPvgJEzxWb79flKvS+pcLUpg=";
       description = "OTA バイナリキャッシュの署名検証に使う公開鍵";
     };
 
