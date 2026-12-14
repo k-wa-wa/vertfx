@@ -269,6 +269,8 @@ let
             let phase = "booting";
             let appReadyOnce = false;
             let sawAppMessageInLoad = false;
+            let loadAttempts = 0;
+            let loadStartedAt = 0;
             let probeTimer = null;
             let loadGuardTimer = null;
 
@@ -293,23 +295,41 @@ let
               }
             }
 
-            function recoverFromFailedLoad() {
+            function recoverFromFailedLoad(reason) {
               if (sawAppMessageInLoad) return;
               clearTimeout(loadGuardTimer);
               loadGuardTimer = null;
+              loadAttempts += 1;
+              const elapsedMs = loadStartedAt ? Date.now() - loadStartedAt : 0;
+              console.warn(
+                "[vertfx-kiosk] UI の読み込みをやり直す (回数=" +
+                  loadAttempts +
+                  ", 経過=" +
+                  elapsedMs +
+                  "ms, 理由=" +
+                  reason +
+                  ")",
+              );
+              splash.dataset.retryCount = String(loadAttempts);
+              splash.dataset.lastError = reason;
               resetFrameToBlank();
               const text = appReadyOnce ? "再接続中…" : "起動中…";
               phase = appReadyOnce ? "reconnecting" : "booting";
               setSplash(true, text, phase);
-              scheduleProbe(400);
+              scheduleProbe(Math.min(3000, 500 * loadAttempts));
             }
 
             function loadApp() {
               sawAppMessageInLoad = false;
+              loadStartedAt = Date.now();
               phase = "loading";
               splash.dataset.state = "loading";
               if (loadGuardTimer !== null) clearTimeout(loadGuardTimer);
-              loadGuardTimer = setTimeout(recoverFromFailedLoad, 5000);
+              const initialTimeoutMs = Math.min(30000, 10000 + loadAttempts * 5000);
+              loadGuardTimer = setTimeout(
+                () => recoverFromFailedLoad("start-timeout"),
+                initialTimeoutMs,
+              );
               frame.src = UI_URL;
             }
 
@@ -333,12 +353,16 @@ let
               if (!currentSrc || currentSrc === "about:blank") return;
               if (!sawAppMessageInLoad) {
                 if (loadGuardTimer !== null) clearTimeout(loadGuardTimer);
-                loadGuardTimer = setTimeout(recoverFromFailedLoad, 2500);
+                const postLoadTimeoutMs = Math.min(15000, 5000 + loadAttempts * 3000);
+                loadGuardTimer = setTimeout(
+                  () => recoverFromFailedLoad("no-ready-message"),
+                  postLoadTimeoutMs,
+                );
               }
             });
 
             frame.addEventListener("error", () => {
-              recoverFromFailedLoad();
+              recoverFromFailedLoad("iframe-error");
             });
 
             window.addEventListener("message", (event) => {
@@ -347,6 +371,7 @@ let
               if (!data || data.type !== "vertfx-kiosk") return;
 
               sawAppMessageInLoad = true;
+              loadAttempts = 0;
               if (loadGuardTimer !== null) {
                 clearTimeout(loadGuardTimer);
                 loadGuardTimer = null;
@@ -380,6 +405,16 @@ let
       ${plymouthBin} update --status=updating || true
     fi
     exec ${plymouthBin} show-splash
+  '';
+
+  vertfxStopWait = pkgs.writeShellScript "vertfx-stop-wait-kiosk" ''
+    if [ "$(${config.systemd.package}/bin/systemctl is-system-running 2>/dev/null || true)" = "stopping" ]; then
+      # 再起動・電源断時は cage-tty1 が止まってから vertfx を落とし、Plymouth の前に「再接続中…」が出るのを防ぐ
+      for _ in $(${pkgs.coreutils}/bin/seq 1 60); do
+        ${config.systemd.package}/bin/systemctl is-active --quiet cage-tty1.service || break
+        ${pkgs.coreutils}/bin/sleep 0.05
+      done
+    fi
   '';
 
   kioskProgram = pkgs.writeShellScript "vertfx-kiosk" ''
@@ -588,6 +623,7 @@ in
       Slice = "vertfx.slice";
       MemoryMin = "512M";
       OOMScoreAdjust = -500;
+      ExecStop = "${vertfxStopWait}";
     };
   };
 }

@@ -550,3 +550,23 @@ fn run_cmd_path(bin: &Path, args: &[&str]) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::write_updating_marker;
+    use std::fs;
+
+    #[test]
+    fn updating_marker_creates_parent_and_file() {
+        let base = std::env::temp_dir().join(format!("vertfx-ops-test-{}", std::process::id()));
+        let run_dir = base.join("nested-run");
+        let _ = fs::remove_dir_all(&base);
+
+        write_updating_marker(&run_dir).unwrap();
+        let marker = run_dir.join("updating");
+        assert!(marker.is_file());
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "1\n");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+}

@@ -80,14 +80,17 @@ in
     value = true;
   };
 
-  # initrd 段階から DSI 画面に Plymouth を描画できるよう関連モジュールを含める（allowMissing = true 前提）
+  # initrd 段階から Freenove 4.3 インチ DSI（公式 7 インチ互換: vc4-kms-dsi-7inch / tc358762）へ
+  # Plymouth を出力できるよう KMS・DSI 関連モジュールを含める（allowMissing = true 前提）。
+  # vc4・panel-simple・dw-mipi-dsi・pcie_brcmstb・i2c_brcmstb は nixos-raspberrypi 側で既に入り、
+  # v3d は 3D 描画専用で KMS 表示には不要なため入れない。
   boot.initrd.availableKernelModules = [
     "rp1"
     "drm-rp1-dsi"
-    "v3d"
     "i2c-designware-platform"
-    "panel-raspberrypi-touchscreen"
     "tc358762"
+    "panel-raspberrypi-touchscreen"
+    "rpi-panel-attiny-regulator"
   ];
 
   # 低遅延音声処理向け（PREEMPT_RT カーネルは見送り、最小限の調整を入れる）

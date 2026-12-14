@@ -27,9 +27,12 @@ pkgs.testers.runNixOSTest {
       vertfx.kiosk.debugPort = 9222;
       environment.systemPackages = [ pkgs.python3 ];
 
+      # 再起動後の journalctl -b -1 で終了順を検証できるよう journald を永続化する
+      services.journald.settings.Journal.Storage = "persistent";
+
       # テスト側で合図を出すまで vertfx の起動を遅らせ、Chromium 起動画面の待機を確実に観測する
       systemd.services.vertfx.serviceConfig.ExecStartPre = lib.mkBefore [
-        "${pkgs.bash}/bin/bash -c 'while [ ! -f /run/test-allow-vertfx ]; do sleep 0.2; done'"
+        "${pkgs.bash}/bin/bash -c 'while [ ! -f /var/lib/vertfx-test-allow ]; do sleep 0.2; done'"
       ];
 
       virtualisation = {
@@ -46,17 +49,21 @@ pkgs.testers.runNixOSTest {
     import json
     import time
 
+    import re
+
     CDP_TEMPLATE = """
     import base64, json, os, socket, struct, urllib.request
     from urllib.parse import urlparse
 
     url_prefix = __URL_PREFIX__
     expr = __EXPR__
+    allow_error = __ALLOW_ERROR__
 
     targets = json.loads(urllib.request.urlopen("http://127.0.0.1:9222/json", timeout=2).read())
-    for t in targets:
-        if "chrome-error://" in t.get("url", ""):
-            raise AssertionError(f"unexpected chromium error page: {t}")
+    if not allow_error:
+        for t in targets:
+            if "chrome-error://" in t.get("url", ""):
+                raise AssertionError(f"unexpected chromium error page: {t}")
 
     matched = [t for t in targets if t.get("url", "").startswith(url_prefix)]
     assert matched, f"target not found for {url_prefix} in {[t.get('url') for t in targets]}"
@@ -149,13 +156,18 @@ pkgs.testers.runNixOSTest {
             break
     """
 
-    def cdp_eval(url_prefix: str, expr: str):
+    def cdp_eval(url_prefix: str, expr: str, allow_error: bool = False):
         import textwrap
-        script = textwrap.dedent(CDP_TEMPLATE).replace("__URL_PREFIX__", json.dumps(url_prefix)).replace("__EXPR__", json.dumps(expr))
+        script = (
+            textwrap.dedent(CDP_TEMPLATE)
+            .replace("__URL_PREFIX__", json.dumps(url_prefix))
+            .replace("__EXPR__", json.dumps(expr))
+            .replace("__ALLOW_ERROR__", "True" if allow_error else "False")
+        )
         out = pi.succeed(f"python3 - <<'VERTFX_CDP_PY'\n{script}\nVERTFX_CDP_PY")
         return json.loads(out)
 
-    pi.start()
+    pi.start(allow_reboot=True)
     pi.wait_for_unit("vertfx-tty.service")
     pi.wait_for_unit("cage-tty1.service")
 
@@ -197,8 +209,46 @@ pkgs.testers.runNixOSTest {
     assert boot_info["hasLogo"] is True, f"missing inline SVG logo: {boot_info}"
     assert boot_info["frameSrc"] == "", f"iframe src should wait for vertfx: {boot_info}"
 
+    # 1-b. probe 後に iframe 読み込みが失敗した場合（recoverFromFailedLoad）でも、
+    # エラー画面を見せず about:blank に戻して再試行から立ち直ることを確かめる
+    pi.succeed(
+        """setsid python3 -c 'import pathlib, socket; srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); srv.bind(("127.0.0.1", 8787)); srv.listen(4); srv.settimeout(15); pathlib.Path("/tmp/probe-fail-ready").write_text("1"); c, _ = srv.accept(); c.recv(4096); c.sendall(b"HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\nConnection: close\\r\\n\\r\\nok"); c.close(); srv.close()' >/tmp/probe-fail.log 2>&1 </dev/null &"""
+    )
+    pi.wait_for_file("/tmp/probe-fail-ready")
+
+    recovered = None
+    for _ in range(40):
+        info = cdp_eval(
+            "file:///etc/vertfx-kiosk/index.html",
+            """(() => {
+                const splash = document.getElementById("splash");
+                const status = document.getElementById("status");
+                const frame = document.getElementById("app");
+                return {
+                    state: splash?.dataset.state,
+                    hidden: splash?.classList.contains("hidden"),
+                    retryCount: splash?.dataset.retryCount || "0",
+                    lastError: splash?.dataset.lastError || "",
+                    text: status?.textContent?.trim(),
+                    frameSrc: frame?.getAttribute("src") || "",
+                };
+            })()""",
+            allow_error=True,
+        )
+        assert info["hidden"] is False, f"splash must stay visible while recovering: {info}"
+        if int(info["retryCount"]) >= 1 and info["frameSrc"] == "about:blank":
+            recovered = info
+            break
+        time.sleep(0.5)
+    assert recovered is not None, f"recoverFromFailedLoad did not trigger: {info}"
+    assert recovered["state"] == "booting", f"unexpected recovery state: {recovered}"
+    assert recovered["text"] == "起動中…", f"unexpected recovery text: {recovered}"
+    assert recovered["lastError"] in ("no-ready-message", "start-timeout"), f"unexpected lastError: {recovered}"
+    # 回復後は chrome-error:// ターゲットが消えていることも確かめる
+    assert cdp_eval("file:///etc/vertfx-kiosk/index.html", "true") is True
+
     # 2. vertfx が応答すると UI へ切り替わることを確かめる
-    pi.succeed("touch /run/test-allow-vertfx")
+    pi.succeed("touch /var/lib/vertfx-test-allow")
     pi.wait_for_unit("vertfx.service")
     pi.wait_for_open_port(8787)
 
@@ -333,5 +383,34 @@ pkgs.testers.runNixOSTest {
     memlock = pi.succeed("systemctl show -p LimitMEMLOCK --value vertfx.service").strip()
     assert rtprio == "95", f"unexpected LimitRTPRIO: {rtprio}"
     assert memlock == "infinity", f"unexpected LimitMEMLOCK: {memlock}"
+
+    # 4. OTA 目印があるとき vertfx-plymouth-reboot-splash が change-mode --updates を呼ぶことを確かめる
+    m = re.search(r"(/nix/store/\S+-vertfx-plymouth-reboot-splash)", reboot_post)
+    assert m, f"could not extract reboot splash script path from: {reboot_post}"
+    reboot_splash_bin = m.group(1)
+    pi.succeed(
+        "setsid plymouthd --mode=reboot --no-daemon --tty=/dev/tty3 --debug --debug-file=/tmp/plymouth-reboot.log >/dev/null 2>&1 </dev/null &"
+    )
+    pi.wait_until_succeeds("plymouth --ping", timeout=15)
+    pi.succeed("mkdir -p /run/vertfx-system && touch /run/vertfx-system/updating")
+    pi.succeed(reboot_splash_bin)
+    pi.succeed("rm -f /run/vertfx-system/updating")
+    pi.succeed("plymouth quit")
+    plymouth_log = pi.succeed("cat /tmp/plymouth-reboot.log")
+    assert "updates" in plymouth_log and "updating" in plymouth_log, f"updates mode was not applied: {plymouth_log}"
+
+    # 5. 再起動時は cage-tty1 が停止してから vertfx が停止することを確かめる
+    pi.succeed("systemctl reboot")
+    pi.wait_for_qmp_event(lambda e: e.get("event") == "RESET", timeout=120)
+    pi.connected = False
+    pi.connect()
+    pi.wait_for_unit("multi-user.target")
+    pi.wait_for_unit("cage-tty1.service")
+
+    stop_journal = pi.succeed("journalctl -b -1 --no-pager -u cage-tty1.service -u vertfx.service")
+    cage_deact = stop_journal.rfind("cage-tty1.service: Deactivated successfully.")
+    vertfx_stop = stop_journal.rfind("Stopped vertfx guitar processor.")
+    assert cage_deact != -1 and vertfx_stop != -1, f"missing stop entries in journal:\n{stop_journal}"
+    assert cage_deact < vertfx_stop, f"vertfx stopped before cage-tty1:\n{stop_journal}"
   '';
 }

@@ -139,7 +139,7 @@ Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数�
 
 - **電源投入〜Plymouth（`nix/raspi5.nix`・`nix/kiosk.nix`）**:
   - `config.txt` の `disable_splash=1` で Pi ファームウェアの虹色スプラッシュを抑止し、`quiet`・`boot.consoleLogLevel = 0`・`udev.log_level=3`・`systemd.show_status=false`・`vt.global_cursor_default=0`・`plymouth.ignore-serial-consoles` によりカーネル・initrd・systemd の文字や点滅カーソルを画面に出さない。
-  - initrd（Pi 5 の DSI 向けに `rp1`・`drm-rp1-dsi`・`v3d` 等のモジュールを含める）から `vertfx` Plymouth テーマを起動し、黒背景（`#000000`）に `web/icons/icon.svg` 由来のロゴと「起動中…」を表示する。ロゴ・テキスト PNG はビルド時に `Noto Sans CJK JP` で生成しておくため、initrd に巨大な CJK フォントを含めずに済む。
+  - initrd（Pi 5 と Freenove 4.3 インチ DSI 向けに `rp1`・`drm-rp1-dsi`・`tc358762`・`panel-raspberrypi-touchscreen` 等の KMS/DSI モジュールを含める。`vc4` 等は `nixos-raspberrypi` 側で同梱される）から `vertfx` Plymouth テーマを起動し、黒背景（`#000000`）に `web/icons/icon.svg` 由来のロゴと「起動中…」を表示する。ロゴ・テキスト PNG はビルド時に `Noto Sans CJK JP` で生成しておくため、initrd に巨大な CJK フォントを含めずに済む。
   - `plymouth-quit.service` で `plymouth quit --retain-splash` を実行し、`cage-tty1.service` が DRM 画面を引き継ぐまで最後のロゴ画面を保持する。
 - **キオスク（`cage-tty1.service`）と起動画面ページ**:
   - Wayland コンポジタ `cage` の上で Chromium（`--kiosk --ozone-platform=wayland --force-dark-mode`）を専用の一般ユーザー `kiosk` として動かす（デスクトップ環境は入れない）。落ちた場合は systemd（`Restart = "always"`）で再起動する。
@@ -148,7 +148,7 @@ Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数�
   - 本体のタッチ画面にマウスカーソルを出さないよう、`cage` と Chromium 双方に 1×1 透明の Xcursor テーマ（`XCURSOR_THEME=empty`）を適用し、キオスク `iframe` 内（`?kiosk=1`）でも `cursor: none` を設定している（PC・iPad ブラウザでの表示には影響しない）。
   - 初回起動案内・翻訳バー・復元バー（電源断対策として起動前に `Preferences` の `exit_type` を `Normal` へ整える）・キーリング問い合わせ（`--password-store=basic`）・ピンチズーム等のキオスクに不要な表示・操作を抑止している。
 - **更新・再起動・電源断時のスプラッシュ**:
-  - `plymouth-reboot.service`・`plymouth-poweroff.service`・`plymouth-halt.service` に `After=cage-tty1.service` を設定し、`cage` 終了後に Plymouth が画面を取る。
+  - `plymouth-reboot.service`・`plymouth-poweroff.service`・`plymouth-halt.service` に `After=cage-tty1.service` を設定し、`cage` 終了後に Plymouth が画面を取る。またシステム全体の停止中（`systemctl is-system-running` が `stopping`）は、`vertfx.service` の `ExecStop` で `cage-tty1.service` の停止を待ってから `vertfx` を終了させ、Plymouth 表示前に「再接続中…」が一瞬出るのを防いでいる。
   - OTA 更新による再起動時は `vertfx ota-apply` が `/run/vertfx-system/updating` を置いてから `systemctl reboot` を呼び、`plymouth-reboot.service` がこれを見て `--updates` モード（「更新中…」）へ切り替える。通常の再起動では「再起動中…」、電源断では「終了中…」を表示する。
 - **tty2 の QR（`vertfx-tty.service`）**: `tty1` をキオスクに譲り、`vertfx-tty` は `tty2` に移している。キーボードで `Ctrl+Alt+F2` を押すと Wi-Fi 設定用の QR と状態を確認でき、`Ctrl+Alt+F1` でキオスクへ戻れる。
 
@@ -263,4 +263,4 @@ SD イメージのサイズと OTA 更新時の閉包サイズを抑えるため
 | インストーラー道具・汎用既定パッケージ | `system.disableInstallerTools = true`・`environment.defaultPackages = [ ]` | `nixos-generate-config`・`nixos-rebuild` 等とそれに付随する `perl`・`rsync`・`strace` を省くため |
 | `profiles/base.nix`（`vim` 等）・使わないファイルシステム | `disabledModules = [ "${modulesPath}/profiles/base.nix" ]` と `boot.supportedFilesystems = { vfat = true; ext4 = true; }` | `vim` やインストール CD 向け復旧ツール群、`cifs-utils`・`xfsprogs`・`btrfs-progs`・`ntfs3g`・`f2fs-tools`・`zfs` を省くため |
 | `systemd-importd` | `systemd.package = pkgs.systemd.override { withImportd = false; withSysupdate = false; }` | コンテナイメージ取り込み機能（およびそれに依存する `sysupdate`）と `gnupg` を省くため |
-| Plymouth 用の CJK フォント同梱 | ビルド時に `Noto Sans CJK JP` でロゴ・文言の PNG を生成して `vertfx` テーマに含める | initrd に約 62 MB のフォント本体を入れず、Plymouth の追加容量を展開時約 9 MB に抑えるため（`gtk+3` 等の GUI 依存は `chromium-unwrapped` と共有） |
+| Plymouth 用の CJK フォント同梱 | ビルド時に `Noto Sans CJK JP` でロゴ・文言の PNG を生成して `vertfx` テーマに含める | initrd に約 62 MB のフォント本体を複製せず、SD イメージ（zip）全体の増加を約 15.8 MB（`nixos-raspberrypi` が `/nix/store` と `/boot/firmware` の双方に置く initrd の二重配置分と `plymouth` 本体を含む、`gtk+3` 等の GUI 依存は `chromium-unwrapped` と共有）に抑えるため |
