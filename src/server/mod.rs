@@ -8,7 +8,7 @@ pub mod commands;
 pub mod protocol;
 
 use std::net::SocketAddr;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -44,7 +44,13 @@ pub struct App {
     /// 使えるインターフェースの一覧（接続状況に応じて更新する）
     pub devices: RwLock<Vec<DeviceInfo>>,
     pub wifi: WifiConfig,
-    pub listen_port: u16,
+    pub listen_port: AtomicU16,
+}
+
+impl App {
+    pub fn listen_port(&self) -> u16 {
+        self.listen_port.load(Ordering::Relaxed)
+    }
 }
 
 pub async fn serve(app: Arc<App>, addr: SocketAddr, fail_rx: FailureRx) -> Result<()> {
@@ -61,9 +67,11 @@ pub async fn serve(app: Arc<App>, addr: SocketAddr, fail_rx: FailureRx) -> Resul
         .route("/api/wifi/error/dismiss", post(api_wifi_dismiss_error))
         .route("/ws", get(ws_handler))
         .fallback(static_handler)
-        .with_state(app);
+        .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    tracing::info!("http://{addr}/ で待ち受ける");
+    let local_addr = listener.local_addr()?;
+    app.listen_port.store(local_addr.port(), Ordering::Relaxed);
+    tracing::info!("http://{local_addr}/ で待ち受ける");
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
@@ -144,13 +152,9 @@ fn captive_redirect_response(listen_port: u16) -> Response {
 
 async fn static_handler(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri) -> Response {
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
-    if is_captive_redirect(
-        wifi::is_ap_active(&app.wifi),
-        app.listen_port,
-        host,
-        uri.path(),
-    ) {
-        return captive_redirect_response(app.listen_port);
+    let listen_port = app.listen_port();
+    if is_captive_redirect(wifi::is_ap_active(&app.wifi), listen_port, host, uri.path()) {
+        return captive_redirect_response(listen_port);
     }
 
     let path = uri.path().trim_start_matches('/');
@@ -217,7 +221,7 @@ async fn api_wifi_state(State(app): State<Arc<App>>) -> Response {
 async fn api_wifi_scan(State(app): State<Arc<App>>) -> Response {
     let cfg = app.wifi.clone();
     let res = tokio::task::spawn_blocking(move || {
-        wifi::nmcli::check_nm_available(&cfg.iface)?;
+        wifi::check_available(&cfg)?;
         Ok::<_, String>(wifi::get_state(&cfg, true))
     })
     .await;
@@ -235,7 +239,7 @@ async fn api_wifi_connect(
     let cfg = app.wifi.clone();
     if let Err(reason) = tokio::task::spawn_blocking({
         let cfg = cfg.clone();
-        move || wifi::nmcli::check_nm_available(&cfg.iface)
+        move || wifi::check_available(&cfg)
     })
     .await
     .unwrap_or_else(|e| Err(e.to_string()))
@@ -262,7 +266,7 @@ async fn api_wifi_use(State(app): State<Arc<App>>, Json(req): Json<UseSavedReque
     let cfg = app.wifi.clone();
     if let Err(reason) = tokio::task::spawn_blocking({
         let cfg = cfg.clone();
-        move || wifi::nmcli::check_nm_available(&cfg.iface)
+        move || wifi::check_available(&cfg)
     })
     .await
     .unwrap_or_else(|e| Err(e.to_string()))
@@ -289,7 +293,7 @@ async fn api_wifi_delete(State(app): State<Arc<App>>, Path(uuid): Path<String>) 
     let cfg = app.wifi.clone();
     if let Err(reason) = tokio::task::spawn_blocking({
         let cfg = cfg.clone();
-        move || wifi::nmcli::check_nm_available(&cfg.iface)
+        move || wifi::check_available(&cfg)
     })
     .await
     .unwrap_or_else(|e| Err(e.to_string()))
@@ -306,7 +310,7 @@ async fn api_wifi_delete(State(app): State<Arc<App>>, Path(uuid): Path<String>) 
 
 async fn api_wifi_dismiss_error(State(app): State<Arc<App>>) -> Response {
     let cfg = app.wifi.clone();
-    let _ = tokio::task::spawn_blocking(move || wifi::clear_error_info(&cfg.run_dir)).await;
+    let _ = tokio::task::spawn_blocking(move || wifi::clear_error_info_for(&cfg)).await;
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -559,7 +563,7 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
     use std::sync::{Arc, RwLock};
 
     use tokio::sync::broadcast;
@@ -596,7 +600,7 @@ mod tests {
             events_tx,
             devices: RwLock::new(Vec::new()),
             wifi: WifiConfig::default(),
-            listen_port: 8787,
+            listen_port: AtomicU16::new(8787),
         }
     }
 

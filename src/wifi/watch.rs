@@ -359,6 +359,7 @@ pub fn run(opts: WatchOptions) -> Result<()> {
     let cfg = WifiConfig {
         iface: opts.iface,
         run_dir: opts.run_dir,
+        fake: None,
     };
     let mut backend = NmWatchBackend::new(cfg.clone(), opts.ap_passphrase);
 

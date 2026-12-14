@@ -14,7 +14,5 @@ unzip -o vertfx-img/a.zip -d vertfx-img    # zip を開く
 diskutil unmountDisk /dev/$DISK            # SD を外す
 nix shell nixpkgs#zstd -c zstd -dc vertfx-img/*.img.zst | sudo dd of=/dev/r$DISK bs=4m   # 展開しながら焼く
 sync                                       # 書き込みを終わらせる
-diskutil mountDisk /dev/$DISK              # 調査版のみ: FAT 区画を付ける
-cp ~/.ssh/id_ed25519.pub /Volumes/FIRMWARE/vertfx-authorized_keys   # 調査版のみ: SSH の鍵を置く
 diskutil eject /dev/$DISK                  # SD を取り出す
 ```

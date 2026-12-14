@@ -1,6 +1,5 @@
 {
   lib,
-  pkgs,
   ...
 }:
 
@@ -13,6 +12,10 @@
   # "!" は OpenSSH の allowed_user() がロック済みアカウントとして公開鍵認証まで拒むため、
   # パスワード未設定かつログイン許可を表す "*" を使う
   users.users.root.hashedPassword = "*";
+  # 秘密鍵は secrets/pi-login-key.yaml（pi_debug_ssh_key）に sops で暗号化して保管する
+  users.users.root.openssh.authorizedKeys.keys = [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDSpp5X0GwZ8l5kdmu6yCMS8fcNmCF36sGxX1OeiYvmd vertfx-pi-debug"
+  ];
 
   services.openssh = {
     enable = true;
@@ -21,35 +24,5 @@
       KbdInteractiveAuthentication = false;
       PermitRootLogin = "prohibit-password";
     };
-    authorizedKeysFiles = [ "/run/vertfx/authorized_keys" ];
-  };
-
-  systemd.services.vertfx-ssh-keys = {
-    description = "Load SSH authorized_keys from /boot/firmware";
-    wantedBy = [ "multi-user.target" ];
-    before = [ "sshd.service" ];
-    # /boot/firmware は使われないと 1 分で外れる automount である。Requires にすると外れたときに
-    # このサービスも止まるため、WantsMountsFor にして外れても止めない（Pi 5 の実機で確認）
-    unitConfig.WantsMountsFor = "/boot/firmware";
-    serviceConfig = {
-      Type = "oneshot";
-      RemainAfterExit = true;
-    };
-    path = [ pkgs.coreutils ];
-    script = ''
-      set -euo pipefail
-      KEY_SRC="/boot/firmware/vertfx-authorized_keys"
-      KEY_DST="/run/vertfx/authorized_keys"
-
-      if [ ! -f "$KEY_SRC" ] || [ ! -s "$KEY_SRC" ]; then
-        echo "警告: SSH 公開鍵ファイル $KEY_SRC が見つからないか空である。SSH でログインするには SD カードの FIRMWARE 区画に公開鍵を置くこと。" >&2
-        rm -f "$KEY_DST"
-        exit 0
-      fi
-
-      install -d -m 0755 /run/vertfx
-      tr -d '\r' < "$KEY_SRC" > "$KEY_DST"
-      chmod 0600 "$KEY_DST"
-    '';
   };
 }

@@ -98,7 +98,6 @@ in
   '';
 
   # vertfx サーバーと監視サービスが状態ファイルを共有するディレクトリ
-  # （/run/vertfx は調査版 SSH の authorized_keys 用に 0755 root:root を保つため分ける）
   systemd.tmpfiles.rules = [
     "d /run/vertfx-wifi 0775 root vertfx -"
   ];

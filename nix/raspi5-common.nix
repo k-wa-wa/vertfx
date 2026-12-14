@@ -26,7 +26,7 @@
   hardware.raspberry-pi.wireless.brcmfmac-options.enable = true;
 
   # ユーザー変更・自動ログインは無効にし、パスワード無しログイン制限の検査を明示的に許可する
-  # （リリース版は root ロック、調査版は /run/vertfx/authorized_keys の動的読込のみ許可）
+  # （リリース版は root ロック、調査版は公開鍵認証のみ許可）
   users.mutableUsers = false;
   users.allowNoPasswordLogin = true;
   services.getty.autologinUser = lib.mkForce null;

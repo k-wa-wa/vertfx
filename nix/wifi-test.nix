@@ -3,6 +3,18 @@
   vertfx,
 }:
 
+let
+  # リポジトリに平文の秘密鍵を残さず authorizedKeys の経路を確かめるため、ビルド時にテスト専用鍵を作る
+  testSshKey =
+    pkgs.runCommand "vertfx-wifi-test-ssh-key"
+      {
+        nativeBuildInputs = [ pkgs.openssh ];
+      }
+      ''
+        mkdir -p $out
+        ssh-keygen -q -t ed25519 -N "" -C vertfx-wifi-test -f $out/id_ed25519
+      '';
+in
 pkgs.testers.runNixOSTest {
   name = "vertfx-wifi";
 
@@ -25,11 +37,12 @@ pkgs.testers.runNixOSTest {
       # 対向側の wlan1 は NetworkManager に触らせず、テスト用 netns へ移す
       networking.networkmanager.unmanaged = [ "interface-name:wlan1" ];
 
-      # 調査版と同じ SSH 鍵認証設定（hashedPassword = "*" で公開鍵ログインが通ることも合わせて確かめる）
+      # 調査版と同じ SSH 鍵認証設定（hashedPassword = "*" + authorizedKeys で公開鍵ログインが通ることも合わせて確かめる）
       users.mutableUsers = false;
       users.allowNoPasswordLogin = true;
       users.users.root.hashedPasswordFile = lib.mkForce null;
       users.users.root.hashedPassword = "*";
+      users.users.root.openssh.authorizedKeys.keyFiles = [ "${testSshKey}/id_ed25519.pub" ];
       services.openssh = {
         enable = true;
         settings = {
@@ -37,7 +50,6 @@ pkgs.testers.runNixOSTest {
           KbdInteractiveAuthentication = false;
           PermitRootLogin = "prohibit-password";
         };
-        authorizedKeysFiles = [ "/run/vertfx/authorized_keys" ];
       };
 
       # AP 無通信での再探索ループもテスト内で 15 秒で検証できるように短縮する（接続待ちは本番どおり 30 秒）
@@ -183,9 +195,8 @@ pkgs.testers.runNixOSTest {
         timeout=60,
     )
 
-    # 4. 調査版の OpenSSH 設定（hashedPassword = "*"）で鍵認証が通り、パスワード無し拒否になること
-    pi.succeed("ssh-keygen -t ed25519 -N \"\" -f /tmp/test_key")
-    pi.succeed("install -d -m 0755 /run/vertfx && cp /tmp/test_key.pub /run/vertfx/authorized_keys && chmod 600 /run/vertfx/authorized_keys")
+    # 4. 調査版の OpenSSH 設定（hashedPassword = "*" + authorizedKeys）で鍵認証が通り、パスワード無し拒否になること
+    pi.succeed("install -m 0600 ${testSshKey}/id_ed25519 /tmp/test_key")
     pi.succeed("ssh -i /tmp/test_key -o StrictHostKeyChecking=no -o PasswordAuthentication=no root@127.0.0.1 true")
     pi.fail("ssh -o StrictHostKeyChecking=no -o PubkeyAuthentication=no -o BatchMode=yes root@127.0.0.1 true")
 

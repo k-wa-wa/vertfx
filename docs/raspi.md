@@ -9,7 +9,7 @@ Raspberry Pi 5 に SD カードを刺して電源を入れるだけで、`vertfx
 | 種類 | Artifact 名 | イメージ名 | root ログインと SSH |
 | :-- | :-- | :-- | :-- |
 | リリース版（`vertfx-pi`） | `vertfx-raspi5-sd-image` | `vertfx-raspi5-*.img.zst` | root はロック済み（`hashedPassword = "!"`）、SSH 無効、自動ログイン無し。root へログインする手段を持たない |
-| 調査版（`vertfx-pi-debug`） | `vertfx-raspi5-sd-image-debug` | `vertfx-raspi5-debug-*.img.zst` | パスワードログイン無効（`hashedPassword = "*"`）、OpenSSH を鍵認証のみで有効化。SD カードの FAT 区画の `vertfx-authorized_keys` から公開鍵を読む |
+| 調査版（`vertfx-pi-debug`） | `vertfx-raspi5-sd-image-debug` | `vertfx-raspi5-debug-*.img.zst` | パスワードログイン無効（`hashedPassword = "*"`）、OpenSSH を鍵認証のみで有効化。調査用の公開鍵を組み込み済み（秘密鍵は `secrets/pi-login-key.yaml` で管理） |
 
 - 調査版で `hashedPassword = "*"` にしているのは、OpenSSH が `!` を「ロック済みアカウント」として公開鍵認証まで拒むためである。`*` にすることでパスワードによるログインをすべて拒みつつ、公開鍵認証だけを受け付ける。
 - 本番・持ち出し用途にはリリース版を使う。
@@ -28,14 +28,6 @@ x86_64 環境（atelier）および M1 Mac では `aarch64-linux` の SD イメ�
 3. Raspberry Pi Imager（「カスタムイメージを使う」、**OS カスタマイズ設定は使わない**）または `dd` で SD カードへ書き込む。
 
 Mac から事前に Wi-Fi の接続先を書き込む仕組みは持たない（FAT 区画への書き込みによる起動区画の破損を防ぐため、Wi-Fi 設定はルート区画 `/etc/NetworkManager/system-connections/` にのみ保存する）。
-
-### 調査版で SSH を使う場合のみ
-
-調査版イメージを焼いたあと、SD カードの FAT 区画（ラベル `FIRMWARE`、Mac では通常 `/Volumes/FIRMWARE`）に SSH 公開鍵ファイル `vertfx-authorized_keys` を置く（リリース版では読まれない）。
-
-```sh
-cp ~/.ssh/id_ed25519.pub /Volumes/FIRMWARE/vertfx-authorized_keys
-```
 
 ## 3. 初回の設定の流れ（画面の QR から Wi-Fi をつなぐ）
 
@@ -81,11 +73,17 @@ cp ~/.ssh/id_ed25519.pub /Volumes/FIRMWARE/vertfx-authorized_keys
 
 ## 6. 調査版での SSH と運用
 
-Mac を同じ Wi-Fi または有線 LAN（あるいは AP `vertfx-XXXX` の `192.168.4.1`）につないで `root` へ SSH する。
+Mac を同じ Wi-Fi または有線 LAN（あるいは AP `vertfx-XXXX` の `192.168.4.1`）につなぎ、`secrets/pi-login-key.yaml` から `sops` で秘密鍵を取り出して `root` へ SSH する。
 
 ```sh
-ssh root@vertfx.local
+KEY=$(mktemp)
+chmod 600 "$KEY"
+sops -d --extract '["pi_debug_ssh_key"]' secrets/pi-login-key.yaml > "$KEY"
+ssh -i "$KEY" root@vertfx.local
+rm -f "$KEY"
 ```
+
+鍵を作り直す場合は `bash scripts/gen-pi-login-key.sh` を実行し、出力された公開鍵を `nix/raspi5-debug.nix` の `users.users.root.openssh.authorizedKeys.keys` に反映する。
 
 主な確認コマンドは次のとおりである。
 
