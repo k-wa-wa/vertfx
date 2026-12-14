@@ -39,8 +39,7 @@ vertfx で作業するエージェント向けのルールである。
 | 整形 | `cargo fmt` |
 | まとめて検査（CI と同じ） | `./scripts/check.sh` |
 | Nix パッケージのビルド | `nix build .#vertfx` |
-| Pi 5 用 SD イメージのビルド（リリース版・arm 環境） | `nix build --accept-flake-config .#packages.aarch64-linux.sdImage` |
-| Pi 5 用 SD イメージのビルド（調査版・arm 環境） | `nix build --accept-flake-config .#packages.aarch64-linux.sdImageDebug` |
+| Pi 5 用 SD イメージのビルド（arm 環境） | `nix build --accept-flake-config .#packages.aarch64-linux.sdImage` |
 | 状態空間の再生成 | `python3 scripts/gen_networks.py --check` |
 | 起動 | `./target/release/vertfx serve` |
 | 開発環境（ワークツリーごとの画面確認） | `./scripts/dev.sh`（Wi-Fi 擬似は `VERTFX_WIFI_FAKE=ap\|client`） |

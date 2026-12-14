@@ -9,6 +9,7 @@ use vertfx::app;
 use vertfx::audio_io::list_devices;
 use vertfx::offline::params::PARAMS;
 use vertfx::realtime::MAX_BUFFER_SIZE;
+use vertfx::system::{SystemConfig, ops};
 use vertfx::wifi::{DEFAULT_IFACE, DEFAULT_RUN_DIR, watch};
 
 #[derive(Parser)]
@@ -94,6 +95,15 @@ enum Cmd {
         #[arg(long, default_value_t = 2)]
         poll_secs: u64,
     },
+    /// 開発者モードの SSH 設定を sshd.service へ反映する（systemd 用）
+    #[command(hide = true)]
+    SystemSshSync,
+    /// OTA 更新要求を処理し、新しい世代へ切り替えて再起動する（systemd 用）
+    #[command(hide = true)]
+    OtaApply,
+    /// 更新後の初回起動で HTTP 応答を確認し、無応答なら前の世代へ戻す（systemd 用）
+    #[command(hide = true)]
+    OtaBootGuard,
 }
 
 fn main() -> Result<()> {
@@ -154,5 +164,8 @@ fn main() -> Result<()> {
             ap_idle: Duration::from_secs(ap_idle_secs),
             poll_interval: Duration::from_secs(poll_secs.max(1)),
         }),
+        Cmd::SystemSshSync => ops::run_ssh_sync(&SystemConfig::from_env(None)),
+        Cmd::OtaApply => ops::run_ota_apply(&SystemConfig::from_env(None)),
+        Cmd::OtaBootGuard => ops::run_ota_boot_guard(&SystemConfig::from_env(None)),
     }
 }

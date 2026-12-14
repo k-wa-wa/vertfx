@@ -19,6 +19,7 @@ use crate::offline::chain::Chain;
 use crate::offline::params::{self, PARAMS, SharedParams};
 use crate::realtime::MAX_BLOCK;
 use crate::server::{self, App};
+use crate::system::{SystemConfig, SystemManager};
 use crate::wifi::WifiConfig;
 
 fn apply_sets(params: &SharedParams, sets: &[String]) -> Result<()> {
@@ -101,6 +102,7 @@ pub fn serve(
     let (events_tx, _) = broadcast::channel(256);
     let (audio, fail_rx) = AudioManager::new(shared.clone(), audio_tx.clone(), initial_buffer_size);
     let wifi = WifiConfig::from_env()?;
+    let system = SystemManager::load(SystemConfig::from_env(Some(graph_path)));
     let app = Arc::new(App {
         shared,
         audio,
@@ -108,6 +110,7 @@ pub fn serve(
         events_tx,
         devices: std::sync::RwLock::new(list_devices()),
         wifi,
+        system,
         listen_port: AtomicU16::new(listen.port()),
     });
     // 開けなければ「なし」で回し、数秒ごとに再試行して見えたら開く（箱の選択は書き換えない）

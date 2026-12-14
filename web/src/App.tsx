@@ -20,12 +20,14 @@ import "@xyflow/react/dist/style.css";
 
 import {
   Connection,
+  fetchSystemState,
   type Graph,
   type GraphNode,
   type NodeLink,
   type Product,
   type ServerState,
   type Status,
+  type SystemState,
 } from "./api";
 import { PcmPlayer, type PlayerStats } from "./audio";
 import { CableConnectionLine, CableEdge, type CableFlowEdge } from "./CableEdge";
@@ -55,8 +57,11 @@ import {
 import { LOOPS, SwitcherNode, type SwitcherData } from "./SwitcherNode";
 import { TopBar } from "./TopBar";
 import { SettingsModal, type SettingsTab } from "./SettingsModal";
-import { useSettings } from "./settings";
-import { installTapDebug } from "./tapdebug";
+import {
+  createTapDebug,
+  hasDebugQueryParam,
+  type TapDebugController,
+} from "./tapdebug";
 
 /** スイッチャーだけ別の箱で描く（ノードの種類は 1 つのまま、中身で分ける） */
 const AnyNode = memo(function AnyNode(props: NodeProps<PedalFlowNode>) {
@@ -113,6 +118,7 @@ interface WorkspaceProps {
   state: ServerState;
   graph: Graph;
   status: Status | null;
+  system: SystemState | null;
   connected: boolean;
   listeningOutId: string | null;
   bufferMs: number;
@@ -121,6 +127,7 @@ interface WorkspaceProps {
   error: string | null;
   draggingNodeIdsRef: React.MutableRefObject<Set<string>>;
   onSend: (cmd: Parameters<Connection["send"]>[0]) => void;
+  onSystemChange: (s: SystemState) => void;
   onChangeParam: (nodeId: string, paramId: string, v: number) => void;
   onDraggingParam: (nodeId: string, paramId: string, dragging: boolean) => void;
   onApplyPreset: (nodeId: string, values: Record<string, number>) => void;
@@ -134,6 +141,7 @@ function FlowWorkspace({
   state,
   graph,
   status,
+  system,
   connected,
   listeningOutId,
   bufferMs,
@@ -142,6 +150,7 @@ function FlowWorkspace({
   error,
   draggingNodeIdsRef,
   onSend,
+  onSystemChange,
   onChangeParam,
   onDraggingParam,
   onApplyPreset,
@@ -176,7 +185,10 @@ function FlowWorkspace({
   const [settingsOpen, setSettingsOpen] = useState(isCaptiveLaunch);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(isCaptiveLaunch ? "wifi" : "general");
   const [modModal, setModModal] = useState<{ nodeId: string; readOnly: boolean } | null>(null);
-  const [settings, updateSettings] = useSettings();
+  const metricsDebug = useMemo(
+    () => Boolean(system?.developer.metrics) || hasDebugQueryParam(),
+    [system?.developer.metrics],
+  );
 
   const dragFrom = useConnection((c) =>
     c.inProgress && c.fromHandle
@@ -253,9 +265,9 @@ function FlowWorkspace({
       listeningOutId,
       iface: state.interface,
       devices: state.devices,
-      debug: settings.debug,
+      debug: metricsDebug,
     }),
-    [listeningOutId, settings.debug, state.devices, state.interface, status],
+    [listeningOutId, metricsDebug, state.devices, state.interface, status],
   );
 
   // サーバーから新しい graph が届いたときは座標もサーバーを正として描き直す（ドラッグ中のみ手元を優先）
@@ -778,9 +790,10 @@ function FlowWorkspace({
         graph={graph}
         status={status}
         connected={connected}
-        debug={settings.debug}
+        debug={metricsDebug}
+        hasRollback={Boolean(system?.update.rollback)}
         onOpenSettings={() => {
-          setSettingsTab("general");
+          setSettingsTab(system?.update.rollback ? "system" : "general");
           setSettingsOpen(true);
         }}
       />
@@ -973,12 +986,12 @@ function FlowWorkspace({
 
       {settingsOpen && (
         <SettingsModal
-          settings={settings}
           bufferSize={state.buffer_size}
+          system={system}
           initialTab={settingsTab}
           isCaptiveLaunch={isCaptiveLaunch}
-          onChange={updateSettings}
           onChangeBufferSize={(size) => onSend({ t: "set_buffer_size", size })}
+          onSystemChange={onSystemChange}
           onClose={() => setSettingsOpen(false)}
         />
       )}
@@ -1013,6 +1026,7 @@ export default function App() {
   const [state, setState] = useState<ServerState | null>(null);
   const [graph, setGraph] = useState<Graph | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
+  const [systemState, setSystemState] = useState<SystemState | null>(null);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<PlayerStats | null>(null);
@@ -1020,6 +1034,7 @@ export default function App() {
   const [bufferMs, setBufferMs] = useState(150);
 
   const conn = useRef<Connection | null>(null);
+  const tapDebugRef = useRef<TapDebugController | null>(null);
   const player = useRef<PcmPlayer>(new PcmPlayer());
   const headerBytesRef = useRef<number>(4);
   const draggingNodeIdsRef = useRef<Set<string>>(new Set());
@@ -1067,18 +1082,34 @@ export default function App() {
         });
       },
       onStatus: setStatus,
+      onSystem: setSystemState,
       onAudio: (buf) => player.current.push(buf, headerBytesRef.current),
       onError: showError,
-      onConnection: setConnected,
+      onConnection: (isConnected) => {
+        setConnected(isConnected);
+        if (isConnected) {
+          fetchSystemState().then(setSystemState).catch(() => {});
+        }
+      },
     });
     conn.current = c;
-    installTapDebug((msg) => c.send({ t: "debug", msg }));
+    const tapDebug = createTapDebug((msg) => c.send({ t: "debug", msg }));
+    tapDebugRef.current = tapDebug;
+    if (hasDebugQueryParam()) {
+      tapDebug.setEnabled(true);
+    }
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       if (errorTimerRef.current !== null) clearTimeout(errorTimerRef.current);
+      tapDebug.destroy();
+      tapDebugRef.current = null;
       c.close();
     };
   }, [showError]);
+
+  useEffect(() => {
+    tapDebugRef.current?.setEnabled(Boolean(systemState?.developer.metrics) || hasDebugQueryParam());
+  }, [systemState?.developer.metrics]);
 
   const send = useCallback((cmd: Parameters<Connection["send"]>[0]) => {
     conn.current?.send(cmd);
@@ -1210,6 +1241,7 @@ export default function App() {
         state={state}
         graph={graph}
         status={status}
+        system={systemState}
         connected={connected}
         listeningOutId={listeningOutId}
         bufferMs={bufferMs}
@@ -1218,6 +1250,7 @@ export default function App() {
         error={error}
         draggingNodeIdsRef={draggingNodeIdsRef}
         onSend={send}
+        onSystemChange={setSystemState}
         onChangeParam={handleChangeParam}
         onDraggingParam={handleDraggingParam}
         onApplyPreset={handleApplyPreset}

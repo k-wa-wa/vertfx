@@ -4,7 +4,7 @@
 
 ```sh
 diskutil list external                     # SD の番号（diskN）を容量で確かめる
-ARTIFACT_URL='https://github.com/k-wa-wa/vertfx/actions/runs/<run>/artifacts/<id>'  # Actions の Artifacts のリンク
+ARTIFACT_URL='https://github.com/k-wa-wa/vertfx/actions/runs/<run>/artifacts/<id>'  # sd-image ワークフローの Artifact（vertfx-raspi5-sd-image）リンク
 DISK=disk4                                 # 上で確かめた SD の番号（間違えると Mac のディスクを消す）
 cd ~/Downloads && rm -rf vertfx-img && mkdir vertfx-img   # 作業場所を作り直す
 TOKEN=$(nix shell nixpkgs#sops -c sops -d --extract '["github_access_token"]' ~/ghq/github.com/k-wa-wa/nuage-cluster/scripts/secrets.yaml)   # 読み取り用トークンを取り出す

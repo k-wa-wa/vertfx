@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Raspberry Pi 5 調査版イメージへ root で SSH ログインするための鍵（ed25519）を新しく作る。
+# Raspberry Pi 5 イメージへ root で SSH ログインするための鍵（ed25519）を新しく作る。
 # 秘密鍵は SOPS で暗号化して secrets/pi-login-key.yaml の pi_debug_ssh_key に保存し、
-# 公開鍵を標準出力へ表示する（nix/raspi5-debug.nix の authorizedKeys.keys に貼る）。
+# 公開鍵を標準出力へ表示する（nix/raspi5.nix の authorizedKeys.keys に貼る）。
 # 平文の秘密鍵は一時ディレクトリにだけ置き、終了時に必ず消す。
 #
 # 使い方: bash scripts/gen-pi-login-key.sh
@@ -11,7 +11,7 @@ set -euo pipefail
 OUT=secrets/pi-login-key.yaml
 NAME=pi_debug_ssh_key
 
-if [ ! -f .sops.yaml ] || [ ! -f nix/raspi5-debug.nix ]; then
+if [ ! -f .sops.yaml ] || [ ! -f nix/raspi5.nix ]; then
   echo "エラー: リポジトリルートで実行する" >&2
   exit 1
 fi
@@ -37,5 +37,5 @@ mv "$TMP/enc.yaml" "$OUT"
 
 PUB=$(cut -d' ' -f1,2 "$TMP/key.pub" | sed 's/$/ vertfx-pi-debug/')
 echo "秘密鍵を $OUT に暗号化して保存した"
-echo "公開鍵（nix/raspi5-debug.nix の users.users.root.openssh.authorizedKeys.keys に設定する）:"
+echo "公開鍵（nix/raspi5.nix の users.users.root.openssh.authorizedKeys.keys に設定する）:"
 echo "$PUB"
