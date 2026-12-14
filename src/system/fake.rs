@@ -18,6 +18,8 @@ struct FakeInner {
     current_commit: String,
     current_toplevel: Option<String>,
     status: UpdateStatus,
+    #[cfg(test)]
+    history: Vec<(UpdatePhaseState, Option<String>)>,
 }
 
 /// メモリ上で保持する擬似システム更新状態。
@@ -39,6 +41,8 @@ impl FakeSystemState {
                 current_commit,
                 current_toplevel,
                 status: UpdateStatus::default(),
+                #[cfg(test)]
+                history: Vec::new(),
             })),
             step_duration,
         }
@@ -52,6 +56,11 @@ impl FakeSystemState {
             guard.current_toplevel.clone(),
             guard.status.clone(),
         )
+    }
+
+    #[cfg(test)]
+    pub fn history(&self) -> Vec<(UpdatePhaseState, Option<String>)> {
+        self.inner.lock().unwrap().history.clone()
     }
 
     /// 擬似更新を開始し、別スレッドで段階遷移を進める。
@@ -72,6 +81,10 @@ impl FakeSystemState {
                 target_commit: Some(req.commit.clone()),
                 target_channel: Some(req.channel.clone()),
             };
+            #[cfg(test)]
+            guard
+                .history
+                .push((UpdatePhaseState::Running, Some("checking_boot".to_string())));
         }
 
         let weak = Arc::downgrade(&self.inner);
@@ -80,7 +93,7 @@ impl FakeSystemState {
         let channel = req.channel.clone();
         let toplevel = req.toplevel.clone();
 
-        std::thread::Builder::new()
+        let spawn_res = std::thread::Builder::new()
             .name("vertfx-system-fake".to_string())
             .spawn(move || {
                 let stages = [
@@ -110,13 +123,15 @@ impl FakeSystemState {
                     };
                     let mut guard = inner.lock().unwrap();
                     guard.status = UpdateStatus {
-                        state: phase,
+                        state: phase.clone(),
                         stage: Some(stage.to_string()),
                         message: Some(message.to_string()),
                         error: None,
                         target_commit: Some(commit.clone()),
                         target_channel: Some(channel.clone()),
                     };
+                    #[cfg(test)]
+                    guard.history.push((phase, Some(stage.to_string())));
                 }
 
                 if !step_duration.is_zero() {
@@ -129,8 +144,15 @@ impl FakeSystemState {
                 guard.current_commit = commit;
                 guard.current_toplevel = Some(toplevel);
                 guard.status = UpdateStatus::default();
-            })
-            .map_err(|e| (500, format!("擬似更新スレッドの起動に失敗した: {e}")))?;
+                #[cfg(test)]
+                guard.history.push((UpdatePhaseState::Idle, None));
+            });
+
+        if let Err(e) = spawn_res {
+            let mut guard = self.inner.lock().unwrap();
+            guard.status = UpdateStatus::default();
+            return Err((500, format!("擬似更新スレッドの起動に失敗した: {e}")));
+        }
 
         Ok(())
     }

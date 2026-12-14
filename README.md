@@ -47,7 +47,8 @@ nix develop                    # faust・cargo・node が入った環境に入�
 ```bash
 ./scripts/dev.sh                    # 8787〜8797 の空きポートで起動する
 ./scripts/dev.sh --wifi-fake ap     # Wi-Fi 設定画面を擬似 AP モードで確認する（ap / client）
-VERTFX_WIFI_FAKE=client ./scripts/dev.sh
+./scripts/dev.sh --system-fake      # システム設定画面を擬似モードで確認する（SSH・OS 更新を擬似実行）
+VERTFX_WIFI_FAKE=client VERTFX_SYSTEM_FAKE=1 ./scripts/dev.sh
 ```
 
 ## その他のコマンド

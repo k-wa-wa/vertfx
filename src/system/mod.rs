@@ -85,7 +85,7 @@ impl SystemConfig {
         let ota_public_key = env_str("VERTFX_OTA_PUBLIC_KEY");
         let ota_enabled = env_bool("VERTFX_OTA_ENABLED");
         let ssh_control_enabled = env_bool("VERTFX_SSH_CONTROL_ENABLED");
-        let fake = env_bool("VERTFX_SYSTEM_FAKE");
+        let fake = env_str("VERTFX_SYSTEM_FAKE").is_some_and(|raw| parse_fake_flag(&raw));
 
         Self {
             state_dir,
@@ -135,15 +135,18 @@ fn env_path(name: &str) -> Option<PathBuf> {
     env_str(name).map(PathBuf::from)
 }
 
-fn parse_bool_flag(raw: &str) -> bool {
+fn env_bool(name: &str) -> bool {
+    matches!(
+        env_str(name).as_deref(),
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
+    )
+}
+
+fn parse_fake_flag(raw: &str) -> bool {
     matches!(
         raw.trim().to_ascii_lowercase().as_str(),
         "1" | "true" | "yes"
     )
-}
-
-fn env_bool(name: &str) -> bool {
-    env_str(name).is_some_and(|raw| parse_bool_flag(&raw))
 }
 
 pub fn unix_now() -> u64 {
@@ -333,6 +336,14 @@ impl SystemManager {
     pub fn for_fake_test(dir: &Path, step_duration: Duration) -> Arc<Self> {
         let cfg = Self::test_config(dir, true);
         Self::load_with_fake_step(cfg, step_duration)
+    }
+
+    #[cfg(test)]
+    fn fake_history(&self) -> Vec<(UpdatePhaseState, Option<String>)> {
+        self.fake
+            .as_ref()
+            .map(fake::FakeSystemState::history)
+            .unwrap_or_default()
     }
 
     fn test_config(dir: &Path, fake: bool) -> SystemConfig {
@@ -1175,7 +1186,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
-        let mgr = SystemManager::for_fake_test(&dir, Duration::from_millis(60));
+        let mgr = SystemManager::for_fake_test(&dir, Duration::from_millis(80));
         let req = ApplyUpdateRequest {
             channel: "master".to_string(),
             commit: "abcdef0123456789".to_string(),
@@ -1194,34 +1205,30 @@ mod tests {
         let conflict = mgr.request_update(&req).unwrap_err();
         assert_eq!(conflict.0, 409);
 
-        let mut seen_stages = vec![started.update.status.stage.clone().unwrap()];
-        let mut saw_rebooting = false;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
         let final_state = loop {
             let st = mgr.snapshot();
-            if let Some(stage) = st.update.status.stage.as_ref()
-                && seen_stages.last().map(String::as_str) != Some(stage.as_str())
-            {
-                seen_stages.push(stage.clone());
-            }
-            if st.update.status.state == UpdatePhaseState::Rebooting {
-                saw_rebooting = true;
-            }
             if st.update.status.state == UpdatePhaseState::Idle {
                 break st;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "擬似更新が期限内に idle へ戻らなかった: seen={seen_stages:?}"
+                "擬似更新が期限内に idle へ戻らなかった: history={:?}",
+                mgr.fake_history()
             );
-            std::thread::sleep(Duration::from_millis(15));
+            std::thread::sleep(Duration::from_millis(20));
         };
 
         assert_eq!(
-            seen_stages,
-            vec!["checking_boot", "downloading", "switching", "rebooting"]
+            mgr.fake_history(),
+            vec![
+                (UpdatePhaseState::Running, Some("checking_boot".to_string())),
+                (UpdatePhaseState::Running, Some("downloading".to_string())),
+                (UpdatePhaseState::Running, Some("switching".to_string())),
+                (UpdatePhaseState::Rebooting, Some("rebooting".to_string())),
+                (UpdatePhaseState::Idle, None),
+            ]
         );
-        assert!(saw_rebooting);
         assert_eq!(final_state.current_commit, req.commit);
         assert_eq!(
             final_state.current_toplevel.as_deref(),
@@ -1235,12 +1242,12 @@ mod tests {
     }
 
     #[test]
-    fn env_bool_flag_parses_expected_values() {
+    fn fake_flag_parses_expected_values() {
         for truthy in ["1", "true", "TRUE", "True", "yes", "YES", " yes "] {
-            assert!(parse_bool_flag(truthy), "{truthy:?} は true になるべき");
+            assert!(parse_fake_flag(truthy), "{truthy:?} は true になるべき");
         }
         for falsy in ["", "0", "false", "no", "off", "invalid"] {
-            assert!(!parse_bool_flag(falsy), "{falsy:?} は false になるべき");
+            assert!(!parse_fake_flag(falsy), "{falsy:?} は false になるべき");
         }
     }
 }
