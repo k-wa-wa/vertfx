@@ -6,6 +6,7 @@
 //! `switch-to-configuration boot`・再起動）は systemd の path ユニット等で起動される
 //! 専用の root サービス（`system-ssh-sync` / `ota-apply` / `ota-boot-guard`）へ委ねる。
 
+pub mod fake;
 pub mod ops;
 
 use std::collections::BTreeMap;
@@ -53,6 +54,7 @@ pub struct SystemConfig {
     pub ota_public_key: Option<String>,
     pub ota_enabled: bool,
     pub ssh_control_enabled: bool,
+    pub fake: bool,
 }
 
 impl SystemConfig {
@@ -83,6 +85,7 @@ impl SystemConfig {
         let ota_public_key = env_str("VERTFX_OTA_PUBLIC_KEY");
         let ota_enabled = env_bool("VERTFX_OTA_ENABLED");
         let ssh_control_enabled = env_bool("VERTFX_SSH_CONTROL_ENABLED");
+        let fake = env_str("VERTFX_SYSTEM_FAKE").is_some_and(|raw| parse_fake_flag(&raw));
 
         Self {
             state_dir,
@@ -97,6 +100,7 @@ impl SystemConfig {
             ota_public_key,
             ota_enabled,
             ssh_control_enabled,
+            fake,
         }
     }
 
@@ -135,6 +139,13 @@ fn env_bool(name: &str) -> bool {
     matches!(
         env_str(name).as_deref(),
         Some("1" | "true" | "TRUE" | "yes" | "YES")
+    )
+}
+
+fn parse_fake_flag(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes"
     )
 }
 
@@ -288,20 +299,55 @@ pub struct SystemManager {
     pub config: SystemConfig,
     settings: RwLock<DeveloperSettings>,
     check_cache: RwLock<CheckCache>,
+    fake: Option<fake::FakeSystemState>,
 }
 
 impl SystemManager {
     pub fn load(config: SystemConfig) -> Arc<Self> {
+        Self::load_with_fake_step(config, fake::DEFAULT_FAKE_STEP_DURATION)
+    }
+
+    fn load_with_fake_step(config: SystemConfig, fake_step_duration: Duration) -> Arc<Self> {
         let settings = load_settings_from_disk(&config.state_dir);
+        let fake = if config.fake {
+            tracing::info!("システム設定の擬似モード（VERTFX_SYSTEM_FAKE）で起動する");
+            Some(fake::FakeSystemState::new(
+                read_current_commit(&config.version_file),
+                read_current_toplevel(),
+                fake_step_duration,
+            ))
+        } else {
+            None
+        };
         Arc::new(Self {
             config,
             settings: RwLock::new(settings),
             check_cache: RwLock::new(CheckCache::default()),
+            fake,
         })
     }
 
     pub fn for_test(dir: &Path) -> Arc<Self> {
-        let cfg = SystemConfig {
+        let cfg = Self::test_config(dir, false);
+        Self::load(cfg)
+    }
+
+    #[cfg(test)]
+    pub fn for_fake_test(dir: &Path, step_duration: Duration) -> Arc<Self> {
+        let cfg = Self::test_config(dir, true);
+        Self::load_with_fake_step(cfg, step_duration)
+    }
+
+    #[cfg(test)]
+    fn fake_history(&self) -> Vec<(UpdatePhaseState, Option<String>)> {
+        self.fake
+            .as_ref()
+            .map(fake::FakeSystemState::history)
+            .unwrap_or_default()
+    }
+
+    fn test_config(dir: &Path, fake: bool) -> SystemConfig {
+        SystemConfig {
             state_dir: dir.to_path_buf(),
             version_file: dir.join("version.json"),
             run_dir: dir.join("run"),
@@ -314,17 +360,42 @@ impl SystemManager {
             ota_public_key: None,
             ota_enabled: false,
             ssh_control_enabled: false,
-        };
-        Self::load(cfg)
+            fake,
+        }
     }
 
     /// 現在の設定・SSH 状態・更新状態・ロールバック通知を組み立てる。
     pub fn snapshot(&self) -> SystemState {
         let developer = self.settings.read().unwrap().clone();
+        let cache = self.check_cache.read().unwrap();
+
+        if let Some(fake) = &self.fake {
+            let (current_commit, current_toplevel, status) = fake.snapshot();
+            return SystemState {
+                current_commit,
+                current_toplevel,
+                ssh: SshState {
+                    available: true,
+                    unavailable_reason: None,
+                    active: developer.ssh_enabled,
+                },
+                developer,
+                update: UpdateState {
+                    available: true,
+                    unavailable_reason: None,
+                    checking: cache.checking,
+                    last_checked_at: cache.last_checked_at,
+                    check_error: cache.check_error.clone(),
+                    channels: cache.channels.clone(),
+                    status,
+                    rollback: None,
+                },
+            };
+        }
+
         let current_commit = read_current_commit(&self.config.version_file);
         let current_toplevel = read_current_toplevel();
         let ssh = read_ssh_state(&self.config);
-        let cache = self.check_cache.read().unwrap();
         let status = read_update_status(&self.config);
         let rollback = read_rollback_info(&self.config);
 
@@ -374,13 +445,13 @@ impl SystemManager {
         }
         let mut ssh_changed_to: Option<bool> = None;
         if let Some(ssh) = patch.ssh_enabled {
-            if ssh != next.ssh_enabled && !self.config.ssh_control_enabled {
+            if ssh != next.ssh_enabled && !self.config.ssh_control_enabled && !self.config.fake {
                 return Err((
                     501,
                     "この環境では SSH の起動・停止を制御できない".to_string(),
                 ));
             }
-            if ssh != next.ssh_enabled || self.config.ssh_control_enabled {
+            if !self.config.fake && (ssh != next.ssh_enabled || self.config.ssh_control_enabled) {
                 ssh_changed_to = Some(ssh);
             }
             next.ssh_enabled = ssh;
@@ -388,10 +459,11 @@ impl SystemManager {
 
         save_settings_to_disk(&self.config.state_dir, &next)
             .map_err(|e| (500, format!("設定の保存に失敗した: {e:#}")))?;
-        *self.settings.write().unwrap() = next.clone();
+        *self.settings.write().unwrap() = next;
 
         if let Some(want_ssh) = ssh_changed_to
             && self.config.ssh_control_enabled
+            && !self.config.fake
         {
             write_ssh_desired_state(&self.config, want_ssh)
                 .map_err(|e| (500, format!("SSH 設定の反映に失敗した: {e:#}")))?;
@@ -430,9 +502,9 @@ impl SystemManager {
         }
     }
 
-    /// root の `vertfx-update.service` へ更新要求ファイルを書き出す。
+    /// root の `vertfx-update.service` へ更新要求ファイルを書き出す（擬似モード時はメモリ上で段階遷移する）。
     pub fn request_update(&self, req: &ApplyUpdateRequest) -> Result<SystemState, (u16, String)> {
-        if !self.config.ota_enabled {
+        if !self.config.ota_enabled && !self.config.fake {
             return Err((
                 501,
                 "この環境では OS 更新を実行できない（Raspberry Pi 5 実機専用）".to_string(),
@@ -449,6 +521,11 @@ impl SystemManager {
                 400,
                 format!("toplevel のパスが不正である: {}", req.toplevel),
             ));
+        }
+
+        if let Some(fake) = &self.fake {
+            fake.start_update(req)?;
+            return Ok(self.snapshot());
         }
 
         let cur_status = read_update_status(&self.config);
@@ -477,9 +554,12 @@ impl SystemManager {
     }
 
     pub fn dismiss_rollback(&self) -> Result<SystemState> {
-        let path = self.config.rollback_path();
-        if path.exists() {
-            fs::remove_file(&path).with_context(|| format!("{} の削除に失敗", path.display()))?;
+        if self.fake.is_none() {
+            let path = self.config.rollback_path();
+            if path.exists() {
+                fs::remove_file(&path)
+                    .with_context(|| format!("{} の削除に失敗", path.display()))?;
+            }
         }
         Ok(self.snapshot())
     }
@@ -997,6 +1077,177 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.0, 501);
 
+        // 既定モードでは OS 更新適用も 501 を返す
+        let st_default = mgr2.snapshot();
+        assert!(!st_default.ssh.available);
+        assert!(!st_default.update.available);
+        let apply_err = mgr2
+            .request_update(&ApplyUpdateRequest {
+                channel: "master".to_string(),
+                commit: "0123456789abcdef".to_string(),
+                toplevel: "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nixos-system-vertfx-1"
+                    .to_string(),
+            })
+            .unwrap_err();
+        assert_eq!(apply_err.0, 501);
+
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fake_mode_toggles_ssh_and_persists_without_systemctl() {
+        let dir = std::env::temp_dir().join(format!("vertfx-sys-fake-ssh-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mgr = SystemManager::for_fake_test(&dir, Duration::from_millis(20));
+        let initial = mgr.snapshot();
+        assert!(initial.ssh.available);
+        assert!(!initial.ssh.active);
+        assert!(!initial.developer.ssh_enabled);
+        assert!(initial.update.available);
+        assert!(initial.update.rollback.is_none());
+
+        let enabled = mgr
+            .update_settings(DeveloperSettingsPatch {
+                metrics: None,
+                ssh_enabled: Some(true),
+                channel: None,
+            })
+            .unwrap();
+        assert!(enabled.ssh.available);
+        assert!(enabled.ssh.active);
+        assert!(enabled.developer.ssh_enabled);
+        assert!(!mgr.config.ssh_enabled_path().exists());
+
+        // 再読み込みしても設定と ssh.active の連動が保たれる
+        let mgr_reloaded = SystemManager::for_fake_test(&dir, Duration::from_millis(20));
+        let reloaded = mgr_reloaded.snapshot();
+        assert!(reloaded.ssh.available);
+        assert!(reloaded.ssh.active);
+        assert!(reloaded.developer.ssh_enabled);
+
+        let disabled = mgr_reloaded
+            .update_settings(DeveloperSettingsPatch {
+                metrics: None,
+                ssh_enabled: Some(false),
+                channel: None,
+            })
+            .unwrap();
+        assert!(!disabled.ssh.active);
+        assert!(!disabled.developer.ssh_enabled);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fake_mode_validates_update_request() {
+        let dir = std::env::temp_dir().join(format!("vertfx-sys-fake-val-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mgr = SystemManager::for_fake_test(&dir, Duration::from_millis(20));
+        let valid_toplevel =
+            "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nixos-system-vertfx-1".to_string();
+
+        let bad_channel = mgr
+            .request_update(&ApplyUpdateRequest {
+                channel: "../bad".to_string(),
+                commit: "0123456789abcdef".to_string(),
+                toplevel: valid_toplevel.clone(),
+            })
+            .unwrap_err();
+        assert_eq!(bad_channel.0, 400);
+
+        let bad_commit = mgr
+            .request_update(&ApplyUpdateRequest {
+                channel: "master".to_string(),
+                commit: "not-hex".to_string(),
+                toplevel: valid_toplevel,
+            })
+            .unwrap_err();
+        assert_eq!(bad_commit.0, 400);
+
+        let bad_toplevel = mgr
+            .request_update(&ApplyUpdateRequest {
+                channel: "master".to_string(),
+                commit: "0123456789abcdef".to_string(),
+                toplevel: "/tmp/not-nix-store".to_string(),
+            })
+            .unwrap_err();
+        assert_eq!(bad_toplevel.0, 400);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fake_mode_transitions_stages_rejects_concurrent_and_updates_commit() {
+        let dir = std::env::temp_dir().join(format!("vertfx-sys-fake-ota-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mgr = SystemManager::for_fake_test(&dir, Duration::from_millis(80));
+        let req = ApplyUpdateRequest {
+            channel: "master".to_string(),
+            commit: "abcdef0123456789".to_string(),
+            toplevel: "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nixos-system-vertfx-42"
+                .to_string(),
+        };
+
+        let started = mgr.request_update(&req).unwrap();
+        assert_eq!(started.update.status.state, UpdatePhaseState::Running);
+        assert_eq!(
+            started.update.status.stage.as_deref(),
+            Some("checking_boot")
+        );
+
+        // 実行中の二重 apply は 409 を返す
+        let conflict = mgr.request_update(&req).unwrap_err();
+        assert_eq!(conflict.0, 409);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let final_state = loop {
+            let st = mgr.snapshot();
+            if st.update.status.state == UpdatePhaseState::Idle {
+                break st;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "擬似更新が期限内に idle へ戻らなかった: history={:?}",
+                mgr.fake_history()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+
+        assert_eq!(
+            mgr.fake_history(),
+            vec![
+                (UpdatePhaseState::Running, Some("checking_boot".to_string())),
+                (UpdatePhaseState::Running, Some("downloading".to_string())),
+                (UpdatePhaseState::Running, Some("switching".to_string())),
+                (UpdatePhaseState::Rebooting, Some("rebooting".to_string())),
+                (UpdatePhaseState::Idle, None),
+            ]
+        );
+        assert_eq!(final_state.current_commit, req.commit);
+        assert_eq!(
+            final_state.current_toplevel.as_deref(),
+            Some(req.toplevel.as_str())
+        );
+        assert!(final_state.update.status.stage.is_none());
+        assert!(!mgr.config.update_request_path().exists());
+        assert!(!mgr.config.update_status_path().exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fake_flag_parses_expected_values() {
+        for truthy in ["1", "true", "TRUE", "True", "yes", "YES", " yes "] {
+            assert!(parse_fake_flag(truthy), "{truthy:?} は true になるべき");
+        }
+        for falsy in ["", "0", "false", "no", "off", "invalid"] {
+            assert!(!parse_fake_flag(falsy), "{falsy:?} は false になるべき");
+        }
     }
 }

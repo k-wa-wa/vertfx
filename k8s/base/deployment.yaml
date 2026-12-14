@@ -42,6 +42,12 @@ spec:
               value: "0.0.0.0:8787"
             - name: VERTFX_GRAPH
               value: "/tmp/graph.json"
+            - name: VERTFX_STATE_DIR
+              value: "/tmp/vertfx-state"
+            - name: VERTFX_WIFI_FAKE
+              value: "ap"
+            - name: VERTFX_SYSTEM_FAKE
+              value: "1"
           readinessProbe:
             httpGet:
               path: /api/state
