@@ -8,3 +8,9 @@ creation_rules:
       - age:
           - *admin_key
           - *master_key
+
+  - path_regex: ^secrets/nix-cache-key\.yaml$
+    key_groups:
+      - age:
+          - *admin_key
+          - *master_key
