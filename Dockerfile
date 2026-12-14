@@ -22,6 +22,7 @@ RUN npm run build
 FROM debian:bookworm-slim AS faust-builder
 
 ARG FAUST_VERSION=2.95.5
+ARG FAUST_SHA256=0ae56172af8b44199b7cecf4ac96fc613a6ead69b8e244bd524464e5e4a1b98e
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential \
         ca-certificates \
@@ -30,8 +31,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /tmp/faust
-RUN curl -sSfL "https://github.com/grame-cncm/faust/releases/download/${FAUST_VERSION}/faust-${FAUST_VERSION}.tar.gz" \
-        | tar -xz --strip-components=1 \
+RUN curl -sSfL "https://github.com/grame-cncm/faust/releases/download/${FAUST_VERSION}/faust-${FAUST_VERSION}.tar.gz" -o /tmp/faust.tar.gz \
+    && echo "${FAUST_SHA256}  /tmp/faust.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/faust.tar.gz --strip-components=1 \
+    && rm -f /tmp/faust.tar.gz \
     && cmake -S build -B build/faustdir \
         -C build/backends/regular.cmake \
         -DINCLUDE_EXECUTABLE=ON \
