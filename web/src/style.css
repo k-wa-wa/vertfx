@@ -3807,3 +3807,9 @@ select {
     max-height: none;
   }
 }
+
+/* Pi 本体キオスクの iframe 内ではマウスカーソルを表示しない */
+html.is-kiosk,
+html.is-kiosk * {
+  cursor: none !important;
+}

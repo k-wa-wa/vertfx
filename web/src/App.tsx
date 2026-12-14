@@ -1023,17 +1023,23 @@ function FlowWorkspace({
 }
 
 export default function App() {
+  const isKiosk = useMemo(
+    () => new URLSearchParams(window.location.search).has("kiosk") && window.parent !== window,
+    [],
+  );
   const [state, setState] = useState<ServerState | null>(null);
   const [graph, setGraph] = useState<Graph | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [systemState, setSystemState] = useState<SystemState | null>(null);
   const [connected, setConnected] = useState(false);
+  const [synced, setSynced] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<PlayerStats | null>(null);
   const [listeningOutId, setListeningOutId] = useState<string | null>(null);
   const [bufferMs, setBufferMs] = useState(150);
 
   const conn = useRef<Connection | null>(null);
+  const readyOnceRef = useRef(false);
   const tapDebugRef = useRef<TapDebugController | null>(null);
   const player = useRef<PcmPlayer>(new PcmPlayer());
   const headerBytesRef = useRef<number>(4);
@@ -1063,6 +1069,7 @@ export default function App() {
         setGraph((prev) =>
           mergeGraphWithDraggingParams(s.graph, prev, draggingParamsRef.current),
         );
+        setSynced(true);
       },
       onGraph: (g) => {
         setGraph((prev) =>
@@ -1087,7 +1094,9 @@ export default function App() {
       onError: showError,
       onConnection: (isConnected) => {
         setConnected(isConnected);
-        if (isConnected) {
+        if (!isConnected) {
+          setSynced(false);
+        } else {
           fetchSystemState().then(setSystemState).catch(() => {});
         }
       },
@@ -1110,6 +1119,25 @@ export default function App() {
   useEffect(() => {
     tapDebugRef.current?.setEnabled(Boolean(systemState?.developer.metrics) || hasDebugQueryParam());
   }, [systemState?.developer.metrics]);
+
+  useEffect(() => {
+    if (!isKiosk) return;
+    document.documentElement.classList.add("is-kiosk");
+    window.parent.postMessage({ type: "vertfx-kiosk", status: "booting" }, "*");
+    return () => {
+      document.documentElement.classList.remove("is-kiosk");
+    };
+  }, [isKiosk]);
+
+  useEffect(() => {
+    if (!isKiosk) return;
+    if (connected && synced && state && graph) {
+      readyOnceRef.current = true;
+      window.parent.postMessage({ type: "vertfx-kiosk", status: "ready" }, "*");
+    } else if (!connected && readyOnceRef.current) {
+      window.parent.postMessage({ type: "vertfx-kiosk", status: "reconnecting" }, "*");
+    }
+  }, [isKiosk, connected, synced, state, graph]);
 
   const send = useCallback((cmd: Parameters<Connection["send"]>[0]) => {
     conn.current?.send(cmd);

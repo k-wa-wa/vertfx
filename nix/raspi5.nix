@@ -74,6 +74,22 @@ in
   system.stateVersion = "26.05";
   time.timeZone = "Asia/Tokyo";
 
+  # Pi 5 ファームウェアの虹色スプラッシュを抑止する
+  hardware.raspberry-pi.config.all.options.disable_splash = {
+    enable = true;
+    value = true;
+  };
+
+  # initrd 段階から DSI 画面に Plymouth を描画できるよう関連モジュールを含める（allowMissing = true 前提）
+  boot.initrd.availableKernelModules = [
+    "rp1"
+    "drm-rp1-dsi"
+    "v3d"
+    "i2c-designware-platform"
+    "panel-raspberrypi-touchscreen"
+    "tc358762"
+  ];
+
   # 低遅延音声処理向け（PREEMPT_RT カーネルは見送り、最小限の調整を入れる）
   powerManagement.cpuFreqGovernor = "performance";
   boot.kernelParams = [

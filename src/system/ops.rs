@@ -171,7 +171,17 @@ pub fn run_ota_apply(cfg: &SystemConfig) -> Result<()> {
     run_sync();
     // UI が最終状態をポーリングで拾えるよう少し待ってから再起動する
     std::thread::sleep(Duration::from_millis(800));
+    // Plymouth が再起動時の画面を「更新中…」へ切り替えられるよう印を残す（/run 上なので再起動後は自動で消える）
+    if let Err(e) = write_updating_marker(&cfg.run_dir) {
+        tracing::warn!("更新中マーカーの書き込みに失敗した: {e:#}");
+    }
     run_cmd("systemctl", &["reboot"])?;
+    Ok(())
+}
+
+fn write_updating_marker(run_dir: &Path) -> Result<()> {
+    fs::create_dir_all(run_dir)?;
+    fs::write(run_dir.join("updating"), b"1\n")?;
     Ok(())
 }
 
