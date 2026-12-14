@@ -50,7 +50,21 @@ def exists_in_public_cache(path_hash: str) -> bool:
 def ensure_cache_release(repo: str, default_branch: str) -> int:
     res = run(["gh", "api", f"/repos/{repo}/releases/tags/{RELEASE_TAG}"], check=False)
     if res.returncode == 0:
-        return int(json.loads(res.stdout)["id"])
+        info = json.loads(res.stdout)
+        if not info.get("prerelease"):
+            # リポジトリの「最新リリース」として表に出ないよう pre-release にしておく
+            run(
+                [
+                    "gh",
+                    "api",
+                    "--method",
+                    "PATCH",
+                    f"/repos/{repo}/releases/{info['id']}",
+                    "-F",
+                    "prerelease=true",
+                ]
+            )
+        return int(info["id"])
 
     create = run(
         [
@@ -60,6 +74,7 @@ def ensure_cache_release(repo: str, default_branch: str) -> int:
             RELEASE_TAG,
             "--target",
             default_branch,
+            "--prerelease",
             "--title",
             "Nix Binary Cache",
             "--notes",

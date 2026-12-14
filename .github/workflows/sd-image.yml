@@ -22,6 +22,9 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
+        with:
+          # PR では GitHub が master と仮に合わせた commit ではなく、PR の先頭の commit をビルドする（画面の版の表示と合わせる）
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: DeterminateSystems/nix-installer-action@v23
         with:
           extra-conf: |
