@@ -38,6 +38,9 @@ vertfx で作業するエージェント向けのルールである。
 | 静的検査 | `cargo clippy --release --workspace --all-targets -- -D warnings` と `npm --prefix web run typecheck` |
 | 整形 | `cargo fmt` |
 | まとめて検査（CI と同じ） | `./scripts/check.sh` |
+| Nix パッケージのビルド | `nix build .#vertfx` |
+| Pi 5 用 SD イメージのビルド（リリース版・arm 環境） | `nix build --accept-flake-config .#packages.aarch64-linux.sdImage` |
+| Pi 5 用 SD イメージのビルド（調査版・arm 環境） | `nix build --accept-flake-config .#packages.aarch64-linux.sdImageDebug` |
 | 状態空間の再生成 | `python3 scripts/gen_networks.py --check` |
 | 起動 | `./target/release/vertfx serve` |
 

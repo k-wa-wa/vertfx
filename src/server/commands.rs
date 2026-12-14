@@ -94,8 +94,8 @@ fn check_port(app: &App, id: &str, port: &str) -> Result<()> {
     let Some((ch, dev)) = parse_channel(port) else {
         return Ok(());
     };
-    let d = app
-        .devices
+    let devices = app.devices.read().unwrap();
+    let d = devices
         .iter()
         .find(|d| d.id == dev)
         .ok_or_else(|| anyhow::anyhow!("知らないインターフェース: {dev}"))?;
@@ -114,7 +114,7 @@ fn sync_interface(app: &App) -> Result<()> {
         .graph
         .required_device()
         .unwrap_or_else(|| NO_INTERFACE.to_string());
-    if want == app.audio.current() {
+    if want == app.audio.current() && (want != NO_INTERFACE || app.audio.last_error().is_none()) {
         return Ok(());
     }
     let r = app.audio.select(&want);

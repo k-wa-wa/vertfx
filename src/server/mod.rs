@@ -8,17 +8,17 @@ pub mod commands;
 pub mod protocol;
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use anyhow::Result;
 use axum::Router;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
-use axum::http::{StatusCode, Uri, header};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Json, Response};
-use axum::routing::get;
+use axum::routing::{delete, get, post};
 use futures_util::{SinkExt, StreamExt};
 use rust_embed::RustEmbed;
 use serde_json::{Value, json};
@@ -26,8 +26,10 @@ use tokio::sync::broadcast;
 
 use self::commands::apply_command;
 use self::protocol::{Command, state_json};
-use crate::audio_io::{AudioManager, AudioPacket, DeviceInfo};
+use crate::audio_io::{AudioManager, AudioPacket, DeviceInfo, FailureRx, list_devices};
+use crate::control::NO_INTERFACE;
 use crate::control::engine::Shared;
+use crate::wifi::{self, ConnectRequest, UseSavedRequest, WifiConfig};
 
 #[derive(RustEmbed)]
 #[folder = "web/dist"]
@@ -39,15 +41,24 @@ pub struct App {
     pub audio_tx: broadcast::Sender<Arc<AudioPacket>>,
     /// 全クライアントへ配る JSON（状態の変化と、定期的な計測値）
     pub events_tx: broadcast::Sender<String>,
-    /// 起動時に列挙したインターフェース（ALSA の列挙は遅く、ログも出すので毎回はしない）
-    pub devices: Vec<DeviceInfo>,
+    /// 使えるインターフェースの一覧（接続状況に応じて更新する）
+    pub devices: RwLock<Vec<DeviceInfo>>,
+    pub wifi: WifiConfig,
+    pub listen_port: u16,
 }
 
-pub async fn serve(app: Arc<App>, addr: SocketAddr) -> Result<()> {
+pub async fn serve(app: Arc<App>, addr: SocketAddr, fail_rx: FailureRx) -> Result<()> {
     tokio::spawn(status_loop(app.clone()));
+    tokio::spawn(device_watch_loop(app.clone(), fail_rx));
     let router = Router::new()
         .route("/api/state", get(api_state))
         .route("/api/samples/{id}/original", get(api_sample_original))
+        .route("/api/wifi", get(api_wifi_state))
+        .route("/api/wifi/scan", post(api_wifi_scan))
+        .route("/api/wifi/connect", post(api_wifi_connect))
+        .route("/api/wifi/use", post(api_wifi_use))
+        .route("/api/wifi/connections/{uuid}", delete(api_wifi_delete))
+        .route("/api/wifi/error/dismiss", post(api_wifi_dismiss_error))
         .route("/ws", get(ws_handler))
         .fallback(static_handler)
         .with_state(app);
@@ -64,7 +75,84 @@ async fn shutdown_signal() {
     tracing::info!("終了する");
 }
 
-async fn static_handler(uri: Uri) -> Response {
+const CAPTIVE_PROBE_PATHS: &[&str] = &[
+    "/hotspot-detect.html",
+    "/library/test/success.html",
+    "/generate_204",
+    "/gen_204",
+    "/connecttest.txt",
+    "/ncsi.txt",
+    "/canonical.html",
+    "/success.txt",
+    "/redirect",
+];
+
+fn split_host_port(host: &str) -> (&str, u16) {
+    let trimmed = host.trim();
+    if let Some(rest) = trimmed.strip_prefix('[')
+        && let Some((addr, after)) = rest.split_once(']')
+    {
+        let port = after
+            .strip_prefix(':')
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(80);
+        return (addr, port);
+    }
+    if let Some((addr, port_str)) = trimmed.rsplit_once(':')
+        && let Ok(port) = port_str.parse()
+    {
+        return (addr, port);
+    }
+    (trimmed, 80)
+}
+
+fn is_captive_redirect(ap_active: bool, listen_port: u16, host: Option<&str>, path: &str) -> bool {
+    if CAPTIVE_PROBE_PATHS.contains(&path) {
+        return true;
+    }
+    if !ap_active {
+        return false;
+    }
+    let Some(host_val) = host else {
+        return false;
+    };
+    let (hostname, port) = split_host_port(host_val);
+    if port != listen_port {
+        return true;
+    }
+    !matches!(
+        hostname.to_ascii_lowercase().as_str(),
+        "192.168.4.1" | "vertfx.local" | "vertfx" | "localhost" | "127.0.0.1"
+    )
+}
+
+fn captive_redirect_response(listen_port: u16) -> Response {
+    let location = if listen_port == 80 {
+        format!("http://{}/?wifi=1", wifi::AP_IP)
+    } else {
+        format!("http://{}:{listen_port}/?wifi=1", wifi::AP_IP)
+    };
+    (
+        StatusCode::FOUND,
+        [
+            (header::LOCATION, location),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+    )
+        .into_response()
+}
+
+async fn static_handler(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri) -> Response {
+    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
+    if is_captive_redirect(
+        wifi::is_ap_active(&app.wifi),
+        app.listen_port,
+        host,
+        uri.path(),
+    ) {
+        return captive_redirect_response(app.listen_port);
+    }
+
     let path = uri.path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
     match Assets::get(path) {
@@ -110,7 +198,215 @@ async fn api_sample_original(State(app): State<Arc<App>>, Path(id): Path<usize>)
 }
 
 async fn api_state(State(app): State<Arc<App>>) -> Json<Value> {
+    reconcile_devices(&app, false).await;
     Json(state_json(&app))
+}
+
+fn wifi_error_response(status: StatusCode, msg: impl Into<String>) -> Response {
+    (status, Json(json!({ "error": msg.into() }))).into_response()
+}
+
+async fn api_wifi_state(State(app): State<Arc<App>>) -> Response {
+    let cfg = app.wifi.clone();
+    match tokio::task::spawn_blocking(move || wifi::get_state(&cfg, false)).await {
+        Ok(state) => Json(state).into_response(),
+        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn api_wifi_scan(State(app): State<Arc<App>>) -> Response {
+    let cfg = app.wifi.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        wifi::nmcli::check_nm_available(&cfg.iface)?;
+        Ok::<_, String>(wifi::get_state(&cfg, true))
+    })
+    .await;
+    match res {
+        Ok(Ok(state)) => Json(state).into_response(),
+        Ok(Err(reason)) => wifi_error_response(StatusCode::NOT_IMPLEMENTED, reason),
+        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn api_wifi_connect(
+    State(app): State<Arc<App>>,
+    Json(req): Json<ConnectRequest>,
+) -> Response {
+    let cfg = app.wifi.clone();
+    if let Err(reason) = tokio::task::spawn_blocking({
+        let cfg = cfg.clone();
+        move || wifi::nmcli::check_nm_available(&cfg.iface)
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()))
+    {
+        return wifi_error_response(StatusCode::NOT_IMPLEMENTED, reason);
+    }
+
+    let saved = tokio::task::spawn_blocking({
+        let cfg = cfg.clone();
+        move || wifi::save_wifi_profile(&cfg, &req)
+    })
+    .await;
+    match saved {
+        Ok(Ok((uuid, ssid))) => {
+            tokio::spawn(wifi::switch_to_profile_after_reply(cfg, uuid, ssid.clone()));
+            Json(json!({ "ok": true, "ssid": ssid, "switching": true })).into_response()
+        }
+        Ok(Err(e)) => wifi_error_response(StatusCode::BAD_REQUEST, format!("{e:#}")),
+        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn api_wifi_use(State(app): State<Arc<App>>, Json(req): Json<UseSavedRequest>) -> Response {
+    let cfg = app.wifi.clone();
+    if let Err(reason) = tokio::task::spawn_blocking({
+        let cfg = cfg.clone();
+        move || wifi::nmcli::check_nm_available(&cfg.iface)
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()))
+    {
+        return wifi_error_response(StatusCode::NOT_IMPLEMENTED, reason);
+    }
+
+    let lookup = tokio::task::spawn_blocking({
+        let cfg = cfg.clone();
+        move || wifi::lookup_saved_wifi(&cfg, &req.uuid)
+    })
+    .await;
+    match lookup {
+        Ok(Ok((uuid, ssid))) => {
+            tokio::spawn(wifi::switch_to_profile_after_reply(cfg, uuid, ssid.clone()));
+            Json(json!({ "ok": true, "ssid": ssid, "switching": true })).into_response()
+        }
+        Ok(Err(e)) => wifi_error_response(StatusCode::BAD_REQUEST, format!("{e:#}")),
+        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn api_wifi_delete(State(app): State<Arc<App>>, Path(uuid): Path<String>) -> Response {
+    let cfg = app.wifi.clone();
+    if let Err(reason) = tokio::task::spawn_blocking({
+        let cfg = cfg.clone();
+        move || wifi::nmcli::check_nm_available(&cfg.iface)
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()))
+    {
+        return wifi_error_response(StatusCode::NOT_IMPLEMENTED, reason);
+    }
+
+    match tokio::task::spawn_blocking(move || wifi::delete_saved_wifi(&cfg, &uuid)).await {
+        Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
+        Ok(Err(e)) => wifi_error_response(StatusCode::BAD_REQUEST, format!("{e:#}")),
+        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn api_wifi_dismiss_error(State(app): State<Arc<App>>) -> Response {
+    let cfg = app.wifi.clone();
+    let _ = tokio::task::spawn_blocking(move || wifi::clear_error_info(&cfg.run_dir)).await;
+    Json(json!({ "ok": true })).into_response()
+}
+
+fn needs_device_poll(app: &App) -> bool {
+    let want = app
+        .shared
+        .graph
+        .required_device()
+        .unwrap_or_else(|| NO_INTERFACE.to_string());
+    want != NO_INTERFACE && app.audio.current() != want
+}
+
+async fn refresh_devices_with<F>(app: &App, list_fn: F) -> bool
+where
+    F: FnOnce() -> Vec<DeviceInfo> + Send + 'static,
+{
+    let Ok(new_devices) = tokio::task::spawn_blocking(list_fn).await else {
+        return false;
+    };
+    let mut cur = app.devices.write().unwrap();
+    if *cur == new_devices {
+        return false;
+    }
+    *cur = new_devices;
+    true
+}
+
+async fn reconcile_devices(app: &App, force_broadcast: bool) {
+    reconcile_devices_with(app, force_broadcast, list_devices).await;
+}
+
+async fn reconcile_devices_with<F>(app: &App, force_broadcast: bool, list_fn: F)
+where
+    F: FnOnce() -> Vec<DeviceInfo> + Send + 'static,
+{
+    // デバイスを開いている間は ALSA を再列挙しない（使用中の PCM を開いて一覧がちらついたりログが出たりするのを防ぐ）
+    if app.audio.current() != NO_INTERFACE {
+        if force_broadcast {
+            let _ = app.events_tx.send(state_json(app).to_string());
+        }
+        return;
+    }
+    let mut changed = refresh_devices_with(app, list_fn).await;
+    let want = app
+        .shared
+        .graph
+        .required_device()
+        .unwrap_or_else(|| NO_INTERFACE.to_string());
+    if want != NO_INTERFACE && app.audio.current() != want {
+        let present = app.devices.read().unwrap().iter().any(|d| d.id == want);
+        if present {
+            let prev_err = app.audio.last_error();
+            let res = tokio::task::block_in_place(|| app.audio.select(&want));
+            match res {
+                Ok(()) => {
+                    tracing::info!("待機していたインターフェース {want} を開いた");
+                    changed = true;
+                }
+                Err(e) => {
+                    let msg = format!("{e:#}");
+                    if prev_err.as_deref() != Some(msg.as_str()) {
+                        tracing::warn!("{msg}");
+                        let _ = app
+                            .events_tx
+                            .send(json!({"t": "error", "message": e.to_string()}).to_string());
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    if force_broadcast || changed {
+        let _ = app.events_tx.send(state_json(app).to_string());
+    }
+}
+
+/// デバイスの抜き差しや遅れて見えた USB オーディオに追従する
+async fn device_watch_loop(app: Arc<App>, mut fail_rx: FailureRx) {
+    let mut tick = tokio::time::interval(Duration::from_secs(2));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // 起動直後は app::serve で列挙済みなので、最初の 1 拍目は飛ばす
+    tick.tick().await;
+    loop {
+        tokio::select! {
+            Some((epoch, msg)) = fail_rx.recv() => {
+                let stopped = tokio::task::block_in_place(|| app.audio.handle_stream_failure(epoch, &msg));
+                if stopped {
+                    let _ = app
+                        .events_tx
+                        .send(json!({"t": "error", "message": msg}).to_string());
+                    reconcile_devices(&app, true).await;
+                }
+            }
+            _ = tick.tick() => {
+                if needs_device_poll(&app) {
+                    reconcile_devices(&app, false).await;
+                }
+            }
+        }
+    }
 }
 
 /// 計測値を 10Hz で全クライアントに配る
@@ -168,6 +464,8 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
             }
         }
     });
+
+    reconcile_devices(&app, false).await;
 
     let _ = out_tx
         .send(Message::Text(state_json(&app).to_string().into()))
@@ -256,4 +554,135 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
     events_task.abort();
     drop(out_tx);
     let _ = send_task.await;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, RwLock};
+
+    use tokio::sync::broadcast;
+
+    use super::{App, is_captive_redirect, needs_device_poll, reconcile_devices_with};
+    use crate::assets::wav::Sample;
+    use crate::audio_io::{AudioManager, DeviceInfo};
+    use crate::control::{GraphStore, Shared};
+    use crate::nodes::Resources;
+    use crate::realtime::MAX_BLOCK;
+    use crate::wifi::WifiConfig;
+
+    fn test_app() -> App {
+        let res = Arc::new(Resources {
+            nams: vec![],
+            irs: vec![],
+        });
+        let samples = Arc::new(vec![Arc::new(Sample {
+            name: "s".into(),
+            path: PathBuf::from("s"),
+            frames: vec![0.0; 128],
+            source_rate: 48000,
+            source_channels: 1,
+        })]);
+        let graph = GraphStore::load(None, res, samples, MAX_BLOCK).unwrap();
+        let shared = Arc::new(Shared::new(graph));
+        let (audio_tx, _) = broadcast::channel(4);
+        let (events_tx, _) = broadcast::channel(4);
+        let (audio, _fail_rx) = AudioManager::new(shared.clone(), audio_tx.clone(), 128);
+        App {
+            shared,
+            audio,
+            audio_tx,
+            events_tx,
+            devices: RwLock::new(Vec::new()),
+            wifi: WifiConfig::default(),
+            listen_port: 8787,
+        }
+    }
+
+    #[tokio::test]
+    async fn reconcile_skips_enumeration_when_device_is_open() {
+        let app = test_app();
+        app.audio.set_open_device_for_test("device:hx");
+
+        let called = Arc::new(AtomicBool::new(false));
+        let called2 = called.clone();
+        reconcile_devices_with(&app, false, move || {
+            called2.store(true, Ordering::Relaxed);
+            vec![DeviceInfo {
+                id: "device:other".into(),
+                label: "Other".into(),
+                inputs: 2,
+                outputs: 2,
+            }]
+        })
+        .await;
+
+        assert!(!called.load(Ordering::Relaxed));
+        assert!(app.devices.read().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn reconcile_enumerates_when_no_device_is_open() {
+        let app = test_app();
+        let called = Arc::new(AtomicBool::new(false));
+        let called2 = called.clone();
+        reconcile_devices_with(&app, false, move || {
+            called2.store(true, Ordering::Relaxed);
+            vec![DeviceInfo {
+                id: "device:hx".into(),
+                label: "HX Stomp".into(),
+                inputs: 2,
+                outputs: 2,
+            }]
+        })
+        .await;
+
+        assert!(called.load(Ordering::Relaxed));
+        assert_eq!(app.devices.read().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn needs_device_poll_only_when_waiting_for_required_device() {
+        let app = test_app();
+        assert!(!needs_device_poll(&app));
+
+        app.shared
+            .graph
+            .set_port("n1", "ch:1@device:hx")
+            .expect("n1 is input");
+        assert!(needs_device_poll(&app));
+
+        app.audio.set_open_device_for_test("device:hx");
+        assert!(!needs_device_poll(&app));
+    }
+
+    #[test]
+    fn captive_redirect_triggers_on_probes_and_ap_foreign_hosts() {
+        assert!(is_captive_redirect(
+            false,
+            8787,
+            Some("captive.apple.com"),
+            "/hotspot-detect.html"
+        ));
+        assert!(is_captive_redirect(
+            true,
+            8787,
+            Some("connectivitycheck.gstatic.com"),
+            "/generate_204"
+        ));
+        assert!(is_captive_redirect(true, 8787, Some("192.168.4.1"), "/"));
+        assert!(!is_captive_redirect(
+            true,
+            8787,
+            Some("192.168.4.1:8787"),
+            "/"
+        ));
+        assert!(!is_captive_redirect(
+            false,
+            8787,
+            Some("atelier.local:8787"),
+            "/"
+        ));
+    }
 }

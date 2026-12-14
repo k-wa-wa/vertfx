@@ -9,3 +9,4 @@ pub mod offline;
 pub mod realtime;
 pub mod server;
 pub mod sync;
+pub mod wifi;

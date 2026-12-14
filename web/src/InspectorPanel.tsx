@@ -343,7 +343,7 @@ export function InspectorPanel({
               ) : (
                 <p className="note">
                   {devUnavailable
-                    ? "このインターフェースを開けていないため、無音になる（つなぎ直したら、サーバーを起動し直す）。"
+                    ? `このインターフェースを開けていないため、無音になる（接続すると自動で開き直す）。${state.interface_error ? ` 理由: ${state.interface_error}` : ""}`
                     : `${formatInputPort(node.port, undefined, state.devices)} を処理している。`}
                   {!noInterface && status && (status.input_underruns ?? 0) > 0
                     ? `（入力の途切れ: ${status.input_underruns} サンプル）`
@@ -430,7 +430,7 @@ export function InspectorPanel({
               ) : (
                 <p className="note">
                   {devUnavailable
-                    ? "このインターフェースを開けていないため、音は出ない（つなぎ直したら、サーバーを起動し直す）。"
+                    ? `このインターフェースを開けていないため、音は出ない（接続すると自動で開き直す）。${state.interface_error ? ` 理由: ${state.interface_error}` : ""}`
                     : `音は ${formatOutputPort(node.port, state.devices)} から出る。`}
                 </p>
               )}
