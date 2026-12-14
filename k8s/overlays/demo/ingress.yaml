@@ -1,0 +1,24 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: vertfx-demo
+  namespace: vertfx-demo
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-cloudflare-prod"
+spec:
+  ingressClassName: cilium
+  tls:
+    - hosts:
+        - vertfx-demo.wpcapp.net
+      secretName: vertfx-demo-tls-secret
+  rules:
+    - host: vertfx-demo.wpcapp.net
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: vertfx-demo
+                port:
+                  number: 80
