@@ -13,7 +13,7 @@ import {
   type Tone,
 } from "@nuage/ui";
 import { Eye, EyeOff } from "lucide-react";
-import { useState } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import {
   connectWifi,
   deleteSavedWifi,
@@ -29,7 +29,7 @@ interface Props {
   loading: boolean;
   wifiError: string | null;
   isCaptiveLaunch: boolean;
-  onWifiChange: (next: WifiState) => void;
+  onWifiChange: Dispatch<SetStateAction<WifiState | null>>;
   onReload: () => Promise<void>;
 }
 
@@ -148,9 +148,7 @@ export function WifiSettings({
     setActionError(null);
     try {
       await dismissWifiError();
-      if (wifi) {
-        onWifiChange({ ...wifi, last_error: null });
-      }
+      onWifiChange((prev) => (prev ? { ...prev, last_error: null } : prev));
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {

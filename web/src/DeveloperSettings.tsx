@@ -56,6 +56,19 @@ export function DeveloperSettings({
 
   return (
     <div className="settings-stack">
+      {systemError && (
+        <Alert tone="warn" title="システム状態を取得できない">
+          <div className="settings-alert-stack">
+            <p>{systemError}</p>
+            <div>
+              <Button size="sm" variant="secondary" onClick={onRetrySystem}>
+                再試行
+              </Button>
+            </div>
+          </div>
+        </Alert>
+      )}
+
       {error && (
         <Alert tone="warn">
           <div className="settings-alert-row">

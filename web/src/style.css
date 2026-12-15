@@ -66,6 +66,42 @@
   -webkit-font-smoothing: auto;
 }
 
+/* 操作 UI・回路図・機材棚・上部バー等での長押しテキスト選択・コールアウトを抑止する */
+.topbar,
+.debug-bar,
+.canvas-wrap,
+.inspector,
+.settings-overlay,
+.settings-split,
+.gear-browser-body,
+.gear-showcase,
+.gear-floor-corner,
+.mod-schematic-pane,
+.mod-detail-pane,
+.schem-svg,
+.mod-sliders {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+:is(
+    .topbar,
+    .debug-bar,
+    .canvas-wrap,
+    .inspector,
+    .settings-overlay,
+    .settings-split,
+    .gear-browser-body,
+    .mod-schematic-pane,
+    .mod-detail-pane
+  )
+  :is(input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea, select) {
+  -webkit-touch-callout: default;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 .inspector {
   font-size: var(--text-md);
   line-height: 1.5;
