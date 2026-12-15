@@ -1,3 +1,5 @@
+import { Alert, Button, Chip, IconButton, SelectField } from "@nuage/ui";
+import { Headphones, Play, Square, Volume2, X } from "lucide-react";
 import { useMemo } from "react";
 import type { DeviceInfo, GraphNode, ParamSpec, Product, ServerState, Status } from "./api";
 import type { PcmPlayer, PlayerStats } from "./audio";
@@ -60,14 +62,21 @@ function PortSelect({
 }) {
   const isIn = kind === "input";
   const usable = devices.filter((d) => (isIn ? d.inputs : d.outputs) > 0);
-  const known = port === (isIn ? "wav" : "browser") ||
+  const known =
+    port === (isIn ? "wav" : "browser") ||
     usable.some((d) => {
       const p = parsePort(port);
       return p !== null && p.dev === d.id && p.ch <= (isIn ? d.inputs : d.outputs);
     });
   return (
-    <select value={port} onChange={(e) => onChange(e.target.value)}>
-      <option value={isIn ? "wav" : "browser"}>{isIn ? "WAV（サーバーの音源）" : "ブラウザ"}</option>
+    <SelectField
+      label={isIn ? "入力ポート" : "出力ポート"}
+      value={port}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      <option value={isIn ? "wav" : "browser"}>
+        {isIn ? "WAV（サーバーの音源）" : "ブラウザ"}
+      </option>
       {usable.map((d) => (
         <optgroup key={d.id} label={d.label}>
           {Array.from({ length: isIn ? d.inputs : d.outputs }, (_, i) => i + 1).map((ch) => (
@@ -79,7 +88,8 @@ function PortSelect({
       ))}
       {!known && (
         <option value={port} disabled>
-          {isIn ? formatInputPort(port, undefined, devices) : formatOutputPort(port, devices)}（使えない）
+          {isIn ? formatInputPort(port, undefined, devices) : formatOutputPort(port, devices)}
+          （使えない）
         </option>
       )}
       {usable.length === 0 && (
@@ -87,7 +97,7 @@ function PortSelect({
           （サーバーにオーディオインターフェースが無い）
         </option>
       )}
-    </select>
+    </SelectField>
   );
 }
 
@@ -213,31 +223,30 @@ export function InspectorPanel({
           </div>
           {subtitle && <div className="inspector-subtitle">{subtitle}</div>}
         </div>
-        <button type="button" className="icon-close" onClick={onClose} aria-label="パネルを閉じる">
-          ✕
-        </button>
+        <IconButton
+          label="パネルを閉じる"
+          icon={<X size={18} aria-hidden="true" />}
+          onClick={onClose}
+        />
       </div>
 
-      <div className="inspector-body">
+      <div className="inspector-body nui-scroll">
         {node.missing && (
-          <div className="inspector-warning">
+          <Alert tone="warn">
             このエフェクトのモデルやファイルが見つからないため、無音を出力している。不要なら削除できる。
-          </div>
+          </Alert>
         )}
 
         {/* 入力ノード固有の操作 */}
         {isInput && (
           <>
             <section className="inspector-section">
-              <label className="field-label">
-                <span>入力ポート</span>
-                <PortSelect
-                  kind="input"
-                  port={node.port}
-                  devices={state.devices}
-                  onChange={(port) => onSelectPort(node.id, port)}
-                />
-              </label>
+              <PortSelect
+                kind="input"
+                port={node.port}
+                devices={state.devices}
+                onChange={(port) => onSelectPort(node.id, port)}
+              />
 
               {normalParams.length > 0 && (
                 <div className="knobs-grid">{normalParams.map(renderKnob)}</div>
@@ -246,7 +255,9 @@ export function InspectorPanel({
               {isWav ? (
                 <div className="wav-controls">
                   <div className="row">
-                    <select
+                    <SelectField
+                      aria-label="WAV 音源"
+                      className="inspector-flex-field"
                       value={sample ? String(sample.id) : ""}
                       onChange={(e) => onSelectSample(node.id, Number(e.target.value))}
                     >
@@ -260,14 +271,20 @@ export function InspectorPanel({
                           {s.name}（{s.duration.toFixed(1)} 秒）
                         </option>
                       ))}
-                    </select>
-                    <button
-                      type="button"
-                      className={`play ${nodePlaying ? "on" : ""}`}
+                    </SelectField>
+                    <Button
+                      variant={nodePlaying ? "primary" : "secondary"}
+                      icon={
+                        nodePlaying ? (
+                          <Square size={14} aria-hidden="true" />
+                        ) : (
+                          <Play size={14} aria-hidden="true" />
+                        )
+                      }
                       onClick={() => onTogglePlay(node.id, !nodePlaying)}
                     >
-                      {nodePlaying ? "■ 停止" : "▶ 再生"}
-                    </button>
+                      {nodePlaying ? "停止" : "再生"}
+                    </Button>
                   </div>
 
                   {sample && sample.duration > 0 && (
@@ -289,7 +306,9 @@ export function InspectorPanel({
                         />
                         <div
                           className="progress-head"
-                          style={{ left: `${(Math.min(position, sample.duration) / sample.duration) * 100}%` }}
+                          style={{
+                            left: `${(Math.min(position, sample.duration) / sample.duration) * 100}%`,
+                          }}
                         />
                       </div>
 
@@ -324,13 +343,9 @@ export function InspectorPanel({
                             }}
                           />
                         </label>
-                        <button
-                          type="button"
-                          className="small"
-                          onClick={() => onLoop(node.id, 0, 0)}
-                        >
+                        <Button size="sm" variant="secondary" onClick={() => onLoop(node.id, 0, 0)}>
                           全体
-                        </button>
+                        </Button>
                       </div>
 
                       <details className="original">
@@ -354,19 +369,17 @@ export function InspectorPanel({
               {meter && (
                 <div className="meters">
                   入力ピーク {fmtPeak(meter.peak_db)}
-                  {isWav && sample ? ` · 位置 ${fmtTime(position)} / ${fmtTime(sample.duration)}` : ""}
+                  {isWav && sample
+                    ? ` · 位置 ${fmtTime(position)} / ${fmtTime(sample.duration)}`
+                    : ""}
                 </div>
               )}
             </section>
 
             <section className="inspector-footer">
-              <button
-                type="button"
-                className="danger-btn"
-                onClick={() => onRemoveNode(node.id)}
-              >
+              <Button variant="danger" block onClick={() => onRemoveNode(node.id)}>
                 入力を削除
-              </button>
+              </Button>
             </section>
           </>
         )}
@@ -379,29 +392,34 @@ export function InspectorPanel({
                 <div className="knobs-grid">{normalParams.map(renderKnob)}</div>
               )}
 
-              <label className="field-label">
-                <span>出力ポート</span>
-                <PortSelect
-                  kind="output"
-                  port={node.port}
-                  devices={state.devices}
-                  onChange={(port) => onSelectPort(node.id, port)}
-                />
-              </label>
+              <PortSelect
+                kind="output"
+                port={node.port}
+                devices={state.devices}
+                onChange={(port) => onSelectPort(node.id, port)}
+              />
 
               {isBrowserOut ? (
                 <div className="browser-audio-box">
                   <div className="row">
-                    <button
-                      type="button"
-                      className={`listen ${listeningThis ? "on" : ""}`}
+                    <Button
+                      variant={listeningThis ? "primary" : "secondary"}
+                      className="inspector-listen-btn"
+                      icon={
+                        listeningThis ? (
+                          <Headphones size={16} aria-hidden="true" />
+                        ) : (
+                          <Volume2 size={16} aria-hidden="true" />
+                        )
+                      }
                       onClick={() => onListenOutput(node.id)}
                     >
-                      {listeningThis ? "🎧 聴いている（止める）" : "🔈 この端末で聴く"}
-                    </button>
-                    <select
-                      className="buffer-select"
-                      value={bufferMs}
+                      {listeningThis ? "聴いている（止める）" : "この端末で聴く"}
+                    </Button>
+                    <SelectField
+                      aria-label="再生バッファ"
+                      inline
+                      value={String(bufferMs)}
                       onChange={(e) => onChangeBufferMs(Number(e.target.value))}
                     >
                       {BUFFERS.map((b) => (
@@ -409,7 +427,7 @@ export function InspectorPanel({
                           バッファ {b}ms
                         </option>
                       ))}
-                    </select>
+                    </SelectField>
                   </div>
                   {listeningThis && stats && (
                     <div className="meters">
@@ -449,13 +467,9 @@ export function InspectorPanel({
             </section>
 
             <section className="inspector-footer">
-              <button
-                type="button"
-                className="danger-btn"
-                onClick={() => onRemoveNode(node.id)}
-              >
+              <Button variant="danger" block onClick={() => onRemoveNode(node.id)}>
                 出力を削除
-              </button>
+              </Button>
             </section>
           </>
         )}
@@ -474,20 +488,20 @@ export function InspectorPanel({
                 {normalPresets.length > 0 && (
                   <section className="inspector-section">
                     <div className="section-caption">プリセット</div>
-                    <div className="chips">
+                    <div className="inspector-chips">
                       {normalPresets.map((preset) => (
-                        <button
+                        <Button
                           key={preset.label}
-                          type="button"
-                          className={`chip ${
+                          size="sm"
+                          variant={
                             presetMatches(preset, { ...node.params, ...paramValues }, specMap)
-                              ? "sel"
-                              : ""
-                          }`}
+                              ? "primary"
+                              : "secondary"
+                          }
                           onClick={() => onApplyPreset(node.id, preset.values)}
                         >
                           {preset.label}
-                        </button>
+                        </Button>
                       ))}
                     </div>
                   </section>
@@ -501,7 +515,7 @@ export function InspectorPanel({
                         <button
                           key={p.id}
                           type="button"
-                          className={`footswitch ${on ? "on" : "off"}`}
+                          className={`footswitch nui-pressable ${on ? "on" : "off"}`}
                           onClick={() => onChangeParam(node.id, p.id, on ? 0 : 1)}
                         >
                           <span className={`led ${on ? "lit" : ""}`} />
@@ -516,7 +530,7 @@ export function InspectorPanel({
                   <section className="inspector-section">
                     <button
                       type="button"
-                      className={`footswitch ${node.bypass ? "off" : "on"}`}
+                      className={`footswitch nui-pressable ${node.bypass ? "off" : "on"}`}
                       onClick={() => onToggleBypass(node.id, !node.bypass)}
                     >
                       <span className={`led ${node.bypass ? "" : "lit"}`} />
@@ -528,23 +542,27 @@ export function InspectorPanel({
                 {(advancedParams.length > 0 || hasSchematic) && (
                   <section className="inspector-section">
                     {advancedParams.length > 0 && (
-                      <button
-                        type="button"
-                        className={`mod-open-btn ${modCount > 0 ? "has-mod" : ""}`}
+                      <Button
+                        variant="secondary"
+                        block
+                        className={modCount > 0 ? "mod-open-btn has-mod" : "mod-open-btn"}
                         onClick={() => onOpenMod(node.id)}
                       >
-                        <span>モディファイ</span>
-                        {modCount > 0 && <span className="mod-badge">MOD {modCount}</span>}
-                      </button>
+                        <span className="mod-open-label">
+                          <span>モディファイ</span>
+                          {modCount > 0 && <Chip tone="blocked">MOD {modCount}</Chip>}
+                        </span>
+                      </Button>
                     )}
                     {hasSchematic && (
-                      <button
-                        type="button"
+                      <Button
+                        variant="secondary"
+                        block
                         className="mod-open-btn"
                         onClick={() => onOpenSchematic(node.id)}
                       >
-                        <span>回路図</span>
-                      </button>
+                        回路図
+                      </Button>
                     )}
                   </section>
                 )}
@@ -552,13 +570,9 @@ export function InspectorPanel({
             )}
 
             <section className="inspector-footer">
-              <button
-                type="button"
-                className="danger-btn"
-                onClick={() => onRemoveNode(node.id)}
-              >
+              <Button variant="danger" block onClick={() => onRemoveNode(node.id)}>
                 エフェクトを削除
-              </button>
+              </Button>
             </section>
           </>
         )}

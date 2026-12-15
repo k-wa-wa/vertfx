@@ -7,12 +7,12 @@ Raspberry Pi 5 に SD カードを刺して電源を入れるだけで、`vertfx
 用途ごとにイメージを分けることはせず、`vertfx-pi`（Artifact 名: `vertfx-raspi5-sd-image`、ファイル名: `vertfx-raspi5-*.img.zst`）の 1 種類だけをビルドしている。
 
 - **パスワードログイン・自動ログイン**: 無効（`users.mutableUsers = false`、`services.getty.autologinUser = null`、`users.users.root.hashedPassword = "*"`）。
-- **OpenSSH**: 組み込み済みだが普段は停止している（`sshd.service` の `wantedBy = []`）。設定画面の「開発者モード」で「SSH を許可」を ON にしたときだけ起動し、組み込み済みの公開鍵（秘密鍵は `secrets/pi-login-key.yaml` で管理）による鍵認証だけを受け付ける。
+- **OpenSSH**: 組み込み済みだが普段は停止している（`sshd.service` の `wantedBy = []`）。設定画面の「開発者設定」で「SSH を許可」を ON にしたときだけ起動し、組み込み済みの公開鍵（秘密鍵は `secrets/pi-login-key.yaml` で管理）による鍵認証だけを受け付ける。
 - `hashedPassword = "*"` にしているのは、OpenSSH が `!` を「ロック済みアカウント」として公開鍵認証まで拒むためである。`*` にすることでパスワードによるログインをすべて拒みつつ、公開鍵認証だけを受け付ける。
 
 ## 2. イメージの入手と SD カードへの焼き方
 
-初回導入時だけ Mac から SD カードへイメージを焼く。2 回目以降は本体画面（キオスク）や iPad の UI から OS ごと更新できる（「9. 端末からの OS 更新と開発者モード」を参照）。
+初回導入時だけ Mac から SD カードへイメージを焼く。2 回目以降は本体画面（キオスク）や iPad の UI から OS ごと更新できる（「9. 端末からの OS 更新と開発者設定」を参照）。
 
 Mac で焼くときのコマンドの並びは [sd-flash.md](sd-flash.md) にある。
 
@@ -39,7 +39,7 @@ Mac から事前に Wi-Fi の接続先を書き込む仕組みは持たない（
    - iPad / iPhone のカメラで上の QR コードを読み取り、`vertfx-XXXX` へ接続する。
    - **画面が無い場合**: iPad / iPhone の Wi-Fi 設定から `vertfx-XXXX` を選び、共通パスフレーズ **`vertfx-setup`** を手で入力する。
 3. **設定画面が自動で開く（captive portal）**
-   - AP へ接続すると、iOS の簡易ブラウザ（Captive Network Assistant / CNA）が自動で開き、vertfx の Wi-Fi 設定タブ（`http://192.168.4.1:8787/?wifi=1`）が表示される。
+   - AP へ接続すると、iOS の簡易ブラウザ（Captive Network Assistant / CNA）が自動で開き、vertfx の設定画面「Wi-Fi」（`http://192.168.4.1:8787/?wifi=1`）が表示される。
    - 自動で開かない場合は、下の QR コードを読み取るか、Safari で `http://192.168.4.1:8787` を開く。
 4. **自宅 Wi-Fi やテザリングを選んで保存する**
    - 「周辺の Wi-Fi」一覧から使いたいネットワークを選ぶか、一覧に出ない（iPhone のテザリングやステルス SSID 等）場合は SSID を手入力してパスワードを入れる。
@@ -71,7 +71,7 @@ Mac から事前に Wi-Fi の接続先を書き込む仕組みは持たない（
 
 ## 6. SSH と運用
 
-設定画面の「システム」タブ →「開発者モード」で「SSH を許可」を ON にした状態で、Mac を同じ Wi-Fi または有線 LAN（あるいは AP `vertfx-XXXX` の `192.168.4.1`）につなぎ、`secrets/pi-login-key.yaml` から `sops` で秘密鍵を取り出して `root` へ SSH する。
+設定画面の「開発者設定」で「SSH を許可」を ON にした状態で、Mac を同じ Wi-Fi または有線 LAN（あるいは AP `vertfx-XXXX` の `192.168.4.1`）につなぎ、`secrets/pi-login-key.yaml` から `sops` で秘密鍵を取り出して `root` へ SSH する。
 
 ```sh
 KEY=$(mktemp)
@@ -126,7 +126,7 @@ Web UI で組んだ配線やツマミの値は `/var/lib/vertfx/graph.json` に�
 
 Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数つないだときの余裕、128 サンプルバッファでの音切れ有無）は**未計測**である。実機で動かしたあと、次の方法で確かめる。
 
-- 設定画面の「システム」タブ →「開発者モード」で「計測表示」を有効にするか URL に `?debug` を付けて開き、上部バーの `DSP %`・`未収束`・`入力途切` を見る。
+- 設定画面の「開発者設定」で「計測表示」を有効にするか URL に `?debug` を付けて開き、上部バーの `DSP %`・`未収束`・`入力途切` を見る。
 - SSH 上でベンチマークを実行し、実時間の何倍で処理できるか測る。
   ```sh
   VERTFX_IRS=/run/current-system/sw/share/vertfx/irs vertfx bench
@@ -166,7 +166,7 @@ Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数�
 
 ### 確かめ方
 
-「システム」タブで「SSH を許可」を ON にしたあと SSH で入り、サービス状態と cgroup の設定値を確かめる。
+設定画面の「開発者設定」で「SSH を許可」を ON にしたあと SSH で入り、サービス状態と cgroup の設定値を確かめる。
 
 ```sh
 # キオスク・音声処理・QR 表示の状態
@@ -183,19 +183,19 @@ grep Cpus_allowed_list /proc/$(systemctl show -p MainPID --value vertfx.service)
 cat /proc/cmdline
 ```
 
-画面やブラウザ上で開発者モードの「計測表示」を ON にすると（URL の `?debug` でも有効）、上部バーの `DSP %`・`未収束`・`入力途切` からキオスク表示中・操作中の負荷の余裕を確かめられる。
+画面やブラウザ上で「開発者設定」の「計測表示」を ON にすると（URL の `?debug` でも有効）、上部バーの `DSP %`・`未収束`・`入力途切` からキオスク表示中・操作中の負荷の余裕を確かめられる。
 
-## 9. 端末からの OS 更新と開発者モード
+## 9. 端末からの OS 更新と開発者設定
 
-SD カードを Mac から焼き直さずに、Pi 本体のキオスク画面や iPad の UI（設定モーダル「システム」タブ）から OS ごと更新できる（`src/system/`・`nix/ota.nix`）。
+SD カードを Mac から焼き直さずに、Pi 本体のキオスク画面や iPad の UI（設定画面「ソフトウェア・アップデート」）から OS ごと更新できる（`src/system/`・`nix/ota.nix`）。
 
-### 開発者モード
+### 開発者設定
 
-UI にログインは無いため、どの端末からでも「システム」タブ内の「開発者モード」を操作できる。設定は `/var/lib/vertfx/system-settings.json` 等に保存され、再起動後も残る。
+UI にログインは無いため、どの端末からでも「開発者設定」と「ソフトウェア・アップデート」の更新チャンネルを操作できる。設定は `/var/lib/vertfx/system-settings.json` 等に保存され、再起動後も残る。
 
 - **計測表示**: 上部バーの `LIM` / `DSP %` / `未収束` / `入力途切`、ノードの処理負荷、タップ記録（旧 `?debug` 相当）を切り替える。
 - **SSH を許可**: `vertfx` ユーザーは特権を持たず、`/var/lib/vertfx/ssh-state/enabled` を書き換えるだけである。root 権限の `vertfx-ssh-sync.path` / `vertfx-ssh-sync.service` が変更と起動を検知し、`sshd.service` だけを起動・停止する。
-- **更新のチャンネル**: 既定は `master` である。「更新を確認」を押したあと、開いている PR を `#番号: タイトル` のドロップダウンから選べる。
+- **更新チャンネル**: 既定は `master` である。「ソフトウェア・アップデート」画面で「更新を確認」を押したあと、開いている PR を `#番号: タイトル` の選択肢から選べる。
 
 ### 更新の流れ
 
@@ -211,7 +211,7 @@ Pi 5 の `kernelboot` / `kernel` ブートローダーには起動時の世代�
 1. 更新後の初回起動時に `vertfx-ota-boot-guard.service`（`vertfx ota-boot-guard`）が `/var/lib/vertfx-ota/pending.json` を検出し、現在起動している `/run/current-system` が更新先の `toplevel` と一致する場合だけ監視を始める。
 2. 起動から **180 秒（3 分）** 以内に `http://127.0.0.1:8787/api/state` が HTTP 200 を返せば、`pending.json` を消して新しい世代を確定する。
 3. 180 秒以内に応答しなければ、保存していた前の世代番号・ストアパスへ `nix-env` と `<previous>/bin/switch-to-configuration boot` で戻し、`/var/lib/vertfx/ota/rollback.json` を残して再起動する。
-4. 再起動後に UI を開くと「システム」タブおよび設定アイコンの通知点に、前の世代へ戻した理由と版が出る（「確認」で消去できる）。
+4. 再起動後に UI を開くと「ソフトウェア・アップデート」画面および設定アイコンの通知点に、前の世代へ戻した理由と版が出る（「確認」で消去できる）。
 
 ### バイナリキャッシュと CI の仕組み
 

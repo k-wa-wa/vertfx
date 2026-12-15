@@ -131,10 +131,12 @@ export function installPwaGuards(): void {
       const heightDiff = window.innerHeight - vv.height;
       if (heightDiff > 100) {
         keyboardOpen = true;
+        document.documentElement.dataset.keyboardOpen = "true";
         rootStyle.setProperty("--app-height", `${Math.round(vv.height)}px`);
         rootStyle.setProperty("--app-offset-top", `${Math.round(vv.offsetTop)}px`);
       } else if (keyboardOpen) {
         keyboardOpen = false;
+        delete document.documentElement.dataset.keyboardOpen;
         rootStyle.removeProperty("--app-height");
         rootStyle.removeProperty("--app-offset-top");
         window.scrollTo(0, 0);

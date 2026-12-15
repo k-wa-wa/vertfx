@@ -1,3 +1,5 @@
+import { Chip, IconButton } from "@nuage/ui";
+import { Settings } from "lucide-react";
 import type { Graph, ServerState, Status } from "./api";
 
 interface Props {
@@ -62,40 +64,33 @@ export function TopBar({
         </div>
 
         <div className="topbar-right">
-          <button
-            type="button"
-            className="topbar-settings"
-            onClick={onOpenSettings}
-            aria-label="設定"
-            title="設定"
-          >
-            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-              <path
-                fill="currentColor"
-                d="M19.14 12.94a7.07 7.07 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2.4h-3.84a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.67 8.88a.5.5 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.04.24.25.42.49.42h3.84c.24 0 .45-.18.49-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58ZM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2Z"
-              />
-            </svg>
+          <div className="topbar-settings-wrap">
+            <IconButton
+              label="設定"
+              icon={<Settings size={20} aria-hidden="true" />}
+              onClick={onOpenSettings}
+            />
             {hasRollback && <span className="topbar-settings-dot" aria-label="更新の通知あり" />}
-          </button>
+          </div>
         </div>
       </header>
       {debug && (
         <div className="debug-bar" aria-label="計測値">
-          <span className={`meter-chip ${limiting ? "lim-active" : ""}`}>
-            LIM <b>{limiting ? `${limiterMin!.toFixed(1)}` : "0"}</b>
-          </span>
-          <span className={`meter-chip ${dspPct >= 80 ? "warn" : ""}`}>
-            DSP <b>{dspPct}%</b>
-          </span>
+          <Chip tone={limiting ? "blocked" : "neutral"} className="debug-chip">
+            LIM {limiting ? `${limiterMin!.toFixed(1)}` : "0"}
+          </Chip>
+          <Chip tone={dspPct >= 80 ? "warn" : "neutral"} className="debug-chip">
+            DSP {dspPct}%
+          </Chip>
           {showAmpFailures && (
-            <span className={`meter-chip ${ampFailures > 0 ? "warn" : ""}`}>
-              未収束 <b>{ampFailures}</b>
-            </span>
+            <Chip tone={ampFailures > 0 ? "warn" : "neutral"} className="debug-chip">
+              未収束 {ampFailures}
+            </Chip>
           )}
           {showUnderruns && (
-            <span className={`meter-chip ${underruns > 0 ? "warn" : ""}`}>
-              入力途切 <b>{underruns}</b>
-            </span>
+            <Chip tone={underruns > 0 ? "warn" : "neutral"} className="debug-chip">
+              入力途切 {underruns}
+            </Chip>
           )}
         </div>
       )}
