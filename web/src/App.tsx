@@ -286,6 +286,8 @@ export function FlowWorkspace({
           id: gNode.id,
           type: "pedal",
           position: keepHandPos ? existing.position : { x: gNode.x, y: gNode.y },
+          // 更新のたびに React Flow が未計測とみなしてノードを隠さないよう、実測値を引き継ぐ。
+          measured: existing?.measured,
           selected: gNode.id === selectedNodeId,
           data: makeNodeData(gNode),
         };
