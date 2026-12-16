@@ -84,6 +84,11 @@ export function WifiSettings({
   const [hidden, setHidden] = useState(false);
   const [switchingTo, setSwitchingTo] = useState<string | null>(null);
 
+  const handleReload = () => {
+    setDismissedLoadError(null);
+    return onReload();
+  };
+
   const handleScan = async () => {
     setScanning(true);
     setActionError(null);
@@ -135,7 +140,7 @@ export function WifiSettings({
     setActionError(null);
     try {
       await deleteSavedWifi(uuid);
-      await onReload();
+      await handleReload();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -176,7 +181,7 @@ export function WifiSettings({
           <div className="settings-alert-stack">
             <p>{wifiError}</p>
             <div>
-              <Button size="sm" variant="secondary" onClick={() => void onReload()}>
+              <Button size="sm" variant="secondary" onClick={() => void handleReload()}>
                 再試行
               </Button>
             </div>
@@ -221,7 +226,7 @@ export function WifiSettings({
             <span>{visibleError}</span>
             <div className="settings-inline-actions">
               {visibleLoadError && !actionError && (
-                <Button size="sm" variant="secondary" onClick={() => void onReload()}>
+                <Button size="sm" variant="secondary" onClick={() => void handleReload()}>
                   再試行
                 </Button>
               )}
@@ -334,7 +339,7 @@ export function WifiSettings({
               variant="secondary"
               loading={loading}
               disabled={busy}
-              onClick={() => void onReload()}
+              onClick={() => void handleReload()}
             >
               状態を更新
             </Button>
@@ -436,7 +441,6 @@ export function WifiSettings({
             <ListItem
               key={s.uuid}
               title={s.ssid}
-              subtitle={s.active ? "接続中" : undefined}
               end={
                 <div className="settings-inline-actions">
                   {s.active && <Chip tone="success">接続中</Chip>}

@@ -336,7 +336,7 @@ export function SettingsModal({
             <div className="settings-sidebar nui-scroll">
               <ListSection title="オーディオ">
                 <ListItem
-                  title="オーディオ"
+                  title="I/F バッファサイズ"
                   subtitle={audioSummary}
                   selected={category === "audio"}
                   onClick={() => {
