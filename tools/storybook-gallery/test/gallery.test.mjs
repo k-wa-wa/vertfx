@@ -396,9 +396,31 @@ test(
         await page.locator('[data-modal-close]').click();
         assert.notEqual(await page.locator('details[data-details-kind="unchanged"]').getAttribute("open"), null);
 
-        // 検索しても Unchanged が開いたまま
+        // 検索入力は初期状態で非表示、虫眼鏡ボタンで開き、検索しても Unchanged が開いたまま
+        assert.equal(await page.locator("#gal-search-input").isVisible(), false);
+        await page.locator("#gal-search-toggle").click();
+        assert.equal(await page.locator("#gal-search-input").isVisible(), true);
         await page.locator("#gal-search-input").fill("Stable");
         assert.notEqual(await page.locator('details[data-details-kind="unchanged"]').getAttribute("open"), null);
+
+        // 0 件のステータスはサマリ行に表示されず、並べて/スライド切替はヘッダに無く Changed カード内にある
+        await page.locator("#gal-search-clear").click();
+        const summaryText = await page.locator(".gal-summary-line").textContent();
+        assert.equal(summaryText.includes("追加"), false);
+        assert.equal(summaryText.includes("削除"), false);
+        assert.equal(summaryText.includes("変更 1"), true);
+        assert.equal(await page.locator(".gal-header [data-card-view]").count(), 0);
+        assert.equal(await page.locator(".gal-compare-item [data-card-view]").count(), 4);
+
+        // 390x844 スマホ幅で上部ヘッダが画面の 1/3 を超えず、最初の画像が初期画面に収まる
+        await page.setViewportSize({ width: 390, height: 844 });
+        const layout = await page.evaluate(() => {
+          const header = document.querySelector(".gal-header")?.getBoundingClientRect();
+          const img = document.querySelector("#gal-main img")?.getBoundingClientRect();
+          return { headerHeight: header?.height || 0, imgTop: img?.top ?? Infinity };
+        });
+        assert.ok(layout.headerHeight <= 844 / 3, `headerHeight=${layout.headerHeight} should be <= ${844 / 3}`);
+        assert.ok(layout.imgTop < 844, `first image top=${layout.imgTop} should be visible in 844px viewport`);
       } finally {
         await galBrowser.close();
         await galSrv.close();

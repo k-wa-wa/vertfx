@@ -9,10 +9,11 @@
   const viewports = data.viewports || [];
   let activeViewport = viewports[0] ? viewports[0].name : "";
   let filterText = "";
-  let compareView = "side-by-side";
+  let searchOpen = false;
   let modalState = null;
   let flakyOpen = true;
   let unchangedOpen = false;
+  const cardViews = new Map();
 
   function esc(str) {
     return String(str)
@@ -20,6 +21,12 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function isPortraitViewport(vpName) {
+    const vp = viewports.find((v) => v.name === vpName);
+    if (!vp) return vpName === "mobile";
+    return vp.height > vp.width;
   }
 
   function storybookHref(storyId, viewportName) {
@@ -50,15 +57,25 @@
     return (ratio * 100).toFixed(3) + "%";
   }
 
-  function viewportDiffBadgeCount(vpName) {
-    if (data.mode !== "compare") return 0;
-    let count = 0;
-    for (const item of data.entries || []) {
-      if (item.viewport === vpName && (item.status === "changed" || item.status === "added" || item.status === "removed")) {
-        count += 1;
-      }
+  function formatTimestamp(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso);
+    try {
+      return new Intl.DateTimeFormat("ja-JP", {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(d);
+    } catch {
+      return String(iso);
     }
-    return count;
+  }
+
+  function getCardView(key) {
+    return cardViews.get(key) || "side-by-side";
   }
 
   function buildSliderHtml(baseSrc, headSrc, labelBase, labelHead, initialPct, uid) {
@@ -74,9 +91,9 @@
           '<button type="button" class="gal-slider-handle" style="left: ' + pct + '%" aria-label="比較スライダー">↔</button>' +
         "</div>" +
         '<div class="gal-slider-caption">' +
-          "<span>Base（左）</span>" +
+          "<span>Base</span>" +
           '<input class="gal-slider-range" type="range" min="0" max="100" value="' + pct + '" aria-label="比較位置" />' +
-          "<span>Head（右）</span>" +
+          "<span>Head</span>" +
         "</div>" +
       "</div>"
     );
@@ -132,8 +149,28 @@
     });
   }
 
+  function renderGridThumbItem(item, imgSrc, showGroup) {
+    const sbUrl = storybookHref(item.storyId, item.viewport);
+    return (
+      '<article class="gal-item">' +
+        '<button type="button" class="gal-thumb-btn" data-open-entry="' + esc(item.key) + '" aria-label="' + esc(item.name) + ' を拡大">' +
+          '<img src="' + esc(imgSrc) + '" alt="' + esc(item.name) + '" loading="lazy" />' +
+        "</button>" +
+        '<div class="gal-item-caption">' +
+          (showGroup && item.title
+            ? '<div class="gal-item-group">' + esc(item.title) + "</div>"
+            : "") +
+          '<div class="gal-item-name">' + esc(item.name) + "</div>" +
+          '<a class="gal-sb-link" href="' + esc(sbUrl) + '" target="_blank" rel="noopener noreferrer">Storybook で開く</a>' +
+        "</div>" +
+      "</article>"
+    );
+  }
+
   function renderCompareCard(item, idx) {
     const sbUrl = storybookHref(item.storyId, item.viewport);
+    const view = getCardView(item.key);
+    const orientClass = isPortraitViewport(item.viewport) ? "is-portrait" : "is-landscape";
     const metaParts = [];
     if (typeof item.diffPixels === "number") {
       metaParts.push("差分 " + item.diffPixels + " px (" + formatRatio(item.diffRatio) + ")");
@@ -149,68 +186,56 @@
     }
 
     let bodyHtml = "";
-    if (item.status === "changed" || item.status === "flaky") {
-      if (compareView === "slider") {
-        bodyHtml = buildSliderHtml(
-          item.base.src,
-          item.head.src,
-          item.name + " Base",
-          item.name + " Head",
-          50,
-          "card-" + idx,
-        );
-      } else {
-        bodyHtml =
-          '<div class="gal-side-by-side">' +
-            '<div class="gal-pane">' +
-              '<div class="gal-pane-label"><span>Base</span><span>' + item.base.width + "×" + item.base.height + "</span></div>" +
-              '<button type="button" class="gal-pane-img-btn" data-open-entry="' + esc(item.key) + '">' +
-                '<img src="' + esc(item.base.src) + '" alt="' + esc(item.name) + ' Base" loading="lazy" />' +
-              "</button>" +
-            "</div>" +
-            '<div class="gal-pane">' +
-              '<div class="gal-pane-label"><span>Diff</span><span>' + esc(item.diffPixels + " px") + "</span></div>" +
-              '<button type="button" class="gal-pane-img-btn" data-open-entry="' + esc(item.key) + '">' +
-                '<img src="' + esc(item.diff.src) + '" alt="' + esc(item.name) + ' Diff" loading="lazy" />' +
-              "</button>" +
-            "</div>" +
-            '<div class="gal-pane">' +
-              '<div class="gal-pane-label"><span>Head</span><span>' + item.head.width + "×" + item.head.height + "</span></div>" +
-              '<button type="button" class="gal-pane-img-btn" data-open-entry="' + esc(item.key) + '">' +
-                '<img src="' + esc(item.head.src) + '" alt="' + esc(item.name) + ' Head" loading="lazy" />' +
-              "</button>" +
-            "</div>" +
-          "</div>";
-      }
-    } else if (item.status === "added" || item.status === "unchanged") {
+    if (view === "slider") {
+      bodyHtml = buildSliderHtml(
+        item.base.src,
+        item.head.src,
+        item.name + " Base",
+        item.name + " Head",
+        50,
+        "card-" + idx,
+      );
+    } else {
       bodyHtml =
-        '<button type="button" class="gal-thumb-btn" data-open-entry="' + esc(item.key) + '">' +
-          '<img src="' + esc(item.head.src) + '" alt="' + esc(item.name) + '" loading="lazy" />' +
-        "</button>";
-    } else if (item.status === "removed") {
-      bodyHtml =
-        '<button type="button" class="gal-thumb-btn" data-open-entry="' + esc(item.key) + '">' +
-          '<img src="' + esc(item.base.src) + '" alt="' + esc(item.name) + '" loading="lazy" />' +
-        "</button>";
+        '<div class="gal-side-by-side ' + orientClass + '">' +
+          '<div class="gal-pane">' +
+            '<div class="gal-pane-label"><span>Base</span><span>' + item.base.width + "×" + item.base.height + "</span></div>" +
+            '<button type="button" class="gal-pane-img-btn" data-open-entry="' + esc(item.key) + '">' +
+              '<img src="' + esc(item.base.src) + '" alt="' + esc(item.name) + ' Base" loading="lazy" />' +
+            "</button>" +
+          "</div>" +
+          '<div class="gal-pane">' +
+            '<div class="gal-pane-label"><span>Diff</span><span>' + esc(item.diffPixels + " px") + "</span></div>" +
+            '<button type="button" class="gal-pane-img-btn" data-open-entry="' + esc(item.key) + '">' +
+              '<img src="' + esc(item.diff.src) + '" alt="' + esc(item.name) + ' Diff" loading="lazy" />' +
+            "</button>" +
+          "</div>" +
+          '<div class="gal-pane">' +
+            '<div class="gal-pane-label"><span>Head</span><span>' + item.head.width + "×" + item.head.height + "</span></div>" +
+            '<button type="button" class="gal-pane-img-btn" data-open-entry="' + esc(item.key) + '">' +
+              '<img src="' + esc(item.head.src) + '" alt="' + esc(item.name) + ' Head" loading="lazy" />' +
+            "</button>" +
+          "</div>" +
+        "</div>";
     }
 
     return (
-      '<article class="gal-card">' +
-        '<div class="gal-card-head">' +
-          '<div class="gal-card-title-wrap">' +
-            '<div class="gal-card-group">' + esc(item.title) + "</div>" +
-            '<div class="gal-card-name">' + esc(item.name) + "</div>" +
+      '<article class="gal-compare-item">' +
+        '<div class="gal-compare-head">' +
+          '<div class="gal-compare-title-wrap">' +
+            '<div class="gal-compare-group">' + esc(item.title) + "</div>" +
+            '<div class="gal-compare-name">' + esc(item.name) + "</div>" +
           "</div>" +
-          '<div class="gal-card-actions">' +
-            '<span class="gal-status ' + esc(item.status) + '">' + esc(item.status) + "</span>" +
-            '<a class="gal-link-btn" href="' + esc(sbUrl) + '" target="_blank" rel="noopener noreferrer">Storybook で開く</a>' +
+          '<div class="gal-compare-actions">' +
+            '<div class="gal-seg" role="group" aria-label="比較表示切替">' +
+              '<button type="button" class="gal-seg-btn ' + (view === "side-by-side" ? "is-active" : "") + '" data-card-view-key="' + esc(item.key) + '" data-card-view="side-by-side">並べて</button>' +
+              '<button type="button" class="gal-seg-btn ' + (view === "slider" ? "is-active" : "") + '" data-card-view-key="' + esc(item.key) + '" data-card-view="slider">スライド</button>' +
+            "</div>" +
+            '<a class="gal-sb-link" href="' + esc(sbUrl) + '" target="_blank" rel="noopener noreferrer">Storybook で開く</a>' +
           "</div>" +
         "</div>" +
         bodyHtml +
-        '<div class="gal-card-foot">' +
-          "<span>" + esc(metaParts.join(" · ")) + "</span>" +
-          '<button type="button" class="gal-btn" data-open-entry="' + esc(item.key) + '">拡大</button>' +
-        "</div>" +
+        '<div class="gal-compare-foot">' + esc(metaParts.join(" · ")) + "</div>" +
       "</article>"
     );
   }
@@ -220,9 +245,10 @@
       return item.viewport === activeViewport && matchesFilter(item);
     });
     if (items.length === 0) {
-      return '<div class="gal-empty">表示できるストーリーが無い。</div>';
+      return '<div class="gal-empty">表示できる画面が無い。</div>';
     }
 
+    const orientClass = isPortraitViewport(activeViewport) ? "is-portrait" : "is-landscape";
     const groups = new Map();
     for (const item of items) {
       const groupName = item.title || "その他";
@@ -235,29 +261,12 @@
       html +=
         '<section class="gal-section">' +
           '<div class="gal-section-head">' +
-            '<h2 class="gal-section-title">' + esc(groupTitle) + "（" + groupItems.length + "）</h2>" +
+            '<h2 class="gal-section-title">' + esc(groupTitle) + '<span class="gal-section-count">' + groupItems.length + "</span></h2>" +
           "</div>" +
-          '<div class="gal-grid">' +
+          '<div class="gal-grid ' + orientClass + '">' +
             groupItems
               .map(function (item) {
-                const sbUrl = storybookHref(item.storyId, item.viewport);
-                return (
-                  '<article class="gal-card">' +
-                    '<div class="gal-card-head">' +
-                      '<div class="gal-card-title-wrap">' +
-                        '<div class="gal-card-name">' + esc(item.name) + "</div>" +
-                      "</div>" +
-                      '<a class="gal-link-btn" href="' + esc(sbUrl) + '" target="_blank" rel="noopener noreferrer">Storybook で開く</a>' +
-                    "</div>" +
-                    '<button type="button" class="gal-thumb-btn" data-open-entry="' + esc(item.key) + '">' +
-                      '<img src="' + esc(item.src) + '" alt="' + esc(item.name) + '" loading="lazy" />' +
-                    "</button>" +
-                    '<div class="gal-card-foot">' +
-                      "<span>" + item.width + "×" + item.height + "</span>" +
-                      '<button type="button" class="gal-btn" data-open-entry="' + esc(item.key) + '">拡大</button>' +
-                    "</div>" +
-                  "</article>"
-                );
+                return renderGridThumbItem(item, item.src, false);
               })
               .join("") +
           "</div>" +
@@ -276,85 +285,115 @@
     const flaky = vpItems.filter((i) => i.status === "flaky");
     const unchanged = vpItems.filter((i) => i.status === "unchanged");
 
+    const orientClass = isPortraitViewport(activeViewport) ? "is-portrait" : "is-landscape";
     let html = "";
 
-    const banners = [];
-    if (data.browserMismatch) {
-      banners.push(
-        "ブラウザ版の不一致を検知: base (" +
-          esc(data.browserMismatch.base) +
-          ") vs head (" +
-          esc(data.browserMismatch.head) +
-          ")",
+    const summaryParts = [];
+    if (changed.length > 0) {
+      summaryParts.push(
+        '<span class="gal-summary-changed"><span class="gal-accent-dot" aria-hidden="true"></span>変更 ' + changed.length + "</span>",
       );
     }
-    if (data.flakeCheck === false) {
-      banners.push("揺れ検知（2 回目再撮影）は未実施である（比較元 Storybook が未指定）。");
-    }
-    if (data.emptyBase) {
-      banners.push("base 側に Storybook が存在しないため、全件 Added として表示している。");
-    }
-    if (banners.length > 0) {
-      html +=
-        '<div class="gal-banners">' +
-        banners.map((b) => '<div class="gal-banner">' + b + "</div>").join("") +
-        "</div>";
-    }
+    if (added.length > 0) summaryParts.push("<span>追加 " + added.length + "</span>");
+    if (removed.length > 0) summaryParts.push("<span>削除 " + removed.length + "</span>");
+    if (flaky.length > 0) summaryParts.push("<span>揺れ " + flaky.length + "</span>");
+    if (unchanged.length > 0) summaryParts.push("<span>変更なし " + unchanged.length + "</span>");
+    if (summaryParts.length === 0) summaryParts.push("<span>該当 0</span>");
+    if (data.emptyBase) summaryParts.push("<span>比較元なし</span>");
 
-    html +=
-      '<div class="gal-summary">' +
-        '<span class="gal-stat-pill is-changed">Changed: ' + changed.length + "</span>" +
-        '<span class="gal-stat-pill is-added">Added: ' + added.length + "</span>" +
-        '<span class="gal-stat-pill is-removed">Removed: ' + removed.length + "</span>" +
-        '<span class="gal-stat-pill is-flaky">Flaky: ' + flaky.length + "</span>" +
-        '<span class="gal-stat-pill is-unchanged">Unchanged: ' + unchanged.length + "</span>" +
-      "</div>";
-
-    const priorityGroups = [
-      { title: "Changed（変わった画面）", items: changed, layout: "list" },
-      { title: "Added（増えた画面）", items: added, layout: "grid" },
-      { title: "Removed（消えた画面）", items: removed, layout: "grid" },
-    ];
+    html += '<p class="gal-summary-line">' + summaryParts.join('<span class="gal-sep"> · </span>') + "</p>";
 
     let cardSeq = 0;
-    for (const grp of priorityGroups) {
-      if (grp.items.length === 0) continue;
+    if (changed.length > 0) {
       html +=
         '<section class="gal-section">' +
           '<div class="gal-section-head">' +
-            '<h2 class="gal-section-title">' + esc(grp.title) + " (" + grp.items.length + ")</h2>" +
+            '<h2 class="gal-section-title is-changed"><span class="gal-accent-dot" aria-hidden="true"></span>変更<span class="gal-section-count">' + changed.length + "</span></h2>" +
           "</div>" +
-          '<div class="' + (grp.layout === "list" ? "gal-compare-list" : "gal-grid") + '">' +
-            grp.items.map((item) => renderCompareCard(item, cardSeq++)).join("") +
+          '<div class="gal-compare-list">' +
+            changed.map((item) => renderCompareCard(item, cardSeq++)).join("") +
           "</div>" +
         "</section>";
     }
 
-    if (changed.length === 0 && added.length === 0 && removed.length === 0) {
-      html += '<section class="gal-section"><div class="gal-empty">この画面幅では Changed / Added / Removed は 0 件である。</div></section>';
+    if (added.length > 0) {
+      html +=
+        '<section class="gal-section">' +
+          '<div class="gal-section-head">' +
+            '<h2 class="gal-section-title">追加<span class="gal-section-count">' + added.length + "</span></h2>" +
+          "</div>" +
+          '<div class="gal-grid ' + orientClass + '">' +
+            added.map((item) => renderGridThumbItem(item, item.head.src, true)).join("") +
+          "</div>" +
+        "</section>";
+    }
+
+    if (removed.length > 0) {
+      html +=
+        '<section class="gal-section">' +
+          '<div class="gal-section-head">' +
+            '<h2 class="gal-section-title">削除<span class="gal-section-count">' + removed.length + "</span></h2>" +
+          "</div>" +
+          '<div class="gal-grid ' + orientClass + '">' +
+            removed.map((item) => renderGridThumbItem(item, item.base.src, true)).join("") +
+          "</div>" +
+        "</section>";
+    }
+
+    if (vpItems.length === 0) {
+      html += '<div class="gal-empty">表示できる画面が無い。</div>';
     }
 
     if (flaky.length > 0) {
       html +=
         '<details class="gal-details" data-details-kind="flaky"' + (flakyOpen ? " open" : "") + ">" +
-          "<summary>Flaky（揺れる画面・変更扱い外） (" + flaky.length + ")</summary>" +
+          "<summary>揺れ・変更扱い外 (" + flaky.length + ")</summary>" +
           '<div class="gal-details-body gal-compare-list">' +
             flaky.map((item) => renderCompareCard(item, cardSeq++)).join("") +
           "</div>" +
         "</details>";
     }
 
-    html +=
-      '<details class="gal-details" data-details-kind="unchanged"' + (unchangedOpen ? " open" : "") + ">" +
-        "<summary>Unchanged（変わらなかった画面） (" + unchanged.length + ") — クリックで展開</summary>" +
-        '<div class="gal-details-body">' +
-          (unchanged.length > 0
-            ? '<div class="gal-grid">' + unchanged.map((item) => renderCompareCard(item, cardSeq++)).join("") + "</div>"
-            : '<div class="gal-empty">Unchanged は 0 件である。</div>') +
-        "</div>" +
-      "</details>";
+    if (unchanged.length > 0) {
+      html +=
+        '<details class="gal-details" data-details-kind="unchanged"' + (unchangedOpen ? " open" : "") + ">" +
+          "<summary>変更なし (" + unchanged.length + ")</summary>" +
+          '<div class="gal-details-body">' +
+            '<div class="gal-grid ' + orientClass + '">' +
+              unchanged.map((item) => renderGridThumbItem(item, item.head.src, true)).join("") +
+            "</div>" +
+          "</div>" +
+        "</details>";
+    }
 
     return html;
+  }
+
+  function renderFooterHtml() {
+    const line1 = [];
+    if (data.generatedAt) line1.push("生成: " + formatTimestamp(data.generatedAt));
+    if (data.browser?.version) line1.push("Chromium " + data.browser.version);
+
+    const notes = [];
+    if (data.browserMismatch) {
+      notes.push(
+        "ブラウザ版の不一致を検知: base (" +
+          data.browserMismatch.base +
+          ") / head (" +
+          data.browserMismatch.head +
+          ")",
+      );
+    }
+    if (data.mode === "compare" && data.flakeCheck === false) {
+      notes.push("揺れ検知（2回目再撮影）は未実施（比較元 Storybook が未指定）");
+    }
+
+    return (
+      '<footer class="gal-footer">' +
+        (line1.length > 0 ? "<div>" + esc(line1.join(" · ")) + "</div>" : "") +
+        notes.map((n) => "<div>" + esc(n) + "</div>").join("") +
+      "</footer>"
+    );
   }
 
   function renderModalHtml() {
@@ -363,6 +402,7 @@
     if (!item) return "";
     const sbUrl = storybookHref(item.storyId, item.viewport);
     const hasPair = data.mode === "compare" && (item.status === "changed" || item.status === "flaky");
+    const orientClass = isPortraitViewport(item.viewport) ? "is-portrait" : "is-landscape";
 
     let modalBody = "";
     if (hasPair) {
@@ -377,7 +417,7 @@
         );
       } else {
         modalBody =
-          '<div class="gal-side-by-side" style="width: 100%;">' +
+          '<div class="gal-side-by-side ' + orientClass + '" style="width: 100%;">' +
             '<div class="gal-pane"><div class="gal-pane-label"><span>Base</span><span>' + item.base.width + "×" + item.base.height + '</span></div><img class="gal-modal-single-img" src="' + esc(item.base.src) + '" alt="Base" /></div>' +
             '<div class="gal-pane"><div class="gal-pane-label"><span>Diff</span><span>' + esc(item.diffPixels + " px") + '</span></div><img class="gal-modal-single-img" src="' + esc(item.diff.src) + '" alt="Diff" /></div>' +
             '<div class="gal-pane"><div class="gal-pane-label"><span>Head</span><span>' + item.head.width + "×" + item.head.height + '</span></div><img class="gal-modal-single-img" src="' + esc(item.head.src) + '" alt="Head" /></div>' +
@@ -397,11 +437,11 @@
           '<div class="gal-modal-actions">' +
             (hasPair
               ? '<div class="gal-seg">' +
-                  '<button type="button" class="gal-seg-btn ' + (modalState.view === "side-by-side" ? "is-active" : "") + '" data-modal-view="side-by-side">並べて表示</button>' +
+                  '<button type="button" class="gal-seg-btn ' + (modalState.view === "side-by-side" ? "is-active" : "") + '" data-modal-view="side-by-side">並べて</button>' +
                   '<button type="button" class="gal-seg-btn ' + (modalState.view === "slider" ? "is-active" : "") + '" data-modal-view="slider">スライド</button>' +
                 "</div>"
               : "") +
-            '<a class="gal-link-btn" href="' + esc(sbUrl) + '" target="_blank" rel="noopener noreferrer">Storybook で開く</a>' +
+            '<a class="gal-sb-link" href="' + esc(sbUrl) + '" target="_blank" rel="noopener noreferrer">Storybook で開く</a>' +
             '<button type="button" class="gal-btn" data-modal-close="1">閉じる</button>' +
           "</div>" +
         "</div>" +
@@ -412,58 +452,68 @@
 
   const tabsHtml = viewports
     .map(function (vp) {
-      const badgeCount = viewportDiffBadgeCount(vp.name);
       return (
-        '<button type="button" class="gal-tab ' + (vp.name === activeViewport ? "is-active" : "") + '" data-vp="' + esc(vp.name) + '">' +
-          "<span>" + esc(vp.label || vp.name) + "</span>" +
-          '<span class="gal-tab-dim">' + vp.width + "×" + vp.height + "</span>" +
-          (badgeCount > 0 ? '<span class="gal-tab-badge">' + badgeCount + "</span>" : "") +
+        '<button type="button" class="gal-tab ' + (vp.name === activeViewport ? "is-active" : "") + '" data-vp="' + esc(vp.name) + '" title="' + vp.width + "×" + vp.height + '">' +
+          esc(vp.label || vp.name) +
         "</button>"
       );
     })
     .join("");
 
-  const compareSwitchHtml =
-    data.mode === "compare"
-      ? '<div class="gal-seg" role="group" aria-label="比較表示切替">' +
-          '<button type="button" class="gal-seg-btn ' + (compareView === "side-by-side" ? "is-active" : "") + '" data-cmp-view="side-by-side">並べて表示</button>' +
-          '<button type="button" class="gal-seg-btn ' + (compareView === "slider" ? "is-active" : "") + '" data-cmp-view="slider">スライドで見比べる</button>' +
-        "</div>"
-      : "";
+  const searchIconSvg =
+    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<circle cx="11" cy="11" r="7"></circle>' +
+      '<line x1="21" y1="21" x2="16.65" y2="16.65"></line>' +
+    "</svg>";
 
   root.innerHTML =
     '<header class="gal-header">' +
-      '<div class="gal-header-top">' +
-        '<div class="gal-title-row">' +
-          '<h1 class="gal-title">' + esc(data.title || "Storybook Gallery") + "</h1>" +
-          '<span class="gal-mode-badge">' + (data.mode === "compare" ? "Compare" : "Single") + "</span>" +
-        "</div>" +
-        '<div class="gal-meta-line">' +
-          "生成: " + esc(data.generatedAt) +
-          (data.browser?.version ? " · Chromium " + esc(data.browser.version) : "") +
+      '<div class="gal-header-row1">' +
+        '<h1 class="gal-title">' + esc(data.title || "Storybook Gallery") + "</h1>" +
+        '<div class="gal-header-right">' +
+          '<span id="gal-screen-count" class="gal-screen-count"></span>' +
+          '<button id="gal-search-toggle" type="button" class="gal-icon-btn" aria-label="絞り込み" aria-expanded="false">' + searchIconSvg + "</button>" +
         "</div>" +
       "</div>" +
-      '<div class="gal-controls">' +
+      '<div class="gal-header-row2">' +
         '<div class="gal-tabs" role="tablist">' + tabsHtml + "</div>" +
-        '<div class="gal-right-tools">' +
-          compareSwitchHtml +
-          '<input id="gal-search-input" class="gal-search" type="search" placeholder="ストーリー名で絞り込み…" value="' + esc(filterText) + '" />' +
-        "</div>" +
+      "</div>" +
+      '<div id="gal-search-row" class="gal-search-row" hidden>' +
+        '<input id="gal-search-input" class="gal-search" type="search" placeholder="ストーリー名で絞り込み…" value="' + esc(filterText) + '" />' +
+        '<button id="gal-search-clear" type="button" class="gal-search-clear">閉じる</button>' +
       "</div>" +
     "</header>" +
     '<main id="gal-main"></main>' +
+    renderFooterHtml() +
     '<div id="gal-modal-host"></div>';
 
   const mainEl = document.getElementById("gal-main");
   const modalHostEl = document.getElementById("gal-modal-host");
+  const countEl = document.getElementById("gal-screen-count");
+  const searchToggleBtn = document.getElementById("gal-search-toggle");
+  const searchRowEl = document.getElementById("gal-search-row");
+  const searchInput = document.getElementById("gal-search-input");
+  const searchClearBtn = document.getElementById("gal-search-clear");
 
   function syncHeaderState() {
     root.querySelectorAll("[data-vp]").forEach(function (btn) {
       btn.classList.toggle("is-active", btn.getAttribute("data-vp") === activeViewport);
     });
-    root.querySelectorAll("[data-cmp-view]").forEach(function (btn) {
-      btn.classList.toggle("is-active", btn.getAttribute("data-cmp-view") === compareView);
-    });
+    const allVp = (data.entries || []).filter((item) => item.viewport === activeViewport);
+    const filteredVp = allVp.filter(matchesFilter);
+    if (countEl) {
+      countEl.textContent = filterText.trim() !== ""
+        ? filteredVp.length + " / " + allVp.length + " 画面"
+        : allVp.length + " 画面";
+    }
+    if (searchRowEl && searchToggleBtn) {
+      const visible = searchOpen || filterText !== "";
+      searchRowEl.hidden = !visible;
+      searchToggleBtn.setAttribute("aria-expanded", visible ? "true" : "false");
+    }
+    if (searchClearBtn) {
+      searchClearBtn.textContent = filterText !== "" ? "クリア" : "閉じる";
+    }
   }
 
   function renderModal() {
@@ -502,11 +552,22 @@
 
     mainEl.querySelectorAll("[data-open-entry]").forEach(function (btn) {
       btn.addEventListener("click", function () {
+        const key = btn.getAttribute("data-open-entry");
         modalState = {
-          key: btn.getAttribute("data-open-entry"),
-          view: compareView,
+          key,
+          view: getCardView(key),
         };
         renderModal();
+      });
+    });
+
+    mainEl.querySelectorAll("[data-card-view-key]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const key = btn.getAttribute("data-card-view-key");
+        const nextView = btn.getAttribute("data-card-view");
+        if (!key || !nextView) return;
+        cardViews.set(key, nextView);
+        renderMain();
       });
     });
 
@@ -527,19 +588,40 @@
     });
   });
 
-  root.querySelectorAll("[data-cmp-view]").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      compareView = btn.getAttribute("data-cmp-view");
+  if (searchToggleBtn && searchInput) {
+    searchToggleBtn.addEventListener("click", function () {
+      searchOpen = !searchOpen;
+      if (!searchOpen && filterText !== "") {
+        filterText = "";
+        searchInput.value = "";
+        renderMain();
+      }
       syncHeaderState();
-      renderMain();
+      if (searchOpen) searchInput.focus();
     });
-  });
+  }
 
-  const searchInput = document.getElementById("gal-search-input");
   if (searchInput) {
     searchInput.addEventListener("input", function (e) {
       filterText = e.target.value;
+      if (filterText !== "") searchOpen = true;
+      syncHeaderState();
       renderMain();
+    });
+  }
+
+  if (searchClearBtn && searchInput) {
+    searchClearBtn.addEventListener("click", function () {
+      if (filterText !== "") {
+        filterText = "";
+        searchInput.value = "";
+        searchOpen = false;
+        syncHeaderState();
+        renderMain();
+      } else {
+        searchOpen = false;
+        syncHeaderState();
+      }
     });
   }
 

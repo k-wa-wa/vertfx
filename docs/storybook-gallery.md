@@ -104,9 +104,9 @@ npm --prefix web run build-storybook
 
 ## 4. ギャラリーの見方
 
-- 上部のビューポートタブ（スマホ `390x844` / PC `1280x800` / kiosk `800x480`）で画面幅を切り替えられる。他画面幅に変更がある場合はバッジ件数が付く。
-- 比較モードでは先頭に `Changed`・`Added`・`Removed` が並び、`Changed` は **並べて表示（Base / Diff / Head）** と **スライドで見比べる** を切り替えられる。`Unchanged` は既定で折りたたまれる。
-- 画像をクリックすると拡大モーダルが開き、「Storybook で開く」リンクから同じ画面幅（`?path=/story/<id>&globals=viewport.value:<viewportId>`）のまま Storybook を開ける。
+- 上部 2 行にタイトル・画面数・検索アイコンと画面幅の切り替え（`スマホ` / `PC` / `kiosk`）が並び、比較時は 1 行の件数サマリに続けて `変更`・`追加`・`削除` が表示される（`変更なし` は既定で折りたたみ、生成日時やブラウザ版・揺れ検知の補足は最下部に置く）。
+- `変更` カード内では **並べて**（Base / Diff / Head）と **スライド** を切り替えられる。
+- 画像をタップすると拡大モーダルが開き、「Storybook で開く」リンクから同じ画面幅（`?path=/story/<id>&globals=viewport.value:<viewportId>`）のまま Storybook を開ける。
 
 ## 5. 公開先と Kubernetes / CI 運用
 
@@ -116,10 +116,11 @@ npm --prefix web run build-storybook
   - `https://vertfx-demo.wpcapp.net/storybook/`
   - `https://vertfx-demo.wpcapp.net/gallery/`
   - `.github/workflows/storybook.yml` の `publish-master` が `storybook-report/Dockerfile` から `ghcr.io/k-wa-wa/vertfx-storybook:latest` / `:sha-<SHA>` を push し、`k8s/overlays/demo/storybook.yaml` の Deployment を Keel（`@every 2m`）が自動更新する。
-- **PR プレビュー（`preview` ラベル付与時のみ）**:
+- **PR プレビュー（`preview` ラベル付き PR。信頼済み作者には自動付与）**:
   - `https://vertfx-pr-<番号>.wpcapp.net/storybook/`
   - `https://vertfx-pr-<番号>.wpcapp.net/gallery/`
-  - `.github/workflows/storybook.yml` の `preview-pr` が同一ジョブ内で `base` と `head` をビルド・撮影・比較し、`storybook-report/Dockerfile.prebuilt` で `:pr-<番号>` / `:sha-<head_sha>` を Trivy スキャン（`CRITICAL` ブロック）後に push し、PR へコメントを投稿する。
+  - `.github/workflows/auto-preview-label.yml` が信頼済み作者（`k-wa-wa`・`bot-wa-wa`、および同一リポジトリ非フォークの `renovate[bot]`）の PR に自動で `preview` ラベルを付与し、第三者がコミットを追加したときは外す。
+  - `.github/workflows/storybook.yml` の `preview-pr` が `auto-preview-label` の完了と `preview` ラベルを確認した上で、同一ジョブ内で `base` と `head` をビルド・撮影・比較し、`storybook-report/Dockerfile.prebuilt` で `:pr-<番号>` / `:sha-<head_sha>` を Trivy スキャン（`CRITICAL` ブロック）後に push し、PR へコメントを投稿する。
 
 ### `nuage-cluster` ApplicationSet での差し替え対象
 

@@ -45,7 +45,7 @@ case "$subcmd" in
     storybook_dir=""
     out_dir=""
     storybook_url="../storybook/"
-    title="vertfx Storybook Gallery"
+    title="vertfx"
     extra_args=()
     while [ "$#" -gt 0 ]; do
       case "$1" in
