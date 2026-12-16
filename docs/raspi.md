@@ -195,6 +195,7 @@ UI にログインは無いため、どの端末からでも「開発者設定�
 
 - **計測表示**: 上部バーの `LIM` / `DSP %` / `未収束` / `入力途切`、ノードの処理負荷、タップ記録（旧 `?debug` 相当）を切り替える。
 - **SSH を許可**: `vertfx` ユーザーは特権を持たず、`/var/lib/vertfx/ssh-state/enabled` を書き換えるだけである。root 権限の `vertfx-ssh-sync.path` / `vertfx-ssh-sync.service` が変更と起動を検知し、`sshd.service` だけを起動・停止する。
+- **画面の見本**では、[Storybook](https://vertfx-demo.wpcapp.net/storybook/) と [画面ギャラリー](https://vertfx-demo.wpcapp.net/gallery/) の公開版を新しいタブで開く。Pi 本体のキオスクにはタブを切り替える操作がなく、元の画面に戻れなくなるおそれがあるため、この項目を表示しない。
 - **更新チャンネル**: 既定は `master` である。「ソフトウェア・アップデート」画面で「更新を確認」を押したあと、開いている PR を `#番号: タイトル` の選択肢から選べる。
 
 ### 更新の流れ

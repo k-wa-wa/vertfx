@@ -258,6 +258,9 @@ export const UpdateConfirmModal: Story = {
 async function checkScreenExamples({ args }: { args: { isKiosk?: boolean } }) {
   const body = within(document.body);
   await body.findByText("SSH を許可");
+  if (args.isKiosk) {
+    await expect(body.queryByText("画面の見本")).toBeNull();
+  }
   for (const name of ["Storybook", "画面ギャラリー"]) {
     if (args.isKiosk) {
       await expect(body.queryByRole("link", { name })).toBeNull();
@@ -296,5 +299,14 @@ export const DeveloperSshUnavailable: Story = {
     msw: {
       handlers: createApiHandlers({ system: SYSTEM_SSH_UNAVAILABLE, wifi: WIFI_AP }),
     },
+  },
+};
+
+export const DeveloperKiosk: Story = {
+  play: checkScreenExamples,
+  name: "開発者設定 / kiosk（画面の見本なし）",
+  args: {
+    initialCategory: "developer",
+    isKiosk: true,
   },
 };
