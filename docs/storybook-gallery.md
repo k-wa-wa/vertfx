@@ -124,6 +124,7 @@ npm --prefix web run build-storybook
   - `https://vertfx-pr-<番号>.wpcapp.net/gallery/`
   - `.github/workflows/auto-preview-label.yml` が信頼済み作者（`k-wa-wa`・`bot-wa-wa`、および同一リポジトリ非フォークの `renovate[bot]`）の PR に自動で `preview` ラベルを付与し、第三者がコミットを追加したときは外す。
   - `.github/workflows/storybook.yml` の `preview-pr` が `auto-preview-label` の完了と `preview` ラベルを確認した上で、比較用に `base` と `head` を撮影し、本体は `head` からビルドする。ルートの `Dockerfile` に `storybook-report/Dockerfile.prebuilt` を連結し、同じイメージに本体と静的配信用の nginx・Storybook・比較ギャラリーを収める。
+  - 本体のビルドに失敗すると、新しいイメージを公開できず、Storybook と比較ギャラリーも更新されない。初回などでキャッシュが使えないときは、Faust と Rust 製の本体を一からビルドするため、公開までに時間がかかる。プレビューでは `master` のビルドキャッシュを参照し、PR ごとのキャッシュは保存しない。
   - Trivy 検査（修正版のある `CRITICAL` をブロック）と両サーバーの起動・疎通確認を通してから `:pr-<番号>` / `:sha-<head_sha>` を push し、PR コメントに各 URL を掲載する。
   - `vertfx-app` と `vertfx-storybook` は同じ PR タグを Keel で追従する。本体はデモと同じ疑似 Wi-Fi・疑似システムを使う。配線・設定は PR ごとに独立し、同じ PR の閲覧者で共有する。Pod の交代時に初期化され、PR 終了時には Namespace ごと削除される。
 

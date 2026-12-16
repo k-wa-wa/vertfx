@@ -224,8 +224,8 @@ jobs:
           build-contexts: |
             storybook=.work/head/web/storybook-static
             gallery=.work/gallery
-          cache-from: type=gha,scope=vertfx-preview
-          cache-to: type=gha,mode=max,scope=vertfx-preview
+          # master の本体ビルドと同じキャッシュを参照し、PR ごとの保存で容量を圧迫しないようにする。
+          cache-from: type=gha
           push: false
           load: true
           tags: ${{ steps.tags.outputs.tags }}
