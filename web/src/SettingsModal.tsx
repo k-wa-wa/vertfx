@@ -45,6 +45,7 @@ interface Props {
   system: SystemState | null;
   initialCategory?: SettingsCategory;
   isCaptiveLaunch?: boolean;
+  isKiosk?: boolean;
   onChangeBufferSize: (size: number) => void;
   onSystemChange: (s: SystemState) => void;
   onClose: () => void;
@@ -82,6 +83,7 @@ export function SettingsModal({
   system,
   initialCategory,
   isCaptiveLaunch = false,
+  isKiosk = false,
   onChangeBufferSize,
   onSystemChange,
   onClose,
@@ -234,6 +236,7 @@ export function SettingsModal({
       case "developer":
         return (
           <DeveloperSettings
+            isKiosk={isKiosk}
             system={system}
             systemError={systemError}
             onRetrySystem={loadSystem}

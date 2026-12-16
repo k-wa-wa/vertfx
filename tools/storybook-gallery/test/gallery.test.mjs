@@ -289,7 +289,17 @@ function writeMockStorybook(dir, { variant = "base", flakyColor = "#1188ff", inc
         window.__STORYBOOK_PREVIEW__.currentRender.phase = "finished";
         ch.emit("storyFinished", { storyId: id, status: "success" });
       } else if (id === "demo--stable") {
-        root.innerHTML = '<div style="width:120px;height:60px;background:#333;color:#fff">STABLE</div>';
+        // play が終わっても、入れ子の要素のスクロールは DOM を変えずに続く。
+        root.style.cssText = "width:120px;height:60px;overflow:auto";
+        root.innerHTML = '<div style="height:1600px"></div><div style="height:60px;background:#333;color:#fff">STABLE</div>';
+        // フォントの読み込み完了時に上の段が伸び、移動先が変わる状況を再現する。
+        Object.defineProperty(document.fonts, "ready", {
+          value: new Promise((resolve) => requestAnimationFrame(() => {
+            root.firstElementChild.style.height = "1700px";
+            resolve(document.fonts);
+          })),
+        });
+        root.lastElementChild.scrollIntoView({ behavior: "smooth", block: "end" });
         window.__STORYBOOK_PREVIEW__.currentRender.phase = "finished";
         ch.emit("storyFinished", { storyId: id, status: "success" });
       } else if (id === "demo--play-error") {
@@ -342,6 +352,12 @@ test(
       // docs エントリが除外されていること
       assert.equal(baseManifest.stories.some((s) => s.id === "demo--docs"), false);
       assert.equal(baseManifest.stories.length, 3);
+
+      // スクロール先のパネルが上端まで来てから撮影したことを画素で確認する。
+      const stable = baseManifest.stories.find((s) => s.id === "demo--stable");
+      const shot = PNG.sync.read(fs.readFileSync(path.join(capBase, stable.screenshots.desktop.path)));
+      const offset = (10 * shot.width + 100) * 4;
+      assert.deepEqual([...shot.data.subarray(offset, offset + 3)], [51, 51, 51]);
 
       const r2 = runTool("capture.mjs", [
         "--storybook-dir", headSb,

@@ -115,6 +115,7 @@ function mergeGraphWithDraggingParams(
 }
 
 export interface WorkspaceProps {
+  isKiosk?: boolean;
   state: ServerState;
   graph: Graph;
   status: Status | null;
@@ -136,6 +137,7 @@ export interface WorkspaceProps {
 }
 
 export function FlowWorkspace({
+  isKiosk = false,
   state,
   graph,
   status,
@@ -987,6 +989,7 @@ export function FlowWorkspace({
           bufferSize={state.buffer_size}
           system={system}
           initialCategory={settingsCategory}
+          isKiosk={isKiosk}
           isCaptiveLaunch={isCaptiveLaunch}
           onChangeBufferSize={(size) => onSend({ t: "set_buffer_size", size })}
           onSystemChange={onSystemChange}
@@ -1265,6 +1268,7 @@ function AppContent() {
     <div className="nui-app" data-theme="dark">
       <ReactFlowProvider>
         <FlowWorkspace
+          isKiosk={isKiosk}
           state={state}
           graph={graph}
           status={status}
