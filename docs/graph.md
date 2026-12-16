@@ -160,7 +160,7 @@ Graph:
 
 ## Wi-Fi 設定（HTTP API・captive portal）
 
-音声の制御とは独立して、設定モーダルの「Wi-Fi」タブから `src/wifi/` 経由で NetworkManager（`nmcli`）を操作する。
+音声の制御とは独立して、設定画面の「Wi-Fi」から `src/wifi/` 経由で NetworkManager（`nmcli`）を操作する。
 
 | メソッド・パス | 役割 | 返すもの |
 | :-- | :-- | :-- |
@@ -171,15 +171,15 @@ Graph:
 | `DELETE /api/wifi/connections/{uuid}` | 保存済み Wi-Fi 設定を削除する（AP 用の `vertfx-ap` は削除不可） | `{ ok: true }` |
 | `POST /api/wifi/error/dismiss` | 直前の接続失敗理由を消す | `{ ok: true }` |
 
-AP 動作中（`/run/vertfx/ap-active` が存在するとき）および各 OS の captive portal 判定パス（`/hotspot-detect.html`, `/generate_204` 等）へのリクエストは、`http://192.168.4.1:8787/?wifi=1` へ `302 Found`（`Cache-Control: no-store`）で転送し、画面は設定モーダルの「Wi-Fi」タブを最初から開く。
+AP 動作中（`/run/vertfx/ap-active` が存在するとき）および各 OS の captive portal 判定パス（`/hotspot-detect.html`, `/generate_204` 等）へのリクエストは、`http://192.168.4.1:8787/?wifi=1` へ `302 Found`（`Cache-Control: no-store`）で転送し、画面は設定画面の「Wi-Fi」を最初から開く。
 
-## システム更新・開発者モード（HTTP API・WebSocket 通知）
+## システム更新・開発者設定（HTTP API・WebSocket 通知）
 
-設定モーダルの「システム」タブから `src/system/` 経由で、開発者モード設定・SSH 制御・OS（toplevel）更新・ロールバック確認を行う。設定は `/var/lib/vertfx/system-settings.json` 等に保存され、再起動後も残る。
+設定画面の「開発者設定」「ソフトウェア・アップデート」から `src/system/` 経由で、開発者設定・SSH 制御・OS（toplevel）更新・ロールバック確認を行う。設定は `/var/lib/vertfx/system-settings.json` 等に保存され、再起動後も残る。
 
 | メソッド・パス | 役割 | 返すもの |
 | :-- | :-- | :-- |
-| `GET /api/system` | 現在の commit・開発者モード設定・SSH 稼働状態・チャンネル一覧・更新進捗・自動ロールバック通知を返す | `SystemState` JSON |
+| `GET /api/system` | 現在の commit・開発者設定・SSH 稼働状態・チャンネル一覧・更新進捗・自動ロールバック通知を返す | `SystemState` JSON |
 | `POST /api/system/settings` | `{ metrics?, ssh_enabled?, channel? }` を更新して保存し、`ssh_enabled` は systemd の path ユニット経由で `sshd.service` に反映する | `SystemState` JSON（SSH 制御非対応環境で `ssh_enabled` を変えようとした場合は HTTP 501 `{ error }`） |
 | `POST /api/system/update/check` | 公開 Release API から `channel-master-*.json` / `channel-pr-<番号>-*.json` 一覧を取得して最新の版を返す | `SystemState` JSON（取得失敗時は HTTP 502 `{ error }`） |
 | `POST /api/system/update/apply` | `{ channel, commit, toplevel }` の更新要求を書き出し、root 権限の `vertfx-update.service`（`/boot/firmware` 確認・署名付き取得・`switch-to-configuration boot`・再起動）を起動する | `{ ok: true, system }`（非対応環境は 501、実行中は 409） |
@@ -196,8 +196,8 @@ AP 動作中（`/run/vertfx/ap-active` が存在するとき）および各 OS �
 | `src/realtime/` | 配線を音声スレッドで回す（`rig.rs`）。入力（WAV の再生・インターフェース）・各エフェクト・出力（マスター・リミッター） |
 | `src/audio_io/` | オーディオインターフェースの一覧と録音・再生、音を作る時計（サーバーの時計か、デバイスのコールバック） |
 | `src/wifi/` | NetworkManager（`nmcli`）による Wi-Fi 設定操作と監視（`vertfx wifi-watch`）。音声スレッドに関わらない |
-| `src/system/` | 開発者モード設定・SSH 制御・OTA 更新・自動ロールバック管理（`system-ssh-sync` / `ota-apply` / `ota-boot-guard`）。音声スレッドに関わらない |
-| `web/src/` | キャンバス（@xyflow/react）、機材ブラウザ、つまみの面板、Wi-Fi・システム設定画面 |
+| `src/system/` | 開発者設定・SSH 制御・OTA 更新・自動ロールバック管理（`system-ssh-sync` / `ota-apply` / `ota-boot-guard`）。音声スレッドに関わらない |
+| `web/src/` | キャンバス（@xyflow/react）、機材ブラウザ、つまみの面板、Wi-Fi・アップデート・開発者設定画面 |
 
 - 制御スレッドは部品を作り（回路モデルは 0.3 秒の空回しを含むので重い）、命令の列（rtrb の SPSC リングバッファ）で音声スレッドへ渡す。
   音声スレッドは差し替えるだけで、外したものはごみの列で返し、制御スレッドが解放する。

@@ -1,3 +1,4 @@
+import { LoadingState, NuageUIProvider, ToastProvider, useToast } from "@nuage/ui";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
@@ -16,7 +17,6 @@ import {
   type OnNodesChange,
   type OnReconnect,
 } from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
 
 import {
   Connection,
@@ -56,7 +56,7 @@ import {
 } from "./PedalNode";
 import { LOOPS, SwitcherNode, type SwitcherData } from "./SwitcherNode";
 import { TopBar } from "./TopBar";
-import { SettingsModal, type SettingsTab } from "./SettingsModal";
+import { SettingsModal, type SettingsCategory } from "./SettingsModal";
 import {
   createTapDebug,
   hasDebugQueryParam,
@@ -124,7 +124,6 @@ interface WorkspaceProps {
   bufferMs: number;
   stats: PlayerStats | null;
   player: PcmPlayer;
-  error: string | null;
   draggingNodeIdsRef: React.MutableRefObject<Set<string>>;
   onSend: (cmd: Parameters<Connection["send"]>[0]) => void;
   onSystemChange: (s: SystemState) => void;
@@ -134,7 +133,6 @@ interface WorkspaceProps {
   onPlayInput: (nodeId: string, playing: boolean) => void;
   onListenOutput: (nodeId: string) => void;
   onChangeBufferMs: (ms: number) => void;
-  onDismissError: () => void;
 }
 
 function FlowWorkspace({
@@ -147,7 +145,6 @@ function FlowWorkspace({
   bufferMs,
   stats,
   player,
-  error,
   draggingNodeIdsRef,
   onSend,
   onSystemChange,
@@ -157,7 +154,6 @@ function FlowWorkspace({
   onPlayInput,
   onListenOutput,
   onChangeBufferMs,
-  onDismissError,
 }: WorkspaceProps) {
   const reactFlow = useReactFlow<PedalFlowNode, CableFlowEdge>();
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
@@ -183,7 +179,9 @@ function FlowWorkspace({
   const isCaptiveLaunch = useMemo(() => new URLSearchParams(window.location.search).has("wifi"), []);
   const [browserOpen, setBrowserOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(isCaptiveLaunch);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>(isCaptiveLaunch ? "wifi" : "general");
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategory | undefined>(
+    isCaptiveLaunch ? "wifi" : undefined,
+  );
   const [modModal, setModModal] = useState<{ nodeId: string; readOnly: boolean } | null>(null);
   const metricsDebug = useMemo(
     () => Boolean(system?.developer.metrics) || hasDebugQueryParam(),
@@ -784,7 +782,7 @@ function FlowWorkspace({
   );
 
   return (
-    <div className="app-shell" data-theme="dark">
+    <>
       <TopBar
         state={state}
         graph={graph}
@@ -793,7 +791,7 @@ function FlowWorkspace({
         debug={metricsDebug}
         hasRollback={Boolean(system?.update.rollback)}
         onOpenSettings={() => {
-          setSettingsTab(system?.update.rollback ? "system" : "general");
+          setSettingsCategory(system?.update.rollback ? "update" : undefined);
           setSettingsOpen(true);
         }}
       />
@@ -988,7 +986,7 @@ function FlowWorkspace({
         <SettingsModal
           bufferSize={state.buffer_size}
           system={system}
-          initialTab={settingsTab}
+          initialCategory={settingsCategory}
           isCaptiveLaunch={isCaptiveLaunch}
           onChangeBufferSize={(size) => onSend({ t: "set_buffer_size", size })}
           onSystemChange={onSystemChange}
@@ -1012,17 +1010,12 @@ function FlowWorkspace({
             onApplyPreset={onApplyPreset}
           />
         )}
-
-      {error && (
-        <div className="error-toast" role="alert" onClick={onDismissError}>
-          {error}
-        </div>
-      )}
-    </div>
+    </>
   );
 }
 
-export default function App() {
+function AppContent() {
+  const toast = useToast();
   const isKiosk = useMemo(
     () => new URLSearchParams(window.location.search).has("kiosk") && window.parent !== window,
     [],
@@ -1033,7 +1026,6 @@ export default function App() {
   const [systemState, setSystemState] = useState<SystemState | null>(null);
   const [connected, setConnected] = useState(false);
   const [synced, setSynced] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<PlayerStats | null>(null);
   const [listeningOutId, setListeningOutId] = useState<string | null>(null);
   const [bufferMs, setBufferMs] = useState(150);
@@ -1049,16 +1041,20 @@ export default function App() {
     new Map(),
   );
   const rafRef = useRef<number | null>(null);
-  const errorTimerRef = useRef<number | null>(null);
+  const lastToastRef = useRef<{ message: string; at: number } | null>(null);
 
-  const showError = useCallback((message: string) => {
-    if (errorTimerRef.current !== null) clearTimeout(errorTimerRef.current);
-    setError(message);
-    errorTimerRef.current = window.setTimeout(() => {
-      setError(null);
-      errorTimerRef.current = null;
-    }, 5000);
-  }, []);
+  const showError = useCallback(
+    (message: string) => {
+      const now = Date.now();
+      const last = lastToastRef.current;
+      if (last && last.message === message && now - last.at < 5000) {
+        return;
+      }
+      lastToastRef.current = { message, at: now };
+      toast(message, "warn");
+    },
+    [toast],
+  );
 
   useEffect(() => {
     player.current.onStats = setStats;
@@ -1109,7 +1105,6 @@ export default function App() {
     }
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-      if (errorTimerRef.current !== null) clearTimeout(errorTimerRef.current);
       tapDebug.destroy();
       tapDebugRef.current = null;
       c.close();
@@ -1257,36 +1252,49 @@ export default function App() {
 
   if (!state || !graph) {
     return (
-      <div className="loading">
-        {connected ? "読み込み中…" : "サーバーに接続しています…"}
+      <div className="nui-app" data-theme="dark">
+        <LoadingState
+          fill
+          message={connected ? "読み込み中…" : "サーバーに接続しています…"}
+        />
       </div>
     );
   }
 
   return (
-    <ReactFlowProvider>
-      <FlowWorkspace
-        state={state}
-        graph={graph}
-        status={status}
-        system={systemState}
-        connected={connected}
-        listeningOutId={listeningOutId}
-        bufferMs={bufferMs}
-        stats={stats}
-        player={player.current}
-        error={error}
-        draggingNodeIdsRef={draggingNodeIdsRef}
-        onSend={send}
-        onSystemChange={setSystemState}
-        onChangeParam={handleChangeParam}
-        onDraggingParam={handleDraggingParam}
-        onApplyPreset={handleApplyPreset}
-        onPlayInput={playInput}
-        onListenOutput={(id) => void toggleListenOutput(id)}
-        onChangeBufferMs={handleChangeBufferMs}
-        onDismissError={() => setError(null)}
-      />
-    </ReactFlowProvider>
+    <div className="nui-app" data-theme="dark">
+      <ReactFlowProvider>
+        <FlowWorkspace
+          state={state}
+          graph={graph}
+          status={status}
+          system={systemState}
+          connected={connected}
+          listeningOutId={listeningOutId}
+          bufferMs={bufferMs}
+          stats={stats}
+          player={player.current}
+          draggingNodeIdsRef={draggingNodeIdsRef}
+          onSend={send}
+          onSystemChange={setSystemState}
+          onChangeParam={handleChangeParam}
+          onDraggingParam={handleDraggingParam}
+          onApplyPreset={handleApplyPreset}
+          onPlayInput={playInput}
+          onListenOutput={(id) => void toggleListenOutput(id)}
+          onChangeBufferMs={handleChangeBufferMs}
+        />
+      </ReactFlowProvider>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <NuageUIProvider>
+      <ToastProvider duration={5000}>
+        <AppContent />
+      </ToastProvider>
+    </NuageUIProvider>
   );
 }

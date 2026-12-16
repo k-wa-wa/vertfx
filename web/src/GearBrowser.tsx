@@ -1,3 +1,4 @@
+import { BackButton, Card, Chip, EmptyState, Grid, ListItem, ListSection, Modal, SearchField } from "@nuage/ui";
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Catalog, Product } from "./api";
 import { formatIrName, getCabSkin, getGearDisplayName, getGearShelfSubtitle } from "./gearLooks";
@@ -115,8 +116,12 @@ function ProductTile({
   onClick: () => void;
 }) {
   return (
-    <button type="button" className="gear-tile" onClick={onClick}>
-      {countBadge && <span className="gear-tile-badge">{countBadge}</span>}
+    <button type="button" className="gear-tile nui-pressable" onClick={onClick}>
+      {countBadge && (
+        <Chip tone="accent" className="gear-tile-badge">
+          {countBadge}
+        </Chip>
+      )}
       <GearPreview product={product} stageW={stageW} stageH={stageH} />
       <div className="gear-tile-info">
         <div className="gear-tile-name">{title}</div>
@@ -239,86 +244,72 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
     });
   }, [availableProducts, trimmedQuery]);
 
+  const modalTitle =
+    activeGroup && !trimmedQuery ? (
+      <span className="gear-modal-title">
+        <BackButton onClick={() => setActiveGroupPrefix(null)} />
+        <span>{activeGroup.rule.title}</span>
+      </span>
+    ) : (
+      "機材を追加"
+    );
+
   return (
-    <div className="browser-backdrop" onClick={onClose}>
-      <div
-        className="browser-sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-label="機材を追加"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="browser-head">
-          <div className="browser-title-row">
-            <div className="browser-title-left">
-              {activeGroup && !trimmedQuery && (
-                <button
-                  type="button"
-                  className="browser-back"
-                  onClick={() => setActiveGroupPrefix(null)}
-                >
-                  ← 戻る
-                </button>
-              )}
-              <h2>{activeGroup && !trimmedQuery ? activeGroup.rule.title : "機材を追加"}</h2>
-            </div>
-            <button type="button" className="icon-close" onClick={onClose} aria-label="閉じる">
-              ✕
-            </button>
-          </div>
-          <div className="browser-search-wrap">
-            <input
-              type="search"
-              className="browser-search"
-              placeholder="名前や種類で検索…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
+    <Modal open size="lg" onClose={onClose} title={modalTitle}>
+      <div className="gear-browser-body">
+        <div className="gear-browser-search">
+          <SearchField
+            value={query}
+            onChange={setQuery}
+            placeholder="名前や種類で検索…"
+          />
         </div>
 
-        <div className="browser-scroll" ref={scrollRef}>
+        <div className="gear-browser-scroll nui-scroll" ref={scrollRef}>
           {trimmedQuery ? (
             searchResults.length === 0 ? (
-              <div className="browser-empty">一致する機材がない。</div>
+              <EmptyState>一致する機材がない。</EmptyState>
             ) : (
-              <div className="browser-search-grid">
-                {searchResults.map((p) => (
-                  <ProductTile
-                    key={p.id}
-                    product={p}
-                    title={getGearDisplayName(p)}
-                    subtitle={getGearShelfSubtitle(p)}
-                    onClick={() => onSelect(p.id)}
-                  />
-                ))}
+              <div className="gear-search-wrap">
+                <Grid minColWidth={140} gap="sm">
+                  {searchResults.map((p) => (
+                    <Card
+                      key={p.id}
+                      interactive
+                      padding="sm"
+                      className="gear-search-card"
+                      onClick={() => onSelect(p.id)}
+                    >
+                      <GearPreview product={p} />
+                      <div className="gear-search-name">{getGearDisplayName(p)}</div>
+                      <div className="gear-search-sub">{getGearShelfSubtitle(p)}</div>
+                    </Card>
+                  ))}
+                </Grid>
               </div>
             )
           ) : activeGroup ? (
-            <div className="gear-group-list">
-              {activeGroup.items.map((p) => {
-                const formatted = activeGroup.rule.formatName
-                  ? activeGroup.rule.formatName(p.name)
-                  : p.name;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className="gear-group-row"
-                    onClick={() => onSelect(p.id)}
-                  >
-                    <div className="gear-group-thumb">
-                      <GearPreview product={p} stageW={44} stageH={44} align="center" />
-                    </div>
-                    <div className="gear-group-text">
-                      <div className="gear-group-name">{formatted}</div>
-                      {formatted !== p.name && (
-                        <div className="gear-group-raw">{p.name}</div>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
+            <div className="gear-group-wrap">
+              <ListSection className="gear-group-section">
+                {activeGroup.items.map((p) => {
+                  const formatted = activeGroup.rule.formatName
+                    ? activeGroup.rule.formatName(p.name)
+                    : p.name;
+                  return (
+                    <ListItem
+                      key={p.id}
+                      start={
+                        <div className="gear-group-thumb">
+                          <GearPreview product={p} stageW={44} stageH={44} align="center" />
+                        </div>
+                      }
+                      title={formatted}
+                      subtitle={formatted !== p.name ? p.name : undefined}
+                      onClick={() => onSelect(p.id)}
+                    />
+                  );
+                })}
+              </ListSection>
             </div>
           ) : (
             <div className="browser-shelves">
@@ -387,6 +378,6 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
           )}
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
