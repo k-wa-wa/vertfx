@@ -23,7 +23,7 @@ jobs:
       image: ghcr.io/${{ github.repository }}-storybook
 
   preview-pr:
-    name: Build and Push PR Preview Gallery
+    name: Build and Push PR Preview
     runs-on: ubuntu-latest
     # GITHUB_TOKEN で自動付与された preview ラベルは pull_request: labeled を発火しないため、
     # opened / synchronize / reopened も通した上で先頭ステップで auto-preview-label の完了とラベル有無を確認する。
@@ -91,7 +91,7 @@ jobs:
           fi
 
           if [ "$has_preview" = "true" ]; then
-            echo "preview ラベルを確認したためプレビューギャラリーを生成する。"
+            echo "preview ラベルを確認したため本体と比較ギャラリーをビルドする。"
             echo "should_run=true" >> "$GITHUB_OUTPUT"
           else
             echo "preview ラベルが付与されていないためスキップする。"
@@ -192,14 +192,9 @@ jobs:
               --title "vertfx · PR #${PR_NUMBER}"
           fi
 
-      - name: Prepare prebuilt Docker context
+      - name: Combine app and preview Docker stages
         if: steps.preview-gate.outputs.should_run == 'true'
-        run: |
-          set -euo pipefail
-          mkdir -p .work/image-ctx
-          cp .work/head/storybook-report/nginx.conf .work/image-ctx/nginx.conf
-          cp -r .work/head/web/storybook-static .work/image-ctx/storybook-static
-          cp -r .work/gallery .work/image-ctx/gallery
+        run: cat .work/head/Dockerfile .work/head/storybook-report/Dockerfile.prebuilt > .work/Dockerfile.preview
 
       - name: Set up Docker Buildx
         if: steps.preview-gate.outputs.should_run == 'true'
@@ -224,8 +219,13 @@ jobs:
         if: steps.preview-gate.outputs.should_run == 'true'
         uses: docker/build-push-action@v5
         with:
-          context: .work/image-ctx
-          file: .work/head/storybook-report/Dockerfile.prebuilt
+          context: .work/head
+          file: .work/Dockerfile.preview
+          build-contexts: |
+            storybook=.work/head/web/storybook-static
+            gallery=.work/gallery
+          # master の本体ビルドと同じキャッシュを参照し、PR ごとの保存で容量を圧迫しないようにする。
+          cache-from: type=gha
           push: false
           load: true
           tags: ${{ steps.tags.outputs.tags }}
@@ -299,6 +299,22 @@ jobs:
           TRIVY_SKIP_DB_UPDATE: "true"
           TRIVY_SKIP_JAVA_DB_UPDATE: "true"
 
+      - name: Smoke test both preview servers
+        if: steps.preview-gate.outputs.should_run == 'true'
+        env:
+          IMAGE: ${{ steps.tags.outputs.primary_tag }}
+        run: |
+          set -euo pipefail
+          trap 'docker logs app; docker logs report; docker rm -f app report' EXIT
+          docker run -d --name app --user 10001:10001 --read-only --tmpfs /tmp \
+            -p 127.0.0.1:8787:8787 -e VERTFX_WIFI_FAKE=ap -e VERTFX_SYSTEM_FAKE=1 \
+            -e VERTFX_STATE_DIR=/tmp/vertfx-state --entrypoint /usr/local/bin/vertfx "$IMAGE" serve
+          docker run -d --name report --read-only --tmpfs /tmp -p 127.0.0.1:8080:8080 "$IMAGE"
+          curl -fsS --retry 5 --retry-all-errors http://127.0.0.1:8787/api/state | jq -e '.graph.nodes' >/dev/null
+          curl -fsS http://127.0.0.1:8787/ >/dev/null
+          curl -fsS http://127.0.0.1:8080/storybook/ >/dev/null
+          curl -fsS http://127.0.0.1:8080/gallery/ >/dev/null
+
       - name: Log in to GitHub Container Registry
         if: steps.preview-gate.outputs.should_run == 'true'
         uses: docker/login-action@v3
@@ -352,18 +368,19 @@ jobs:
 
           VIS_NOTE=""
           if [ "$PKG_VISIBILITY" != "public" ]; then
-            VIS_NOTE=$'\n> [!WARNING]\n> GHCR パッケージ `vertfx-storybook` の公開範囲が `'${PKG_VISIBILITY}'` である。クラスタから認証なしで pull できるよう GitHub Packages 設定で `public` へ切り替えること。'
+            printf -v VIS_NOTE "\n> [!WARNING]\n> GHCR パッケージ \`vertfx-storybook\` の公開範囲が \`%s\` である。クラスタから認証なしで pull できるよう GitHub Packages 設定で \`public\` へ切り替えること。" "$PKG_VISIBILITY"
           fi
 
           COMMENT_BODY=$(cat <<EOF
           ${MARKER}
-          ### 📸 Storybook 比較ギャラリー・プレビュー
+          ### vertfx PR プレビュー
+          - **本体**: https://vertfx-pr-${PR_NUMBER}.wpcapp.net/
           - **ギャラリー**: https://vertfx-pr-${PR_NUMBER}.wpcapp.net/gallery/
           - **Storybook**: https://vertfx-pr-${PR_NUMBER}.wpcapp.net/storybook/
           - **比較サマリ**: Changed \`${CHANGED}\` / Added \`${ADDED}\` / Removed \`${REMOVED}\` / Flaky \`${FLAKY}\` / Unchanged \`${UNCHANGED}\`
           - **イメージ**: \`ghcr.io/${{ github.repository }}-storybook:pr-${PR_NUMBER}\`
 
-          ※ \`nuage-cluster\` 側の ApplicationSet 構築前は、URL への疎通より先にイメージ公開と PR コメントまでが反映される。${VIS_NOTE}
+          ※ イメージ公開後、プレビューの更新には数分かかる。配線や設定は本体の Pod が入れ替わると初期化される。${VIS_NOTE}
           EOF
           )
 

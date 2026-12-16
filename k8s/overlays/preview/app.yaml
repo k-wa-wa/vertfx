@@ -1,0 +1,104 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vertfx-app
+  labels:
+    app: vertfx-app
+  annotations:
+    # PR ごとの確認用の単一構成であるため、HA（replicas >= 2 / PDB 等）検査を除外する。
+    nuage.io/ignore-ha: "true"
+    keel.sh/policy: "force"
+    keel.sh/trigger: "poll"
+    keel.sh/pollSchedule: "@every 2m"
+    keel.sh/matchTag: "true"
+    keel.sh/monitorContainers: "^vertfx$"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: vertfx-app
+  template:
+    metadata:
+      labels:
+        app: vertfx-app
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vertfx
+          image: ghcr.io/k-wa-wa/vertfx-storybook:latest
+          command: ["/usr/local/bin/vertfx", "serve"]
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8787
+              protocol: TCP
+          env:
+            - name: VERTFX_LISTEN
+              value: "0.0.0.0:8787"
+            - name: VERTFX_GRAPH
+              value: "/tmp/graph.json"
+            - name: VERTFX_STATE_DIR
+              value: "/tmp/vertfx-state"
+            - name: VERTFX_WIFI_FAKE
+              value: "ap"
+            - name: VERTFX_SYSTEM_FAKE
+              value: "1"
+          readinessProbe:
+            httpGet:
+              path: /api/state
+              port: 8787
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /api/state
+              port: 8787
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "128Mi"
+            limits:
+              cpu: "1000m"
+              memory: "512Mi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vertfx-app
+  labels:
+    app: vertfx-app
+spec:
+  type: ClusterIP
+  selector:
+    app: vertfx-app
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80
+      targetPort: 8787
