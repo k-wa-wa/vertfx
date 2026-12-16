@@ -300,6 +300,15 @@
     if (unchanged.length > 0) summaryParts.push("<span>変更なし " + unchanged.length + "</span>");
     if (summaryParts.length === 0) summaryParts.push("<span>該当 0</span>");
     if (data.emptyBase) summaryParts.push("<span>比較元なし</span>");
+    if (data.browserMismatch) {
+      summaryParts.push(
+        "<span>ブラウザ版不一致 (" +
+          esc(data.browserMismatch.base) +
+          " / " +
+          esc(data.browserMismatch.head) +
+          ")</span>",
+      );
+    }
 
     html += '<p class="gal-summary-line">' + summaryParts.join('<span class="gal-sep"> · </span>') + "</p>";
 
@@ -375,15 +384,6 @@
     if (data.browser?.version) line1.push("Chromium " + data.browser.version);
 
     const notes = [];
-    if (data.browserMismatch) {
-      notes.push(
-        "ブラウザ版の不一致を検知: base (" +
-          data.browserMismatch.base +
-          ") / head (" +
-          data.browserMismatch.head +
-          ")",
-      );
-    }
     if (data.mode === "compare" && data.flakeCheck === false) {
       notes.push("揺れ検知（2回目再撮影）は未実施（比較元 Storybook が未指定）");
     }

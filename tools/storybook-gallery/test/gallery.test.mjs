@@ -421,6 +421,17 @@ test(
         });
         assert.ok(layout.headerHeight <= 844 / 3, `headerHeight=${layout.headerHeight} should be <= ${844 / 3}`);
         assert.ok(layout.imgTop < 844, `first image top=${layout.imgTop} should be visible in 844px viewport`);
+
+        // browserMismatch が設定されている場合は件数行に表示され、フッターには出ない
+        await page.evaluate(() => {
+          const orig = window.__GALLERY_DATA__;
+          window.__GALLERY_DATA__ = { ...orig, browserMismatch: { base: "158.0.0.1", head: "159.0.0.0" } };
+        });
+        await page.addScriptTag({ path: path.join(TOOL_DIR, "template/app.js") });
+        const mismatchSummary = await page.locator(".gal-summary-line").textContent();
+        const mismatchFooter = await page.locator(".gal-footer").textContent();
+        assert.equal(mismatchSummary.includes("ブラウザ版不一致 (158.0.0.1 / 159.0.0.0)"), true);
+        assert.equal(mismatchFooter.includes("ブラウザ版"), false);
       } finally {
         await galBrowser.close();
         await galSrv.close();
