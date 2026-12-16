@@ -12,7 +12,7 @@ import {
   Stack,
 } from "@nuage/ui";
 import { Check } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   applySystemUpdate,
   checkSystemUpdates,
@@ -66,6 +66,19 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const selectedChannelId = system?.developer.channel ?? "";
+  const channels = system?.update.channels ?? [];
+  const selectedChannel = channels.find((c) => c.id === selectedChannelId) ?? null;
+  const updatePhase = system?.update.status.state ?? "idle";
+  const isUpdating = updatePhase === "running" || updatePhase === "rebooting";
+  const isUpdateAvailable = isSystemUpdateAvailable(system);
+
+  useEffect(() => {
+    if (confirmOpen && (!selectedChannel || !isUpdateAvailable || isUpdating)) {
+      setConfirmOpen(false);
+    }
+  }, [confirmOpen, selectedChannel, isUpdateAvailable, isUpdating]);
+
   if (!system) {
     if (systemError) {
       return (
@@ -86,13 +99,7 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
     return <LoadingState fill message="システムの状態を読み込んでいる…" />;
   }
 
-  const updatePhase = system.update.status.state ?? "idle";
-  const isUpdating = updatePhase === "running" || updatePhase === "rebooting";
-  const selectedChannelId = system.developer.channel;
-  const channels = system.update.channels;
-  const selectedChannel = channels.find((c) => c.id === selectedChannelId) ?? null;
   const hasChecked = system.update.last_checked_at != null;
-  const isUpdateAvailable = isSystemUpdateAvailable(system);
 
   // 「更新を確認」前でもいま選ばれているチャンネルが選択肢に出るようにする
   const channelOptions: { id: string; label: string }[] = [
@@ -330,7 +337,7 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
       </ListRadioGroup>
 
       <Modal
-        open={confirmOpen && Boolean(selectedChannel)}
+        open={confirmOpen && Boolean(selectedChannel) && isUpdateAvailable && !isUpdating}
         onClose={() => setConfirmOpen(false)}
         title="更新の確認"
         size="sm"
@@ -344,7 +351,7 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
             <Button
               variant="primary"
               loading={busy}
-              disabled={!system.update.available}
+              disabled={!system.update.available || !isUpdateAvailable || isUpdating}
               onClick={() => void handleApply()}
             >
               更新して再起動する
