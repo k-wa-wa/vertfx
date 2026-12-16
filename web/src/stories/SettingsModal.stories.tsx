@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useEffect, useState } from "react";
-import { userEvent, within } from "storybook/test";
+import { expect, userEvent, within } from "storybook/test";
 import type { SystemState } from "../api";
 import { SettingsModal, type SettingsCategory } from "../SettingsModal";
 import {
@@ -24,12 +24,14 @@ function SettingsHarness({
   initialSystem,
   initialCategory,
   isCaptiveLaunch = false,
+  isKiosk = false,
   failWifiFetch = false,
 }: {
   bufferSize?: number;
   initialSystem: SystemState | null;
   initialCategory?: SettingsCategory;
   isCaptiveLaunch?: boolean;
+  isKiosk?: boolean;
   failWifiFetch?: boolean;
 }) {
   const [size, setSize] = useState(bufferSize);
@@ -60,6 +62,7 @@ function SettingsHarness({
       system={system}
       initialCategory={initialCategory}
       isCaptiveLaunch={isCaptiveLaunch}
+      isKiosk={isKiosk}
       onChangeBufferSize={setSize}
       onSystemChange={setSystem}
       onClose={noop}
@@ -252,10 +255,29 @@ export const UpdateConfirmModal: Story = {
   },
 };
 
+async function checkScreenExamples({ args }: { args: { isKiosk?: boolean } }) {
+  const body = within(document.body);
+  await body.findByText("SSH を許可");
+  if (args.isKiosk) {
+    await expect(body.queryByText("画面の見本")).toBeNull();
+  }
+  for (const name of ["Storybook", "画面ギャラリー"]) {
+    if (args.isKiosk) {
+      await expect(body.queryByRole("link", { name })).toBeNull();
+      continue;
+    }
+    const link = await body.findByRole("link", { name });
+    await expect(link).toHaveAttribute("target", "_blank");
+    await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  }
+}
+
 export const DeveloperNormal: Story = {
+  play: checkScreenExamples,
   name: "開発者設定 / 通常（SSH 有効）",
   args: {
     initialCategory: "developer",
+    isKiosk: false,
     initialSystem: SYSTEM_LATEST,
   },
   parameters: {
@@ -266,14 +288,25 @@ export const DeveloperNormal: Story = {
 };
 
 export const DeveloperSshUnavailable: Story = {
+  play: checkScreenExamples,
   name: "開発者設定 / SSH 利用不可",
   args: {
     initialCategory: "developer",
+    isKiosk: false,
     initialSystem: SYSTEM_SSH_UNAVAILABLE,
   },
   parameters: {
     msw: {
       handlers: createApiHandlers({ system: SYSTEM_SSH_UNAVAILABLE, wifi: WIFI_AP }),
     },
+  },
+};
+
+export const DeveloperKiosk: Story = {
+  play: checkScreenExamples,
+  name: "開発者設定 / kiosk（画面の見本なし）",
+  args: {
+    initialCategory: "developer",
+    isKiosk: true,
   },
 };

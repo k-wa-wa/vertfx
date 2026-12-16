@@ -178,6 +178,18 @@ async function captureSingleTask(browser, baseUrl, port, outDir, locale, timezon
   });
 
   await context.addInitScript(() => {
+    // smooth は撮影時の animations: "disabled" でも止まらない。
+    // 追加直後の文字のレイアウトを確定させてフォントの読み込みを開始し、
+    // 代替フォントで測った位置に止まらないよう、読み込み後に一度で移動する。
+    const scrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (options) {
+      if (options?.behavior !== "smooth") return scrollIntoView.call(this, options);
+      this.getBoundingClientRect();
+      return document.fonts.ready.then(() =>
+        scrollIntoView.call(this, { ...options, behavior: "instant" }),
+      );
+    };
+
     const OrigWebSocket = window.WebSocket;
     window.__CAPTURED_WS_ATTEMPTS__ = [];
     window.WebSocket = function GuardedWebSocket(url) {

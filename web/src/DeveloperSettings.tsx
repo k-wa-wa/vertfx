@@ -1,8 +1,15 @@
-import { Alert, Button, ListItem, ListSection, LoadingState, Toggle } from "@nuage/ui";
+import { Alert, Button, ListItem, ListSection, LoadingState, NuageProvider, Toggle } from "@nuage/ui";
+import { ExternalLink } from "lucide-react";
 import { useState } from "react";
 import { updateDeveloperSettings, type SystemState } from "./api";
 
+const SCREEN_EXAMPLES = [
+  { title: "Storybook", href: "https://vertfx-demo.wpcapp.net/storybook/" },
+  { title: "画面ギャラリー", href: "https://vertfx-demo.wpcapp.net/gallery/" },
+];
+
 interface Props {
+  isKiosk: boolean;
   system: SystemState | null;
   systemError: string | null;
   onRetrySystem: () => void;
@@ -10,6 +17,7 @@ interface Props {
 }
 
 export function DeveloperSettings({
+  isKiosk,
   system,
   systemError,
   onRetrySystem,
@@ -117,6 +125,26 @@ export function DeveloperSettings({
           }
         />
       </ListSection>
+
+      {!isKiosk && (
+        <ListSection
+          title="画面の見本"
+          footer="master の公開版を新しいタブで開く。AP モードなどでインターネットに接続できないときは開けない。"
+        >
+          <NuageProvider
+            renderLink={(props) => <a {...props} target="_blank" rel="noopener noreferrer" />}
+          >
+            {SCREEN_EXAMPLES.map(({ title, href }) => (
+              <ListItem
+                key={href}
+                title={title}
+                href={href}
+                end={<ExternalLink size={16} aria-hidden="true" />}
+              />
+            ))}
+          </NuageProvider>
+        </ListSection>
+      )}
     </div>
   );
 }
