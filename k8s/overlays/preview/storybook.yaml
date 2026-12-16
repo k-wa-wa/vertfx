@@ -1,0 +1,92 @@
+# PR ごとの Storybook と比較ギャラリーを配信するプレビュー専用構成。
+# イメージタグ (:pr-<番号>) と Namespace / Ingress ホストは nuage-cluster の ApplicationSet で差し替える。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vertfx-storybook
+  labels:
+    app: vertfx-storybook
+  annotations:
+    nuage.io/ignore-ha: "true"
+    keel.sh/policy: "force"
+    keel.sh/trigger: "poll"
+    keel.sh/pollSchedule: "@every 2m"
+    keel.sh/matchTag: "true"
+    keel.sh/monitorContainers: "^vertfx-storybook$"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: vertfx-storybook
+  template:
+    metadata:
+      labels:
+        app: vertfx-storybook
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vertfx-storybook
+          image: ghcr.io/k-wa-wa/vertfx-storybook:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /gallery/
+              port: 8080
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /gallery/
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "32Mi"
+            limits:
+              cpu: "100m"
+              memory: "64Mi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vertfx-storybook
+  labels:
+    app: vertfx-storybook
+spec:
+  type: ClusterIP
+  selector:
+    app: vertfx-storybook
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80
+      targetPort: 8080

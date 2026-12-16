@@ -1,0 +1,91 @@
+name: Auto Preview Label
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  pull-requests: write
+
+concurrency:
+  group: auto-preview-label-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  manage-preview-label:
+    # 外部フォークからの PR は書き込みトークンが付与されず対象外のためスキップする
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Manage preview label based on actor trust
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const trustedUsers = ['k-wa-wa', 'bot-wa-wa'];
+            const renovateBot = 'renovate[bot]';
+            const allowedRenovateActors = [...trustedUsers, renovateBot];
+
+            const payloadPr = context.payload.pull_request;
+            const prAuthor = payloadPr.user.login;
+            const eventActor = context.actor;
+
+            const { owner, repo } = context.repo;
+            const issue_number = payloadPr.number;
+
+            const isSameRepoNonFork = (headRepo) =>
+              Boolean(headRepo && headRepo.full_name === `${owner}/${repo}` && !headRepo.fork);
+
+            // 信頼済みユーザーによる PR、または同一リポジトリ非フォークの renovate[bot] PR を許可する
+            const isTrustedUserPr = trustedUsers.includes(prAuthor) && trustedUsers.includes(eventActor);
+            const isTrustedRenovatePr =
+              isSameRepoNonFork(payloadPr.head.repo) &&
+              prAuthor === renovateBot &&
+              allowedRenovateActors.includes(eventActor);
+
+            if (isTrustedUserPr || isTrustedRenovatePr) {
+              const { data: pr } = await github.rest.pulls.get({
+                owner,
+                repo,
+                pull_number: issue_number,
+              });
+
+              if (pr.head.sha !== payloadPr.head.sha) {
+                console.log(`Skipping preview label addition: PR head has moved from ${payloadPr.head.sha} to ${pr.head.sha}.`);
+                return;
+              }
+
+              // API レスポンス側でも renovate[bot] PR が同一リポジトリ非フォークであることを再確認する
+              if (!isTrustedUserPr && !isSameRepoNonFork(pr.head.repo)) {
+                console.log(`Skipping preview label addition: PR head repo is not a non-fork branch of ${owner}/${repo}.`);
+                return;
+              }
+
+              const hasPreviewLabel = pr.labels.some(l => l.name === 'preview');
+              if (!hasPreviewLabel) {
+                console.log(`Adding preview label (Author: ${prAuthor}, Actor: ${eventActor})`);
+                await github.rest.issues.addLabels({
+                  owner,
+                  repo,
+                  issue_number,
+                  labels: ['preview'],
+                });
+              } else {
+                console.log('Preview label already present.');
+              }
+            } else {
+              try {
+                await github.rest.issues.removeLabel({
+                  owner,
+                  repo,
+                  issue_number,
+                  name: 'preview',
+                });
+                console.log(`Removed preview label due to untrusted activity (Author: ${prAuthor}, Actor: ${eventActor})`);
+              } catch (error) {
+                if (error.status === 404) {
+                  console.log(`Untrusted PR activity (Author: ${prAuthor}, Actor: ${eventActor}). Preview label not present.`);
+                } else {
+                  throw error;
+                }
+              }
+            }

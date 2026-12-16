@@ -99,7 +99,16 @@
               python
             ]
             # cpal は Linux で ALSA を使う
-            ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.alsa-lib ];
+            # Storybook 撮影（Playwright）は Linux で nixpkgs の Chromium を使う
+            ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+              pkgs.alsa-lib
+              pkgs.chromium
+            ];
+
+            shellHook = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+              export PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="''${PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH:-${pkgs.chromium}/bin/chromium}"
+              export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD="''${PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD:-1}"
+            '';
           };
         }
       );

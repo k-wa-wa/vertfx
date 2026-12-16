@@ -104,6 +104,12 @@ enum Cmd {
     /// 更新後の初回起動で HTTP 応答を確認し、無応答なら前の世代へ戻す（systemd 用）
     #[command(hide = true)]
     OtaBootGuard,
+    /// 同梱 CC0 IR のみから組み立てたカタログ JSON を標準出力へ出す（Storybook 用）
+    #[command(hide = true)]
+    Catalog {
+        #[arg(long, env = "VERTFX_IRS", default_value = "resources/irs")]
+        irs: PathBuf,
+    },
 }
 
 fn main() -> Result<()> {
@@ -167,5 +173,9 @@ fn main() -> Result<()> {
         Cmd::SystemSshSync => ops::run_ssh_sync(&SystemConfig::from_env(None)),
         Cmd::OtaApply => ops::run_ota_apply(&SystemConfig::from_env(None)),
         Cmd::OtaBootGuard => ops::run_ota_boot_guard(&SystemConfig::from_env(None)),
+        Cmd::Catalog { irs } => {
+            print!("{}", app::catalog_json(&irs)?);
+            Ok(())
+        }
     }
 }

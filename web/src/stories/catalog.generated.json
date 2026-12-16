@@ -1,0 +1,1897 @@
+{
+  "genres": [
+    {
+      "id": "io",
+      "name": "入出力"
+    },
+    {
+      "id": "drive",
+      "name": "歪み"
+    },
+    {
+      "id": "amp",
+      "name": "アンプ"
+    },
+    {
+      "id": "cab",
+      "name": "キャビネット"
+    },
+    {
+      "id": "space",
+      "name": "空間系"
+    },
+    {
+      "id": "routing",
+      "name": "ルーティング"
+    }
+  ],
+  "products": [
+    {
+      "genre": "io",
+      "id": "input",
+      "name": "入力",
+      "params": [
+        {
+          "advanced": false,
+          "default": 0.0,
+          "display": "db",
+          "id": "input_db",
+          "label": "入力レベル",
+          "max": 18.0,
+          "min": -24.0,
+          "scale": "linear",
+          "unit": "dB"
+        }
+      ],
+      "presets": [],
+      "subtitle": "WAV の音源か、オーディオインターフェースの入力チャンネル"
+    },
+    {
+      "genre": "io",
+      "id": "output",
+      "name": "出力",
+      "params": [
+        {
+          "advanced": false,
+          "default": 0.0,
+          "display": "db",
+          "id": "master_db",
+          "label": "マスター",
+          "max": 6.0,
+          "min": -40.0,
+          "scale": "linear",
+          "unit": "dB"
+        }
+      ],
+      "presets": [],
+      "subtitle": "ブラウザか、オーディオインターフェースの出力チャンネル · マスター・リミッター"
+    },
+    {
+      "genre": "drive",
+      "id": "bd2",
+      "knob_layout": "tri",
+      "knob_order": [
+        "level",
+        "gain",
+        "tone"
+      ],
+      "name": "BD-2",
+      "params": [
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "gain",
+          "label": "GAIN",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "tone",
+          "label": "TONE",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "level",
+          "label": "LEVEL",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": true,
+          "default": 18.0,
+          "display": "value",
+          "id": "tone_cap_nf",
+          "label": "トーン C15",
+          "max": 150.0,
+          "min": 10.0,
+          "scale": "linear",
+          "unit": "nF"
+        },
+        {
+          "advanced": true,
+          "default": 2.52e-9,
+          "display": "value",
+          "id": "diode_is",
+          "label": "ダイオード Is",
+          "max": 0.0001,
+          "min": 1e-20,
+          "scale": "log",
+          "unit": "A"
+        },
+        {
+          "advanced": true,
+          "default": 1.752,
+          "display": "value",
+          "id": "diode_n",
+          "label": "ダイオード n",
+          "max": 4.0,
+          "min": 1.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": true,
+          "default": 0.6,
+          "display": "value",
+          "id": "jfet_idss",
+          "label": "JFET IDSS",
+          "max": 10.0,
+          "min": 0.1,
+          "scale": "log",
+          "unit": "mA"
+        },
+        {
+          "advanced": true,
+          "default": 0.8,
+          "display": "value",
+          "id": "jfet_vp",
+          "label": "JFET |Vp|",
+          "max": 3.0,
+          "min": 0.2,
+          "scale": "linear",
+          "unit": "V"
+        }
+      ],
+      "presets": [
+        {
+          "label": "C15 18nF（純正）",
+          "values": {
+            "tone_cap_nf": 18.0
+          }
+        },
+        {
+          "label": "C15 33nF",
+          "values": {
+            "tone_cap_nf": 33.0
+          }
+        },
+        {
+          "label": "C15 68nF",
+          "values": {
+            "tone_cap_nf": 68.0
+          }
+        },
+        {
+          "label": "C15 86nF（Phat）",
+          "values": {
+            "tone_cap_nf": 86.0
+          }
+        },
+        {
+          "label": "C15 100nF",
+          "values": {
+            "tone_cap_nf": 100.0
+          }
+        },
+        {
+          "label": "1SS133（純正）",
+          "values": {
+            "diode_is": 2.52e-9,
+            "diode_n": 1.752
+          }
+        },
+        {
+          "label": "ゲルマ 1N34A",
+          "values": {
+            "diode_is": 1.4e-7,
+            "diode_n": 1.3
+          }
+        },
+        {
+          "label": "ショットキー",
+          "values": {
+            "diode_is": 4e-10,
+            "diode_n": 1.05
+          }
+        },
+        {
+          "label": "赤色 LED",
+          "values": {
+            "diode_is": 5e-18,
+            "diode_n": 2.0
+          }
+        },
+        {
+          "label": "J201（純正）",
+          "values": {
+            "jfet_idss": 0.6,
+            "jfet_vp": 0.8
+          }
+        },
+        {
+          "label": "2SK184-GR",
+          "values": {
+            "jfet_idss": 4.0,
+            "jfet_vp": 0.7
+          }
+        },
+        {
+          "label": "2N5457",
+          "values": {
+            "jfet_idss": 3.0,
+            "jfet_vp": 1.8
+          }
+        }
+      ],
+      "subtitle": "BOSS Blues Driver · WDF 回路モデル"
+    },
+    {
+      "dk_solver": true,
+      "genre": "drive",
+      "id": "ts808",
+      "knob_layout": "tri",
+      "knob_order": [
+        "drive",
+        "level",
+        "tone"
+      ],
+      "knob_ticks": "dots",
+      "name": "TS808",
+      "params": [
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "drive",
+          "label": "OVERDRIVE",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "tone",
+          "label": "TONE",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.7,
+          "display": "dial",
+          "id": "level",
+          "label": "LEVEL",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        }
+      ],
+      "presets": [],
+      "subtitle": "Ibanez Tube Screamer · DK 法の回路モデル"
+    },
+    {
+      "dk_solver": true,
+      "genre": "drive",
+      "id": "janray",
+      "knob_order": [
+        "volume",
+        "gain",
+        "bass",
+        "treble"
+      ],
+      "name": "Jan Ray",
+      "params": [
+        {
+          "advanced": false,
+          "default": 0.1,
+          "display": "dial",
+          "id": "volume",
+          "label": "VOLUME",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "treble",
+          "label": "TREBLE",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "bass",
+          "label": "BASS",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "gain",
+          "label": "GAIN",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        }
+      ],
+      "presets": [],
+      "preview_size": [
+        132,
+        236
+      ],
+      "subtitle": "Vemuram · DK 法の回路モデル"
+    },
+    {
+      "dk_solver": true,
+      "genre": "drive",
+      "id": "acbooster",
+      "knob_order": [
+        "gain",
+        "treble",
+        "volume",
+        "bass"
+      ],
+      "name": "AC Booster",
+      "params": [
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "gain",
+          "label": "GAIN",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "treble",
+          "label": "TREBLE",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.15,
+          "display": "dial",
+          "id": "volume",
+          "label": "VOLUME",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "bass",
+          "label": "BASS",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        }
+      ],
+      "presets": [],
+      "preview_size": [
+        132,
+        224
+      ],
+      "subtitle": "Xotic · DK 法の回路モデル"
+    },
+    {
+      "dk_solver": true,
+      "genre": "drive",
+      "id": "rcbooster",
+      "knob_order": [
+        "gain",
+        "treble",
+        "volume",
+        "bass"
+      ],
+      "name": "RC Booster",
+      "params": [
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "gain",
+          "label": "GAIN",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "treble",
+          "label": "TREBLE",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.15,
+          "display": "dial",
+          "id": "volume",
+          "label": "VOLUME",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "bass",
+          "label": "BASS",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        }
+      ],
+      "presets": [],
+      "preview_size": [
+        132,
+        224
+      ],
+      "subtitle": "Xotic · DK 法の回路モデル"
+    },
+    {
+      "dk_solver": true,
+      "genre": "drive",
+      "id": "bbpreamp",
+      "knob_order": [
+        "gain",
+        "treble",
+        "volume",
+        "bass"
+      ],
+      "name": "BB Preamp",
+      "params": [
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "gain",
+          "label": "GAIN",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "treble",
+          "label": "TREBLE",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "volume",
+          "label": "VOLUME",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "bass",
+          "label": "BASS",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        }
+      ],
+      "presets": [],
+      "preview_size": [
+        132,
+        224
+      ],
+      "subtitle": "Xotic · DK 法の回路モデル"
+    },
+    {
+      "dk_solver": true,
+      "face_title": "Stella",
+      "genre": "drive",
+      "id": "stella",
+      "knob_order": [
+        "volume",
+        "gain",
+        "treble",
+        "bass"
+      ],
+      "name": "Stella（推定）",
+      "params": [
+        {
+          "advanced": false,
+          "default": 0.35,
+          "display": "dial",
+          "id": "volume",
+          "label": "Volume",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "gain",
+          "label": "Gain",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "treble",
+          "label": "Treble",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "bass",
+          "label": "Bass",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        }
+      ],
+      "presets": [],
+      "preview_size": [
+        132,
+        224
+      ],
+      "subtitle": "Virtues Stella を想定した推定回路・RAT 系"
+    },
+    {
+      "dk_solver": true,
+      "face_title": "monica",
+      "genre": "drive",
+      "id": "monica",
+      "knob_layout": "tri",
+      "knob_order": [
+        "volume",
+        "gain",
+        "tone"
+      ],
+      "name": "monica（推定）",
+      "params": [
+        {
+          "advanced": false,
+          "default": 0.55,
+          "display": "dial",
+          "id": "volume",
+          "label": "Volume",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "tone",
+          "label": "Tone",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "gain",
+          "label": "Gain",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": true,
+          "default": 0.5,
+          "display": "dial",
+          "id": "low_boost",
+          "label": "Low Boost",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        }
+      ],
+      "presets": [],
+      "subtitle": "Virtues monica を想定した推定回路"
+    },
+    {
+      "dk_solver": true,
+      "genre": "drive",
+      "id": "zendrive",
+      "knob_order": [
+        "volume",
+        "gain",
+        "tone",
+        "voice"
+      ],
+      "name": "Zendrive",
+      "params": [
+        {
+          "advanced": false,
+          "default": 0.1,
+          "display": "dial",
+          "id": "volume",
+          "label": "Volume",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "gain",
+          "label": "Gain",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "tone",
+          "label": "Tone",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "voice",
+          "label": "Voice",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        }
+      ],
+      "presets": [],
+      "preview_size": [
+        132,
+        224
+      ],
+      "subtitle": "Hermida Audio · DK 法の回路モデル"
+    },
+    {
+      "dk_solver": true,
+      "face_title": "DUMBLOID",
+      "genre": "drive",
+      "id": "dumbloid",
+      "knob_order": [
+        "drive",
+        "accent",
+        "tone",
+        "volume"
+      ],
+      "name": "Dumbloid Special",
+      "params": [
+        {
+          "advanced": false,
+          "default": 0.025,
+          "display": "dial",
+          "id": "volume",
+          "label": "Volume",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "drive",
+          "label": "Drive",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "tone",
+          "label": "Tone",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "accent",
+          "label": "Accent",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.0,
+          "display": "switch",
+          "id": "jazz",
+          "label": "JAZZ",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        }
+      ],
+      "presets": [],
+      "preview_size": [
+        200,
+        160
+      ],
+      "subtitle": "Shin's Music · 互換基板の回路モデル"
+    },
+    {
+      "dk_solver": true,
+      "genre": "drive",
+      "id": "octavia",
+      "knob_order": [
+        "boost",
+        "volume"
+      ],
+      "name": "Octavia",
+      "params": [
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "boost",
+          "label": "BOOST",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "volume",
+          "label": "VOLUME",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        }
+      ],
+      "presets": [],
+      "subtitle": "Tycobrahe 系 · オクターブファズの回路モデル"
+    },
+    {
+      "dk_solver": true,
+      "genre": "drive",
+      "id": "bigmuff",
+      "knob_order": [
+        "volume",
+        "tone",
+        "sustain"
+      ],
+      "name": "Big Muff π",
+      "params": [
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "volume",
+          "label": "VOLUME",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "tone",
+          "label": "TONE",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "sustain",
+          "label": "SUSTAIN",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": true,
+          "default": 39.0,
+          "display": "value",
+          "id": "r2",
+          "label": "R2 入力",
+          "max": 220.0,
+          "min": 4.7,
+          "scale": "log",
+          "unit": "kΩ"
+        },
+        {
+          "advanced": true,
+          "default": 1.0,
+          "display": "value",
+          "id": "c1",
+          "label": "C1 入力",
+          "max": 22.0,
+          "min": 0.01,
+          "scale": "log",
+          "unit": "µF"
+        },
+        {
+          "advanced": true,
+          "default": 47.0,
+          "display": "value",
+          "id": "r14",
+          "label": "R14 バイアス",
+          "max": 470.0,
+          "min": 10.0,
+          "scale": "log",
+          "unit": "kΩ"
+        },
+        {
+          "advanced": true,
+          "default": 470.0,
+          "display": "value",
+          "id": "r9",
+          "label": "R9 帰還",
+          "max": 2200.0,
+          "min": 47.0,
+          "scale": "log",
+          "unit": "kΩ"
+        },
+        {
+          "advanced": true,
+          "default": 470.0,
+          "display": "value",
+          "id": "c10",
+          "label": "C10 帰還",
+          "max": 4700.0,
+          "min": 47.0,
+          "scale": "log",
+          "unit": "pF"
+        },
+        {
+          "advanced": true,
+          "default": 10.0,
+          "display": "value",
+          "id": "r13",
+          "label": "R13 コレクタ",
+          "max": 150.0,
+          "min": 2.2,
+          "scale": "log",
+          "unit": "kΩ"
+        },
+        {
+          "advanced": true,
+          "default": 100.0,
+          "display": "value",
+          "id": "r22",
+          "label": "R22 エミッタ",
+          "max": 1000.0,
+          "min": 10.0,
+          "scale": "log",
+          "unit": "Ω"
+        },
+        {
+          "advanced": true,
+          "default": 1.0,
+          "display": "value",
+          "id": "c4",
+          "label": "C4 結合",
+          "max": 10.0,
+          "min": 0.01,
+          "scale": "log",
+          "unit": "µF"
+        },
+        {
+          "advanced": true,
+          "default": 1.0,
+          "display": "value",
+          "id": "r23",
+          "label": "R23 SUSTAIN 下",
+          "max": 10.0,
+          "min": 0.1,
+          "scale": "log",
+          "unit": "kΩ"
+        },
+        {
+          "advanced": true,
+          "default": 100.0,
+          "display": "value",
+          "id": "c5",
+          "label": "C5 結合",
+          "max": 2200.0,
+          "min": 4.7,
+          "scale": "log",
+          "unit": "nF"
+        },
+        {
+          "advanced": true,
+          "default": 10.0,
+          "display": "value",
+          "id": "r19",
+          "label": "R19 入力",
+          "max": 100.0,
+          "min": 1.0,
+          "scale": "log",
+          "unit": "kΩ"
+        },
+        {
+          "advanced": true,
+          "default": 100.0,
+          "display": "value",
+          "id": "r20",
+          "label": "R20 バイアス",
+          "max": 1000.0,
+          "min": 10.0,
+          "scale": "log",
+          "unit": "kΩ"
+        },
+        {
+          "advanced": true,
+          "default": 470.0,
+          "display": "value",
+          "id": "r17",
+          "label": "R17 帰還",
+          "max": 2200.0,
+          "min": 47.0,
+          "scale": "log",
+          "unit": "kΩ"
+        },
+        {
+          "advanced": true,
+          "default": 470.0,
+          "display": "value",
+          "id": "c12",
+          "label": "C12 帰還",
+          "max": 4700.0,
+          "min": 47.0,
+          "scale": "log",
+          "unit": "pF"
+        },
+        {
+          "advanced": true,
+          "default": 1.0,
+          "display": "value",
+          "id": "c6",
+          "label": "C6 クリップ直列",
+          "max": 10.0,
+          "min": 0.01,
+          "scale": "log",
+          "unit": "µF"
+        },
+        {
+          "advanced": true,
+          "default": 10.0,
+          "display": "value",
+          "id": "r18",
+          "label": "R18 コレクタ",
+          "max": 150.0,
+          "min": 2.2,
+          "scale": "log",
+          "unit": "kΩ"
+        },
+        {
+          "advanced": true,
+          "default": 150.0,
+          "display": "value",
+          "id": "r21",
+          "label": "R21 エミッタ",
+          "max": 1000.0,
+          "min": 10.0,
+          "scale": "log",
+          "unit": "Ω"
+        },
+        {
+          "advanced": true,
+          "default": 100.0,
+          "display": "value",
+          "id": "c13",
+          "label": "C13 結合",
+          "max": 2200.0,
+          "min": 4.7,
+          "scale": "log",
+          "unit": "nF"
+        },
+        {
+          "advanced": true,
+          "default": 10.0,
+          "display": "value",
+          "id": "r12",
+          "label": "R12 入力",
+          "max": 100.0,
+          "min": 1.0,
+          "scale": "log",
+          "unit": "kΩ"
+        },
+        {
+          "advanced": true,
+          "default": 100.0,
+          "display": "value",
+          "id": "r16",
+          "label": "R16 バイアス",
+          "max": 1000.0,
+          "min": 10.0,
+          "scale": "log",
+          "unit": "kΩ"
+        },
+        {
+          "advanced": true,
+          "default": 470.0,
+          "display": "value",
+          "id": "r15",
+          "label": "R15 帰還",
+          "max": 2200.0,
+          "min": 47.0,
+          "scale": "log",
+          "unit": "kΩ"
+        },
+        {
+          "advanced": true,
+          "default": 470.0,
+          "display": "value",
+          "id": "c11",
+          "label": "C11 帰還",
+          "max": 4700.0,
+          "min": 47.0,
+          "scale": "log",
+          "unit": "pF"
+        },
+        {
+          "advanced": true,
+          "default": 1.0,
+          "display": "value",
+          "id": "c7",
+          "label": "C7 クリップ直列",
+          "max": 10.0,
+          "min": 0.01,
+          "scale": "log",
+          "unit": "µF"
+        },
+        {
+          "advanced": true,
+          "default": 10.0,
+          "display": "value",
+          "id": "r11",
+          "label": "R11 コレクタ",
+          "max": 150.0,
+          "min": 2.2,
+          "scale": "log",
+          "unit": "kΩ"
+        },
+        {
+          "advanced": true,
+          "default": 150.0,
+          "display": "value",
+          "id": "r10",
+          "label": "R10 エミッタ",
+          "max": 1000.0,
+          "min": 10.0,
+          "scale": "log",
+          "unit": "Ω"
+        },
+        {
+          "advanced": true,
+          "default": 39.0,
+          "display": "value",
+          "id": "r8",
+          "label": "R8 ローパス",
+          "max": 220.0,
+          "min": 4.7,
+          "scale": "log",
+          "unit": "kΩ"
+        },
+        {
+          "advanced": true,
+          "default": 10.0,
+          "display": "value",
+          "id": "c8",
+          "label": "C8 ローパス",
+          "max": 220.0,
+          "min": 1.0,
+          "scale": "log",
+          "unit": "nF"
+        },
+        {
+          "advanced": true,
+          "default": 22.0,
+          "display": "value",
+          "id": "r5",
+          "label": "R5 ハイパス",
+          "max": 220.0,
+          "min": 4.7,
+          "scale": "log",
+          "unit": "kΩ"
+        },
+        {
+          "advanced": true,
+          "default": 4.0,
+          "display": "value",
+          "id": "c9",
+          "label": "C9 ハイパス",
+          "max": 100.0,
+          "min": 0.1,
+          "scale": "log",
+          "unit": "nF"
+        },
+        {
+          "advanced": true,
+          "default": 100.0,
+          "display": "value",
+          "id": "c3",
+          "label": "C3 結合",
+          "max": 2200.0,
+          "min": 4.7,
+          "scale": "log",
+          "unit": "nF"
+        },
+        {
+          "advanced": true,
+          "default": 430.0,
+          "display": "value",
+          "id": "r7",
+          "label": "R7 バイアス上",
+          "max": 2200.0,
+          "min": 100.0,
+          "scale": "log",
+          "unit": "kΩ"
+        },
+        {
+          "advanced": true,
+          "default": 100.0,
+          "display": "value",
+          "id": "r3",
+          "label": "R3 バイアス下",
+          "max": 470.0,
+          "min": 22.0,
+          "scale": "log",
+          "unit": "kΩ"
+        },
+        {
+          "advanced": true,
+          "default": 15.0,
+          "display": "value",
+          "id": "r6",
+          "label": "R6 コレクタ",
+          "max": 47.0,
+          "min": 2.2,
+          "scale": "log",
+          "unit": "kΩ"
+        },
+        {
+          "advanced": true,
+          "default": 3.3,
+          "display": "value",
+          "id": "r4",
+          "label": "R4 エミッタ",
+          "max": 33.0,
+          "min": 0.33,
+          "scale": "log",
+          "unit": "kΩ"
+        },
+        {
+          "advanced": true,
+          "default": 100.0,
+          "display": "value",
+          "id": "c2",
+          "label": "C2 出力",
+          "max": 2200.0,
+          "min": 4.7,
+          "scale": "log",
+          "unit": "nF"
+        },
+        {
+          "advanced": true,
+          "default": 2.52e-9,
+          "display": "value",
+          "id": "diode_is",
+          "label": "ダイオード Is",
+          "max": 0.0001,
+          "min": 1e-20,
+          "scale": "log",
+          "unit": "A"
+        },
+        {
+          "advanced": true,
+          "default": 1.752,
+          "display": "value",
+          "id": "diode_n",
+          "label": "ダイオード n",
+          "max": 4.0,
+          "min": 1.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": true,
+          "default": 500.0,
+          "display": "value",
+          "id": "hfe",
+          "label": "トランジスタ hFE",
+          "max": 2000.0,
+          "min": 20.0,
+          "scale": "log",
+          "unit": ""
+        }
+      ],
+      "presets": [
+        {
+          "label": "V3（ElectroSmash）",
+          "values": {
+            "c1": 1.0,
+            "c10": 470.00000000000006,
+            "c11": 470.00000000000006,
+            "c12": 470.00000000000006,
+            "c13": 99.99999999999999,
+            "c2": 99.99999999999999,
+            "c3": 99.99999999999999,
+            "c4": 1.0,
+            "c5": 99.99999999999999,
+            "c6": 1.0,
+            "c7": 1.0,
+            "c8": 10.0,
+            "c9": 4.0,
+            "r10": 150.0,
+            "r11": 10.0,
+            "r12": 10.0,
+            "r13": 10.0,
+            "r14": 47.0,
+            "r15": 470.0,
+            "r16": 100.0,
+            "r17": 470.0,
+            "r18": 10.0,
+            "r19": 10.0,
+            "r2": 39.0,
+            "r20": 100.0,
+            "r21": 150.0,
+            "r22": 100.0,
+            "r23": 1.0,
+            "r3": 100.0,
+            "r4": 3.3,
+            "r5": 22.0,
+            "r6": 15.0,
+            "r7": 430.0,
+            "r8": 39.0,
+            "r9": 470.0
+          }
+        },
+        {
+          "label": "V3 76#3",
+          "values": {
+            "c1": 10.000000000000002,
+            "c10": 470.00000000000006,
+            "c11": 470.00000000000006,
+            "c12": 470.00000000000006,
+            "c13": 99.99999999999999,
+            "c2": 99.99999999999999,
+            "c3": 99.99999999999999,
+            "c4": 1.0,
+            "c5": 99.99999999999999,
+            "c6": 1.0,
+            "c7": 1.0,
+            "c8": 10.0,
+            "c9": 4.0,
+            "r10": 150.0,
+            "r11": 15.0,
+            "r12": 10.0,
+            "r13": 15.0,
+            "r14": 47.0,
+            "r15": 470.0,
+            "r16": 100.0,
+            "r17": 470.0,
+            "r18": 15.0,
+            "r19": 10.0,
+            "r2": 39.0,
+            "r20": 100.0,
+            "r21": 150.0,
+            "r22": 100.0,
+            "r23": 1.0,
+            "r3": 100.0,
+            "r4": 3.3,
+            "r5": 22.0,
+            "r6": 15.0,
+            "r7": 430.0,
+            "r8": 39.0,
+            "r9": 470.0
+          }
+        },
+        {
+          "label": "V1 Triangle",
+          "values": {
+            "c1": 0.1,
+            "c10": 500.00000000000006,
+            "c11": 500.00000000000006,
+            "c12": 500.00000000000006,
+            "c13": 99.99999999999999,
+            "c2": 99.99999999999999,
+            "c3": 99.99999999999999,
+            "c4": 0.1,
+            "c5": 99.99999999999999,
+            "c6": 0.1,
+            "c7": 0.1,
+            "c8": 10.0,
+            "c9": 4.0,
+            "r10": 100.0,
+            "r11": 15.0,
+            "r12": 8.2,
+            "r13": 10.0,
+            "r14": 100.0,
+            "r15": 470.0,
+            "r16": 100.0,
+            "r17": 470.0,
+            "r18": 10.0,
+            "r19": 8.2,
+            "r2": 33.0,
+            "r20": 100.0,
+            "r21": 100.0,
+            "r22": 100.0,
+            "r23": 0.82,
+            "r3": 100.0,
+            "r4": 2.7,
+            "r5": 33.0,
+            "r6": 12.0,
+            "r7": 390.0,
+            "r8": 33.0,
+            "r9": 470.0
+          }
+        },
+        {
+          "label": "'73 Ram's Head",
+          "values": {
+            "c1": 0.1,
+            "c10": 470.00000000000006,
+            "c11": 470.00000000000006,
+            "c12": 470.00000000000006,
+            "c13": 99.99999999999999,
+            "c2": 99.99999999999999,
+            "c3": 99.99999999999999,
+            "c4": 0.1,
+            "c5": 99.99999999999999,
+            "c6": 0.1,
+            "c7": 0.1,
+            "c8": 10.0,
+            "c9": 4.0,
+            "r10": 100.0,
+            "r11": 12.0,
+            "r12": 8.2,
+            "r13": 12.0,
+            "r14": 100.0,
+            "r15": 470.0,
+            "r16": 100.0,
+            "r17": 470.0,
+            "r18": 12.0,
+            "r19": 8.2,
+            "r2": 33.0,
+            "r20": 100.0,
+            "r21": 100.0,
+            "r22": 100.0,
+            "r23": 0.56,
+            "r3": 100.0,
+            "r4": 2.7,
+            "r5": 33.0,
+            "r6": 12.0,
+            "r7": 470.0,
+            "r8": 33.0,
+            "r9": 470.0
+          }
+        },
+        {
+          "label": "Green Russian",
+          "values": {
+            "c1": 0.1,
+            "c10": 470.00000000000006,
+            "c11": 470.00000000000006,
+            "c12": 470.00000000000006,
+            "c13": 99.99999999999999,
+            "c2": 99.99999999999999,
+            "c3": 99.99999999999999,
+            "c4": 0.1,
+            "c5": 99.99999999999999,
+            "c6": 0.047,
+            "c7": 0.047,
+            "c8": 10.0,
+            "c9": 3.9,
+            "r10": 390.0,
+            "r11": 12.0,
+            "r12": 10.0,
+            "r13": 12.0,
+            "r14": 100.0,
+            "r15": 470.0,
+            "r16": 100.0,
+            "r17": 470.0,
+            "r18": 12.0,
+            "r19": 10.0,
+            "r2": 39.0,
+            "r20": 100.0,
+            "r21": 390.0,
+            "r22": 390.0,
+            "r23": 1.0,
+            "r3": 100.0,
+            "r4": 2.7,
+            "r5": 22.0,
+            "r6": 10.0,
+            "r7": 470.0,
+            "r8": 20.0,
+            "r9": 470.0
+          }
+        },
+        {
+          "label": "1N914（純正）",
+          "values": {
+            "diode_is": 2.52e-9,
+            "diode_n": 1.752
+          }
+        },
+        {
+          "label": "ゲルマ 1N34A",
+          "values": {
+            "diode_is": 1.4e-7,
+            "diode_n": 1.3
+          }
+        },
+        {
+          "label": "ショットキー",
+          "values": {
+            "diode_is": 4e-10,
+            "diode_n": 1.05
+          }
+        },
+        {
+          "label": "赤色 LED",
+          "values": {
+            "diode_is": 5e-18,
+            "diode_n": 2.0
+          }
+        },
+        {
+          "label": "hFE 150",
+          "values": {
+            "hfe": 150.0
+          }
+        },
+        {
+          "label": "hFE 300",
+          "values": {
+            "hfe": 300.0
+          }
+        },
+        {
+          "label": "hFE 500（純正 2N5088 相当）",
+          "values": {
+            "hfe": 500.0
+          }
+        },
+        {
+          "label": "hFE 1000",
+          "values": {
+            "hfe": 1000.0
+          }
+        }
+      ],
+      "subtitle": "Electro-Harmonix V3 · 部品を交換できる回路モデル"
+    },
+    {
+      "dk_solver": true,
+      "genre": "amp",
+      "id": "deluxe",
+      "name": "Deluxe Reverb（実験的）",
+      "params": [
+        {
+          "advanced": false,
+          "default": 0.4,
+          "display": "dial",
+          "id": "volume",
+          "label": "VOLUME",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.6,
+          "display": "dial",
+          "id": "treble",
+          "label": "TREBLE",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.4,
+          "display": "dial",
+          "id": "bass",
+          "label": "BASS",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        }
+      ],
+      "presets": [],
+      "subtitle": "AB763 Normal ch · 真空管回路モデル"
+    },
+    {
+      "genre": "cab",
+      "id": "ir:01-greenback-sm57-a",
+      "name": "01-greenback-sm57-a",
+      "params": [],
+      "presets": [],
+      "subtitle": "IR"
+    },
+    {
+      "genre": "cab",
+      "id": "ir:04-greenback-e606",
+      "name": "04-greenback-e606",
+      "params": [],
+      "presets": [],
+      "subtitle": "IR"
+    },
+    {
+      "genre": "cab",
+      "id": "cab_eq",
+      "name": "簡易キャビ",
+      "params": [],
+      "presets": [],
+      "preview_size": [
+        184,
+        94
+      ],
+      "subtitle": "EQ で近似した 1x12"
+    },
+    {
+      "genre": "space",
+      "id": "reverb",
+      "name": "リバーブ",
+      "params": [
+        {
+          "advanced": false,
+          "default": 2.5,
+          "display": "value",
+          "id": "decay",
+          "label": "長さ",
+          "max": 10.0,
+          "min": 0.3,
+          "scale": "log",
+          "unit": "s"
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "tone",
+          "label": "明るさ",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.25,
+          "display": "dial",
+          "id": "mix",
+          "label": "ミックス",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        }
+      ],
+      "presets": [],
+      "subtitle": "zita-rev1 · 8 本の遅延線の FDN"
+    },
+    {
+      "genre": "space",
+      "id": "spring",
+      "knob_order": [
+        "dwell",
+        "mix",
+        "tone"
+      ],
+      "name": "スプリングリバーブ",
+      "params": [
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "dwell",
+          "label": "DWELL",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.35,
+          "display": "dial",
+          "id": "mix",
+          "label": "MIX",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.6,
+          "display": "dial",
+          "id": "tone",
+          "label": "TONE",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        }
+      ],
+      "presets": [],
+      "subtitle": "Fender タンク風 · ばねの物理モデル"
+    },
+    {
+      "genre": "space",
+      "id": "delay",
+      "name": "ディレイ",
+      "params": [
+        {
+          "advanced": false,
+          "default": 400.0,
+          "display": "value",
+          "id": "time",
+          "label": "時間",
+          "max": 2000.0,
+          "min": 20.0,
+          "scale": "log",
+          "unit": "ms"
+        },
+        {
+          "advanced": false,
+          "default": 0.37,
+          "display": "dial",
+          "id": "feedback",
+          "label": "繰り返し",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "tone",
+          "label": "トーン",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.3,
+          "display": "dial",
+          "id": "mix",
+          "label": "ミックス",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        }
+      ],
+      "presets": [],
+      "subtitle": "最大 2 秒 · 繰り返すたびに高域が落ちる"
+    },
+    {
+      "genre": "space",
+      "id": "dm2",
+      "knob_order": [
+        "repeat_rate",
+        "intensity",
+        "echo"
+      ],
+      "name": "DM-2",
+      "params": [
+        {
+          "advanced": false,
+          "default": 0.35,
+          "display": "dial",
+          "id": "repeat_rate",
+          "label": "REPEAT RATE",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.5,
+          "display": "dial",
+          "id": "echo",
+          "label": "ECHO",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.35,
+          "display": "dial",
+          "id": "intensity",
+          "label": "INTENSITY",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        }
+      ],
+      "presets": [],
+      "subtitle": "BOSS Delay · BBD アナログディレイの回路モデル"
+    },
+    {
+      "genre": "routing",
+      "id": "switcher",
+      "name": "ループスイッチャー",
+      "params": [
+        {
+          "advanced": false,
+          "default": 0.0,
+          "display": "switch",
+          "id": "loop1",
+          "label": "LOOP 1",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.0,
+          "display": "switch",
+          "id": "loop2",
+          "label": "LOOP 2",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.0,
+          "display": "switch",
+          "id": "loop3",
+          "label": "LOOP 3",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        },
+        {
+          "advanced": false,
+          "default": 0.0,
+          "display": "switch",
+          "id": "loop4",
+          "label": "LOOP 4",
+          "max": 1.0,
+          "min": 0.0,
+          "scale": "linear",
+          "unit": ""
+        }
+      ],
+      "presets": [],
+      "preview_size": [
+        380,
+        196
+      ],
+      "subtitle": "4 ループ · SEND と RETURN の間にペダルを挟み、踏んだループだけ通す"
+    }
+  ]
+}

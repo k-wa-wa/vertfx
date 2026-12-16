@@ -79,6 +79,7 @@ Virtues Stella の推定回路を実機基板写真で直したときの流れ�
 
 ## 7. 仕上げ
 
+- 製品名・つまみ・プリセット・外観設定を変えたときは、`./scripts/gen_catalog.sh` を実行して `web/src/stories/catalog.generated.json` を更新する。
 - `AGENTS.md` の検査をすべて通す。
   - `npm --prefix web run build`（`build.rs` が `web/dist/index.html` を要求するため先に行う）
   - `cargo test --release --workspace`

@@ -11,10 +11,10 @@ use tokio::sync::broadcast;
 use vertfx_dsp::core::BASE_RATE;
 use vertfx_dsp::core::convolver::Ir;
 
-use crate::assets::{load_irs, load_nams, wav};
+use crate::assets::{ir::load_ir, load_irs, load_nams, wav};
 use crate::audio_io::{AudioManager, DEFAULT_BUFFER_SIZE, list_devices};
 use crate::control::{GraphStore, NO_INTERFACE, Shared};
-use crate::nodes::Resources;
+use crate::nodes::{GENRES, Resources};
 use crate::offline::chain::Chain;
 use crate::offline::params::{self, PARAMS, SharedParams};
 use crate::realtime::MAX_BLOCK;
@@ -206,4 +206,27 @@ pub fn bench(seconds: f64, irs_dir: &Path, nams_dir: &Path, sets: &[String]) -> 
         );
     }
     Ok(())
+}
+
+/// 同梱対象の固定 CC0 IR ファイル名（開発者の私用 WAV 混入を防ぐためこれだけを読む）。
+pub const BUNDLED_CC0_IRS: &[&str] = &["01-greenback-sm57-a.wav", "04-greenback-e606.wav"];
+
+/// 同梱 CC0 IR のみ（NAM 空）で組み立てた製品カタログ JSON を返す。
+pub fn catalog_json(irs_dir: &Path) -> Result<String> {
+    let mut irs = Vec::with_capacity(BUNDLED_CC0_IRS.len());
+    for file in BUNDLED_CC0_IRS {
+        let ir = load_ir(&irs_dir.join(file), BASE_RATE)?;
+        irs.push(Arc::new(ir));
+    }
+    let res = Resources {
+        nams: Vec::new(),
+        irs,
+    };
+    let payload = serde_json::json!({
+        "genres": GENRES,
+        "products": res.catalog(),
+    });
+    let mut json = serde_json::to_string_pretty(&payload)?;
+    json.push('\n');
+    Ok(json)
 }

@@ -10,6 +10,9 @@ secrets
 target
 web/node_modules
 web/dist
+web/storybook-static
+tools/storybook-gallery/node_modules
+.work
 out
 graph.json
 
@@ -17,7 +20,8 @@ graph.json
 docs
 k8s
 nix
-scripts
+scripts/*
+!scripts/storybook-gallery.sh
 tests
 *.md
 !resources/samples/README.md

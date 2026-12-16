@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "storybook": "storybook dev -p 6006",
+    "build-storybook": "storybook build"
   },
   "dependencies": {
     "@nuage/ui": "https://github.com/k-wa-wa/nuage-ui/releases/download/v0.2.1/nuage-ui-0.2.1.tgz",
@@ -16,9 +18,14 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@fontsource/noto-sans-jp": "^5.2.9",
+    "@storybook/react-vite": "10.5.6",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "msw": "^2.12.4",
+    "msw-storybook-addon": "^3.0.4",
+    "storybook": "10.5.6",
     "typescript": "~5.9.3",
     "vite": "^8.4.2"
   }

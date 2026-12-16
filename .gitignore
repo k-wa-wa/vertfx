@@ -1,6 +1,9 @@
 /target
 /web/node_modules
 /web/dist
+/web/storybook-static
+/tools/storybook-gallery/node_modules
+/.work
 /resources/samples/*.wav
 !/resources/samples/riff1.wav
 !/resources/samples/riff2.wav

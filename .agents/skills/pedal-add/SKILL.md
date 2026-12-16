@@ -112,6 +112,7 @@ description: 実在のエフェクター（ペダル）を、公開されてい�
 - `src/nodes/`（`params.rs`・`impls.rs`・`catalog.rs`）に足す。
   - つまみ: `<ID>_PARAMS`。ラベルは実機の表記にする。
   - `params_of`・`create` と、`NodeDsp` の部品。`failures` で未収束の回数を返す。
+- `./scripts/gen_catalog.sh` を実行し、`web/src/stories/catalog.generated.json` を最新のカタログへ更新する（`tests/catalog_sync.rs` が一致を検査する）。
 - `tests/no_alloc.rs` の配線に挟み、つまみを動かしても確保しないことを確かめる。
 - 速さを測る（`cargo test --release -p vertfx-dsp --lib bench_ts808 -- --ignored --nocapture` を手本に `bench_<id>` を書く）。実時間の 10 倍を下回るなら、オーバーサンプリングの倍率やポートの数を見直す。
 - 既定のつまみの位置で、置いただけで音が極端に小さく・大きくならないことを確かめる。

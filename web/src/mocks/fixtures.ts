@@ -1,0 +1,385 @@
+import type {
+  DeviceInfo,
+  Graph,
+  GraphNode,
+  SampleInfo,
+  ServerState,
+  Status,
+  SystemState,
+  WifiState,
+} from "../api";
+import type { PlayerStats } from "../audio";
+import { BUNDLED_CATALOG, defaultParamsFor } from "./catalog";
+
+export const FIXED_NOW_SEC = 1734326400;
+
+export const MOCK_SAMPLES: SampleInfo[] = [
+  { id: 1, name: "riff1.wav", duration: 11.55, source_rate: 48000, source_channels: 1 },
+  { id: 2, name: "riff2.wav", duration: 8.48, source_rate: 48000, source_channels: 1 },
+  { id: 3, name: "riff3.wav", duration: 10.92, source_rate: 48000, source_channels: 1 },
+  { id: 4, name: "riff4.wav", duration: 7.14, source_rate: 48000, source_channels: 1 },
+];
+
+export const MOCK_DEVICES: DeviceInfo[] = [
+  { id: "usb-audio", label: "USB Audio Interface", inputs: 2, outputs: 2 },
+];
+
+export function makeNode(
+  id: string,
+  kind: string,
+  x: number,
+  y: number,
+  overrides: Partial<GraphNode> = {},
+): GraphNode {
+  return {
+    id,
+    kind,
+    x,
+    y,
+    bypass: false,
+    params: {
+      ...defaultParamsFor(kind),
+      ...overrides.params,
+    },
+    port: kind === "input" ? "wav" : kind === "output" ? "browser" : "",
+    sample: kind === "input" ? "riff1.wav" : "",
+    ...overrides,
+    // params は上で結合済みのため明示保持する
+    ...(overrides.params
+      ? { params: { ...defaultParamsFor(kind), ...overrides.params } }
+      : {}),
+  };
+}
+
+export const GRAPH_SERIAL: Graph = {
+  nodes: [
+    makeNode("in1", "input", 40, 140),
+    makeNode("ts1", "ts808", 270, 100, { params: { drive: 0.55, tone: 0.5, level: 0.7 } }),
+    makeNode("amp1", "deluxe", 460, 118, { params: { volume: 0.45, treble: 0.62, bass: 0.42 } }),
+    makeNode("cab1", "ir:01-greenback-sm57-a", 720, 122),
+    makeNode("rev1", "reverb", 930, 100, { params: { decay: 0.42, tone: 0.58, mix: 0.28 } }),
+    makeNode("out1", "output", 1120, 140),
+  ],
+  cables: [
+    { id: "c1", from: "in1", to: "ts1" },
+    { id: "c2", from: "ts1", to: "amp1" },
+    { id: "c3", from: "amp1", to: "cab1" },
+    { id: "c4", from: "cab1", to: "rev1" },
+    { id: "c5", from: "rev1", to: "out1" },
+  ],
+};
+
+export const GRAPH_PARALLEL_SWITCHER: Graph = {
+  nodes: [
+    makeNode("in1", "input", 30, 220),
+    makeNode("sw1", "switcher", 270, 190, {
+      params: { loop1: 1, loop2: 1, loop3: 1, loop4: 0 },
+    }),
+    makeNode("bd1", "bd2", 240, -60, {
+      params: { gain: 0.65, tone: 0.55, level: 0.6, tone_cap_nf: 86 },
+    }),
+    makeNode("bm1", "bigmuff", 420, -60, {
+      bypass: true,
+      params: { sustain: 0.72, tone: 0.5, volume: 0.55 },
+    }),
+    makeNode("dm1", "dm2", 600, -60, {
+      params: { repeat_rate: 0.42, echo: 0.48, intensity: 0.35 },
+    }),
+    makeNode("cab1", "cab_eq", 710, 200),
+    makeNode("spr1", "spring", 920, 180, {
+      params: { dwell: 0.45, mix: 0.32, tone: 0.55 },
+    }),
+    makeNode("out1", "output", 1110, 220),
+  ],
+  cables: [
+    { id: "c1", from: "in1", to: "sw1", to_port: "in" },
+    { id: "c2", from: "sw1", from_port: "send1", to: "bd1" },
+    { id: "c3", from: "bd1", to: "sw1", to_port: "ret1" },
+    { id: "c4", from: "sw1", from_port: "send2", to: "bm1" },
+    { id: "c5", from: "bm1", to: "sw1", to_port: "ret2" },
+    { id: "c6", from: "sw1", from_port: "send3", to: "dm1" },
+    { id: "c7", from: "dm1", to: "sw1", to_port: "ret3" },
+    { id: "c8", from: "sw1", from_port: "out", to: "cab1" },
+    { id: "c9", from: "cab1", to: "spr1" },
+    { id: "c10", from: "spr1", to: "out1" },
+  ],
+};
+
+export const GRAPH_WITH_MISSING: Graph = {
+  nodes: [
+    makeNode("in1", "input", 40, 140, { port: "ch:1@usb-audio" }),
+    makeNode("miss1", "nam:DeletedCustomAmp", 300, 140, { missing: true }),
+    makeNode("unconn1", "janray", 300, 320, { bypass: true }),
+    makeNode("out1", "output", 560, 140, { port: "browser" }),
+  ],
+  cables: [
+    { id: "c1", from: "in1", to: "miss1" },
+    { id: "c2", from: "miss1", to: "out1" },
+  ],
+};
+
+export function makeServerState(overrides: Partial<ServerState> = {}): ServerState {
+  return {
+    t: "state",
+    catalog: BUNDLED_CATALOG,
+    graph: GRAPH_SERIAL,
+    samples: MOCK_SAMPLES,
+    devices: MOCK_DEVICES,
+    interface: "none",
+    interface_error: null,
+    buffer_size: 128,
+    audio: {
+      sample_rate: 48000,
+      channels: 2,
+      frame_samples: 256,
+      format: "i16",
+      header_bytes: 4,
+    },
+    ...overrides,
+  };
+}
+
+export const STATUS_NORMAL: Status = {
+  t: "status",
+  dsp_load: 0.32,
+  amp_failures: 0,
+  input_underruns: 0,
+  clients: 1,
+  node_loads: {
+    ts1: 0.08,
+    amp1: 0.16,
+    cab1: 0.04,
+    rev1: 0.04,
+    sw1: 0.01,
+    bd1: 0.11,
+    bm1: 0.02,
+    dm1: 0.06,
+    spr1: 0.05,
+  },
+  node_meters: {
+    in1: {
+      peak_db: -14.2,
+      playing: true,
+      position: 4.2,
+      loop_start: 1.5,
+      loop_end: 8.5,
+    },
+    out1: {
+      peak_db: -8.6,
+      limiter_db: 0,
+    },
+  },
+};
+
+export const STATUS_WARN: Status = {
+  t: "status",
+  dsp_load: 0.86,
+  amp_failures: 12,
+  input_underruns: 64,
+  clients: 1,
+  node_loads: {
+    ts1: 0.12,
+    amp1: 0.42,
+    cab1: 0.06,
+    rev1: 0.08,
+  },
+  node_meters: {
+    in1: {
+      peak_db: -2.1,
+      playing: true,
+      position: 3.1,
+      loop_start: 0,
+      loop_end: 0,
+    },
+    out1: {
+      peak_db: -0.4,
+      limiter_db: -3.8,
+    },
+  },
+};
+
+export const MOCK_PLAYER_STATS: PlayerStats = {
+  bufferMs: 148,
+  underruns: 0,
+  droppedMs: 0,
+  buffering: false,
+};
+
+export const SYSTEM_LATEST: SystemState = {
+  current_commit: "a1b2c3d4e5f67890",
+  current_toplevel: "/nix/store/00000000000000000000000000000000-nixos-system-vertfx",
+  developer: {
+    metrics: false,
+    ssh_enabled: true,
+    channel: "master",
+  },
+  ssh: {
+    available: true,
+    unavailable_reason: null,
+    active: true,
+  },
+  update: {
+    available: true,
+    unavailable_reason: null,
+    checking: false,
+    last_checked_at: FIXED_NOW_SEC,
+    check_error: null,
+    channels: [
+      {
+        id: "master",
+        label: "master",
+        commit: "a1b2c3d4e5f67890",
+        toplevel: "/nix/store/00000000000000000000000000000000-nixos-system-vertfx",
+        created_at: "2026-12-16T00:00:00Z",
+      },
+      {
+        id: "pr-24",
+        label: "PR #24: UI 刷新",
+        pr_number: 24,
+        pr_title: "UI 刷新",
+        commit: "f9e8d7c6b5a43210",
+        toplevel: "/nix/store/11111111111111111111111111111111-nixos-system-vertfx",
+        created_at: "2026-12-15T12:00:00Z",
+      },
+    ],
+    status: {
+      state: "idle",
+    },
+    rollback: null,
+  },
+};
+
+export const SYSTEM_UPDATE_AVAILABLE: SystemState = {
+  ...SYSTEM_LATEST,
+  update: {
+    ...SYSTEM_LATEST.update,
+    channels: [
+      {
+        id: "master",
+        label: "master",
+        commit: "f9e8d7c6b5a43210",
+        toplevel: "/nix/store/22222222222222222222222222222222-nixos-system-vertfx",
+        created_at: "2026-12-16T06:00:00Z",
+      },
+      SYSTEM_LATEST.update.channels[1],
+    ],
+  },
+};
+
+export const SYSTEM_RUNNING: SystemState = {
+  ...SYSTEM_UPDATE_AVAILABLE,
+  update: {
+    ...SYSTEM_UPDATE_AVAILABLE.update,
+    status: {
+      state: "running",
+      stage: "switch",
+      message: "新しい世代を取得して切り替えている…",
+      target_commit: "f9e8d7c6b5a43210",
+      target_channel: "master",
+    },
+  },
+};
+
+export const SYSTEM_REBOOTING: SystemState = {
+  ...SYSTEM_UPDATE_AVAILABLE,
+  update: {
+    ...SYSTEM_UPDATE_AVAILABLE.update,
+    status: {
+      state: "rebooting",
+      stage: "reboot",
+      message: "再起動を実行した。新しい世代の応答を待っている…",
+      target_commit: "f9e8d7c6b5a43210",
+      target_channel: "master",
+    },
+  },
+};
+
+export const SYSTEM_ROLLBACK_FAILED: SystemState = {
+  ...SYSTEM_UPDATE_AVAILABLE,
+  update: {
+    ...SYSTEM_UPDATE_AVAILABLE.update,
+    check_error: "ネットワークに接続できないため更新一覧を更新できなかった",
+    status: {
+      state: "failed",
+      stage: "build",
+      error: "nixos-rebuild switch が終了コード 1 で失敗した",
+    },
+    rollback: {
+      from_commit: "9988776655443322",
+      from_channel: "pr-25",
+      to_commit: "a1b2c3d4e5f67890",
+      reason: "再起動後 30 秒以内に HTTP ヘルスチェックが応答しなかった",
+      at: FIXED_NOW_SEC - 300,
+    },
+  },
+};
+
+export const SYSTEM_SSH_UNAVAILABLE: SystemState = {
+  ...SYSTEM_LATEST,
+  developer: {
+    metrics: true,
+    ssh_enabled: false,
+    channel: "master",
+  },
+  ssh: {
+    available: false,
+    unavailable_reason: "この環境（開発モード）では SSH 設定を操作できない",
+    active: false,
+  },
+};
+
+export const WIFI_AP: WifiState = {
+  available: true,
+  mode: "ap",
+  ap_ssid: "vertfx-ap",
+  ip: "192.168.4.1",
+  networks: [
+    { ssid: "HomeStudio-5G", signal: 88, security: "WPA2", in_use: false },
+    { ssid: "Atelier-Guest", signal: 62, security: "WPA2", in_use: false },
+    { ssid: "FreeSpot", signal: 40, security: "", in_use: false },
+  ],
+  scanned_at: FIXED_NOW_SEC,
+  scan_from_cache: true,
+  scan_note: "AP モード中のため起動前の一覧を表示",
+  saved: [
+    { uuid: "uuid-home", name: "HomeStudio-5G", ssid: "HomeStudio-5G", active: false },
+  ],
+  last_error: null,
+};
+
+export const WIFI_CLIENT: WifiState = {
+  available: true,
+  mode: "client",
+  active_ssid: "HomeStudio-5G",
+  ip: "192.168.10.42",
+  networks: [
+    { ssid: "HomeStudio-5G", signal: 92, security: "WPA2", in_use: true },
+    { ssid: "Atelier-Guest", signal: 58, security: "WPA2", in_use: false },
+  ],
+  scanned_at: FIXED_NOW_SEC,
+  scan_from_cache: false,
+  saved: [
+    { uuid: "uuid-home", name: "HomeStudio-5G", ssid: "HomeStudio-5G", active: true },
+    { uuid: "uuid-studio", name: "RehearsalRoom", ssid: "RehearsalRoom", active: false },
+  ],
+  last_error: null,
+};
+
+export const WIFI_UNAVAILABLE: WifiState = {
+  available: false,
+  unavailable_reason: "この環境では Wi-Fi の設定はできない（NetworkManager が利用できない環境である）。",
+  mode: "unavailable",
+  networks: [],
+  scan_from_cache: false,
+  saved: [],
+  last_error: null,
+};
+
+export const WIFI_LAST_ERROR: WifiState = {
+  ...WIFI_AP,
+  last_error: {
+    ssid: "StudioGuest",
+    reason: "認証に失敗した（パスフレーズを確認すること）",
+    at: FIXED_NOW_SEC - 120,
+  },
+};
