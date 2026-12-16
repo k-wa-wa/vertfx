@@ -1,0 +1,135 @@
+/* 機材外観一覧など、ページ全体へ縦に伸びるストーリー向けのレイアウト解除 */
+html.story-flow,
+html.story-flow body,
+html.story-flow #root,
+html.story-flow #storybook-root,
+html.story-flow .nui-app {
+  position: static;
+  inset: auto;
+  width: 100%;
+  height: auto;
+  min-height: 100vh;
+  overflow: visible;
+}
+
+/* ストーリー内の注記・見本配置用の軽量ユーティリティ */
+.story-catalog-page {
+  padding: 20px 16px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.story-catalog-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.story-catalog-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.story-catalog-sub {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.story-catalog-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.story-catalog-genre {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--fg);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 6px;
+}
+
+.story-catalog-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.story-catalog-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.story-catalog-card.is-wide {
+  grid-column: span 2;
+}
+
+@media (max-width: 520px) {
+  .story-catalog-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .story-catalog-card.is-wide {
+    grid-column: span 1;
+  }
+}
+
+.story-catalog-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+  width: 100%;
+  overflow: visible;
+}
+
+.story-catalog-meta {
+  width: 100%;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.story-catalog-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+  word-break: break-word;
+}
+
+.story-catalog-id {
+  font-size: 11px;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.story-catalog-sub-text {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.story-inspector-frame {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 480px;
+  background: var(--bg);
+}
+
+.story-workspace-frame {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}

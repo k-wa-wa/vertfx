@@ -1,0 +1,38 @@
+# host は nuage-cluster の ApplicationSet が PR ごとにパッチで差し替える（ベース値はダミー）。
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: vertfx-preview
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-cloudflare-prod"
+spec:
+  ingressClassName: cilium
+  tls:
+    - hosts:
+        - DUMMY
+      secretName: wpcapp-net-wildcard-tls
+  rules:
+    - host: DUMMY
+      http:
+        paths:
+          - path: /storybook
+            pathType: Prefix
+            backend:
+              service:
+                name: vertfx-storybook
+                port:
+                  number: 80
+          - path: /gallery
+            pathType: Prefix
+            backend:
+              service:
+                name: vertfx-storybook
+                port:
+                  number: 80
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: vertfx-storybook
+                port:
+                  number: 80

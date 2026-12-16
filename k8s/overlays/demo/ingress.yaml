@@ -15,6 +15,20 @@ spec:
     - host: vertfx-demo.wpcapp.net
       http:
         paths:
+          - path: /storybook
+            pathType: Prefix
+            backend:
+              service:
+                name: vertfx-storybook
+                port:
+                  number: 80
+          - path: /gallery
+            pathType: Prefix
+            backend:
+              service:
+                name: vertfx-storybook
+                port:
+                  number: 80
           - path: /
             pathType: Prefix
             backend:

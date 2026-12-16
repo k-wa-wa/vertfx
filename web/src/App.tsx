@@ -114,7 +114,7 @@ function mergeGraphWithDraggingParams(
   };
 }
 
-interface WorkspaceProps {
+export interface WorkspaceProps {
   state: ServerState;
   graph: Graph;
   status: Status | null;
@@ -135,7 +135,7 @@ interface WorkspaceProps {
   onChangeBufferMs: (ms: number) => void;
 }
 
-function FlowWorkspace({
+export function FlowWorkspace({
   state,
   graph,
   status,

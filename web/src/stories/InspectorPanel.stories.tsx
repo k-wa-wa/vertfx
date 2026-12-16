@@ -1,0 +1,154 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useMemo } from "react";
+import type { GraphNode, ServerState, Status } from "../api";
+import { PcmPlayer, type PlayerStats } from "../audio";
+import { InspectorPanel } from "../InspectorPanel";
+import { findProduct } from "../mocks/catalog";
+import {
+  makeNode,
+  makeServerState,
+  MOCK_DEVICES,
+  MOCK_PLAYER_STATS,
+  STATUS_NORMAL,
+} from "../mocks/fixtures";
+
+const noop = () => {};
+
+function InspectorHarness({
+  node,
+  state,
+  status,
+  listeningOutId = null,
+  bufferMs = 150,
+  stats = null,
+}: {
+  node: GraphNode;
+  state: ServerState;
+  status: Status | null;
+  listeningOutId?: string | null;
+  bufferMs?: number;
+  stats?: PlayerStats | null;
+}) {
+  const player = useMemo(() => new PcmPlayer(), []);
+  const product = findProduct(node.kind, state.catalog);
+
+  return (
+    <div className="story-inspector-frame">
+      <InspectorPanel
+        node={node}
+        product={product}
+        state={state}
+        status={status}
+        paramValues={node.params}
+        listeningOutId={listeningOutId}
+        bufferMs={bufferMs}
+        stats={stats}
+        player={player}
+        onClose={noop}
+        onChangeParam={noop}
+        onDraggingParam={noop}
+        onApplyPreset={noop}
+        onToggleBypass={noop}
+        onRemoveNode={noop}
+        onSelectPort={noop}
+        onTogglePlay={noop}
+        onSelectSample={noop}
+        onSeek={noop}
+        onLoop={noop}
+        onListenOutput={noop}
+        onChangeBufferMs={noop}
+        onOpenMod={noop}
+        onOpenSchematic={noop}
+      />
+    </div>
+  );
+}
+
+const meta = {
+  title: "周辺画面/インスペクタ (InspectorPanel)",
+  component: InspectorHarness,
+  args: {
+    state: makeServerState(),
+    status: STATUS_NORMAL,
+  },
+} satisfies Meta<typeof InspectorHarness>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Bd2Modified: Story = {
+  name: "歪みペダル（BD-2・改造バッジ・プリセット・ON）",
+  args: {
+    node: makeNode("bd1", "bd2", 0, 0, {
+      bypass: false,
+      params: { gain: 0.65, tone: 0.52, level: 0.58, tone_cap_nf: 86 },
+    }),
+  },
+};
+
+export const Bd2Bypassed: Story = {
+  name: "歪みペダル（BD-2・バイパス OFF）",
+  args: {
+    node: makeNode("bd2", "bd2", 0, 0, {
+      bypass: true,
+      params: { gain: 0.5, tone: 0.5, level: 0.5 },
+    }),
+  },
+};
+
+export const DeluxeAmp: Story = {
+  name: "アンプ（Deluxe Reverb）",
+  args: {
+    node: makeNode("amp1", "deluxe", 0, 0, {
+      params: { volume: 0.48, treble: 0.65, bass: 0.4 },
+    }),
+  },
+};
+
+export const Switcher: Story = {
+  name: "スイッチャー（ループ 1〜4）",
+  args: {
+    node: makeNode("sw1", "switcher", 0, 0, {
+      params: { loop1: 1, loop2: 0, loop3: 1, loop4: 0 },
+    }),
+  },
+};
+
+export const InputWavPlaying: Story = {
+  name: "入力（WAV 再生中・ループ区間）",
+  args: {
+    node: makeNode("in1", "input", 0, 0, { port: "wav", sample: "riff1.wav" }),
+    status: STATUS_NORMAL,
+  },
+};
+
+export const InputInterfaceUnavailable: Story = {
+  name: "入力（オーディオ I/F 未接続警告）",
+  args: {
+    node: makeNode("in1", "input", 0, 0, { port: "ch:1@usb-audio", sample: "riff1.wav" }),
+    state: makeServerState({
+      interface: "none",
+      interface_error: "デバイスが見つからない（接続待ち）",
+      devices: MOCK_DEVICES,
+    }),
+    status: STATUS_NORMAL,
+  },
+};
+
+export const OutputBrowserListening: Story = {
+  name: "出力（ブラウザ試聴中・バッファ統計）",
+  args: {
+    node: makeNode("out1", "output", 0, 0, { port: "browser", params: { master_db: -3 } }),
+    listeningOutId: "out1",
+    bufferMs: 150,
+    stats: MOCK_PLAYER_STATS,
+    status: STATUS_NORMAL,
+  },
+};
+
+export const MissingGear: Story = {
+  name: "見つからない機材（missing 警告）",
+  args: {
+    node: makeNode("miss1", "nam:DeletedCustomAmp", 0, 0, { missing: true }),
+  },
+};

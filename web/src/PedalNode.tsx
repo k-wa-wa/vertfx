@@ -569,8 +569,14 @@ function PedalBox({
 }
 
 /** 機材一覧で使う、端子と計測値を持たない見本表示 */
-export const PedalPreview = memo(function PedalPreview({ product }: { product: Product }) {
-  const node = defaultNodeForProduct(product);
+export const PedalPreview = memo(function PedalPreview({
+  product,
+  bypass = false,
+}: {
+  product: Product;
+  bypass?: boolean;
+}) {
+  const node = { ...defaultNodeForProduct(product), bypass };
   const ioData =
     product.id === "input"
       ? {

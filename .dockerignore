@@ -10,6 +10,9 @@ secrets
 target
 web/node_modules
 web/dist
+web/storybook-static
+tools/storybook-gallery/node_modules
+.work
 out
 graph.json
 

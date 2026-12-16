@@ -25,3 +25,10 @@ jobs:
       yamllint-path: "k8s"
       prod: false
       preview: false
+
+  validate-preview:
+    uses: k-wa-wa/nuage-workspace/.github/workflows/k8s-validate.yml@master
+    with:
+      targets: "k8s/overlays/preview"
+      prod: false
+      preview: true

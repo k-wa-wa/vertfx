@@ -1,0 +1,279 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useEffect, useState } from "react";
+import { userEvent, within } from "storybook/test";
+import type { SystemState } from "../api";
+import { SettingsModal, type SettingsCategory } from "../SettingsModal";
+import {
+  SYSTEM_LATEST,
+  SYSTEM_REBOOTING,
+  SYSTEM_ROLLBACK_FAILED,
+  SYSTEM_RUNNING,
+  SYSTEM_SSH_UNAVAILABLE,
+  SYSTEM_UPDATE_AVAILABLE,
+  WIFI_AP,
+  WIFI_CLIENT,
+  WIFI_LAST_ERROR,
+  WIFI_UNAVAILABLE,
+} from "../mocks/fixtures";
+import { createApiHandlers } from "../mocks/handlers";
+
+const noop = () => {};
+
+function SettingsHarness({
+  bufferSize = 128,
+  initialSystem,
+  initialCategory,
+  isCaptiveLaunch = false,
+  failWifiFetch = false,
+}: {
+  bufferSize?: number;
+  initialSystem: SystemState | null;
+  initialCategory?: SettingsCategory;
+  isCaptiveLaunch?: boolean;
+  failWifiFetch?: boolean;
+}) {
+  const [size, setSize] = useState(bufferSize);
+  const [system, setSystem] = useState<SystemState | null>(initialSystem);
+  const [fetchReady, setFetchReady] = useState(!failWifiFetch);
+
+  useEffect(() => {
+    if (!failWifiFetch) return;
+    const origFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      if (url.includes("/api/wifi")) {
+        return Promise.reject(new Error("NetworkManager D-Bus への接続に失敗した"));
+      }
+      return origFetch(input, init);
+    };
+    setFetchReady(true);
+    return () => {
+      window.fetch = origFetch;
+    };
+  }, [failWifiFetch]);
+
+  if (!fetchReady) return null;
+
+  return (
+    <SettingsModal
+      bufferSize={size}
+      system={system}
+      initialCategory={initialCategory}
+      isCaptiveLaunch={isCaptiveLaunch}
+      onChangeBufferSize={setSize}
+      onSystemChange={setSystem}
+      onClose={noop}
+    />
+  );
+}
+
+const meta = {
+  title: "周辺画面/設定 (SettingsModal)",
+  component: SettingsHarness,
+  args: {
+    bufferSize: 128,
+    initialSystem: SYSTEM_LATEST,
+  },
+} satisfies Meta<typeof SettingsHarness>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Top: Story = {
+  name: "設定トップ（スマホでカテゴリ一覧）",
+  args: {
+    initialCategory: undefined,
+  },
+};
+
+export const Audio: Story = {
+  name: "オーディオ（バッファサイズ選択）",
+  args: {
+    initialCategory: "audio",
+    bufferSize: 128,
+  },
+};
+
+export const WifiAp: Story = {
+  name: "Wi-Fi / AP モード（スキャン結果あり）",
+  args: {
+    initialCategory: "wifi",
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_AP }),
+    },
+  },
+};
+
+export const WifiClient: Story = {
+  name: "Wi-Fi / 接続先あり（保存済み一覧）",
+  args: {
+    initialCategory: "wifi",
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_CLIENT }),
+    },
+  },
+};
+
+export const WifiCaptive: Story = {
+  name: "Wi-Fi / キャプティブポータル起動",
+  args: {
+    initialCategory: "wifi",
+    isCaptiveLaunch: true,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_AP }),
+    },
+  },
+};
+
+export const WifiUnavailable: Story = {
+  name: "Wi-Fi / 利用不可",
+  args: {
+    initialCategory: "wifi",
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_UNAVAILABLE }),
+    },
+  },
+};
+
+export const WifiLastError: Story = {
+  name: "Wi-Fi / 前回の接続失敗",
+  args: {
+    initialCategory: "wifi",
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_LAST_ERROR }),
+    },
+  },
+};
+
+export const WifiFetchError: Story = {
+  name: "Wi-Fi / 取得エラー",
+  args: {
+    initialCategory: "wifi",
+    failWifiFetch: true,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_AP }),
+    },
+  },
+};
+
+export const UpdateLatest: Story = {
+  name: "アップデート / 最新",
+  args: {
+    initialCategory: "update",
+    initialSystem: SYSTEM_LATEST,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_AP }),
+    },
+  },
+};
+
+export const UpdateAvailable: Story = {
+  name: "アップデート / 更新あり",
+  args: {
+    initialCategory: "update",
+    initialSystem: SYSTEM_UPDATE_AVAILABLE,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_UPDATE_AVAILABLE, wifi: WIFI_AP }),
+    },
+  },
+};
+
+export const UpdateRunning: Story = {
+  name: "アップデート / 更新実行中",
+  args: {
+    initialCategory: "update",
+    initialSystem: SYSTEM_RUNNING,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_RUNNING, wifi: WIFI_AP }),
+    },
+  },
+};
+
+export const UpdateRebooting: Story = {
+  name: "アップデート / 再起動待ち",
+  args: {
+    initialCategory: "update",
+    initialSystem: SYSTEM_REBOOTING,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_REBOOTING, wifi: WIFI_AP }),
+    },
+  },
+};
+
+export const UpdateRollbackFailed: Story = {
+  name: "アップデート / ロールバック通知・失敗",
+  args: {
+    initialCategory: "update",
+    initialSystem: SYSTEM_ROLLBACK_FAILED,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_ROLLBACK_FAILED, wifi: WIFI_AP }),
+    },
+  },
+};
+
+export const UpdateConfirmModal: Story = {
+  name: "アップデート / 更新確認モーダル",
+  args: {
+    initialCategory: "update",
+    initialSystem: SYSTEM_UPDATE_AVAILABLE,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_UPDATE_AVAILABLE, wifi: WIFI_AP }),
+    },
+  },
+  play: async () => {
+    const body = within(document.body);
+    const updateBtn = await body.findByRole("button", { name: "更新" });
+    await userEvent.click(updateBtn);
+    await body.findByText("更新して再起動する");
+  },
+};
+
+export const DeveloperNormal: Story = {
+  name: "開発者設定 / 通常（SSH 有効）",
+  args: {
+    initialCategory: "developer",
+    initialSystem: SYSTEM_LATEST,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_AP }),
+    },
+  },
+};
+
+export const DeveloperSshUnavailable: Story = {
+  name: "開発者設定 / SSH 利用不可",
+  args: {
+    initialCategory: "developer",
+    initialSystem: SYSTEM_SSH_UNAVAILABLE,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_SSH_UNAVAILABLE, wifi: WIFI_AP }),
+    },
+  },
+};

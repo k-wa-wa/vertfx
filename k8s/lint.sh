@@ -23,3 +23,4 @@ else
 fi
 
 "$RUNNER" --yamllint-path k8s k8s/overlays/demo
+"$RUNNER" --preview k8s/overlays/preview

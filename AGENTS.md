@@ -34,6 +34,11 @@ vertfx で作業するエージェント向けのルールである。
 | 全体のビルド | `./scripts/build.sh` |
 | Web UI だけビルド | `npm --prefix web run build` |
 | Web UI のアイコン生成 | `./scripts/gen_icons.sh` |
+| Storybook 起動 | `npm --prefix web run storybook` |
+| Storybook ビルド | `npm --prefix web run build-storybook` |
+| Storybook 用カタログ JSON 再生成 | `./scripts/gen_catalog.sh` |
+| Storybook 撮影・比較・ギャラリー生成 | `./scripts/storybook-gallery.sh`（`single` / `capture` / `compare` / `build-gallery`） |
+| K8s マニフェスト検査 | `./k8s/lint.sh` |
 | テスト | `cargo test --release --workspace`（DSP のテストは release でないと遅い） |
 | 静的検査 | `cargo clippy --release --workspace --all-targets -- -D warnings` と `npm --prefix web run typecheck` |
 | 整形 | `cargo fmt` |
@@ -88,4 +93,6 @@ sync.rs          AtomicF32（どの層からも使う下回り）
 - NAM のモデル（`resources/nams/*.nam`）はコミットしない。作者ごとにライセンスが違う。
 - サンプル音源と IR はライセンスが確かなもの（CC0 など）だけを使い、出典を `resources/samples/README.md`・`resources/irs/README.md` に書く。同梱対象として確認済みの CC0 ファイル（`.gitignore` で例外許可したもの）だけをコミットし、私用やライセンス不明な WAV はコミットしない。
 - 文書とコメントは日本語の、である・する調で書く。
+- 周辺の画面を足したり状態を増やしたりしたら、対応する Storybook のストーリー（`web/src/stories/*.stories.tsx`）も追加する（機材外観一覧はカタログから自動生成される）。
+- 機材・つまみ定義（`src/nodes/params.rs`）・プリセット（`src/nodes/presets.rs`）・ジャンル（`GENRES`）を追加・変更したときは、`./scripts/gen_catalog.sh` で `web/src/stories/catalog.generated.json` を再生成する。
 - lint の設定はルート `Cargo.toml` の `[workspace.lints]` にある。警告を残さない（CI で `-D warnings` にしている）。

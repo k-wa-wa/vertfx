@@ -19,5 +19,5 @@
       "react/jsx-runtime": ["node_modules/@types/react/jsx-runtime"]
     }
   },
-  "include": ["src", "vite.config.ts", "../resources/gear/*/schematic.tsx"]
+  "include": ["src", ".storybook", "vite.config.ts", "../resources/gear/*/schematic.tsx"]
 }

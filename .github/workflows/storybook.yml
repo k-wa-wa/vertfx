@@ -1,0 +1,294 @@
+name: Storybook and Gallery
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: read
+  packages: write
+  pull-requests: write
+
+jobs:
+  publish-master:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    uses: k-wa-wa/nuage-workspace/.github/workflows/docker-build-push.yml@master
+    with:
+      context: "."
+      file: "storybook-report/Dockerfile"
+      image: ghcr.io/${{ github.repository }}-storybook
+
+  preview-pr:
+    name: Build and Push PR Preview Gallery
+    runs-on: ubuntu-latest
+    if: |
+      github.event_name == 'pull_request' &&
+      contains(github.event.pull_request.labels.*.name, 'preview') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    concurrency:
+      group: storybook-preview-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      packages: write
+      pull-requests: write
+    steps:
+      - name: Checkout head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: .work/head
+
+      - name: Checkout base
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .work/base
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install gallery tool, Playwright Chromium, and Noto CJK fonts
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk jq
+          npm --prefix .work/head/tools/storybook-gallery ci
+          npx --prefix .work/head/tools/storybook-gallery playwright install --with-deps chromium
+
+      - name: Build and capture head Storybook
+        run: |
+          set -euo pipefail
+          npm --prefix .work/head/web ci
+          npm --prefix .work/head/web run build-storybook
+          .work/head/scripts/storybook-gallery.sh capture \
+            --storybook-dir .work/head/web/storybook-static \
+            --out-dir .work/capture-head
+
+      - name: Build and capture base Storybook (if present)
+        id: base-storybook
+        run: |
+          set -euo pipefail
+          if [ -f .work/base/web/package.json ] && jq -e '.scripts["build-storybook"] | type == "string" and length > 0' .work/base/web/package.json >/dev/null; then
+            echo "has_base=true" >> "$GITHUB_OUTPUT"
+            npm --prefix .work/base/web ci
+            npm --prefix .work/base/web run build-storybook
+            # 撮影条件を統一するため、常に head 側の撮影ツールを使う
+            .work/head/scripts/storybook-gallery.sh capture \
+              --storybook-dir .work/base/web/storybook-static \
+              --out-dir .work/capture-base
+          else
+            echo "has_base=false" >> "$GITHUB_OUTPUT"
+            echo "base 側に build-storybook が無いため --empty-base で比較する。"
+          fi
+
+      - name: Compare and build preview gallery
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HAS_BASE: ${{ steps.base-storybook.outputs.has_base }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_BASE" = "true" ]; then
+            .work/head/scripts/storybook-gallery.sh compare \
+              --head-dir .work/capture-head \
+              --base-dir .work/capture-base \
+              --head-storybook-dir .work/head/web/storybook-static \
+              --base-storybook-dir .work/base/web/storybook-static \
+              --out-dir .work/compare
+            .work/head/scripts/storybook-gallery.sh build-gallery \
+              --compare-dir .work/compare \
+              --head-dir .work/capture-head \
+              --base-dir .work/capture-base \
+              --out-dir .work/gallery \
+              --storybook-url /storybook/ \
+              --title "vertfx PR #${PR_NUMBER} Storybook Gallery"
+          else
+            .work/head/scripts/storybook-gallery.sh compare \
+              --head-dir .work/capture-head \
+              --empty-base \
+              --out-dir .work/compare
+            .work/head/scripts/storybook-gallery.sh build-gallery \
+              --compare-dir .work/compare \
+              --head-dir .work/capture-head \
+              --empty-base \
+              --out-dir .work/gallery \
+              --storybook-url /storybook/ \
+              --title "vertfx PR #${PR_NUMBER} Storybook Gallery"
+          fi
+
+      - name: Prepare prebuilt Docker context
+        run: |
+          set -euo pipefail
+          mkdir -p .work/image-ctx
+          cp .work/head/storybook-report/nginx.conf .work/image-ctx/nginx.conf
+          cp -r .work/head/web/storybook-static .work/image-ctx/storybook-static
+          cp -r .work/gallery .work/image-ctx/gallery
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Determine image tags
+        id: tags
+        run: |
+          IMAGE_BASE="ghcr.io/${{ github.repository }}-storybook"
+          PRIMARY_TAG="${IMAGE_BASE}:pr-${{ github.event.pull_request.number }}"
+          SHA_TAG="${IMAGE_BASE}:sha-${{ github.event.pull_request.head.sha }}"
+          {
+            echo "primary_tag=${PRIMARY_TAG}"
+            echo "tags<<EOF"
+            echo "${PRIMARY_TAG}"
+            echo "${SHA_TAG}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build preview Docker image (local load for Trivy scan)
+        uses: docker/build-push-action@v5
+        with:
+          context: .work/image-ctx
+          file: .work/head/storybook-report/Dockerfile.prebuilt
+          push: false
+          load: true
+          tags: ${{ steps.tags.outputs.tags }}
+
+      - name: Scan image (full report for Step Summary)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ steps.tags.outputs.primary_tag }}
+          format: json
+          output: trivy-results.json
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+
+      - name: Write Trivy vulnerability summary
+        env:
+          IMAGE_REF: ${{ steps.tags.outputs.primary_tag }}
+        run: |
+          set -euo pipefail
+          REPORT="trivy-results.json"
+          {
+            echo "### Trivy Vulnerability Scan: \`${IMAGE_REF}\`"
+            echo ""
+            echo "- ブロック基準重大度: \`CRITICAL\`"
+            echo "- \`ignore-unfixed\`: \`true\`"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ ! -f "$REPORT" ]; then
+            echo "Trivy レポートが生成されなかったためサマリを省略する。" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          jq -r '
+            [(.Results // [])[] | .Target as $target | (.Vulnerabilities // [])[] | {
+              target: $target,
+              id: .VulnerabilityID,
+              pkg: .PkgName,
+              installed: .InstalledVersion,
+              fixed: (.FixedVersion // "-"),
+              severity: (.Severity // "UNKNOWN")
+            }] as $vulns
+            | (["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"] | map(
+                . as $sev | {
+                  severity: $sev,
+                  count: ($vulns | map(select(.severity == $sev)) | length),
+                  action: (if $sev == "CRITICAL" then "BLOCK" else "WARN" end)
+                }
+              )) as $counts
+            | "#### 重大度別サマリ\n\n| Severity | Count | Policy |\n| :--- | ---: | :--- |\n"
+              + ($counts | map("| \(.severity) | \(.count) | \(.action) |") | join("\n"))
+              + "\n"
+          ' "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+
+          rm -f "$REPORT"
+
+      - name: Enforce Trivy vulnerability gate
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ steps.tags.outputs.primary_tag }}
+          format: table
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+        env:
+          TRIVY_SKIP_DB_UPDATE: "true"
+          TRIVY_SKIP_JAVA_DB_UPDATE: "true"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push preview Docker image
+        env:
+          IMAGE_TAGS: ${{ steps.tags.outputs.tags }}
+        run: |
+          while IFS= read -r tag; do
+            if [ -n "$tag" ]; then
+              echo "Pushing $tag"
+              docker push "$tag"
+            fi
+          done <<< "$IMAGE_TAGS"
+
+      - name: Check GHCR package visibility
+        id: pkg-visibility
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          PKG_NAME="${REPO_NAME}-storybook"
+          VISIBILITY=$(gh api "users/${REPO_OWNER}/packages/container/${PKG_NAME}" --jq '.visibility' 2>/dev/null \
+            || gh api "orgs/${REPO_OWNER}/packages/container/${PKG_NAME}" --jq '.visibility' 2>/dev/null \
+            || echo "unknown")
+          echo "visibility=${VISIBILITY}" >> "$GITHUB_OUTPUT"
+          echo "GHCR package ${REPO_OWNER}/${PKG_NAME} visibility: ${VISIBILITY}"
+
+      - name: Upsert PR preview comment
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PKG_VISIBILITY: ${{ steps.pkg-visibility.outputs.visibility }}
+        run: |
+          set -euo pipefail
+          MARKER="<!-- vertfx-storybook-preview -->"
+          CHANGED=$(jq -r '.counts.changed // 0' .work/compare/comparison.json)
+          ADDED=$(jq -r '.counts.added // 0' .work/compare/comparison.json)
+          REMOVED=$(jq -r '.counts.removed // 0' .work/compare/comparison.json)
+          FLAKY=$(jq -r '.counts.flaky // 0' .work/compare/comparison.json)
+          UNCHANGED=$(jq -r '.counts.unchanged // 0' .work/compare/comparison.json)
+
+          VIS_NOTE=""
+          if [ "$PKG_VISIBILITY" != "public" ]; then
+            VIS_NOTE=$'\n> [!WARNING]\n> GHCR パッケージ `vertfx-storybook` の公開範囲が `'${PKG_VISIBILITY}'` である。クラスタから認証なしで pull できるよう GitHub Packages 設定で `public` へ切り替えること。'
+          fi
+
+          COMMENT_BODY=$(cat <<EOF
+          ${MARKER}
+          ### 📸 Storybook 比較ギャラリー・プレビュー
+          - **ギャラリー**: https://vertfx-pr-${PR_NUMBER}.wpcapp.net/gallery/
+          - **Storybook**: https://vertfx-pr-${PR_NUMBER}.wpcapp.net/storybook/
+          - **比較サマリ**: Changed \`${CHANGED}\` / Added \`${ADDED}\` / Removed \`${REMOVED}\` / Flaky \`${FLAKY}\` / Unchanged \`${UNCHANGED}\`
+          - **イメージ**: \`ghcr.io/${{ github.repository }}-storybook:pr-${PR_NUMBER}\`
+
+          ※ \`nuage-cluster\` 側の ApplicationSet 構築前は、URL への疎通より先にイメージ公開と PR コメントまでが反映される。${VIS_NOTE}
+          EOF
+          )
+
+          COMMENT_ID=$(gh api "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" --jq ".[] | select(.body | contains(\"${MARKER}\")) | .id" | head -n 1)
+          if [ -n "$COMMENT_ID" ]; then
+            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/${COMMENT_ID}" -f body="$COMMENT_BODY"
+          else
+            gh api -X POST "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" -f body="$COMMENT_BODY"
+          fi
