@@ -11,6 +11,8 @@
   let filterText = "";
   let compareView = "side-by-side";
   let modalState = null;
+  let flakyOpen = true;
+  let unchangedOpen = false;
 
   function esc(str) {
     return String(str)
@@ -334,7 +336,7 @@
 
     if (flaky.length > 0) {
       html +=
-        '<details class="gal-details" open>' +
+        '<details class="gal-details" data-details-kind="flaky"' + (flakyOpen ? " open" : "") + ">" +
           "<summary>Flaky（揺れる画面・変更扱い外） (" + flaky.length + ")</summary>" +
           '<div class="gal-details-body gal-compare-list">' +
             flaky.map((item) => renderCompareCard(item, cardSeq++)).join("") +
@@ -343,7 +345,7 @@
     }
 
     html +=
-      '<details class="gal-details">' +
+      '<details class="gal-details" data-details-kind="unchanged"' + (unchangedOpen ? " open" : "") + ">" +
         "<summary>Unchanged（変わらなかった画面） (" + unchanged.length + ") — クリックで展開</summary>" +
         '<div class="gal-details-body">' +
           (unchanged.length > 0
@@ -355,7 +357,7 @@
     return html;
   }
 
-  function renderModal() {
+  function renderModalHtml() {
     if (!modalState) return "";
     const item = (data.entries || []).find((e) => e.key === modalState.key);
     if (!item) return "";
@@ -408,128 +410,147 @@
     );
   }
 
-  function render() {
-    const activeFocusedSearch = document.activeElement && document.activeElement.id === "gal-search-input";
-    const selStart = activeFocusedSearch ? document.activeElement.selectionStart : null;
-    const selEnd = activeFocusedSearch ? document.activeElement.selectionEnd : null;
+  const tabsHtml = viewports
+    .map(function (vp) {
+      const badgeCount = viewportDiffBadgeCount(vp.name);
+      return (
+        '<button type="button" class="gal-tab ' + (vp.name === activeViewport ? "is-active" : "") + '" data-vp="' + esc(vp.name) + '">' +
+          "<span>" + esc(vp.label || vp.name) + "</span>" +
+          '<span class="gal-tab-dim">' + vp.width + "×" + vp.height + "</span>" +
+          (badgeCount > 0 ? '<span class="gal-tab-badge">' + badgeCount + "</span>" : "") +
+        "</button>"
+      );
+    })
+    .join("");
 
-    const tabsHtml = viewports
-      .map(function (vp) {
-        const badgeCount = viewportDiffBadgeCount(vp.name);
-        return (
-          '<button type="button" class="gal-tab ' + (vp.name === activeViewport ? "is-active" : "") + '" data-vp="' + esc(vp.name) + '">' +
-            "<span>" + esc(vp.label || vp.name) + "</span>" +
-            '<span class="gal-tab-dim">' + vp.width + "×" + vp.height + "</span>" +
-            (badgeCount > 0 ? '<span class="gal-tab-badge">' + badgeCount + "</span>" : "") +
-          "</button>"
-        );
-      })
-      .join("");
+  const compareSwitchHtml =
+    data.mode === "compare"
+      ? '<div class="gal-seg" role="group" aria-label="比較表示切替">' +
+          '<button type="button" class="gal-seg-btn ' + (compareView === "side-by-side" ? "is-active" : "") + '" data-cmp-view="side-by-side">並べて表示</button>' +
+          '<button type="button" class="gal-seg-btn ' + (compareView === "slider" ? "is-active" : "") + '" data-cmp-view="slider">スライドで見比べる</button>' +
+        "</div>"
+      : "";
 
-    const compareSwitchHtml =
-      data.mode === "compare"
-        ? '<div class="gal-seg" role="group" aria-label="比較表示切替">' +
-            '<button type="button" class="gal-seg-btn ' + (compareView === "side-by-side" ? "is-active" : "") + '" data-cmp-view="side-by-side">並べて表示</button>' +
-            '<button type="button" class="gal-seg-btn ' + (compareView === "slider" ? "is-active" : "") + '" data-cmp-view="slider">スライドで見比べる</button>' +
-          "</div>"
-        : "";
-
-    const headerHtml =
-      '<header class="gal-header">' +
-        '<div class="gal-header-top">' +
-          '<div class="gal-title-row">' +
-            '<h1 class="gal-title">' + esc(data.title || "Storybook Gallery") + "</h1>" +
-            '<span class="gal-mode-badge">' + (data.mode === "compare" ? "Compare" : "Single") + "</span>" +
-          "</div>" +
-          '<div class="gal-meta-line">' +
-            "生成: " + esc(data.generatedAt) +
-            (data.browser?.version ? " · Chromium " + esc(data.browser.version) : "") +
-          "</div>" +
+  root.innerHTML =
+    '<header class="gal-header">' +
+      '<div class="gal-header-top">' +
+        '<div class="gal-title-row">' +
+          '<h1 class="gal-title">' + esc(data.title || "Storybook Gallery") + "</h1>" +
+          '<span class="gal-mode-badge">' + (data.mode === "compare" ? "Compare" : "Single") + "</span>" +
         "</div>" +
-        '<div class="gal-controls">' +
-          '<div class="gal-tabs" role="tablist">' + tabsHtml + "</div>" +
-          '<div class="gal-right-tools">' +
-            compareSwitchHtml +
-            '<input id="gal-search-input" class="gal-search" type="search" placeholder="ストーリー名で絞り込み…" value="' + esc(filterText) + '" />' +
-          "</div>" +
+        '<div class="gal-meta-line">' +
+          "生成: " + esc(data.generatedAt) +
+          (data.browser?.version ? " · Chromium " + esc(data.browser.version) : "") +
         "</div>" +
-      "</header>";
+      "</div>" +
+      '<div class="gal-controls">' +
+        '<div class="gal-tabs" role="tablist">' + tabsHtml + "</div>" +
+        '<div class="gal-right-tools">' +
+          compareSwitchHtml +
+          '<input id="gal-search-input" class="gal-search" type="search" placeholder="ストーリー名で絞り込み…" value="' + esc(filterText) + '" />' +
+        "</div>" +
+      "</div>" +
+    "</header>" +
+    '<main id="gal-main"></main>' +
+    '<div id="gal-modal-host"></div>';
 
-    const bodyHtml = data.mode === "compare" ? renderCompareMode() : renderSingleMode();
-    root.innerHTML = headerHtml + "<main>" + bodyHtml + "</main>" + renderModal();
+  const mainEl = document.getElementById("gal-main");
+  const modalHostEl = document.getElementById("gal-modal-host");
 
-    wireSliders(root);
-
+  function syncHeaderState() {
     root.querySelectorAll("[data-vp]").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        activeViewport = btn.getAttribute("data-vp");
-        render();
-      });
+      btn.classList.toggle("is-active", btn.getAttribute("data-vp") === activeViewport);
     });
-
     root.querySelectorAll("[data-cmp-view]").forEach(function (btn) {
+      btn.classList.toggle("is-active", btn.getAttribute("data-cmp-view") === compareView);
+    });
+  }
+
+  function renderModal() {
+    modalHostEl.innerHTML = renderModalHtml();
+    wireSliders(modalHostEl);
+
+    modalHostEl.querySelectorAll("[data-modal-view]").forEach(function (btn) {
       btn.addEventListener("click", function () {
-        compareView = btn.getAttribute("data-cmp-view");
-        render();
+        if (!modalState) return;
+        modalState.view = btn.getAttribute("data-modal-view");
+        renderModal();
       });
     });
 
-    root.querySelectorAll("[data-open-entry]").forEach(function (btn) {
+    modalHostEl.querySelectorAll("[data-modal-close]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        modalState = null;
+        renderModal();
+      });
+    });
+
+    const backdrop = modalHostEl.querySelector(".gal-modal-backdrop");
+    if (backdrop) {
+      backdrop.addEventListener("click", function (e) {
+        if (e.target === backdrop) {
+          modalState = null;
+          renderModal();
+        }
+      });
+    }
+  }
+
+  function renderMain() {
+    mainEl.innerHTML = data.mode === "compare" ? renderCompareMode() : renderSingleMode();
+    wireSliders(mainEl);
+
+    mainEl.querySelectorAll("[data-open-entry]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         modalState = {
           key: btn.getAttribute("data-open-entry"),
           view: compareView,
         };
-        render();
+        renderModal();
       });
     });
 
-    root.querySelectorAll("[data-modal-view]").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        if (!modalState) return;
-        modalState.view = btn.getAttribute("data-modal-view");
-        render();
+    mainEl.querySelectorAll("details[data-details-kind]").forEach(function (el) {
+      el.addEventListener("toggle", function () {
+        const kind = el.getAttribute("data-details-kind");
+        if (kind === "flaky") flakyOpen = el.open;
+        if (kind === "unchanged") unchangedOpen = el.open;
       });
     });
+  }
 
-    root.querySelectorAll("[data-modal-close]").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        modalState = null;
-        render();
-      });
+  root.querySelectorAll("[data-vp]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      activeViewport = btn.getAttribute("data-vp");
+      syncHeaderState();
+      renderMain();
     });
+  });
 
-    const backdrop = root.querySelector(".gal-modal-backdrop");
-    if (backdrop) {
-      backdrop.addEventListener("click", function (e) {
-        if (e.target === backdrop) {
-          modalState = null;
-          render();
-        }
-      });
-    }
+  root.querySelectorAll("[data-cmp-view]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      compareView = btn.getAttribute("data-cmp-view");
+      syncHeaderState();
+      renderMain();
+    });
+  });
 
-    const searchInput = document.getElementById("gal-search-input");
-    if (searchInput) {
-      searchInput.addEventListener("input", function (e) {
-        filterText = e.target.value;
-        render();
-      });
-      if (activeFocusedSearch) {
-        searchInput.focus();
-        if (selStart !== null && selEnd !== null) {
-          searchInput.setSelectionRange(selStart, selEnd);
-        }
-      }
-    }
+  const searchInput = document.getElementById("gal-search-input");
+  if (searchInput) {
+    searchInput.addEventListener("input", function (e) {
+      filterText = e.target.value;
+      renderMain();
+    });
   }
 
   window.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && modalState) {
       modalState = null;
-      render();
+      renderModal();
     }
   });
 
-  render();
+  syncHeaderState();
+  renderMain();
+  renderModal();
 })();

@@ -41,12 +41,14 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: .work/head
+          persist-credentials: false
 
       - name: Checkout base
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: .work/base
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -255,7 +257,6 @@ jobs:
           echo "GHCR package ${REPO_OWNER}/${PKG_NAME} visibility: ${VISIBILITY}"
 
       - name: Upsert PR preview comment
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -286,7 +287,7 @@ jobs:
           EOF
           )
 
-          COMMENT_ID=$(gh api "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" --jq ".[] | select(.body | contains(\"${MARKER}\")) | .id" | head -n 1)
+          COMMENT_ID=$(gh api --paginate "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" --jq ".[] | select(.body | contains(\"${MARKER}\")) | .id" | head -n 1)
           if [ -n "$COMMENT_ID" ]; then
             gh api -X PATCH "repos/${{ github.repository }}/issues/comments/${COMMENT_ID}" -f body="$COMMENT_BODY"
           else

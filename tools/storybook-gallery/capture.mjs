@@ -72,23 +72,48 @@ function readStorybookEntries(storybookDir, filterRegex) {
 }
 
 async function waitForStoryStable(page) {
-  // Storybook の描画完了・エラー表示・フォント読込を待つ
+  // Storybook の描画完了および play 関数完了（storyFinished / currentRender.phase）を待つ
   await page.waitForFunction(() => {
     const b = document.body;
     if (!b) return false;
     if (b.classList.contains("sb-show-errordisplay") || b.classList.contains("sb-show-nopreview")) {
       return true;
     }
+    const st = window.__SB_CAPTURE_STATE__;
+    if (st && (st.errors.length > 0 || st.finished)) {
+      return true;
+    }
+    const phase = window.__STORYBOOK_PREVIEW__?.currentRender?.phase;
+    if (phase === "finished" || phase === "errored") {
+      return true;
+    }
+    // Storybook ランタイムを含まない最小モック HTML 用のフォールバック
     const root = document.getElementById("storybook-root");
-    return (
+    if (
+      st &&
+      !st.channelSeen &&
+      window.__STORYBOOK_PREVIEW__ === undefined &&
       b.classList.contains("sb-show-main") &&
       !b.classList.contains("sb-show-preparing-story") &&
       Boolean(root) &&
       root.childElementCount > 0
-    );
+    ) {
+      return true;
+    }
+    return false;
   }, { timeout: 30000 });
 
   const renderIssue = await page.evaluate(() => {
+    const st = window.__SB_CAPTURE_STATE__;
+    if (st && st.errors.length > 0) {
+      return st.errors.join("; ");
+    }
+    if (st && st.finishedStatus === "error") {
+      return "Storybook storyFinished reported status=error";
+    }
+    if (window.__STORYBOOK_PREVIEW__?.currentRender?.phase === "errored") {
+      return "Storybook currentRender.phase is errored";
+    }
     const b = document.body;
     if (b.classList.contains("sb-show-errordisplay")) {
       const msg = document.querySelector("#error-message, .sb-errordisplay")?.textContent?.trim();
@@ -103,7 +128,7 @@ async function waitForStoryStable(page) {
     throw new Error(renderIssue);
   }
 
-  // play 関数・非同期 fetch・DOM 安定 + フォント + 2 フレームを待つ
+  // play 完了後の非同期描画・DOM 安定 + フォント + 2 フレームを待つ
   await page.evaluate(async () => {
     if (document.fonts?.ready) {
       await document.fonts.ready;
@@ -134,6 +159,11 @@ async function waitForStoryStable(page) {
     });
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   });
+
+  const postErrors = await page.evaluate(() => window.__SB_CAPTURE_STATE__?.errors || []);
+  if (postErrors.length > 0) {
+    throw new Error(postErrors.join("; "));
+  }
 }
 
 async function captureSingleTask(browser, baseUrl, port, outDir, locale, timezone, task) {
@@ -150,7 +180,7 @@ async function captureSingleTask(browser, baseUrl, port, outDir, locale, timezon
   await context.addInitScript(() => {
     const OrigWebSocket = window.WebSocket;
     window.__CAPTURED_WS_ATTEMPTS__ = [];
-    window.WebSocket = function GuardedWebSocket(url, protocols) {
+    window.WebSocket = function GuardedWebSocket(url) {
       window.__CAPTURED_WS_ATTEMPTS__.push(String(url));
       if (typeof OrigWebSocket === "function") {
         throw new Error(`WebSocket connection is forbidden in Storybook: ${String(url)}`);
@@ -161,6 +191,64 @@ async function captureSingleTask(browser, baseUrl, port, outDir, locale, timezon
     window.WebSocket.OPEN = 1;
     window.WebSocket.CLOSING = 2;
     window.WebSocket.CLOSED = 3;
+
+    window.__SB_CAPTURE_STATE__ = {
+      channelSeen: false,
+      rendered: false,
+      finished: false,
+      finishedStatus: null,
+      errors: [],
+    };
+    let sbChannel;
+    Object.defineProperty(window, "__STORYBOOK_ADDONS_CHANNEL__", {
+      configurable: true,
+      get() {
+        return sbChannel;
+      },
+      set(ch) {
+        sbChannel = ch;
+        if (!ch || typeof ch.emit !== "function") return;
+        window.__SB_CAPTURE_STATE__.channelSeen = true;
+        const origEmit = ch.emit.bind(ch);
+        ch.emit = function (type, ...args) {
+          const st = window.__SB_CAPTURE_STATE__;
+          if (type === "storyRendered") {
+            st.rendered = true;
+          } else if (type === "storyFinished") {
+            st.finished = true;
+            const payload = args[0];
+            st.finishedStatus =
+              payload && typeof payload === "object" && "status" in payload
+                ? payload.status
+                : null;
+          } else if (
+            type === "playFunctionThrewException" ||
+            type === "storyThrewException" ||
+            type === "storyErrored" ||
+            type === "storyMissing" ||
+            type === "configError"
+          ) {
+            const payload = args[0];
+            const msg =
+              payload && typeof payload === "object" && payload.message
+                ? payload.message
+                : JSON.stringify(payload || {});
+            st.errors.push(`${type}: ${msg}`);
+          } else if (type === "unhandledErrorsWhilePlaying") {
+            const payload = args[0];
+            const list = Array.isArray(payload) ? payload : [payload];
+            for (const item of list) {
+              const msg =
+                item && typeof item === "object" && item.message
+                  ? item.message
+                  : JSON.stringify(item || {});
+              st.errors.push(`${type}: ${msg}`);
+            }
+          }
+          return origEmit(type, ...args);
+        };
+      },
+    });
   });
 
   const page = await context.newPage();

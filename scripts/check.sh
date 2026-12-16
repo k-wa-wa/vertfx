@@ -19,3 +19,7 @@ cargo test --release --workspace
 
 echo "Web UI の型検査を実行する..."
 npm --prefix web run typecheck
+
+echo "Storybook ギャラリーツールのテストを実行する..."
+npm --prefix tools/storybook-gallery ci
+npm --prefix tools/storybook-gallery test

@@ -39,7 +39,7 @@ export const GroupExpanded: Story = {
     const body = within(document.body);
     const irTile = await body.findByRole("button", { name: /IR キャビ/ });
     await userEvent.click(irTile);
-    await body.findByText(/greenback/i);
+    await body.findByText(/01-greenback-sm57-a/);
   },
 };
 
