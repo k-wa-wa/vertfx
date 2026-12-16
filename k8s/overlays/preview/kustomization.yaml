@@ -3,5 +3,6 @@ kind: Kustomization
 namespace: vertfx-preview
 resources:
   - namespace.yaml
+  - app.yaml
   - storybook.yaml
   - ingress.yaml

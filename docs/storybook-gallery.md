@@ -119,10 +119,13 @@ npm --prefix web run build-storybook
   - `https://vertfx-demo.wpcapp.net/gallery/`
   - `.github/workflows/storybook.yml` の `publish-master` が `storybook-report/Dockerfile` から `ghcr.io/k-wa-wa/vertfx-storybook:latest` / `:sha-<SHA>` を push し、`k8s/overlays/demo/storybook.yaml` の Deployment を Keel（`@every 2m`）が自動更新する。
 - **PR プレビュー（`preview` ラベル付き PR。信頼済み作者には自動付与）**:
+  - `https://vertfx-pr-<番号>.wpcapp.net/`（本体・`/api/`・`/ws`）
   - `https://vertfx-pr-<番号>.wpcapp.net/storybook/`
   - `https://vertfx-pr-<番号>.wpcapp.net/gallery/`
   - `.github/workflows/auto-preview-label.yml` が信頼済み作者（`k-wa-wa`・`bot-wa-wa`、および同一リポジトリ非フォークの `renovate[bot]`）の PR に自動で `preview` ラベルを付与し、第三者がコミットを追加したときは外す。
-  - `.github/workflows/storybook.yml` の `preview-pr` が `auto-preview-label` の完了と `preview` ラベルを確認した上で、同一ジョブ内で `base` と `head` をビルド・撮影・比較し、`storybook-report/Dockerfile.prebuilt` で `:pr-<番号>` / `:sha-<head_sha>` を Trivy スキャン（`CRITICAL` ブロック）後に push し、PR へコメントを投稿する。
+  - `.github/workflows/storybook.yml` の `preview-pr` が `auto-preview-label` の完了と `preview` ラベルを確認した上で、比較用に `base` と `head` を撮影し、本体は `head` からビルドする。ルートの `Dockerfile` に `storybook-report/Dockerfile.prebuilt` を連結し、同じイメージに本体と静的配信用の nginx・Storybook・比較ギャラリーを収める。
+  - Trivy 検査（修正版のある `CRITICAL` をブロック）と両サーバーの起動・疎通確認を通してから `:pr-<番号>` / `:sha-<head_sha>` を push し、PR コメントに各 URL を掲載する。
+  - `vertfx-app` と `vertfx-storybook` は同じ PR タグを Keel で追従する。本体はデモと同じ疑似 Wi-Fi・疑似システムを使う。配線・設定は PR ごとに独立し、同じ PR の閲覧者で共有する。Pod の交代時に初期化され、PR 終了時には Namespace ごと削除される。
 
 ### `nuage-cluster` ApplicationSet での差し替え対象
 

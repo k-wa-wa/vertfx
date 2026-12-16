@@ -1,10 +1,19 @@
-# CI で事前ビルド済みの storybook-static/ と gallery/ を梱包する静的配信イメージ（PR プレビュー用）。
-FROM nginx/nginx-unprivileged:1.31.10-alpine-slim
+# PR 専用。ルートの Dockerfile に連結し、本体と同じバイナリ・音源・IR を使う。
+FROM runtime AS preview
 
 LABEL org.opencontainers.image.source="https://github.com/k-wa-wa/vertfx"
 
-COPY nginx.conf /etc/nginx/nginx.conf
-COPY storybook-static/ /usr/share/nginx/html/storybook/
-COPY gallery/ /usr/share/nginx/html/gallery/
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends nginx \
+    && rm -rf /var/lib/apt/lists/*
 
+COPY storybook-report/nginx.conf /etc/nginx/nginx.conf
+COPY --from=storybook / /usr/share/nginx/html/storybook/
+COPY --from=gallery / /usr/share/nginx/html/gallery/
+
+# 静的配信は従来どおり nginx を起動し、本体の Deployment だけ command を上書きする。
 EXPOSE 8080
+USER 101:101
+ENTRYPOINT ["/usr/sbin/nginx"]
+CMD ["-e", "/dev/stderr", "-g", "daemon off;"]
