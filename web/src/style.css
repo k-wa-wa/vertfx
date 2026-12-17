@@ -219,7 +219,8 @@
   --xy-background-color: transparent;
 }
 
-/* 置いた箱が全部見えるところへ戻る */
+/* 左下のキャンバス操作 */
+.placement-button,
 .fit-view-button {
   position: absolute;
   left: calc(16px + env(safe-area-inset-left));
@@ -242,6 +243,17 @@
   transition: transform var(--duration-release) var(--ease-spring);
 }
 
+.placement-button {
+  bottom: calc(74px + env(safe-area-inset-bottom));
+}
+
+.placement-button[aria-pressed="true"] {
+  background: #193c58;
+  color: #60bcff;
+  border-color: #469ed7;
+}
+
+.placement-button:active,
 .fit-view-button:active {
   transform: scale(var(--scale-button-active));
   transition-duration: var(--duration-press);
@@ -1770,11 +1782,6 @@
   border: none;
   box-shadow: none;
   color: #d2d3d4;
-}
-
-.topbar-right button[aria-pressed="true"] {
-  color: var(--accent);
-  background: #3fa7ff24;
 }
 
 .canvas-wrap.is-placing .react-flow {

@@ -1,3 +1,4 @@
+import { Hand } from "lucide-react";
 import { LoadingState, NuageUIProvider, ToastProvider, useToast } from "@nuage/ui";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -794,11 +795,6 @@ export function FlowWorkspace({
         graph={graph}
         status={status}
         connected={connected}
-        placing={placing}
-        onTogglePlacement={() => {
-          setSelectedNodeId(null);
-          setPlacing((prev) => !prev);
-        }}
         debug={metricsDebug}
         hasRollback={Boolean(system?.update.rollback)}
         onOpenSettings={() => {
@@ -883,6 +879,19 @@ export function FlowWorkspace({
             </button>
           </div>
         )}
+
+        <button
+          type="button"
+          className="placement-button"
+          aria-label="配置モード"
+          aria-pressed={placing}
+          onClick={() => {
+            setSelectedNodeId(null);
+            setPlacing((prev) => !prev);
+          }}
+        >
+          <Hand size={20} aria-hidden="true" />
+        </button>
 
         <button
           type="button"
