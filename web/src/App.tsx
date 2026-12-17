@@ -1,8 +1,6 @@
 import { LoadingState, NuageUIProvider, ToastProvider, useToast } from "@nuage/ui";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Background,
-  BackgroundVariant,
   ReactFlow,
   ReactFlowProvider,
   useConnection,
@@ -247,16 +245,17 @@ export function FlowWorkspace({
         node: gNode,
         product: catalogMap.get(gNode.kind),
         onLongPress: openInspector,
+        onParam: onChangeParam,
+        onDraggingParam,
       };
       if (gNode.kind === "switcher") {
         data.returns = Array.from({ length: LOOPS }, (_, l) =>
           graph.cables.some((c) => c.to === gNode.id && c.to_port === `ret${l + 1}`),
         );
-        data.onParam = onChangeParam;
       }
       return data;
     },
-    [catalogMap, openInspector, graph.cables, onChangeParam],
+    [catalogMap, openInspector, graph.cables, onChangeParam, onDraggingParam],
   );
 
   const nodeLive = useMemo<NodeLive>(
@@ -820,6 +819,11 @@ export function FlowWorkspace({
                   updateConnectionClickStart(null);
                   return;
                 }
+                const target = e.target as Element;
+                if (target.closest(".is-pedal") && !target.closest(".pedal-footswitch")) {
+                  openInspector(node.id);
+                  return;
+                }
                 handleNodeTap(node.id);
               }}
               onEdgeClick={(e, edge) => {
@@ -853,9 +857,7 @@ export function FlowWorkspace({
               maxZoom={2.5}
               className="dark"
               proOptions={{ hideAttribution: true }}
-            >
-              <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#26303b" />
-            </ReactFlow>
+            />
           </ConnectGuideContext.Provider>
         </NodeLiveContext.Provider>
 

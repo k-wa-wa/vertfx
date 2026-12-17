@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ReactFlowProvider } from "@xyflow/react";
 import { useMemo, useRef, useState } from "react";
-import { userEvent, within } from "storybook/test";
+import { expect, userEvent, within } from "storybook/test";
 import type { Graph, ServerState, Status, SystemState } from "../api";
 import { FlowWorkspace } from "../App";
 import { PcmPlayer } from "../audio";
@@ -33,6 +33,7 @@ function WorkspaceHarness({
   connected?: boolean;
   listeningOutId?: string | null;
 }) {
+  const [graph, setGraph] = useState(initialGraph);
   const player = useMemo(() => new PcmPlayer(), []);
   const draggingNodeIdsRef = useRef<Set<string>>(new Set());
   const [system, setSystem] = useState<SystemState | null>(initialSystem);
@@ -42,7 +43,7 @@ function WorkspaceHarness({
       <ReactFlowProvider>
         <FlowWorkspace
           state={initialState}
-          graph={initialGraph}
+          graph={graph}
           status={status}
           system={system}
           connected={connected}
@@ -53,7 +54,12 @@ function WorkspaceHarness({
           draggingNodeIdsRef={draggingNodeIdsRef}
           onSend={noop}
           onSystemChange={setSystem}
-          onChangeParam={noop}
+          onChangeParam={(id, param, value) => setGraph((prev) => ({
+            ...prev,
+            nodes: prev.nodes.map((node) => node.id === id
+              ? { ...node, params: { ...node.params, [param]: value } }
+              : node),
+          }))}
           onDraggingParam={noop}
           onApplyPreset={noop}
           onPlayInput={noop}
@@ -132,5 +138,16 @@ export const MissingAndSelectedCable: Story = {
     if (edge instanceof SVGElement || edge instanceof HTMLElement) {
       await userEvent.click(edge);
     }
+  },
+};
+
+export const KnobAdjustment: Story = {
+  name: "ペダルのつまみを直接操作",
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const knob = await canvas.findByRole("slider", { name: "OVERDRIVE" });
+    knob.focus();
+    await userEvent.keyboard("{ArrowUp}");
+    await expect(knob).toHaveAttribute("aria-valuenow", "0.56");
   },
 };

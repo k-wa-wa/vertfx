@@ -119,7 +119,8 @@
   min-height: calc(var(--toolbar-height) + var(--safe-top));
   padding: calc(6px + var(--safe-top)) calc(12px + var(--safe-right)) 6px
     calc(12px + var(--safe-left));
-  background: rgba(18, 23, 29, 0.96);
+  background: linear-gradient(#303134, #191a1c);
+  box-shadow: inset 0 1px #ffffff30, 0 3px 9px #0009;
   border-bottom: 1px solid var(--line);
   z-index: 30;
   flex-shrink: 0;
@@ -205,7 +206,11 @@
   flex: 1;
   min-height: 0;
   width: 100%;
-  background: radial-gradient(circle at 50% 45%, #161c24 0%, #0d1116 100%);
+  background:
+    radial-gradient(ellipse, transparent 20%, #0007),
+    repeating-linear-gradient(90deg, #ffffff08 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(0deg, #0004 0 1px, transparent 1px 3px),
+    repeating-conic-gradient(#202123 0 25%, #18191a 0 50%) 0 0 / 6px 6px;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -283,8 +288,32 @@
 }
 
 .pedal-node.tone-io {
-  background: linear-gradient(180deg, #1c4b4e, #123336);
-  border-color: #2f8187;
+  --screw: radial-gradient(circle, #303033 1px, #d8d7d2 1.5px, #68686b 3px, #080808 4px, transparent 5px);
+  padding: 9px 17px 8px;
+  color: #efeee9;
+  border-color: #111;
+  border-radius: 10px;
+  background:
+    var(--screw) left top / 16px 16px no-repeat,
+    var(--screw) right top / 16px 16px no-repeat,
+    var(--screw) left bottom / 16px 16px no-repeat,
+    var(--screw) right bottom / 16px 16px no-repeat,
+    repeating-conic-gradient(#ffffff06 0 25%, transparent 0 50%) 0 0 / 3px 3px,
+    linear-gradient(160deg, #393a3c, #1e1f21 65%, #17181a);
+  box-shadow: inset 0 1px 2px #fff7, inset 0 -2px 3px #0009, 0 4px #0a0a0b, 0 9px 12px #000c;
+}
+
+.tone-io .pedal-node-head::after {
+  content: "";
+  flex: 1;
+  height: 2px;
+  background: #dddcd6;
+}
+
+.tone-io .pedal-node-title {
+  flex: none;
+  letter-spacing: .08em;
+  font-weight: 900;
 }
 
 .pedal-node.tone-other {
@@ -544,6 +573,40 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
+}
+
+.pedal-knob.nodrag {
+  pointer-events: auto;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.pedal-footswitch.nodrag {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.pedal-footswitch:active .pedal-footswitch-cap {
+  transform: translateY(2px);
+}
+
+.knob-zoom {
+  position: fixed;
+  z-index: 100;
+  pointer-events: none;
+  width: 144px;
+  transform: translateX(-50%);
+  padding: 9px;
+  border-radius: 14px;
+  border: 1px solid #737477;
+  background: linear-gradient(#383a3e, #141518);
+  color: white;
+  box-shadow: 0 6px 18px #000b;
+}
+
+.knob-zoom .knob-display {
+  color: #bbffab;
+  font-size: 15px;
 }
 
 .pedal-knob-svg {
@@ -1314,6 +1377,13 @@
 }
 
 .pedal-io-port {
+  flex: 1;
+  background: #090a0b;
+  color: #edece3;
+  padding: 4px 6px;
+  border-radius: 3px;
+  box-shadow: inset 0 2px 3px #000, 0 1px #ffffff33;
+  font: 12px monospace;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -1322,18 +1392,17 @@
 
 .io-state-pill {
   font-size: 10px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 99px;
-  background: rgba(0, 0, 0, 0.38);
-  color: rgba(255, 255, 255, 0.78);
+  font-weight: 700;
+  padding: 5px;
+  border-radius: 4px;
+  background: linear-gradient(#494a4e, #27282b);
+  box-shadow: inset 0 1px #fff5, 0 2px 2px #000;
   flex-shrink: 0;
   white-space: nowrap;
 }
 
 .io-state-pill.on {
-  background: rgba(52, 199, 89, 0.25);
-  color: #9bf0b0;
+  color: #adff93;
 }
 
 .pedal-io-sub {
@@ -1342,8 +1411,7 @@
 }
 
 .listen-pill {
-  font-size: 10px;
-  font-weight: 700;
+  display: inline-flex;
   padding: 1px 6px;
   border-radius: 99px;
   background: rgba(0, 0, 0, 0.4);
@@ -1363,23 +1431,27 @@
 }
 
 .node-meter-bar {
-  height: 6px;
-  border-radius: 99px;
-  background: rgba(0, 0, 0, 0.45);
+  height: 9px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #62ed50 0 74%, #ffdc43 75% 94%, #ff4036 95%);
+  box-shadow: 0 1px #ffffff29;
   overflow: hidden;
+  position: relative;
 }
 
-/* 幅ではなく拡大率で伸ばす。長さ 0 から現れる要素があると、iOS の Safari がタップを「なぞった」扱いにして押したことにしないため */
-.node-meter-fill {
+.node-meter-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, #090a0b 0 2px, transparent 2px 5%);
+}
+
+/* 色の境界を固定し、消灯部分だけを動かす。計測で要素を出し入れしない。 */
+.node-meter-mask {
   width: 100%;
   height: 100%;
-  background: linear-gradient(90deg, #34c759, #ffd60a);
-  transform-origin: left center;
+  background: #0a0b0b;
   transition: transform 0.08s linear;
-}
-
-.node-meter-fill.hot {
-  background: linear-gradient(90deg, #ffd60a, #ff453a);
 }
 
 .node-meter-text {
@@ -1405,8 +1477,10 @@
   width: 26px;
   height: 26px;
   border-radius: 50%;
-  background: #141920;
-  border: 3px solid #9eb0c4;
+  background:
+    radial-gradient(circle, #050505 36%, #515155 39%, #111 48%, transparent 50%),
+    conic-gradient(#eee, #646469, #fff, #67686b, #eee);
+  border: 2px solid #171719;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
   pointer-events: all;
   touch-action: none;
@@ -1493,14 +1567,15 @@
 .cable-edge-outline {
   fill: none;
   stroke: #07090c;
-  stroke-width: 8.2;
+  stroke-width: 10;
+  filter: drop-shadow(0 3px 2px #000a);
   stroke-linecap: round;
 }
 
 .react-flow__edge-path.cable-edge-path {
   fill: none;
-  stroke: #1f242c;
-  stroke-width: 5.5;
+  stroke: #292a2c;
+  stroke-width: 7;
   stroke-linecap: round;
   transition: stroke 0.12s, stroke-width 0.12s;
 }
@@ -1510,7 +1585,7 @@
   stroke: rgba(255, 255, 255, 0.24);
   stroke-width: 1.4;
   stroke-linecap: round;
-  transform: translateY(-1.1px);
+  transform: translateY(-1.8px);
 }
 
 .cable-edge-halo {
@@ -1702,15 +1777,28 @@
   font-size: 28px;
   font-weight: 700;
   line-height: 1;
-  background: var(--accent);
-  color: #001326;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   touch-action: manipulation;
   transition: transform var(--duration-release) var(--ease-spring);
+}
+
+.fab-add,
+.fit-view-button,
+.topbar-settings-wrap button {
+  background: linear-gradient(155deg, #48494b, #191a1c 72%);
+  border: 1px solid #969698;
+  color: #f2f1ed;
+  box-shadow: inset 0 1px 2px #ffffff50, 0 2px 0 #080808, 0 4px 8px #0009;
+  border-radius: 50%;
+}
+
+.fab-add {
+  color: #161719;
+  background: linear-gradient(145deg, #fcfcfa, #9b9c9e 52%, #e1e1df);
+  border: 4px solid #303033;
 }
 
 .fab-add:active {
