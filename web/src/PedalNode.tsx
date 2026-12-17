@@ -408,7 +408,7 @@ function PedalBox({
     press.current = null;
   };
 
-  const pointerHandlers = preview
+  const pointerHandlers = !onLongPress
     ? {}
     : {
         onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
@@ -582,11 +582,11 @@ function PedalBox({
               )}
             </div>
             <div
-              className={preview ? "pedal-footswitch" : "pedal-footswitch nodrag nopan"}
-              role={preview ? undefined : "button"}
-              tabIndex={preview ? undefined : 0}
-              aria-label={preview ? undefined : title + " ON/OFF"}
-              aria-pressed={!node.bypass}
+              className={!onParam ? "pedal-footswitch" : "pedal-footswitch nodrag nopan"}
+              role={!onParam ? undefined : "button"}
+              tabIndex={!onParam ? undefined : 0}
+              aria-label={!onParam ? undefined : title + " ON/OFF"}
+              aria-pressed={onParam ? !node.bypass : undefined}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();

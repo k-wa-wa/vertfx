@@ -1,5 +1,5 @@
 import { Chip, IconButton } from "@nuage/ui";
-import { Settings } from "lucide-react";
+import { Hand, Settings } from "lucide-react";
 import type { Graph, ServerState, Status } from "./api";
 
 interface Props {
@@ -11,6 +11,8 @@ interface Props {
   debug: boolean;
   /** 更新後に自動ロールバックした通知があるか */
   hasRollback?: boolean;
+  placing: boolean;
+  onTogglePlacement: () => void;
   onOpenSettings: () => void;
 }
 
@@ -21,6 +23,8 @@ export function TopBar({
   connected,
   debug,
   hasRollback = false,
+  placing,
+  onTogglePlacement,
   onOpenSettings,
 }: Props) {
   // 入出力の音量は、それぞれの箱のメーターで見る。ここではリミッターだけを集める
@@ -64,6 +68,12 @@ export function TopBar({
         </div>
 
         <div className="topbar-right">
+          <IconButton
+            label="配置モード"
+            aria-pressed={placing}
+            icon={<Hand size={20} aria-hidden="true" />}
+            onClick={onTogglePlacement}
+          />
           <div className="topbar-settings-wrap">
             <IconButton
               label="設定"

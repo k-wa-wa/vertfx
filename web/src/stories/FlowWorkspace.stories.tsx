@@ -141,6 +141,17 @@ export const MissingAndSelectedCable: Story = {
   },
 };
 
+export const Placement: Story = {
+  name: "配置モード",
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const hand = await canvas.findByRole("button", { name: "配置モード" });
+    await userEvent.click(hand);
+    await expect(hand).toHaveAttribute("aria-pressed", "true");
+    await expect(canvas.queryByRole("slider", { name: "OVERDRIVE" })).toBeNull();
+  },
+};
+
 export const KnobAdjustment: Story = {
   name: "ペダルのつまみを直接操作",
   play: async ({ canvasElement }) => {

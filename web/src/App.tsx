@@ -173,6 +173,7 @@ export function FlowWorkspace({
   const [cableTap, setCableTap] = useState<{ x: number; y: number } | null>(null);
   const [reconnectingEdgeId, setReconnectingEdgeId] = useState<string | null>(null);
   const [insertState, setInsertState] = useState<{ edgeId: string; nodeId: string } | null>(null);
+  const [placing, setPlacing] = useState(false);
   const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
   const [trashHover, setTrashHover] = useState(false);
   const [pendingDropLink, setPendingDropLink] = useState<PendingDropLink | null>(null);
@@ -244,8 +245,8 @@ export function FlowWorkspace({
       const data: SwitcherData = {
         node: gNode,
         product: catalogMap.get(gNode.kind),
-        onLongPress: openInspector,
-        onParam: onChangeParam,
+        onLongPress: placing ? undefined : openInspector,
+        onParam: placing ? undefined : onChangeParam,
         onDraggingParam,
       };
       if (gNode.kind === "switcher") {
@@ -255,7 +256,7 @@ export function FlowWorkspace({
       }
       return data;
     },
-    [catalogMap, openInspector, graph.cables, onChangeParam, onDraggingParam],
+    [catalogMap, openInspector, graph.cables, onChangeParam, onDraggingParam, placing],
   );
 
   const nodeLive = useMemo<NodeLive>(
@@ -704,6 +705,8 @@ export function FlowWorkspace({
 
   const handleAddNode = useCallback(
     (kind: string) => {
+      setPlacing(true);
+      setSelectedNodeId(null);
       if (pendingDropLink) {
         const link: NodeLink =
           pendingDropLink.fromHandleType === "source"
@@ -791,6 +794,11 @@ export function FlowWorkspace({
         graph={graph}
         status={status}
         connected={connected}
+        placing={placing}
+        onTogglePlacement={() => {
+          setSelectedNodeId(null);
+          setPlacing((prev) => !prev);
+        }}
         debug={metricsDebug}
         hasRollback={Boolean(system?.update.rollback)}
         onOpenSettings={() => {
@@ -799,11 +807,12 @@ export function FlowWorkspace({
         }}
       />
 
-      <div className="canvas-wrap" ref={canvasWrapRef}>
+      <div className={placing ? "canvas-wrap is-placing" : "canvas-wrap"} ref={canvasWrapRef}>
         <NodeLiveContext.Provider value={nodeLive}>
           <ConnectGuideContext.Provider value={connectGuide}>
             <PedalDefs />
             <ReactFlow
+              nodesDraggable={placing}
               nodes={rfNodes}
               edges={rfEdges}
               nodeTypes={NODE_TYPES}
@@ -819,6 +828,7 @@ export function FlowWorkspace({
                   updateConnectionClickStart(null);
                   return;
                 }
+                if (placing) return;
                 const target = e.target as Element;
                 if (target.closest(".is-pedal") && !target.closest(".pedal-footswitch")) {
                   openInspector(node.id);

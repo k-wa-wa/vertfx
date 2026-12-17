@@ -20,6 +20,8 @@ const meta = {
     connected: true,
     debug: false,
     hasRollback: false,
+    placing: false,
+    onTogglePlacement: noop,
     onOpenSettings: noop,
   },
 } satisfies Meta<typeof TopBar>;

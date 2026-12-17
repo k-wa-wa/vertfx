@@ -1765,11 +1765,21 @@
   transition: transform var(--duration-release) var(--ease-spring);
 }
 
-.topbar-settings-wrap button {
+.topbar-right button {
   background: transparent;
   border: none;
   box-shadow: none;
   color: #d2d3d4;
+}
+
+.topbar-right button[aria-pressed="true"] {
+  color: var(--accent);
+  background: #3fa7ff24;
+}
+
+.canvas-wrap.is-placing .react-flow {
+  background-image: radial-gradient(#ffffff30 1px, transparent 1px);
+  background-size: 24px 24px;
 }
 
 .fab-add:active {
