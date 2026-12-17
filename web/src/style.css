@@ -1784,11 +1784,6 @@
   color: #d2d3d4;
 }
 
-.canvas-wrap.is-placing .react-flow {
-  background-image: radial-gradient(#ffffff30 1px, transparent 1px);
-  background-size: 24px 24px;
-}
-
 .fab-add:active {
   transform: scale(var(--scale-button-active));
   transition-duration: var(--duration-press);

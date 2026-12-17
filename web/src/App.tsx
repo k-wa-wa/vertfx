@@ -803,7 +803,7 @@ export function FlowWorkspace({
         }}
       />
 
-      <div className={placing ? "canvas-wrap is-placing" : "canvas-wrap"} ref={canvasWrapRef}>
+      <div className="canvas-wrap" ref={canvasWrapRef}>
         <NodeLiveContext.Provider value={nodeLive}>
           <ConnectGuideContext.Provider value={connectGuide}>
             <PedalDefs />
