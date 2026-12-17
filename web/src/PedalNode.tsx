@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useRef, useState } from "react";
+import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Headphones } from "lucide-react";
 import { Knob } from "./Knob";
@@ -199,6 +199,27 @@ function PedalKnob({
   const [drag, setDrag] = useState<{
     pointer: number; y: number; start: number; left: number; top: number;
   } | null>(null);
+  const draggingCbRef = useRef(onDraggingParam);
+  draggingCbRef.current = onDraggingParam;
+
+  // 配置モード切替等で onParam が無くなったときは、ドラッグ中状態と拡大表示を確実に閉じる
+  useEffect(() => {
+    if (!onParam && drag) setDrag(null);
+  }, [onParam, drag]);
+
+  // ドラッグ終了（通常終了・onParam 消失・アンマウント）で必ず親へ終了を伝える
+  const isDragging = drag !== null;
+  useEffect(() => {
+    if (!isDragging) return;
+    return () => {
+      draggingCbRef.current?.(node.id, id, false);
+    };
+  }, [isDragging, node.id, id]);
+
+  const finishDrag = (pointerId: number) => {
+    if (drag?.pointer !== pointerId) return;
+    setDrag(null);
+  };
   const change = (n: number) => onParam?.(node.id, id, fromNorm(spec, n));
   const controls: React.HTMLAttributes<HTMLDivElement> = onParam ? {
     role: "slider",
@@ -223,7 +244,11 @@ function PedalKnob({
     onPointerDown: (e) => {
       if (!e.isPrimary || e.button !== 0) return;
       e.stopPropagation();
-      e.currentTarget.setPointerCapture(e.pointerId);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // 合成 PointerEvent 等でアクティブなポインターが無い場合はキャプチャをスキップする
+      }
       setDrag({
         pointer: e.pointerId, y: e.clientY, start: norm,
         left: Math.max(76, Math.min(window.innerWidth - 76, e.clientX)),
@@ -234,11 +259,6 @@ function PedalKnob({
     onPointerMove: (e) => {
       if (drag?.pointer === e.pointerId) change(drag.start + (drag.y - e.clientY) / 200);
     },
-    onLostPointerCapture: (e) => {
-      if (drag?.pointer !== e.pointerId) return;
-      setDrag(null);
-      onDraggingParam?.(node.id, id, false);
-    },
   } : {};
   const angle = -135 + norm * 270;
   const rad = ((angle - 90) * Math.PI) / 180;
@@ -246,8 +266,14 @@ function PedalKnob({
   const sin = Math.sin(rad);
 
   return (
-    <div className={onParam ? "pedal-knob nodrag nopan" : "pedal-knob"} {...controls}>
-      {drag && createPortal(
+    <div
+      className={onParam ? "pedal-knob nodrag nopan" : "pedal-knob"}
+      {...controls}
+      onPointerUp={(e) => finishDrag(e.pointerId)}
+      onPointerCancel={(e) => finishDrag(e.pointerId)}
+      onLostPointerCapture={(e) => finishDrag(e.pointerId)}
+    >
+      {drag && onParam && createPortal(
         <div className="knob-zoom" style={{ left: drag.left, top: drag.top }} aria-hidden="true">
           <Knob
             label={label}

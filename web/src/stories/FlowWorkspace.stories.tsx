@@ -1,14 +1,15 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ReactFlowProvider } from "@xyflow/react";
 import { useMemo, useRef, useState } from "react";
-import { expect, userEvent, within } from "storybook/test";
-import type { Graph, ServerState, Status, SystemState } from "../api";
-import { FlowWorkspace } from "../App";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
+import type { Connection, Graph, ServerState, Status, SystemState } from "../api";
+import { FlowWorkspace, type WorkspaceProps } from "../App";
 import { PcmPlayer } from "../audio";
 import {
   GRAPH_PARALLEL_SWITCHER,
   GRAPH_SERIAL,
   GRAPH_WITH_MISSING,
+  makeNode,
   makeServerState,
   MOCK_DEVICES,
   STATUS_NORMAL,
@@ -25,6 +26,8 @@ function WorkspaceHarness({
   initialSystem,
   connected = true,
   listeningOutId = null,
+  onSend = noop,
+  onDraggingParam = noop,
 }: {
   initialState: ServerState;
   initialGraph: Graph;
@@ -32,11 +35,31 @@ function WorkspaceHarness({
   initialSystem: SystemState;
   connected?: boolean;
   listeningOutId?: string | null;
+  onSend?: WorkspaceProps["onSend"];
+  onDraggingParam?: WorkspaceProps["onDraggingParam"];
 }) {
   const [graph, setGraph] = useState(initialGraph);
   const player = useMemo(() => new PcmPlayer(), []);
   const draggingNodeIdsRef = useRef<Set<string>>(new Set());
   const [system, setSystem] = useState<SystemState | null>(initialSystem);
+
+  const handleSend: WorkspaceProps["onSend"] = (cmd: Parameters<Connection["send"]>[0]) => {
+    onSend(cmd);
+    if (cmd.t === "node_bypass") {
+      setGraph((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((node) => (node.id === cmd.id ? { ...node, bypass: cmd.on } : node)),
+      }));
+    } else if (cmd.t === "add_node") {
+      setGraph((prev) => ({
+        ...prev,
+        nodes: [
+          ...prev.nodes,
+          makeNode(`added-${prev.nodes.length + 1}`, cmd.kind, cmd.x, cmd.y),
+        ],
+      }));
+    }
+  };
 
   return (
     <div className="story-workspace-frame">
@@ -52,7 +75,7 @@ function WorkspaceHarness({
           stats={null}
           player={player}
           draggingNodeIdsRef={draggingNodeIdsRef}
-          onSend={noop}
+          onSend={handleSend}
           onSystemChange={setSystem}
           onChangeParam={(id, param, value) => setGraph((prev) => ({
             ...prev,
@@ -60,7 +83,7 @@ function WorkspaceHarness({
               ? { ...node, params: { ...node.params, [param]: value } }
               : node),
           }))}
-          onDraggingParam={noop}
+          onDraggingParam={onDraggingParam}
           onApplyPreset={noop}
           onPlayInput={noop}
           onListenOutput={noop}
@@ -81,6 +104,8 @@ const meta = {
     initialSystem: SYSTEM_LATEST,
     connected: true,
     listeningOutId: "out1",
+    onSend: fn(),
+    onDraggingParam: fn(),
   },
 } satisfies Meta<typeof WorkspaceHarness>;
 
@@ -143,22 +168,186 @@ export const MissingAndSelectedCable: Story = {
 
 export const Placement: Story = {
   name: "配置モード",
-  play: async ({ canvasElement }) => {
+  args: {
+    onSend: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
     const hand = await canvas.findByRole("button", { name: "配置モード" });
     await userEvent.click(hand);
     await expect(hand).toHaveAttribute("aria-pressed", "true");
     await expect(canvas.queryByRole("slider", { name: "OVERDRIVE" })).toBeNull();
+    await expect(canvas.queryByRole("button", { name: "TS808 ON/OFF" })).toBeNull();
+
+    const pedalNode = canvasElement.querySelector(".is-pedal.product-ts808");
+    const bodyHead = canvasElement.querySelector(".is-pedal.product-ts808 .pedal-node-head");
+    const footswitch = canvasElement.querySelector(".is-pedal.product-ts808 .pedal-footswitch");
+    await expect(pedalNode).not.toBeNull();
+    await expect(bodyHead).not.toBeNull();
+    await expect(footswitch).not.toBeNull();
+    if (footswitch instanceof HTMLElement) {
+      await expect(getComputedStyle(footswitch).pointerEvents).toBe("none");
+      const rect = footswitch.getBoundingClientRect();
+      if (pedalNode instanceof HTMLElement) {
+        await userEvent.pointer({
+          keys: "[MouseLeft]",
+          target: pedalNode,
+          coords: { clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 },
+        });
+      }
+    }
+    if (bodyHead instanceof HTMLElement) await userEvent.click(bodyHead);
+    await expect(canvas.queryByRole("complementary")).toBeNull();
+    await expect(args.onSend).not.toHaveBeenCalled();
+  },
+};
+
+export const PlacementBlocksSwitcher: Story = {
+  name: "配置モード中はスイッチャーも誤操作しない",
+  args: {
+    initialState: makeServerState({ graph: GRAPH_PARALLEL_SWITCHER }),
+    initialGraph: GRAPH_PARALLEL_SWITCHER,
+    onSend: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByRole("button", { name: "ループ 1 を切る" })).toBeInTheDocument();
+
+    const hand = await canvas.findByRole("button", { name: "配置モード" });
+    await userEvent.click(hand);
+    await expect(hand).toHaveAttribute("aria-pressed", "true");
+    await expect(canvas.queryByRole("button", { name: "ループ 1 を切る" })).toBeNull();
+
+    const activeLoopsBefore = canvasElement.querySelectorAll(".switcher-loop.on").length;
+    const loopFoot = canvasElement.querySelector(".switcher-foot");
+    const pedalHead = canvasElement.querySelector(".is-pedal .pedal-node-head");
+    await expect(loopFoot).not.toBeNull();
+    await expect(pedalHead).not.toBeNull();
+    if (loopFoot instanceof HTMLElement) await userEvent.click(loopFoot);
+    if (pedalHead instanceof HTMLElement) await userEvent.click(pedalHead);
+
+    await expect(canvasElement.querySelectorAll(".switcher-loop.on").length).toBe(activeLoopsBefore);
+    await expect(canvas.queryByRole("complementary")).toBeNull();
+    await expect(args.onSend).not.toHaveBeenCalled();
+  },
+};
+
+export const FootswitchAndInspector: Story = {
+  name: "フットスイッチでON/OFF・筐体で面板",
+  args: {
+    onSend: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const footswitch = await canvas.findByRole("button", { name: "TS808 ON/OFF" });
+    await expect(footswitch).toHaveAttribute("aria-pressed", "true");
+
+    await userEvent.click(footswitch);
+    await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "ts1", on: true });
+    await expect(footswitch).toHaveAttribute("aria-pressed", "false");
+
+    footswitch.focus();
+    await userEvent.keyboard("{Enter}");
+    await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "ts1", on: false });
+    await expect(footswitch).toHaveAttribute("aria-pressed", "true");
+
+    const sendCountAfterToggle = (args.onSend as ReturnType<typeof fn>).mock.calls.length;
+    const bodyHead = canvasElement.querySelector(".is-pedal.product-ts808 .pedal-node-head");
+    await expect(bodyHead).not.toBeNull();
+    if (bodyHead instanceof HTMLElement) await userEvent.click(bodyHead);
+
+    await expect(
+      await canvas.findByRole("complementary", { name: "TS808 の操作パネル" }),
+    ).toBeInTheDocument();
+    await expect(footswitch).toHaveAttribute("aria-pressed", "true");
+    await expect((args.onSend as ReturnType<typeof fn>).mock.calls.length).toBe(sendCountAfterToggle);
+  },
+};
+
+export const AddGearAutoPlacement: Story = {
+  name: "機材追加で配置モードが自動オン",
+  args: {
+    onSend: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const hand = await canvas.findByRole("button", { name: "配置モード" });
+    await expect(hand).toHaveAttribute("aria-pressed", "false");
+
+    await userEvent.click(await canvas.findByRole("button", { name: "機材を追加" }));
+    const body = within(document.body);
+    await userEvent.click(await body.findByRole("button", { name: /BD-2/ }));
+
+    await expect(args.onSend).toHaveBeenCalledWith(
+      expect.objectContaining({ t: "add_node", kind: "bd2" }),
+    );
+    await expect(hand).toHaveAttribute("aria-pressed", "true");
   },
 };
 
 export const KnobAdjustment: Story = {
   name: "ペダルのつまみを直接操作",
-  play: async ({ canvasElement }) => {
+  args: {
+    onDraggingParam: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const user = userEvent.setup();
     const canvas = within(canvasElement);
     const knob = await canvas.findByRole("slider", { name: "OVERDRIVE" });
     knob.focus();
-    await userEvent.keyboard("{ArrowUp}");
+    await user.keyboard("{ArrowUp}");
     await expect(knob).toHaveAttribute("aria-valuenow", "0.56");
+
+    const rect = knob.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    await user.pointer([
+      { keys: "[MouseLeft>]", target: knob, coords: { clientX: cx, clientY: cy } },
+      { target: knob, coords: { clientX: cx, clientY: cy - 40 } },
+    ]);
+    await waitFor(() => {
+      expect(document.body.querySelector(".knob-zoom")).not.toBeNull();
+    });
+    await expect(Number(knob.getAttribute("aria-valuenow"))).toBeGreaterThan(0.56);
+    await expect(args.onDraggingParam).toHaveBeenCalledWith("ts1", "drive", true);
+
+    await user.pointer([
+      { keys: "[/MouseLeft]", target: knob, coords: { clientX: cx, clientY: cy - 40 } },
+    ]);
+    await waitFor(() => {
+      expect(document.body.querySelector(".knob-zoom")).toBeNull();
+    });
+    await expect(args.onDraggingParam).toHaveBeenCalledWith("ts1", "drive", false);
+  },
+};
+
+export const KnobDragEndsOnPlacement: Story = {
+  name: "つまみドラッグ中の配置モード切替で拡大表示とドラッグを終了",
+  args: {
+    onDraggingParam: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const user = userEvent.setup();
+    const canvas = within(canvasElement);
+    const knob = await canvas.findByRole("slider", { name: "OVERDRIVE" });
+    const rect = knob.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+
+    await user.pointer([
+      { keys: "[MouseLeft>]", target: knob, coords: { clientX: cx, clientY: cy } },
+      { target: knob, coords: { clientX: cx, clientY: cy - 30 } },
+    ]);
+    await waitFor(() => {
+      expect(document.body.querySelector(".knob-zoom")).not.toBeNull();
+    });
+    await expect(args.onDraggingParam).toHaveBeenCalledWith("ts1", "drive", true);
+
+    const hand = await canvas.findByRole("button", { name: "配置モード" });
+    await user.click(hand);
+    await waitFor(() => {
+      expect(document.body.querySelector(".knob-zoom")).toBeNull();
+    });
+    await expect(args.onDraggingParam).toHaveBeenCalledWith("ts1", "drive", false);
   },
 };
