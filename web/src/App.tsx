@@ -706,7 +706,6 @@ export function FlowWorkspace({
 
   const handleAddNode = useCallback(
     (kind: string) => {
-      setPlacing(true);
       setSelectedNodeId(null);
       if (pendingDropLink) {
         const link: NodeLink =

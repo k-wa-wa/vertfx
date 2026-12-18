@@ -264,24 +264,28 @@ export const FootswitchAndInspector: Story = {
   },
 };
 
-export const AddGearAutoPlacement: Story = {
-  name: "機材追加で配置モードが自動オン",
+export const AddGearKeepsMode: Story = {
+  name: "機材追加前のモードを維持",
   args: {
     onSend: fn(),
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
     const hand = await canvas.findByRole("button", { name: "配置モード" });
+    const addGear = async () => {
+      await userEvent.click(await canvas.findByRole("button", { name: "機材を追加" }));
+      await userEvent.click(await within(document.body).findByRole("button", { name: /BD-2/ }));
+    };
+
+    await addGear();
     await expect(hand).toHaveAttribute("aria-pressed", "false");
-
-    await userEvent.click(await canvas.findByRole("button", { name: "機材を追加" }));
-    const body = within(document.body);
-    await userEvent.click(await body.findByRole("button", { name: /BD-2/ }));
-
+    await userEvent.click(hand);
+    await addGear();
+    await expect(hand).toHaveAttribute("aria-pressed", "true");
+    await expect(args.onSend).toHaveBeenCalledTimes(2);
     await expect(args.onSend).toHaveBeenCalledWith(
       expect.objectContaining({ t: "add_node", kind: "bd2" }),
     );
-    await expect(hand).toHaveAttribute("aria-pressed", "true");
   },
 };
 
