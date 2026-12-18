@@ -11,6 +11,41 @@ export function createApiHandlers({
   wifi?: WifiState;
   wifiErrorStatus?: number;
 } = {}) {
+  function switchTo(ssid: string) {
+    const saved = wifi.saved.some((s) => s.ssid === ssid)
+      ? wifi.saved
+      : [...wifi.saved, { name: ssid, ssid, uuid: crypto.randomUUID(), active: false }];
+    wifi = { ...wifi, saved, switching_to: ssid, last_error: null };
+    setTimeout(() => {
+      if (ssid === "WrongNet") {
+        wifi = {
+          ...wifi,
+          switching_to: null,
+          last_error: {
+            ssid,
+            reason: "認証に失敗した",
+            at: Math.floor(Date.now() / 1000),
+          },
+        };
+        return;
+      }
+      wifi = {
+        ...wifi,
+        switching_to: null,
+        mode: "client",
+        active_ssid: ssid,
+        ip: "192.168.10.42",
+        ap_ssid: null,
+        ap_passphrase: null,
+        scan_from_cache: false,
+        scan_note: null,
+        saved: saved.map((s) => ({ ...s, active: s.ssid === ssid })),
+        networks: wifi.networks.map((n) => ({ ...n, in_use: n.ssid === ssid })),
+      };
+    }, 1600);
+    return HttpResponse.json({ ok: true, ssid, switching: true });
+  }
+
   return [
     http.get("/api/system", () => HttpResponse.json(system)),
     http.post("/api/system/settings", async ({ request }) => {
@@ -43,15 +78,37 @@ export function createApiHandlers({
       return HttpResponse.json(wifi);
     }),
     http.post("/api/wifi/scan", () => HttpResponse.json(wifi)),
-    http.post("/api/wifi/connect", async ({ request }) => {
-      const body = (await request.json().catch(() => ({}))) as { ssid?: string };
-      return HttpResponse.json({ ok: true, ssid: body.ssid ?? "", switching: true });
+    http.post("/api/wifi/ap", () => {
+      wifi = {
+        ...WIFI_AP,
+        active_ssid: null,
+        saved: wifi.saved.map((s) => ({ ...s, active: false })),
+        networks: wifi.networks.map((n) => ({ ...n, in_use: false })),
+      };
+      return HttpResponse.json({ ok: true, switching: true });
     }),
-    http.post("/api/wifi/use", () =>
-      HttpResponse.json({ ok: true, ssid: wifi.saved[0]?.ssid ?? "", switching: true }),
-    ),
-    http.delete("/api/wifi/connections/:uuid", () => HttpResponse.json({ ok: true })),
-    http.post("/api/wifi/error/dismiss", () => HttpResponse.json({ ok: true })),
+    http.post("/api/wifi/connect", async ({ request }) => {
+      const { ssid } = (await request.json()) as { ssid: string };
+      return switchTo(ssid);
+    }),
+    http.post("/api/wifi/use", async ({ request }) => {
+      const { uuid } = (await request.json()) as { uuid: string };
+      const saved = wifi.saved.find((s) => s.uuid === uuid);
+      return saved ? switchTo(saved.ssid) : HttpResponse.json({ error: "設定がない" }, { status: 400 });
+    }),
+    http.delete("/api/wifi/connections/:uuid", ({ params }) => {
+      const removed = wifi.saved.find((s) => s.uuid === params.uuid);
+      wifi = {
+        ...wifi,
+        saved: wifi.saved.filter((s) => s !== removed),
+        ...(removed?.active && { mode: "disconnected", active_ssid: null, ip: null }),
+      };
+      return HttpResponse.json({ ok: true });
+    }),
+    http.post("/api/wifi/error/dismiss", () => {
+      wifi = { ...wifi, last_error: null };
+      return HttpResponse.json({ ok: true });
+    }),
     http.get("/api/samples/:id/original", () =>
       new HttpResponse(new Uint8Array(0), {
         status: 200,

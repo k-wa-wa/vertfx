@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useEffect, useState } from "react";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import type { SystemState } from "../api";
 import { SettingsModal, type SettingsCategory } from "../SettingsModal";
 import {
@@ -98,7 +98,7 @@ export const Audio: Story = {
 };
 
 export const WifiAp: Story = {
-  name: "Wi-Fi / AP モード（スキャン結果あり）",
+  name: "Wi-Fi / AP 接続用 QR コード",
   args: {
     initialCategory: "wifi",
   },
@@ -131,6 +131,66 @@ export const WifiCaptive: Story = {
     msw: {
       handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_AP }),
     },
+  },
+  play: async () => {
+    const screen = within(document.body);
+    await userEvent.selectOptions(await screen.findByLabelText("Wi-Fi モード"), "client");
+    await userEvent.click(await screen.findByText("HomeStudio-5G"));
+    await waitFor(() => expect(screen.getByText(/この端末も同じ Wi-Fi/)).toBeVisible());
+  },
+};
+
+export const WifiKiosk: Story = {
+  name: "Wi-Fi / 本体から接続",
+  args: { initialCategory: "wifi", isKiosk: true },
+  parameters: { msw: { handlers: createApiHandlers({ wifi: WIFI_AP }) } },
+  play: async () => {
+    const screen = within(document.body);
+    await userEvent.selectOptions(await screen.findByLabelText("Wi-Fi モード"), "client");
+    await userEvent.click(await screen.findByText("Atelier-Guest"));
+    await waitFor(() => expect(screen.getByLabelText("パスワード")).toBeVisible());
+    await expect(screen.queryByText(/この端末も同じ Wi-Fi/)).toBeNull();
+  },
+};
+
+export const WifiSwitching: Story = {
+  name: "Wi-Fi / 接続処理中",
+  args: { initialCategory: "wifi" },
+  parameters: {
+    msw: { handlers: createApiHandlers({ wifi: { ...WIFI_CLIENT, switching_to: "Studio-5G" } }) },
+  },
+};
+
+export const WifiPassword: Story = {
+  name: "Wi-Fi / パスワード入力",
+  args: { initialCategory: "wifi" },
+  parameters: { msw: { handlers: createApiHandlers({ wifi: WIFI_CLIENT }) } },
+  play: async () => {
+    const screen = within(document.body);
+    await userEvent.click(await screen.findByText("Atelier-Guest"));
+    await waitFor(() => expect(screen.getByLabelText("パスワード")).toBeVisible());
+  },
+};
+
+export const WifiEdit: Story = {
+  name: "Wi-Fi / 圏外の設定を編集",
+  args: { initialCategory: "wifi" },
+  parameters: { msw: { handlers: createApiHandlers({ wifi: WIFI_CLIENT }) } },
+  play: async () => {
+    const screen = within(document.body);
+    await userEvent.click(await screen.findByText("編集"));
+    await waitFor(() => expect(screen.getByText("圏外")).toBeVisible());
+  },
+};
+
+export const WifiConfirmAp: Story = {
+  name: "Wi-Fi / AP への切り替え確認",
+  args: { initialCategory: "wifi" },
+  parameters: { msw: { handlers: createApiHandlers({ wifi: WIFI_CLIENT }) } },
+  play: async () => {
+    const screen = within(document.body);
+    await userEvent.selectOptions(await screen.findByLabelText("Wi-Fi モード"), "ap");
+    await waitFor(() => expect(screen.getByText("キャンセル")).toBeVisible());
   },
 };
 

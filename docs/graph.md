@@ -165,13 +165,22 @@ Graph:
 | メソッド・パス | 役割 | 返すもの |
 | :-- | :-- | :-- |
 | `GET /api/wifi` | 現在の接続状態・周辺ネットワーク一覧（AP 中は開始前キャッシュ含む）・保存済み一覧・直前の失敗理由を返す | `WifiState` JSON（NetworkManager が無い環境では `available: false` と理由） |
+| `POST /api/wifi/ap` | 手動 AP を監視サービスに依頼する。要求本文は不要 | `{ ok: true, switching: true }`（依頼できない場合は 503 と `{ error }`） |
 | `POST /api/wifi/scan` | 周辺の Wi-Fi を再スキャンして最新の `WifiState` を返す | `WifiState` JSON（非対応環境は HTTP 501 `{ error }`） |
 | `POST /api/wifi/connect` | `{ ssid, password, hidden? }` を保存し、応答後（約 0.8 秒後）に AP を落としてその Wi-Fi へ切り替える | `{ ok: true, ssid, switching: true }`（検証エラーは 400、非対応環境は 501） |
 | `POST /api/wifi/use` | `{ uuid }` で指定した保存済み Wi-Fi へ切り替える | `{ ok: true, ssid, switching: true }` |
 | `DELETE /api/wifi/connections/{uuid}` | 保存済み Wi-Fi 設定を削除する（AP 用の `vertfx-ap` は削除不可） | `{ ok: true }` |
 | `POST /api/wifi/error/dismiss` | 直前の接続失敗理由を消す | `{ ok: true }` |
 
-AP 動作中（`/run/vertfx/ap-active` が存在するとき）および各 OS の captive portal 判定パス（`/hotspot-detect.html`, `/generate_204` 等）へのリクエストは、`http://192.168.4.1:8787/?wifi=1` へ `302 Found`（`Cache-Control: no-store`）で転送し、画面は設定画面の「Wi-Fi」を最初から開く。
+`connect` のパスワードが空または省略された場合、同じ SSID の保存済みプロファイルがあれば UUID・認証情報・ステルス設定をそのまま使う。新規の場合だけ公開ネットワークとして保存する。
+
+切り替え要求の応答は受付を表す。画面は `GET /api/wifi` で結果を追う。
+
+- `switching_to` はクライアント接続の処理中だけ対象 SSID、それ以外は `null` である。成功時は `mode: "client"` と `active_ssid`、失敗時は `last_error` の `ssid`・`reason`・`at` を確認する。
+- AP 起動後は `mode: "ap"` となる。`ap_ssid` と `ap_passphrase`（公開の設定用パスフレーズ）を使い、Web 側で接続用 QR を生成する。AP 以外では両方とも `null` である。クライアントのパスワードは返さない。
+- 手動指定は `/run/vertfx-wifi/manual-ap` で共有する。クライアントへの切り替え中は監視を休止し、成功時に手動指定を解除する。失敗時は指定を残して AP を再開する。
+
+AP 動作中（`/run/vertfx-wifi/ap-active` が存在するとき）および各 OS の captive portal 判定パス（`/hotspot-detect.html`, `/generate_204` 等）へのリクエストは、`http://192.168.4.1:8787/?wifi=1` へ `302 Found`（`Cache-Control: no-store`）で転送し、画面は設定画面の「Wi-Fi」を最初から開く。
 
 ## システム更新・開発者設定（HTTP API・WebSocket 通知）
 

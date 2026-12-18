@@ -220,6 +220,7 @@ export function SettingsModal({
             loading={wifiLoading}
             wifiError={wifiError}
             isCaptiveLaunch={isCaptiveLaunch}
+            isKiosk={isKiosk}
             onWifiChange={setWifi}
             onReload={reloadWifi}
           />

@@ -62,6 +62,7 @@ pub async fn serve(app: Arc<App>, addr: SocketAddr, fail_rx: FailureRx) -> Resul
         .route("/api/state", get(api_state))
         .route("/api/samples/{id}/original", get(api_sample_original))
         .route("/api/wifi", get(api_wifi_state))
+        .route("/api/wifi/ap", post(api_wifi_ap))
         .route("/api/wifi/scan", post(api_wifi_scan))
         .route("/api/wifi/connect", post(api_wifi_connect))
         .route("/api/wifi/use", post(api_wifi_use))
@@ -242,6 +243,20 @@ async fn api_wifi_scan(State(app): State<Arc<App>>) -> Response {
     }
 }
 
+async fn api_wifi_ap(State(app): State<Arc<App>>) -> Response {
+    let cfg = app.wifi.clone();
+    match tokio::task::spawn_blocking(move || {
+        wifi::check_available(&cfg).map_err(anyhow::Error::msg)?;
+        wifi::request_manual_ap(&cfg)
+    })
+    .await
+    {
+        Ok(Ok(())) => Json(json!({ "ok": true, "switching": true })).into_response(),
+        Ok(Err(e)) => wifi_error_response(StatusCode::SERVICE_UNAVAILABLE, format!("{e:#}")),
+        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
 async fn api_wifi_connect(
     State(app): State<Arc<App>>,
     Json(req): Json<ConnectRequest>,
@@ -259,7 +274,11 @@ async fn api_wifi_connect(
 
     let saved = tokio::task::spawn_blocking({
         let cfg = cfg.clone();
-        move || wifi::save_wifi_profile(&cfg, &req)
+        move || {
+            let profile = wifi::save_wifi_profile(&cfg, &req)?;
+            wifi::begin_switch(&cfg, &profile.1)?;
+            Ok::<_, anyhow::Error>(profile)
+        }
     })
     .await;
     match saved {
@@ -286,7 +305,11 @@ async fn api_wifi_use(State(app): State<Arc<App>>, Json(req): Json<UseSavedReque
 
     let lookup = tokio::task::spawn_blocking({
         let cfg = cfg.clone();
-        move || wifi::lookup_saved_wifi(&cfg, &req.uuid)
+        move || {
+            let profile = wifi::lookup_saved_wifi(&cfg, &req.uuid)?;
+            wifi::begin_switch(&cfg, &profile.1)?;
+            Ok::<_, anyhow::Error>(profile)
+        }
     })
     .await;
     match lookup {

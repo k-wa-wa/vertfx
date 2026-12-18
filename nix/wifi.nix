@@ -205,6 +205,7 @@ in
     path = [ nmPackage ];
     environment = {
       VERTFX_LISTEN = "0.0.0.0:8787";
+      VERTFX_AP_PASSPHRASE = apPassphrase;
       VERTFX_GRAPH = "/var/lib/vertfx/graph.json";
       VERTFX_NAMS = "/var/lib/vertfx/nams";
       VERTFX_SAMPLES = "${vertfx}/share/vertfx/samples";

@@ -28,6 +28,7 @@ pub const DEFAULT_RUN_DIR: &str = "/run/vertfx-wifi";
 const SCAN_CACHE_FILE: &str = "wifi-scan.json";
 const ERROR_FILE: &str = "wifi-error.json";
 const SWITCHING_FILE: &str = "wifi-switching";
+const MANUAL_AP_FILE: &str = "manual-ap";
 const AP_ACTIVE_FILE: &str = "ap-active";
 
 /// 現在の Wi-Fi 動作状態。
@@ -74,6 +75,8 @@ pub struct WifiState {
     pub mode: WifiMode,
     pub active_ssid: Option<String>,
     pub ap_ssid: Option<String>,
+    pub ap_passphrase: Option<String>,
+    pub switching_to: Option<String>,
     pub ip: Option<String>,
     pub networks: Vec<WifiNetwork>,
     pub scanned_at: Option<u64>,
@@ -286,26 +289,52 @@ pub fn clear_error_info_for(cfg: &WifiConfig) {
     clear_error_info(&cfg.run_dir);
 }
 
-pub fn set_switching_marker(run_dir: &Path, on: bool) {
-    let path = run_dir.join(SWITCHING_FILE);
-    if on {
-        let _ = fs::create_dir_all(run_dir);
-        let _ = fs::write(&path, unix_now().to_string());
-    } else {
-        let _ = fs::remove_file(&path);
+/// 応答前から切り替え先を共有する。異常終了で残った指定は 60 秒で無効にする。
+pub fn begin_switch(cfg: &WifiConfig, ssid: &str) -> Result<()> {
+    if let Some(fake) = &cfg.fake {
+        let mut state = fake.lock().unwrap();
+        state.switching_to = Some(ssid.to_owned());
+        state.dismiss_error();
+        return Ok(());
     }
+    write_atomic_json(&cfg.run_dir, SWITCHING_FILE, &(unix_now(), ssid))?;
+    clear_error_info(&cfg.run_dir);
+    Ok(())
 }
 
-pub fn is_switching_active(run_dir: &Path) -> bool {
-    let path = run_dir.join(SWITCHING_FILE);
-    let Ok(raw) = fs::read_to_string(&path) else {
-        return false;
-    };
-    let Ok(ts) = raw.trim().parse::<u64>() else {
-        return false;
-    };
-    // 異常終了でマーカーが残っても 60 秒で自動解除する
-    unix_now().saturating_sub(ts) < 60
+fn switching_to(run_dir: &Path) -> Option<String> {
+    let (ts, ssid): (u64, String) = read_json_opt(run_dir, SWITCHING_FILE)?;
+    (unix_now().saturating_sub(ts) < 60).then_some(ssid)
+}
+
+fn ap_passphrase() -> Result<String> {
+    let value = std::env::var("VERTFX_AP_PASSPHRASE").context("AP のパスフレーズが未設定")?;
+    if !(8..=63).contains(&value.len()) {
+        bail!("AP のパスフレーズ長が不正");
+    }
+    Ok(value)
+}
+
+/// /run の指定を監視サービスが拾う。Wi-Fi 接続成功か再起動まで保持する。
+pub fn request_manual_ap(cfg: &WifiConfig) -> Result<()> {
+    if let Some(fake) = &cfg.fake {
+        fake.lock().unwrap().activate_ap();
+        return Ok(());
+    }
+    ap_passphrase()?;
+    if switching_to(&cfg.run_dir).is_some() {
+        bail!("Wi-Fi の切り替え中");
+    }
+    clear_error_info(&cfg.run_dir);
+    fs::write(cfg.run_dir.join(MANUAL_AP_FILE), "1").context("AP の起動を依頼できない")
+}
+
+fn clear_manual_ap(run_dir: &Path) {
+    if let Err(e) = fs::remove_file(run_dir.join(MANUAL_AP_FILE))
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::error!("手動 AP の解除に失敗: {e}");
+    }
 }
 
 pub fn set_ap_active_marker(run_dir: &Path, active: bool) {
@@ -341,6 +370,8 @@ fn unavailable_state(reason: String) -> WifiState {
         mode: WifiMode::Unavailable,
         active_ssid: None,
         ap_ssid: None,
+        ap_passphrase: None,
+        switching_to: None,
         ip: None,
         networks: Vec::new(),
         scanned_at: None,
@@ -385,6 +416,7 @@ pub fn get_state(cfg: &WifiConfig, force_rescan: bool) -> WifiState {
         return unavailable_state(reason);
     }
 
+    let switching_to = switching_to(&cfg.run_dir);
     let dev = match nmcli::device_status(&cfg.iface) {
         Ok(d) => d,
         Err(e) => return unavailable_state(format!("Wi-Fi の状態を取得できない: {e}")),
@@ -432,6 +464,12 @@ pub fn get_state(cfg: &WifiConfig, force_rescan: bool) -> WifiState {
     WifiState {
         available: true,
         unavailable_reason: None,
+        switching_to,
+        ap_passphrase: if mode == WifiMode::Ap {
+            ap_passphrase().ok()
+        } else {
+            None
+        },
         mode,
         active_ssid,
         ap_ssid,
@@ -522,28 +560,7 @@ pub fn save_wifi_profile(cfg: &WifiConfig, req: &ConnectRequest) -> Result<(Stri
 
     let saved = list_saved_wifi()?;
     if let Some(existing) = saved.into_iter().find(|c| c.ssid == ssid) {
-        // セキュリティ有無が変わったときは一度消して作り直す方が確実である
-        if req.password.is_empty() {
-            let _ = nmcli::run_nmcli(&["connection", "delete", "uuid", &existing.uuid]);
-        } else {
-            let hidden = if req.hidden { "yes" } else { "no" };
-            nmcli::run_nmcli(&[
-                "connection",
-                "modify",
-                "uuid",
-                &existing.uuid,
-                "connection.autoconnect",
-                "yes",
-                "802-11-wireless.hidden",
-                hidden,
-                "802-11-wireless-security.key-mgmt",
-                "wpa-psk",
-                "802-11-wireless-security.psk",
-                &req.password,
-            ])
-            .context("保存済み Wi-Fi 設定の更新に失敗")?;
-            return Ok((existing.uuid, ssid));
-        }
+        return reuse_wifi_profile(existing, req, nmcli::run_nmcli);
     }
 
     let con_name = unique_con_name(&ssid);
@@ -579,6 +596,33 @@ pub fn save_wifi_profile(cfg: &WifiConfig, req: &ConnectRequest) -> Result<(Stri
         .find(|c| c.name == con_name || c.ssid == ssid)
         .with_context(|| format!("保存した接続 '{ssid}' の UUID が見つからない"))?;
     Ok((created.uuid, ssid))
+}
+
+/// 空欄は保存済みの認証情報を使う。公開 Wi-Fi に変更する場合は先に設定を削除する。
+fn reuse_wifi_profile(
+    existing: SavedWifi,
+    req: &ConnectRequest,
+    run: impl FnOnce(&[&str]) -> Result<String>,
+) -> Result<(String, String)> {
+    if !req.password.is_empty() {
+        let hidden = if req.hidden { "yes" } else { "no" };
+        run(&[
+            "connection",
+            "modify",
+            "uuid",
+            &existing.uuid,
+            "connection.autoconnect",
+            "yes",
+            "802-11-wireless.hidden",
+            hidden,
+            "802-11-wireless-security.key-mgmt",
+            "wpa-psk",
+            "802-11-wireless-security.psk",
+            &req.password,
+        ])
+        .context("保存済み Wi-Fi 設定の更新に失敗")?;
+    }
+    Ok((existing.uuid, existing.ssid))
 }
 
 fn unique_con_name(ssid: &str) -> String {
@@ -637,13 +681,13 @@ pub async fn switch_to_profile_after_reply(cfg: WifiConfig, uuid: String, ssid: 
     // 先に HTTP 応答をクライアントへ届け切ってから AP を落とす
     tokio::time::sleep(Duration::from_millis(800)).await;
     if let Some(fake) = &cfg.fake {
+        tokio::time::sleep(Duration::from_secs(1)).await;
         tracing::info!("擬似モード: Wi-Fi '{ssid}' へ切り替える");
         fake.lock().unwrap().switch_to(&uuid, &ssid);
         return;
     }
     let _ = tokio::task::spawn_blocking(move || {
         tracing::info!("Wi-Fi '{ssid}' へ切り替える");
-        set_switching_marker(&cfg.run_dir, true);
         set_ap_active_marker(&cfg.run_dir, false);
         clear_error_info(&cfg.run_dir);
 
@@ -653,6 +697,7 @@ pub async fn switch_to_profile_after_reply(cfg: WifiConfig, uuid: String, ssid: 
 
         match nmcli::run_nmcli(&["--wait", "25", "connection", "up", "uuid", &uuid]) {
             Ok(_) => {
+                clear_manual_ap(&cfg.run_dir);
                 clear_error_info(&cfg.run_dir);
                 tracing::info!("Wi-Fi '{ssid}' に接続した");
             }
@@ -664,7 +709,9 @@ pub async fn switch_to_profile_after_reply(cfg: WifiConfig, uuid: String, ssid: 
                 }
             }
         }
-        set_switching_marker(&cfg.run_dir, false);
+        if let Err(e) = fs::remove_file(cfg.run_dir.join(SWITCHING_FILE)) {
+            tracing::error!("Wi-Fi 切り替え完了の通知に失敗: {e}");
+        }
     })
     .await;
 }
@@ -672,6 +719,25 @@ pub async fn switch_to_profile_after_reply(cfg: WifiConfig, uuid: String, ssid: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_password_keeps_saved_profile_without_nmcli_changes() {
+        let saved = SavedWifi {
+            uuid: "saved-id".into(),
+            name: "vertfx-Home".into(),
+            ssid: "Home".into(),
+            active: false,
+        };
+        let req = ConnectRequest {
+            ssid: "Home".into(),
+            password: String::new(),
+            hidden: false,
+        };
+        let result =
+            reuse_wifi_profile(saved, &req, |_| panic!("保存済み設定を変更してはいけない"))
+                .unwrap();
+        assert_eq!(result, ("saved-id".into(), "Home".into()));
+    }
 
     #[test]
     fn escape_wifi_qr_escapes_spec_characters() {

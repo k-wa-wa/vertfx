@@ -44,6 +44,7 @@ pub struct FakeWifiState {
     saved: Vec<SavedWifi>,
     last_error: Option<WifiErrorInfo>,
     next_id: u64,
+    pub switching_to: Option<String>,
 }
 
 impl FakeWifiState {
@@ -89,6 +90,12 @@ impl FakeWifiState {
                 ssid: "Studio-5G".into(),
                 active: false,
             },
+            SavedWifi {
+                uuid: "fake-uuid-3".into(),
+                name: "vertfx-Office".into(),
+                ssid: "Office".into(),
+                active: false,
+            },
         ];
 
         match initial {
@@ -104,12 +111,9 @@ impl FakeWifiState {
                     "AP 動作中のため、AP 開始前に取得した一覧を表示している（擬似モード）".into(),
                 ),
                 saved,
-                last_error: Some(WifiErrorInfo {
-                    ssid: "WrongNet".into(),
-                    reason: "パスワードが合っていない可能性がある（認証に失敗した）".into(),
-                    at: now,
-                }),
-                next_id: 3,
+                last_error: None,
+                next_id: 4,
+                switching_to: None,
             },
             FakeWifiMode::Client => Self {
                 mode: WifiMode::Client,
@@ -122,7 +126,8 @@ impl FakeWifiState {
                 scan_note: Some("擬似モード（VERTFX_WIFI_FAKE=client）で動作している".into()),
                 saved,
                 last_error: None,
-                next_id: 3,
+                next_id: 4,
+                switching_to: None,
             },
         }
     }
@@ -139,6 +144,8 @@ impl FakeWifiState {
             mode: self.mode.clone(),
             active_ssid: self.active_ssid.clone(),
             ap_ssid: self.ap_ssid.clone(),
+            ap_passphrase: self.ap_ssid.as_ref().map(|_| "vertfx-setup".into()),
+            switching_to: self.switching_to.clone(),
             ip: self.ip.clone(),
             networks: self.networks.clone(),
             scanned_at: self.scanned_at,
@@ -177,7 +184,32 @@ impl FakeWifiState {
         Ok((target.uuid.clone(), target.ssid.clone()))
     }
 
+    pub fn activate_ap(&mut self) {
+        self.mode = WifiMode::Ap;
+        self.active_ssid = None;
+        self.ap_ssid = Some(FAKE_AP_SSID.into());
+        self.ip = Some(AP_IP.into());
+        self.scan_from_cache = true;
+        self.scan_note = Some("AP 開始前の一覧を表示している（擬似モード）".into());
+        self.last_error = None;
+        for s in &mut self.saved {
+            s.active = false;
+        }
+        for n in &mut self.networks {
+            n.in_use = false;
+        }
+    }
+
     pub fn switch_to(&mut self, uuid: &str, ssid: &str) {
+        self.switching_to = None;
+        if ssid == "WrongNet" {
+            self.last_error = Some(WifiErrorInfo {
+                ssid: ssid.into(),
+                reason: "認証に失敗した（擬似モード）".into(),
+                at: unix_now(),
+            });
+            return;
+        }
         self.mode = WifiMode::Client;
         self.active_ssid = Some(ssid.to_string());
         self.ap_ssid = None;
@@ -205,16 +237,7 @@ impl FakeWifiState {
             .context("指定した Wi-Fi 設定が見つからないか、削除できない項目である")?;
         let removed = self.saved.remove(idx);
         if removed.active {
-            self.mode = WifiMode::Ap;
-            self.active_ssid = None;
-            self.ap_ssid = Some(FAKE_AP_SSID.into());
-            self.ip = Some(AP_IP.into());
-            self.scan_from_cache = true;
-            self.scan_note =
-                Some("接続中の設定を削除したため AP モードへ戻った（擬似モード）".into());
-            for n in &mut self.networks {
-                n.in_use = false;
-            }
+            self.activate_ap();
         }
         Ok(())
     }
@@ -240,7 +263,10 @@ mod tests {
         let mut st = FakeWifiState::new(FakeWifiMode::Ap);
         let initial = st.get_state(false);
         assert_eq!(initial.mode, WifiMode::Ap);
-        assert!(initial.last_error.is_some());
+        assert!(initial.ap_passphrase.is_some());
+        st.switch_to("wrong", "WrongNet");
+        assert!(st.get_state(false).last_error.is_some());
+        assert_eq!(st.get_state(false).mode, WifiMode::Ap);
         assert!(initial.scan_from_cache);
 
         st.dismiss_error();

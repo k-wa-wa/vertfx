@@ -273,6 +273,8 @@ export interface WifiState {
   mode: WifiMode;
   active_ssid?: string | null;
   ap_ssid?: string | null;
+  ap_passphrase?: string | null;
+  switching_to?: string | null;
   ip?: string | null;
   networks: WifiNetwork[];
   scanned_at?: number | null;
@@ -299,6 +301,10 @@ async function readJsonOrThrow<T>(res: Response): Promise<T> {
 
 export async function fetchWifiState(): Promise<WifiState> {
   return readJsonOrThrow<WifiState>(await fetch("/api/wifi", { cache: "no-store" }));
+}
+
+export async function startWifiAp(): Promise<void> {
+  await readJsonOrThrow(await fetch("/api/wifi/ap", { method: "POST" }));
 }
 
 export async function scanWifi(): Promise<WifiState> {

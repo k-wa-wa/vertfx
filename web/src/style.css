@@ -2153,22 +2153,91 @@
   border-top: 1px solid var(--line);
 }
 
-.settings-list-note {
-  padding: var(--space-3);
-  font-size: var(--text-sm);
-  color: var(--muted);
-}
-
-.settings-form {
+.wifi-toolbar,
+.wifi-row,
+.wifi-actions {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
 }
 
-.settings-form-fields {
+.wifi-actions {
+  justify-content: flex-end;
+}
+
+.wifi-toolbar .nui-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.wifi-row + * {
+  border-top: 1px solid var(--line);
+}
+
+.wifi-row {
+  gap: 0;
+  padding-right: var(--space-1);
+}
+
+.wifi-row > button:last-child {
+  color: var(--accent);
+  width: 44px;
+  height: 44px;
+}
+
+.wifi-network {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 48px;
+  padding: var(--space-2) var(--space-1) var(--space-2) var(--space-3);
+  font-size: var(--text-md);
+  text-align: left;
+}
+
+.wifi-name,
+.wifi-settings,
+.wifi-dialog {
+  overflow-wrap: anywhere;
+}
+
+.wifi-dialog,
+.wifi-ap {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-3);
+}
+
+.wifi-dialog p {
+  margin: 0;
+}
+
+.wifi-ap {
+  align-items: center;
+  text-align: center;
+  font-size: var(--text-sm);
+  padding-top: var(--space-3);
+  user-select: text;
+}
+
+.wifi-ap svg {
+  width: min(100%, 260px, 48dvh);
+  height: auto;
+  border-radius: var(--radius-lg);
+}
+
+@media (max-height: 550px) {
+  .wifi-ap {
+    padding-top: 0;
+    gap: var(--space-2);
+  }
+
+  .wifi-ap svg {
+    width: min(100%, 38dvh);
+  }
 }
 
 .wifi-pw-field {
@@ -2180,16 +2249,6 @@
 .wifi-pw-input {
   flex: 1;
   min-width: 0;
-}
-
-.settings-form > .nui-list-row,
-.settings-form > .nui-list-item {
-  border-top: 1px solid var(--line);
-}
-
-.settings-form-submit {
-  padding: var(--space-3);
-  border-top: 1px solid var(--line);
 }
 
 .settings-status-row {
@@ -2208,12 +2267,6 @@
   color: var(--fg);
 }
 
-.settings-url-value {
-  font-size: var(--text-sm);
-  word-break: break-all;
-  text-align: right;
-}
-
 .settings-muted-text {
   font-size: var(--text-sm);
   color: var(--muted);
@@ -2221,13 +2274,6 @@
 
 .settings-check-icon {
   color: var(--accent);
-}
-
-.wifi-url-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
 }
 
 .wifi-url-link {
