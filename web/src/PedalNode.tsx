@@ -427,8 +427,8 @@ function PedalBox({
 
   // 長押し: 指を置いたまま動かさなければ面板を開く（動かしたらドラッグとして扱い、開かない）
   const press = useRef<{ timer: number; x: number; y: number } | null>(null);
-  // 長押しで面板を開いたら、指を離したときのクリックをタップ（ON/OFF など）として扱わない
-  const longPressed = useRef(false);
+  // 長押しやドラッグの後は、指を離したときのクリックをタップ（ON/OFF など）として扱わない
+  const suppressClick = useRef(false);
   const cancelPress = () => {
     if (press.current) clearTimeout(press.current.timer);
     press.current = null;
@@ -437,16 +437,18 @@ function PedalBox({
   const pointerHandlers = !onLongPress
     ? {}
     : {
-        onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
-          if (!e.isPrimary || (e.target as Element).closest(".react-flow__handle, .nodrag")) return;
+        onPointerDownCapture: (e: React.PointerEvent<HTMLDivElement>) => {
+          if (!e.isPrimary) return;
           cancelPress();
-          longPressed.current = false;
+          suppressClick.current = false;
+          if ((e.target as Element).closest(".react-flow__handle, .nodrag")) return;
+          if (e.nativeEvent.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
           press.current = {
             x: e.clientX,
             y: e.clientY,
             timer: window.setTimeout(() => {
               press.current = null;
-              longPressed.current = true;
+              suppressClick.current = true;
               onLongPress?.(node.id);
             }, LONG_PRESS_MS),
           };
@@ -454,14 +456,15 @@ function PedalBox({
         onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
           const p = press.current;
           if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > LONG_PRESS_SLOP_PX) {
+            suppressClick.current = true;
             cancelPress();
           }
         },
         onPointerUp: cancelPress,
         onPointerCancel: cancelPress,
         onClickCapture: (e: React.MouseEvent<HTMLDivElement>) => {
-          if (longPressed.current) {
-            longPressed.current = false;
+          if (suppressClick.current && e.detail !== 0) {
+            suppressClick.current = false;
             e.stopPropagation();
           }
         },

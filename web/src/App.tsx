@@ -286,6 +286,8 @@ export function FlowWorkspace({
         return {
           id: gNode.id,
           type: "pedal",
+          // 固定中の機材から始めたドラッグを背景のパンに渡さない。
+          className: "nopan",
           position: keepHandPos ? existing.position : { x: gNode.x, y: gNode.y },
           // 更新のたびに React Flow が未計測とみなしてノードを隠さないよう、実測値を引き継ぐ。
           measured: existing?.measured,
