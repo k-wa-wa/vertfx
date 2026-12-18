@@ -442,7 +442,8 @@ function PedalBox({
           cancelPress();
           suppressClick.current = false;
           if ((e.target as Element).closest(".react-flow__handle, .nodrag")) return;
-          if (e.nativeEvent.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
+          // フットスイッチは長押しで面板を開かない（タップで ON/OFF、ドラッグで移動）
+          if ((e.target as Element).closest(".pedal-footswitch")) return;
           press.current = {
             x: e.clientX,
             y: e.clientY,
@@ -611,7 +612,7 @@ function PedalBox({
               )}
             </div>
             <div
-              className={!onParam ? "pedal-footswitch" : "pedal-footswitch nodrag nopan"}
+              className={!onParam ? "pedal-footswitch" : "pedal-footswitch is-active"}
               role={!onParam ? undefined : "button"}
               tabIndex={!onParam ? undefined : 0}
               aria-label={!onParam ? undefined : title + " ON/OFF"}

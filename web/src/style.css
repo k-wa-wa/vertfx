@@ -205,11 +205,7 @@
   flex: 1;
   min-height: 0;
   width: 100%;
-  background:
-    radial-gradient(ellipse, transparent 20%, #0007),
-    repeating-linear-gradient(90deg, #ffffff08 0 1px, transparent 1px 4px),
-    repeating-linear-gradient(0deg, #0004 0 1px, transparent 1px 3px),
-    repeating-conic-gradient(#202123 0 25%, #18191a 0 50%) 0 0 / 6px 6px;
+  background: radial-gradient(ellipse, #1b1c1e 20%, #141516);
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -579,7 +575,7 @@
   touch-action: none;
 }
 
-.pedal-footswitch.nodrag {
+.pedal-footswitch.is-active {
   pointer-events: auto;
   cursor: pointer;
 }

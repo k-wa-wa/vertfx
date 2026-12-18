@@ -21,9 +21,10 @@ async function startServer(t) {
       node("n1", "input", 40, "wav", { input_db: 0 }),
       node("n2", "output", 420, "browser", { master_db: 0 }),
       node("n3", "ts808", 255, "", { drive: 0.5, level: 0.7, tone: 0.5 }),
+      { ...node("n4", "switcher", 150, "", { loop1: 0, loop2: 0, loop3: 0, loop4: 0 }), y: 520 },
     ],
     cables: [],
-    next_id: 3,
+    next_id: 4,
   }));
 
   const bin = join(process.env.CARGO_TARGET_DIR ?? "target", "release", "vertfx");
@@ -126,10 +127,30 @@ for (const touch of [false, true]) {
     await page.waitForFunction(() => document.querySelector(".react-flow__viewport").style.transform.includes("translate("));
     const initial = await view();
     const origin = await head();
-    await stroke(origin, -30, 0);
-    assert.equal(await view(), initial, "固定中の筐体を引くと画面が動いた");
-    assert.deepEqual(await head(), origin, "固定中の機材が動いた");
+    const loop = page.locator(".switcher-foot").first();
+    // モードを切り替えずに、筐体・フットスイッチ・入出力・スイッチャーのどこからでも動かせる。
+    // 動かした後のクリックで、面板・ON/OFF・再生・ループが切り替わってはいけない。
+    for (const [name, grip, box] of [
+      ["筐体", head, pedal],
+      ["フットスイッチ", () => point(foot), pedal],
+      ["入力", () => point(page.locator(".tone-io").first(), 0.5, 0.15), page.locator(".tone-io").first()],
+      ["スイッチャーの筐体", () => point(page.locator(".switcher-title")), page.locator(".switcher-node")],
+      ["スイッチャーのフットスイッチ", () => point(loop), page.locator(".switcher-node")],
+    ]) {
+      const before = await point(box);
+      await stroke(await grip(), 0, 40);
+      const moved = (await point(box)).y - before.y;
+      // タッチでは、Chromium が動き始めの約 16px をタップの遊びとして捨てる。
+      assert.ok(moved > 20, `${name}を掴んでも動かない（${moved}px）`);
+      assert.equal(await view(), initial, `${name}を引くと画面が動いた`);
+      await stroke(await grip(), 0, -40);
+      assert.ok(Math.abs((await point(box)).y - before.y) < 2, `${name}が元の位置へ戻らない`);
+    }
     assert.equal(await close.count(), 0, "ドラッグで面板が開いた");
+    await expectAttr(foot, "aria-pressed", "true");
+    await expectAttr(loop, "aria-pressed", "false");
+    await tap(loop);
+    await expectAttr(loop, "aria-pressed", "true");
 
     await stroke({ x: 60, y: 120 }, 30, 40);
     assert.notEqual(await view(), initial, "背景を引いても画面が動かない");

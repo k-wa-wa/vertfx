@@ -167,7 +167,7 @@ function SwitcherBox({
               ) : (
                 <button
                   type="button"
-                  className="switcher-foot nodrag nopan"
+                  className="switcher-foot"
                   aria-label={`ループ ${l + 1} を${on ? "切る" : "入れる"}`}
                   aria-pressed={on}
                   onClick={(e) => {
