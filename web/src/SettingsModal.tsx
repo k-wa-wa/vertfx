@@ -44,7 +44,7 @@ interface Props {
   bufferSize: number;
   system: SystemState | null;
   initialCategory?: SettingsCategory;
-  isCaptiveLaunch?: boolean;
+  wifiHostname?: string;
   isKiosk?: boolean;
   onChangeBufferSize: (size: number) => void;
   onSystemChange: (s: SystemState) => void;
@@ -82,7 +82,7 @@ export function SettingsModal({
   bufferSize,
   system,
   initialCategory,
-  isCaptiveLaunch = false,
+  wifiHostname = location.hostname,
   isKiosk = false,
   onChangeBufferSize,
   onSystemChange,
@@ -153,7 +153,7 @@ export function SettingsModal({
   useEffect(() => {
     if (isWide) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.defaultPrevented) return;
       if (document.querySelector('[data-elevated="true"]')) return;
       e.preventDefault();
       onClose();
@@ -219,7 +219,8 @@ export function SettingsModal({
             wifi={wifi}
             loading={wifiLoading}
             wifiError={wifiError}
-            isCaptiveLaunch={isCaptiveLaunch}
+            hostname={wifiHostname}
+            isKiosk={isKiosk}
             onWifiChange={setWifi}
             onReload={reloadWifi}
           />

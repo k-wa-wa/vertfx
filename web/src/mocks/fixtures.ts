@@ -331,7 +331,9 @@ export const SYSTEM_SSH_UNAVAILABLE: SystemState = {
 export const WIFI_AP: WifiState = {
   available: true,
   mode: "ap",
-  ap_ssid: "vertfx-ap",
+  manual_ap: false,
+  ap_ssid: "vertfx-ABCD",
+  ap_passphrase: "vertfx-setup",
   ip: "192.168.4.1",
   networks: [
     { ssid: "HomeStudio-5G", signal: 88, security: "WPA2", in_use: false },
@@ -350,16 +352,20 @@ export const WIFI_AP: WifiState = {
 export const WIFI_CLIENT: WifiState = {
   available: true,
   mode: "client",
+  manual_ap: false,
   active_ssid: "HomeStudio-5G",
   ip: "192.168.10.42",
   networks: [
     { ssid: "HomeStudio-5G", signal: 92, security: "WPA2", in_use: true },
+    { ssid: "Studio-5G", signal: 76, security: "WPA2", in_use: false },
+    { ssid: "FreeSpot", signal: 40, security: "", in_use: false },
     { ssid: "Atelier-Guest", signal: 58, security: "WPA2", in_use: false },
   ],
   scanned_at: FIXED_NOW_SEC,
   scan_from_cache: false,
   saved: [
     { uuid: "uuid-home", name: "HomeStudio-5G", ssid: "HomeStudio-5G", active: true },
+    { uuid: "uuid-5g", name: "Studio-5G", ssid: "Studio-5G", active: false },
     { uuid: "uuid-studio", name: "RehearsalRoom", ssid: "RehearsalRoom", active: false },
   ],
   last_error: null,
@@ -369,6 +375,7 @@ export const WIFI_UNAVAILABLE: WifiState = {
   available: false,
   unavailable_reason: "この環境では Wi-Fi の設定はできない（NetworkManager が利用できない環境である）。",
   mode: "unavailable",
+  manual_ap: false,
   networks: [],
   scan_from_cache: false,
   saved: [],

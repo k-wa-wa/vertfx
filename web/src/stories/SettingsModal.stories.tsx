@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { http, HttpResponse } from "msw";
 import { useEffect, useState } from "react";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import type { SystemState } from "../api";
 import { SettingsModal, type SettingsCategory } from "../SettingsModal";
 import {
@@ -23,14 +24,14 @@ function SettingsHarness({
   bufferSize = 128,
   initialSystem,
   initialCategory,
-  isCaptiveLaunch = false,
+  wifiHostname = "vertfx.local",
   isKiosk = false,
   failWifiFetch = false,
 }: {
   bufferSize?: number;
   initialSystem: SystemState | null;
   initialCategory?: SettingsCategory;
-  isCaptiveLaunch?: boolean;
+  wifiHostname?: string;
   isKiosk?: boolean;
   failWifiFetch?: boolean;
 }) {
@@ -61,7 +62,7 @@ function SettingsHarness({
       bufferSize={size}
       system={system}
       initialCategory={initialCategory}
-      isCaptiveLaunch={isCaptiveLaunch}
+      wifiHostname={wifiHostname}
       isKiosk={isKiosk}
       onChangeBufferSize={setSize}
       onSystemChange={setSystem}
@@ -98,7 +99,7 @@ export const Audio: Story = {
 };
 
 export const WifiAp: Story = {
-  name: "Wi-Fi / AP モード（スキャン結果あり）",
+  name: "Wi-Fi / AP 接続用 QR コード",
   args: {
     initialCategory: "wifi",
   },
@@ -125,12 +126,201 @@ export const WifiCaptive: Story = {
   name: "Wi-Fi / キャプティブポータル起動",
   args: {
     initialCategory: "wifi",
-    isCaptiveLaunch: true,
+    wifiHostname: "192.168.4.1",
   },
   parameters: {
     msw: {
       handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_AP }),
     },
+  },
+  play: async () => {
+    const screen = within(document.body);
+    await userEvent.selectOptions(await screen.findByLabelText("Wi-Fi モード"), "client");
+    await userEvent.click(await screen.findByText("HomeStudio-5G"));
+    await waitFor(() => expect(screen.getByText(/この端末も同じ Wi-Fi/)).toBeVisible());
+  },
+};
+
+export const WifiApHostname: Story = {
+  ...WifiCaptive,
+  name: "Wi-Fi / vertfx.local からの接続案内",
+  args: { initialCategory: "wifi", wifiHostname: "vertfx.local" },
+};
+
+export const WifiBackToQr: Story = {
+  name: "Wi-Fi / 一覧から AP の QR に戻る",
+  args: { initialCategory: "wifi" },
+  parameters: { msw: { handlers: createApiHandlers({ wifi: WIFI_AP }) } },
+  play: async () => {
+    const screen = within(document.body);
+    const mode = await screen.findByLabelText("Wi-Fi モード");
+    await userEvent.selectOptions(mode, "client");
+    await userEvent.selectOptions(mode, "ap");
+    await expect(await screen.findByText("vertfx-ABCD")).toBeVisible();
+    await expect(screen.queryByText("キャンセル")).toBeNull();
+  },
+};
+
+export const WifiKiosk: Story = {
+  name: "Wi-Fi / 本体から接続",
+  args: { initialCategory: "wifi", isKiosk: true },
+  parameters: { msw: { handlers: createApiHandlers({ wifi: WIFI_AP }) } },
+  play: async () => {
+    const screen = within(document.body);
+    await userEvent.selectOptions(await screen.findByLabelText("Wi-Fi モード"), "client");
+    await userEvent.click(await screen.findByText("Atelier-Guest"));
+    await waitFor(() => expect(screen.getByLabelText("パスワード")).toBeVisible());
+    await expect(screen.queryByText(/この端末も同じ Wi-Fi/)).toBeNull();
+  },
+};
+
+export const WifiKioskRetryAfterDisconnect: Story = {
+  name: "Wi-Fi / 本体で接続失敗後に AP に戻り再入力",
+  args: { initialCategory: "wifi", isKiosk: true },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({
+        wifi: {
+          ...WIFI_AP,
+          networks: [
+            ...WIFI_AP.networks,
+            { ssid: "WrongNet", signal: 70, security: "WPA2", in_use: false },
+          ],
+          saved: [
+            ...WIFI_AP.saved,
+            { uuid: "uuid-wrong", name: "WrongNet", ssid: "WrongNet", active: false },
+          ],
+        },
+      }),
+    },
+  },
+  play: async () => {
+    const screen = within(document.body);
+    const mode = await screen.findByLabelText("Wi-Fi モード");
+    await userEvent.selectOptions(mode, "client");
+    await userEvent.click(await screen.findByText("WrongNet"));
+    await expect(await screen.findByText("認証に失敗した", {}, { timeout: 5000 })).toBeVisible();
+    // 未接続時には消える AP の注記が、次のポーリングで一覧に戻ることを確かめる。
+    const note = /AP モード中のため起動前の一覧を表示/;
+    await expect(screen.queryByText(note)).toBeNull();
+    await expect(await screen.findByText(note, {}, { timeout: 10000 })).toBeVisible();
+    await expect(mode).toHaveValue("client");
+    await expect(screen.getByText("認証に失敗した")).toBeVisible();
+    await userEvent.click(screen.getByText("WrongNet"));
+    await expect(await screen.findByLabelText("パスワード")).toBeEnabled();
+  },
+};
+
+export const WifiManualApFailed: Story = {
+  name: "Wi-Fi / 手動 AP の起動失敗と解除",
+  args: { initialCategory: "wifi", isKiosk: true },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({
+        wifi: {
+          ...WIFI_AP,
+          mode: "disconnected",
+          manual_ap: true,
+          ap_ssid: null,
+          ap_passphrase: null,
+          ip: null,
+          scan_from_cache: false,
+          scan_note: null,
+          last_error: { ssid: "vertfx-ABCD", reason: "AP の起動に失敗した", at: 1 },
+        },
+      }),
+    },
+  },
+  play: async () => {
+    const screen = within(document.body);
+    await userEvent.click(await screen.findByRole("button", { name: "手動 AP を解除" }));
+    await waitFor(() => expect(screen.queryByText("手動 AP を解除")).toBeNull());
+    await expect(screen.getByText("AP の起動に失敗した")).toBeVisible();
+    await expect(screen.getByLabelText("Wi-Fi モード")).toBeEnabled();
+  },
+};
+
+export const WifiApCancelledWhileStarting: Story = {
+  name: "Wi-Fi / 起動待ちに別の端末が手動 AP を解除",
+  args: { initialCategory: "wifi", isKiosk: true },
+  parameters: {
+    msw: {
+      handlers: [
+        // 依頼は受け付けるが、次の状態取得までに指定が解除されている。
+        http.post("/api/wifi/ap", () => HttpResponse.json({ ok: true, switching: true })),
+        ...createApiHandlers({ wifi: WIFI_CLIENT }),
+      ],
+    },
+  },
+  play: async () => {
+    const screen = within(document.body);
+    const mode = await screen.findByLabelText("Wi-Fi モード");
+    await userEvent.selectOptions(mode, "ap");
+    await userEvent.click(await screen.findByRole("button", { name: "OK" }));
+    await expect(await screen.findByText("AP を起動中…")).toBeVisible();
+    await waitFor(() => expect(mode).toBeEnabled(), { timeout: 5000 });
+    await expect(mode).toHaveValue("client");
+    await expect(screen.queryByText("AP を起動中…")).toBeNull();
+  },
+};
+
+export const WifiSwitching: Story = {
+  name: "Wi-Fi / 接続処理中",
+  args: { initialCategory: "wifi" },
+  parameters: {
+    msw: { handlers: createApiHandlers({ wifi: { ...WIFI_CLIENT, switching_to: "Studio-5G" } }) },
+  },
+};
+
+export const WifiPassword: Story = {
+  name: "Wi-Fi / パスワード入力",
+  args: { initialCategory: "wifi" },
+  parameters: { msw: { handlers: createApiHandlers({ wifi: WIFI_CLIENT }) } },
+  play: async () => {
+    const screen = within(document.body);
+    await userEvent.click(await screen.findByText("Atelier-Guest"));
+    await waitFor(() => expect(screen.getByLabelText("パスワード")).toBeVisible());
+  },
+};
+
+export const WifiRetryPassword: Story = {
+  name: "Wi-Fi / 保存後のパスワード再入力",
+  args: { initialCategory: "wifi" },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({
+        wifi: { ...WIFI_CLIENT, last_error: { ssid: "Studio-5G", reason: "認証に失敗した", at: 1 } },
+      }),
+    },
+  },
+  play: async () => {
+    const screen = within(document.body);
+    await userEvent.click(await screen.findByText("Studio-5G"));
+    await waitFor(() => expect(screen.getByLabelText("パスワード")).toBeVisible());
+  },
+};
+
+export const WifiEdit: Story = {
+  name: "Wi-Fi / 圏外の設定を編集",
+  args: { initialCategory: "wifi" },
+  parameters: { msw: { handlers: createApiHandlers({ wifi: WIFI_CLIENT }) } },
+  play: async () => {
+    const screen = within(document.body);
+    await userEvent.click(await screen.findByText("編集"));
+    await waitFor(() => expect(screen.getByText("圏外")).toBeVisible());
+    await expect(screen.getByRole("button", { name: "接続" })).toBeVisible();
+  },
+};
+
+export const WifiConfirmAp: Story = {
+  name: "Wi-Fi / AP への切り替え確認",
+  args: { initialCategory: "wifi" },
+  parameters: { msw: { handlers: createApiHandlers({ wifi: WIFI_CLIENT }) } },
+  play: async () => {
+    const screen = within(document.body);
+    await userEvent.selectOptions(await screen.findByLabelText("Wi-Fi モード"), "ap");
+    await waitFor(() => expect(screen.getByText("キャンセル")).toBeVisible());
+    await expect(screen.getByText(/vertfx-XXXX/)).toBeVisible();
   },
 };
 

@@ -71,6 +71,7 @@ pkgs.testers.runNixOSTest {
 
   testScript = ''
     import json
+    from datetime import timedelta
 
     pi.start()
     pi.wait_for_unit("NetworkManager.service")
@@ -193,6 +194,38 @@ pkgs.testers.runNixOSTest {
         "nmcli -t -f DEVICE,STATE,CONNECTION device status | grep -q '^wlan0:connected:' && "
         "! nmcli -t -f DEVICE,STATE,CONNECTION device status | grep -q '^wlan0:connected:vertfx-ap$'",
         timeout=60,
+    )
+
+    # 手動 AP は無接続のままタイムアウトを超えても維持する。
+    pi.succeed("curl -fsS -X POST http://127.0.0.1:8787/api/wifi/ap")
+    pi.wait_until_succeeds(
+        "curl -fsS http://127.0.0.1:8787/api/wifi | jq -e '.mode == \"ap\" and .ap_passphrase != null'",
+        timeout=45,
+    )
+    pi.sleep(duration=timedelta(seconds=20))
+    pi.succeed("nmcli -t -f DEVICE,STATE,CONNECTION device status | grep -q '^wlan0:connected:vertfx-ap$'")
+
+    # 空パスワードでも元の UUID と認証情報で接続でき、手動指定が消える。
+    pi.succeed(
+        "curl -fsS -X POST -H 'Content-Type: application/json' "
+        "-d '{\"ssid\":\"HomeWiFi\",\"password\":\"\"}' http://127.0.0.1:8787/api/wifi/connect"
+    )
+    pi.wait_until_succeeds("test ! -f /run/vertfx-wifi/manual-ap", timeout=40)
+    restored = json.loads(pi.succeed("curl -fsS http://127.0.0.1:8787/api/wifi"))
+    assert restored["active_ssid"] == "HomeWiFi" and restored["ap_passphrase"] is None
+    assert restored["saved"][0]["uuid"] == client_state["saved"][0]["uuid"]
+
+    # 手動指定を解除すると、端末の接続待ちをせず保存済み Wi-Fi を再探索する。
+    pi.succeed("curl -fsS -X POST http://127.0.0.1:8787/api/wifi/ap")
+    pi.wait_until_succeeds(
+        "curl -fsS http://127.0.0.1:8787/api/wifi | jq -e '.mode == \"ap\" and .manual_ap'",
+        timeout=45,
+    )
+    pi.succeed("curl -fsS -X DELETE http://127.0.0.1:8787/api/wifi/ap")
+    pi.wait_until_succeeds(
+        "curl -fsS http://127.0.0.1:8787/api/wifi | "
+        "jq -e '.mode == \"client\" and .active_ssid == \"HomeWiFi\" and .manual_ap == false'",
+        timeout=40,
     )
 
     # 4. 調査版の OpenSSH 設定（hashedPassword = "*" + authorizedKeys）で鍵認証が通り、パスワード無し拒否になること

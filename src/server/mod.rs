@@ -62,6 +62,7 @@ pub async fn serve(app: Arc<App>, addr: SocketAddr, fail_rx: FailureRx) -> Resul
         .route("/api/state", get(api_state))
         .route("/api/samples/{id}/original", get(api_sample_original))
         .route("/api/wifi", get(api_wifi_state))
+        .route("/api/wifi/ap", post(api_wifi_ap).delete(api_wifi_cancel_ap))
         .route("/api/wifi/scan", post(api_wifi_scan))
         .route("/api/wifi/connect", post(api_wifi_connect))
         .route("/api/wifi/use", post(api_wifi_use))
@@ -242,61 +243,88 @@ async fn api_wifi_scan(State(app): State<Arc<App>>) -> Response {
     }
 }
 
+fn wifi_busy() -> Response {
+    wifi_error_response(StatusCode::CONFLICT, "Wi-Fi の切り替え中")
+}
+
+async fn api_wifi_ap(State(app): State<Arc<App>>) -> Response {
+    let cfg = app.wifi.clone();
+    tokio::task::spawn_blocking(move || {
+        let Some(_guard) = cfg.try_switch_lock() else {
+            return wifi_busy();
+        };
+        let result = wifi::check_available(&cfg)
+            .map_err(anyhow::Error::msg)
+            .and_then(|()| wifi::request_manual_ap(&cfg));
+        match result {
+            Ok(()) => Json(json!({ "ok": true, "switching": true })).into_response(),
+            Err(e) => wifi_error_response(StatusCode::SERVICE_UNAVAILABLE, format!("{e:#}")),
+        }
+    })
+    .await
+    .unwrap_or_else(|e| wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+async fn api_wifi_cancel_ap(State(app): State<Arc<App>>) -> Response {
+    let cfg = app.wifi.clone();
+    tokio::task::spawn_blocking(move || {
+        let Some(_guard) = cfg.try_switch_lock() else {
+            return wifi_busy();
+        };
+        match wifi::cancel_manual_ap(&cfg) {
+            Ok(()) => Json(json!({ "ok": true })).into_response(),
+            Err(e) => wifi_error_response(StatusCode::SERVICE_UNAVAILABLE, format!("{e:#}")),
+        }
+    })
+    .await
+    .unwrap_or_else(|e| wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
 async fn api_wifi_connect(
     State(app): State<Arc<App>>,
     Json(req): Json<ConnectRequest>,
 ) -> Response {
-    let cfg = app.wifi.clone();
-    if let Err(reason) = tokio::task::spawn_blocking({
-        let cfg = cfg.clone();
-        move || wifi::check_available(&cfg)
+    api_wifi_switch(app.wifi.clone(), move |cfg| {
+        wifi::save_wifi_profile(cfg, &req)
     })
     .await
-    .unwrap_or_else(|e| Err(e.to_string()))
-    {
-        return wifi_error_response(StatusCode::NOT_IMPLEMENTED, reason);
-    }
-
-    let saved = tokio::task::spawn_blocking({
-        let cfg = cfg.clone();
-        move || wifi::save_wifi_profile(&cfg, &req)
-    })
-    .await;
-    match saved {
-        Ok(Ok((uuid, ssid))) => {
-            tokio::spawn(wifi::switch_to_profile_after_reply(cfg, uuid, ssid.clone()));
-            Json(json!({ "ok": true, "ssid": ssid, "switching": true })).into_response()
-        }
-        Ok(Err(e)) => wifi_error_response(StatusCode::BAD_REQUEST, format!("{e:#}")),
-        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
 }
 
 async fn api_wifi_use(State(app): State<Arc<App>>, Json(req): Json<UseSavedRequest>) -> Response {
-    let cfg = app.wifi.clone();
-    if let Err(reason) = tokio::task::spawn_blocking({
-        let cfg = cfg.clone();
-        move || wifi::check_available(&cfg)
+    api_wifi_switch(app.wifi.clone(), move |cfg| {
+        wifi::lookup_saved_wifi(cfg, &req.uuid)
     })
     .await
-    .unwrap_or_else(|e| Err(e.to_string()))
-    {
-        return wifi_error_response(StatusCode::NOT_IMPLEMENTED, reason);
-    }
+}
 
-    let lookup = tokio::task::spawn_blocking({
-        let cfg = cfg.clone();
-        move || wifi::lookup_saved_wifi(&cfg, &req.uuid)
-    })
-    .await;
-    match lookup {
-        Ok(Ok((uuid, ssid))) => {
-            tokio::spawn(wifi::switch_to_profile_after_reply(cfg, uuid, ssid.clone()));
-            Json(json!({ "ok": true, "ssid": ssid, "switching": true })).into_response()
+async fn api_wifi_switch(
+    cfg: WifiConfig,
+    prepare: impl FnOnce(&WifiConfig) -> Result<(String, String)> + Send + 'static,
+) -> Response {
+    tokio::task::spawn_blocking(move || {
+        let Some(guard) = cfg.try_switch_lock() else {
+            return wifi_busy();
+        };
+        if let Err(reason) = wifi::check_available(&cfg) {
+            return wifi_error_response(StatusCode::NOT_IMPLEMENTED, reason);
         }
-        Ok(Err(e)) => wifi_error_response(StatusCode::BAD_REQUEST, format!("{e:#}")),
-        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
+        let (uuid, ssid) = match prepare(&cfg) {
+            Ok(profile) => profile,
+            Err(e) => return wifi_error_response(StatusCode::BAD_REQUEST, format!("{e:#}")),
+        };
+        if let Err(e) = wifi::begin_switch(&cfg, &ssid) {
+            return wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}"));
+        }
+        tokio::spawn(wifi::switch_to_profile_after_reply(
+            cfg,
+            uuid,
+            ssid.clone(),
+            guard,
+        ));
+        Json(json!({ "ok": true, "ssid": ssid, "switching": true })).into_response()
+    })
+    .await
+    .unwrap_or_else(|e| wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
 async fn api_wifi_delete(State(app): State<Arc<App>>, Path(uuid): Path<String>) -> Response {
@@ -693,6 +721,52 @@ mod tests {
             system: SystemManager::for_test(&test_dir),
             listen_port: AtomicU16::new(8787),
         }
+    }
+
+    #[tokio::test]
+    async fn concurrent_wifi_requests_are_rejected_before_saving() {
+        use super::{
+            Json, State, StatusCode, api_wifi_ap, api_wifi_cancel_ap, api_wifi_connect,
+            api_wifi_use,
+        };
+        use crate::wifi::{
+            ConnectRequest, UseSavedRequest,
+            fake::{FakeWifiMode, FakeWifiState},
+        };
+        let mut app = test_app();
+        let fake = Arc::new(std::sync::Mutex::new(FakeWifiState::new(FakeWifiMode::Ap)));
+        app.wifi.fake = Some(fake.clone());
+        let app = Arc::new(app);
+        let saved = fake.lock().unwrap().get_state(false).saved;
+        let use_saved = || {
+            api_wifi_use(
+                State(app.clone()),
+                Json(UseSavedRequest {
+                    uuid: saved[0].uuid.clone(),
+                }),
+            )
+        };
+        assert_eq!(use_saved().await.status(), StatusCode::OK);
+        assert_eq!(use_saved().await.status(), StatusCode::CONFLICT);
+        let req = ConnectRequest {
+            ssid: "Other".into(),
+            password: String::new(),
+            hidden: false,
+        };
+        assert_eq!(
+            api_wifi_connect(State(app.clone()), Json(req))
+                .await
+                .status(),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            api_wifi_cancel_ap(State(app.clone())).await.status(),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(api_wifi_ap(State(app)).await.status(), StatusCode::CONFLICT);
+        let state = fake.lock().unwrap().get_state(false);
+        assert_eq!(state.switching_to.as_ref(), Some(&saved[0].ssid));
+        assert_eq!(state.saved, saved);
     }
 
     #[tokio::test]

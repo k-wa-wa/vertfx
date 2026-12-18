@@ -14,6 +14,7 @@
     "@nuage/ui": "https://github.com/k-wa-wa/nuage-ui/releases/download/v0.2.1/nuage-ui-0.2.1.tgz",
     "@xyflow/react": "^13.1.0",
     "lucide-react": "^1.92.0",
+    "qrcode.react": "^4.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

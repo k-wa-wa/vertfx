@@ -271,8 +271,11 @@ export interface WifiState {
   available: boolean;
   unavailable_reason?: string | null;
   mode: WifiMode;
+  manual_ap: boolean;
   active_ssid?: string | null;
   ap_ssid?: string | null;
+  ap_passphrase?: string | null;
+  switching_to?: string | null;
   ip?: string | null;
   networks: WifiNetwork[];
   scanned_at?: number | null;
@@ -301,6 +304,15 @@ export async function fetchWifiState(): Promise<WifiState> {
   return readJsonOrThrow<WifiState>(await fetch("/api/wifi", { cache: "no-store" }));
 }
 
+// AP・新規接続・保存済み接続の要求が重なると、後の要求は 409 と理由を返す。
+export async function startWifiAp(): Promise<void> {
+  await readJsonOrThrow(await fetch("/api/wifi/ap", { method: "POST" }));
+}
+
+export async function cancelWifiAp(): Promise<void> {
+  await readJsonOrThrow(await fetch("/api/wifi/ap", { method: "DELETE" }));
+}
+
 export async function scanWifi(): Promise<WifiState> {
   return readJsonOrThrow<WifiState>(await fetch("/api/wifi/scan", { method: "POST" }));
 }
@@ -308,7 +320,7 @@ export async function scanWifi(): Promise<WifiState> {
 export async function connectWifi(
   ssid: string,
   password: string,
-  hidden: boolean,
+  hidden?: boolean,
 ): Promise<WifiConnectResult> {
   return readJsonOrThrow<WifiConnectResult>(
     await fetch("/api/wifi/connect", {
