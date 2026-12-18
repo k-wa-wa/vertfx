@@ -47,9 +47,22 @@ vertfx で作業するエージェント向けのルールである。
 | Pi 5 用 SD イメージのビルド（arm 環境） | `nix build --accept-flake-config .#packages.aarch64-linux.sdImage` |
 | 状態空間の再生成 | `python3 scripts/gen_networks.py --check` |
 | 起動 | `./target/release/vertfx serve` |
-| 開発環境（ワークツリーごとの画面確認） | `./scripts/dev.sh`（Wi-Fi 擬似は `VERTFX_WIFI_FAKE=ap\|client`、システム擬似は `VERTFX_SYSTEM_FAKE=1` / `--system-fake`） |
+| 開発環境（ワークツリーごとの画面確認） | `./scripts/dev.sh`（下の「ワークツリーごとの開発環境」を見る） |
 
 - `cargo build` は `web/dist/index.html` が無いと止まる（UI をバイナリに埋め込むため）。先に UI をビルドする。
+
+## ワークツリーごとの開発環境
+
+複数のワークツリーで同時に UI を確認するときは `./scripts/dev.sh` を使う（ホットリロードあり）。
+`8787`〜`8797` から空いているポートを 1 つ選んで Vite を公開し、`vertfx serve` は `127.0.0.1` の空きポートで動かす。
+開く URL（`http://192.168.5.252:<ポート>/`、ホストは `VERTFX_DEV_LAN_HOST` で変更可）が表示され、ブラウザタブのタイトルにブランチ名が付く。`Ctrl+C` で両方止まる。
+
+```bash
+./scripts/dev.sh                    # 8787〜8797 の空きポートで起動する
+./scripts/dev.sh --wifi-fake ap     # Wi-Fi 設定画面を擬似 AP モードで確認する（ap / client）
+./scripts/dev.sh --system-fake      # システム設定画面を擬似モードで確認する（SSH・OS 更新を擬似実行）
+VERTFX_WIFI_FAKE=client VERTFX_SYSTEM_FAKE=1 ./scripts/dev.sh  # 環境変数でも指定できる
+```
 
 ## 層と依存の向き
 
