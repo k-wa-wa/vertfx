@@ -176,8 +176,11 @@ export const Placement: Story = {
     const hand = await canvas.findByRole("button", { name: "配置モード" });
     await userEvent.click(hand);
     await expect(hand).toHaveAttribute("aria-pressed", "true");
-    await expect(canvas.queryByRole("slider", { name: "OVERDRIVE" })).toBeNull();
-    await expect(canvas.queryByRole("button", { name: "TS808 ON/OFF" })).toBeNull();
+    // 手のアイコンの表示より、機材側の描画が遅れることがある
+    await waitFor(() => {
+      expect(canvas.queryByRole("slider", { name: "OVERDRIVE" })).toBeNull();
+      expect(canvas.queryByRole("button", { name: "TS808 ON/OFF" })).toBeNull();
+    });
 
     const pedalNode = canvasElement.querySelector(".is-pedal.product-ts808");
     const bodyHead = canvasElement.querySelector(".is-pedal.product-ts808 .pedal-node-head");
@@ -216,7 +219,10 @@ export const PlacementBlocksSwitcher: Story = {
     const hand = await canvas.findByRole("button", { name: "配置モード" });
     await userEvent.click(hand);
     await expect(hand).toHaveAttribute("aria-pressed", "true");
-    await expect(canvas.queryByRole("button", { name: "ループ 1 を切る" })).toBeNull();
+    // 手のアイコンの表示より、機材側の描画が遅れることがある
+    await waitFor(() => {
+      expect(canvas.queryByRole("button", { name: "ループ 1 を切る" })).toBeNull();
+    });
 
     const activeLoopsBefore = canvasElement.querySelectorAll(".switcher-loop.on").length;
     const loopFoot = canvasElement.querySelector(".switcher-foot");
@@ -312,7 +318,10 @@ export const KnobAdjustment: Story = {
     await waitFor(() => {
       expect(document.body.querySelector(".knob-zoom")).not.toBeNull();
     });
-    await expect(Number(knob.getAttribute("aria-valuenow"))).toBeGreaterThan(0.56);
+    // 拡大表示より、値の反映が遅れることがある
+    await waitFor(() => {
+      expect(Number(knob.getAttribute("aria-valuenow"))).toBeGreaterThan(0.56);
+    });
     await expect(args.onDraggingParam).toHaveBeenCalledWith("ts1", "drive", true);
 
     await user.pointer([
@@ -352,6 +361,9 @@ export const KnobDragEndsOnPlacement: Story = {
     await waitFor(() => {
       expect(document.body.querySelector(".knob-zoom")).toBeNull();
     });
-    await expect(args.onDraggingParam).toHaveBeenCalledWith("ts1", "drive", false);
+    // 拡大表示は切替の描画で消えるが、終了の通知はその後の effect で届く
+    await waitFor(() => {
+      expect(args.onDraggingParam).toHaveBeenCalledWith("ts1", "drive", false);
+    });
   },
 };
