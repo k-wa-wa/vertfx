@@ -1,8 +1,7 @@
+import { Hand } from "lucide-react";
 import { LoadingState, NuageUIProvider, ToastProvider, useToast } from "@nuage/ui";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Background,
-  BackgroundVariant,
   ReactFlow,
   ReactFlowProvider,
   useConnection,
@@ -175,6 +174,7 @@ export function FlowWorkspace({
   const [cableTap, setCableTap] = useState<{ x: number; y: number } | null>(null);
   const [reconnectingEdgeId, setReconnectingEdgeId] = useState<string | null>(null);
   const [insertState, setInsertState] = useState<{ edgeId: string; nodeId: string } | null>(null);
+  const [placing, setPlacing] = useState(false);
   const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
   const [trashHover, setTrashHover] = useState(false);
   const [pendingDropLink, setPendingDropLink] = useState<PendingDropLink | null>(null);
@@ -246,17 +246,18 @@ export function FlowWorkspace({
       const data: SwitcherData = {
         node: gNode,
         product: catalogMap.get(gNode.kind),
-        onLongPress: openInspector,
+        onLongPress: placing ? undefined : openInspector,
+        onParam: placing ? undefined : onChangeParam,
+        onDraggingParam,
       };
       if (gNode.kind === "switcher") {
         data.returns = Array.from({ length: LOOPS }, (_, l) =>
           graph.cables.some((c) => c.to === gNode.id && c.to_port === `ret${l + 1}`),
         );
-        data.onParam = onChangeParam;
       }
       return data;
     },
-    [catalogMap, openInspector, graph.cables, onChangeParam],
+    [catalogMap, openInspector, graph.cables, onChangeParam, onDraggingParam, placing],
   );
 
   const nodeLive = useMemo<NodeLive>(
@@ -285,6 +286,8 @@ export function FlowWorkspace({
         return {
           id: gNode.id,
           type: "pedal",
+          // 固定中の機材から始めたドラッグを背景のパンに渡さない。
+          className: "nopan",
           position: keepHandPos ? existing.position : { x: gNode.x, y: gNode.y },
           // 更新のたびに React Flow が未計測とみなしてノードを隠さないよう、実測値を引き継ぐ。
           measured: existing?.measured,
@@ -705,6 +708,7 @@ export function FlowWorkspace({
 
   const handleAddNode = useCallback(
     (kind: string) => {
+      setSelectedNodeId(null);
       if (pendingDropLink) {
         const link: NodeLink =
           pendingDropLink.fromHandleType === "source"
@@ -805,6 +809,7 @@ export function FlowWorkspace({
           <ConnectGuideContext.Provider value={connectGuide}>
             <PedalDefs />
             <ReactFlow
+              nodesDraggable={placing}
               nodes={rfNodes}
               edges={rfEdges}
               nodeTypes={NODE_TYPES}
@@ -818,6 +823,12 @@ export function FlowWorkspace({
                 if ((e.target as Element).closest(".react-flow__handle")) return;
                 if (clickStartHandle) {
                   updateConnectionClickStart(null);
+                  return;
+                }
+                if (placing) return;
+                const target = e.target as Element;
+                if (target.closest(".is-pedal") && !target.closest(".pedal-footswitch")) {
+                  openInspector(node.id);
                   return;
                 }
                 handleNodeTap(node.id);
@@ -853,9 +864,7 @@ export function FlowWorkspace({
               maxZoom={2.5}
               className="dark"
               proOptions={{ hideAttribution: true }}
-            >
-              <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#26303b" />
-            </ReactFlow>
+            />
           </ConnectGuideContext.Provider>
         </NodeLiveContext.Provider>
 
@@ -871,6 +880,19 @@ export function FlowWorkspace({
             </button>
           </div>
         )}
+
+        <button
+          type="button"
+          className="placement-button"
+          aria-label="配置モード"
+          aria-pressed={placing}
+          onClick={() => {
+            setSelectedNodeId(null);
+            setPlacing((prev) => !prev);
+          }}
+        >
+          <Hand size={20} aria-hidden="true" />
+        </button>
 
         <button
           type="button"

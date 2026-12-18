@@ -23,3 +23,10 @@ npm --prefix web run typecheck
 echo "Storybook ギャラリーツールのテストを実行する..."
 npm --prefix tools/storybook-gallery ci
 npm --prefix tools/storybook-gallery test
+
+# Chromium が開発環境に含まれる Linux（PR の CI を含む）で実行する。
+if [[ "$(uname -s)" == Linux ]]; then
+  echo "配線画面のマウス・タッチ操作を検査する..."
+  cargo build --release
+  node --test tools/storybook-gallery/canvas.test.mjs
+fi

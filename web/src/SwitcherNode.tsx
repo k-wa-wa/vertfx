@@ -55,7 +55,7 @@ function SwitcherBox({
     press.current = null;
   };
 
-  const pointerHandlers = preview
+  const pointerHandlers = !onLongPress
     ? {}
     : {
         onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
@@ -160,7 +160,7 @@ function SwitcherBox({
               <span className="switcher-loop-name">LOOP {l + 1}</span>
               {/* 出し入れせず、いつも置いておく（iOS でタップが効かなくなるのを防ぐ） */}
               <span className={`switcher-open ${open ? "show" : ""}`}>RETURN 未接続</span>
-              {preview ? (
+              {!onParam ? (
                 <div className="switcher-foot" aria-hidden="true">
                   <span className="switcher-foot-cap" />
                 </div>

@@ -1,8 +1,11 @@
-import { createContext, memo, useContext, useRef } from "react";
+import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Headphones } from "lucide-react";
+import { Knob } from "./Knob";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type { DeviceInfo, GraphNode, KnobTicks, ParamSpec, Product, Status } from "./api";
 import { getAmpSkin, getCabSkin, getGearDisplayName, getGearNameParts } from "./gearLooks";
-import { formatInputPort, formatOutputPort, genreToneClass, parsePort, toNorm } from "./params";
+import { fmtParamValue, fromNorm, formatInputPort, formatOutputPort, genreToneClass, parsePort, toNorm } from "./params";
 
 /**
  * 接続中（ドラッグ・差し替え・タップでつなぐ）の端子の案内。
@@ -36,6 +39,8 @@ export interface PedalNodeData extends Record<string, unknown> {
   product?: Product;
   /** 長押しで面板を開く */
   onLongPress?: (id: string) => void;
+  onParam?: (id: string, param: string, v: number) => void;
+  onDraggingParam?: (id: string, param: string, dragging: boolean) => void;
 }
 
 /**
@@ -176,23 +181,110 @@ const KNOB_DIAL_NUMBERS = Array.from({ length: 10 }, (_, i) => {
   return { n: i + 1, x: 18 + r * Math.cos(rad), y: 18 + r * Math.sin(rad) };
 });
 
-/** キャンバス上のペダル・アンプに描く表示専用の小さなつまみ（Knob.tsx と同じ 270 度回転） */
+/** 一覧では表示のみ。配線画面ではズームにかかわらず上下 200px で全域を動かす。 */
 function PedalKnob({
-  label,
-  norm,
-  ticks = "none",
-}: {
-  label: string;
-  norm: number;
-  ticks?: KnobTicks;
+  node,
+  spec,
+  ticks,
+  onParam,
+  onDraggingParam,
+}: Pick<PedalNodeData, "node" | "onParam" | "onDraggingParam"> & {
+  spec: ParamSpec;
+  ticks: KnobTicks;
 }) {
+  const { label, id } = spec;
+  const value = node.params[id] ?? spec.default;
+  const norm = toNorm(spec, value);
+  const display = fmtParamValue(spec, value);
+  const [drag, setDrag] = useState<{
+    pointer: number; y: number; start: number; left: number; top: number;
+  } | null>(null);
+  const draggingCbRef = useRef(onDraggingParam);
+  draggingCbRef.current = onDraggingParam;
+
+  // 配置モード切替等で onParam が無くなったときは、ドラッグ中状態と拡大表示を確実に閉じる
+  useEffect(() => {
+    if (!onParam && drag) setDrag(null);
+  }, [onParam, drag]);
+
+  // ドラッグ終了（通常終了・onParam 消失・アンマウント）で必ず親へ終了を伝える
+  const isDragging = drag !== null;
+  useEffect(() => {
+    if (!isDragging) return;
+    return () => {
+      draggingCbRef.current?.(node.id, id, false);
+    };
+  }, [isDragging, node.id, id]);
+
+  const finishDrag = (pointerId: number) => {
+    if (drag?.pointer !== pointerId) return;
+    setDrag(null);
+  };
+  const change = (n: number) => onParam?.(node.id, id, fromNorm(spec, n));
+  const controls: React.HTMLAttributes<HTMLDivElement> = onParam ? {
+    role: "slider",
+    tabIndex: 0,
+    "aria-label": label,
+    "aria-valuemin": spec.min,
+    "aria-valuemax": spec.max,
+    "aria-valuenow": value,
+    "aria-valuetext": display,
+    onClick: (e) => e.stopPropagation(),
+    onKeyDown: (e) => {
+      const next: Record<string, number> = {
+        ArrowUp: norm + 0.01, ArrowRight: norm + 0.01,
+        ArrowDown: norm - 0.01, ArrowLeft: norm - 0.01,
+        Home: 0, End: 1,
+      };
+      if (!Object.hasOwn(next, e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      change(next[e.key]);
+    },
+    onPointerDown: (e) => {
+      if (!e.isPrimary || e.button !== 0) return;
+      e.stopPropagation();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // 合成 PointerEvent 等でアクティブなポインターが無い場合はキャプチャをスキップする
+      }
+      setDrag({
+        pointer: e.pointerId, y: e.clientY, start: norm,
+        left: Math.max(76, Math.min(window.innerWidth - 76, e.clientX)),
+        top: e.clientY > 190 ? e.clientY - 182 : Math.min(window.innerHeight - 170, e.clientY + 36),
+      });
+      onDraggingParam?.(node.id, id, true);
+    },
+    onPointerMove: (e) => {
+      if (drag?.pointer === e.pointerId) change(drag.start + (drag.y - e.clientY) / 200);
+    },
+  } : {};
   const angle = -135 + norm * 270;
   const rad = ((angle - 90) * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
 
   return (
-    <div className="pedal-knob">
+    <div
+      className={onParam ? "pedal-knob nodrag nopan" : "pedal-knob"}
+      {...controls}
+      onPointerUp={(e) => finishDrag(e.pointerId)}
+      onPointerCancel={(e) => finishDrag(e.pointerId)}
+      onLostPointerCapture={(e) => finishDrag(e.pointerId)}
+    >
+      {drag && onParam && createPortal(
+        <div className="knob-zoom" style={{ left: drag.left, top: drag.top }} aria-hidden="true">
+          <Knob
+            label={label}
+            value={norm}
+            display={display}
+            defaultValue={toNorm(spec, spec.default)}
+            onChange={change}
+          />
+        </div>,
+        document.body,
+      )}
       <svg viewBox="0 0 36 36" className="pedal-knob-svg" aria-hidden="true">
         {ticks === "dots" && (
           <path d={KNOB_TICK_ARC} pathLength={10} className="pedal-knob-ticks" />
@@ -231,7 +323,7 @@ interface PedalBoxIo {
   load?: number;
 }
 
-interface PedalBoxProps {
+interface PedalBoxProps extends Pick<PedalNodeData, "onParam" | "onDraggingParam"> {
   node: GraphNode;
   product?: Product;
   selected?: boolean;
@@ -273,6 +365,8 @@ function PedalBox({
   ioData,
   preview = false,
   onLongPress,
+  onParam,
+  onDraggingParam,
 }: PedalBoxProps) {
   const isInput = node.kind === "input";
   const isOutput = node.kind === "output";
@@ -333,26 +427,28 @@ function PedalBox({
 
   // 長押し: 指を置いたまま動かさなければ面板を開く（動かしたらドラッグとして扱い、開かない）
   const press = useRef<{ timer: number; x: number; y: number } | null>(null);
-  // 長押しで面板を開いたら、指を離したときのクリックをタップ（ON/OFF など）として扱わない
-  const longPressed = useRef(false);
+  // 長押しやドラッグの後は、指を離したときのクリックをタップ（ON/OFF など）として扱わない
+  const suppressClick = useRef(false);
   const cancelPress = () => {
     if (press.current) clearTimeout(press.current.timer);
     press.current = null;
   };
 
-  const pointerHandlers = preview
+  const pointerHandlers = !onLongPress
     ? {}
     : {
-        onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
-          if (!e.isPrimary || (e.target as Element).closest(".react-flow__handle")) return;
+        onPointerDownCapture: (e: React.PointerEvent<HTMLDivElement>) => {
+          if (!e.isPrimary) return;
           cancelPress();
-          longPressed.current = false;
+          suppressClick.current = false;
+          if ((e.target as Element).closest(".react-flow__handle, .nodrag")) return;
+          if (e.nativeEvent.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
           press.current = {
             x: e.clientX,
             y: e.clientY,
             timer: window.setTimeout(() => {
               press.current = null;
-              longPressed.current = true;
+              suppressClick.current = true;
               onLongPress?.(node.id);
             }, LONG_PRESS_MS),
           };
@@ -360,14 +456,15 @@ function PedalBox({
         onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
           const p = press.current;
           if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > LONG_PRESS_SLOP_PX) {
+            suppressClick.current = true;
             cancelPress();
           }
         },
         onPointerUp: cancelPress,
         onPointerCancel: cancelPress,
         onClickCapture: (e: React.MouseEvent<HTMLDivElement>) => {
-          if (longPressed.current) {
-            longPressed.current = false;
+          if (suppressClick.current && e.detail !== 0) {
+            suppressClick.current = false;
             e.stopPropagation();
           }
         },
@@ -419,7 +516,7 @@ function PedalBox({
           className={`node-led ${ledOn ? "on" : ""} ${isInput || isOutput ? "io" : ""}`}
           title={ledTitle}
         />
-        <span className="pedal-node-title">{headLabel}</span>
+        <span className="pedal-node-title">{isInput ? "INPUT" : isOutput ? "OUTPUT" : headLabel}</span>
         {/* 計測値で出し入れせず、いつも置いておく（iOS でタップが効かなくなるのを防ぐ） */}
         {!preview && isEffect && (
           <span className={`pedal-node-load ${ioData?.load !== undefined && ioData.load >= 0.3 ? "warn" : ""}`}>
@@ -444,8 +541,8 @@ function PedalBox({
             <div className="node-meter">
               <div className="node-meter-bar">
                 <div
-                  className={`node-meter-fill ${peakDb > -3 ? "hot" : ""}`}
-                  style={{ transform: `scaleX(${dbToPercent(peakDb) / 100})` }}
+                  className="node-meter-mask"
+                  style={{ transform: `translateX(${dbToPercent(peakDb)}%)` }}
                 />
               </div>
               <div className="node-meter-text">
@@ -459,7 +556,7 @@ function PedalBox({
               <span className="pedal-io-port">{ioData?.portLabel ?? "ブラウザ"}</span>
               {ioData?.listening && (
                 <span className="listen-pill on" title="この端末で聴いている">
-                  🎧
+                  <Headphones size={13} aria-label="この端末で聴いている" />
                 </span>
               )}
               {!ioData?.listening && ioData?.subLabel && (
@@ -469,8 +566,8 @@ function PedalBox({
             <div className="node-meter">
               <div className="node-meter-bar">
                 <div
-                  className={`node-meter-fill ${peakDb > -3 ? "hot" : ""}`}
-                  style={{ transform: `scaleX(${dbToPercent(peakDb) / 100})` }}
+                  className="node-meter-mask"
+                  style={{ transform: `translateX(${dbToPercent(peakDb)}%)` }}
                 />
               </div>
               <div className="node-meter-text">
@@ -488,8 +585,10 @@ function PedalBox({
                 {knobParams.map((p) => (
                   <PedalKnob
                     key={p.id}
-                    label={p.label}
-                    norm={toNorm(p, node.params[p.id] ?? p.default)}
+                    spec={p}
+                    node={node}
+                    onParam={onParam}
+                    onDraggingParam={onDraggingParam}
                     ticks={knobTicks}
                   />
                 ))}
@@ -511,7 +610,20 @@ function PedalBox({
                 </div>
               )}
             </div>
-            <div className="pedal-footswitch" aria-hidden="true">
+            <div
+              className={!onParam ? "pedal-footswitch" : "pedal-footswitch nodrag nopan"}
+              role={!onParam ? undefined : "button"}
+              tabIndex={!onParam ? undefined : 0}
+              aria-label={!onParam ? undefined : title + " ON/OFF"}
+              aria-pressed={onParam ? !node.bypass : undefined}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!e.repeat) e.currentTarget.click();
+                }
+              }}
+            >
               <div className="pedal-footswitch-cap" />
             </div>
           </div>
@@ -522,8 +634,10 @@ function PedalBox({
                 {knobParams.map((p) => (
                   <PedalKnob
                     key={p.id}
-                    label={p.label}
-                    norm={toNorm(p, node.params[p.id] ?? p.default)}
+                    spec={p}
+                    node={node}
+                    onParam={onParam}
+                    onDraggingParam={onDraggingParam}
                     ticks={knobTicks}
                   />
                 ))}
@@ -620,6 +734,8 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
       debug={live.debug}
       ioData={io ? { ...io, load } : { portLabel: "", subLabel: undefined, ledActive: false, peakDb: undefined, limiterDb: undefined, listening: false, load }}
       onLongPress={d.onLongPress}
+      onParam={d.onParam}
+      onDraggingParam={d.onDraggingParam}
     />
   );
 });

@@ -1,0 +1,179 @@
+// 実際の配信バイナリと Chromium で、配線画面の操作が互いに干渉しないことを確かめる。
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { launchResolvedChromium } from "./lib.mjs";
+
+async function startServer(t) {
+  const dir = await mkdtemp(join(tmpdir(), "vertfx-canvas-"));
+  const graph = join(dir, "graph.json");
+  const node = (id, kind, x, port, params) => ({
+    id, kind, x, y: 240, port, params, bypass: false, sample: kind === "input" ? "riff1" : "",
+  });
+  await writeFile(graph, JSON.stringify({
+    nodes: [
+      node("n1", "input", 40, "wav", { input_db: 0 }),
+      node("n2", "output", 420, "browser", { master_db: 0 }),
+      node("n3", "ts808", 255, "", { drive: 0.5, level: 0.7, tone: 0.5 }),
+    ],
+    cables: [],
+    next_id: 3,
+  }));
+
+  const bin = join(process.env.CARGO_TARGET_DIR ?? "target", "release", "vertfx");
+  const server = spawn(bin, ["serve", "--listen", "127.0.0.1:0", "--graph", graph], {
+    env: { ...process.env, VERTFX_WIFI_FAKE: "client", VERTFX_SYSTEM_FAKE: "1", NO_COLOR: "1" },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  t.after(async () => {
+    if (server.pid && server.exitCode === null && !server.signalCode) {
+      const exited = once(server, "exit");
+      server.kill();
+      await exited;
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+  await once(server, "spawn");
+  const lines = createInterface({ input: server.stdout });
+  const timeout = setTimeout(() => lines.close(), 30000);
+  try {
+    for await (const line of lines) {
+      const url = line.match(/http:\/\/127\.0\.0\.1:\d+\//);
+      if (url) return url[0];
+    }
+    assert.fail("vertfx の待ち受けを確認できなかった");
+  } finally {
+    clearTimeout(timeout);
+    lines.close();
+    server.stdout.resume();
+  }
+}
+
+async function point(locator, x = 0.5, y = 0.5) {
+  const box = await locator.boundingBox();
+  assert.ok(box, `操作対象が見えない: ${locator}`);
+  return { x: box.x + box.width * x, y: box.y + box.height * y };
+}
+
+// DOM の合成イベントではパンやピンチを検証できないので、ブラウザへ入力する。
+async function gestures(page, touch) {
+  const cdp = await page.context().newCDPSession(page);
+  const send = (type, ...touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+  async function stroke({ x, y }, dx, dy, whileDown) {
+    if (touch) {
+      await send("touchStart", { x, y });
+      for (let i = 1; i <= 10 && (dx || dy); i++) {
+        await send("touchMove", { x: x + dx * i / 10, y: y + dy * i / 10 });
+      }
+    } else {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      if (dx || dy) await page.mouse.move(x + dx, y + dy, { steps: 10 });
+    }
+    await whileDown?.();
+    if (touch) await send("touchEnd");
+    else await page.mouse.up();
+    // Chromium ではスワイプ直後のタップで click が出ないことがある。
+    // 各操作を独立して検査するため、指を離してから次の操作まで間隔を取る。
+    if (touch && (dx || dy)) await delay(350);
+    // 指を離した後のクリックと React Flow の描画を待つ。
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
+  async function zoom({ x, y }) {
+    if (!touch) {
+      await page.mouse.move(x, y);
+      await page.mouse.wheel(0, -150);
+      return;
+    }
+    for (let i = 0; i <= 10; i++) {
+      await send(i ? "touchMove" : "touchStart",
+        { id: 0, x, y: y + i * 4 }, { id: 1, x, y: y - 90 - i * 4 });
+    }
+    await send("touchEnd");
+  }
+  return { stroke, zoom, tap: locator => touch ? locator.tap() : locator.click() };
+}
+
+for (const touch of [false, true]) {
+  test(`配線画面の操作（${touch ? "タッチ" : "マウス"}）`, { timeout: 90000 }, async t => {
+    const url = await startServer(t);
+    const { browser } = await launchResolvedChromium();
+    t.after(() => browser.close());
+    const page = await browser.newPage({
+      viewport: touch ? { width: 390, height: 844 } : { width: 1280, height: 760 },
+      hasTouch: touch, isMobile: touch,
+    });
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    const { stroke, tap, zoom } = await gestures(page, touch);
+    await page.goto(url);
+    const pedal = page.locator(".product-ts808");
+    const knob = pedal.getByRole("slider", { name: "OVERDRIVE" });
+    const foot = pedal.locator(".pedal-footswitch");
+    const hand = page.getByRole("button", { name: "配置モード" });
+    const close = page.getByRole("button", { name: "パネルを閉じる" });
+    const head = () => point(pedal, 0.86, 0.065);
+    const view = () => page.locator(".react-flow__viewport").evaluate(el => el.style.transform);
+    const expectAttr = (el, key, value) => el.and(page.locator(`[${key}="${value}"]`)).waitFor();
+    await knob.waitFor();
+    await page.waitForFunction(() => document.querySelector(".react-flow__viewport").style.transform.includes("translate("));
+    const initial = await view();
+    const origin = await head();
+    await stroke(origin, -30, 0);
+    assert.equal(await view(), initial, "固定中の筐体を引くと画面が動いた");
+    assert.deepEqual(await head(), origin, "固定中の機材が動いた");
+    assert.equal(await close.count(), 0, "ドラッグで面板が開いた");
+
+    await stroke({ x: 60, y: 120 }, 30, 40);
+    assert.notEqual(await view(), initial, "背景を引いても画面が動かない");
+    await tap(page.locator(".fit-view-button"));
+    await page.waitForFunction(value => document.querySelector(".react-flow__viewport").style.transform === value, initial);
+
+    await stroke(await head(), 0, 0);
+    await tap(close);
+    await close.waitFor({ state: "hidden" });
+    await stroke(await head(), 0, 0, () => close.waitFor());
+    await tap(close);
+    await close.waitFor({ state: "hidden" });
+
+    const popup = page.locator(".knob-zoom");
+    await stroke(await point(knob, 0.5, 0.28), 0, -40, () => popup.waitFor());
+    await popup.waitFor({ state: "hidden" });
+    await expectAttr(knob, "aria-valuenow", "0.7");
+    await expectAttr(foot, "aria-pressed", "true");
+    await tap(foot);
+    await expectAttr(foot, "aria-pressed", "false");
+    await tap(foot);
+    await expectAttr(foot, "aria-pressed", "true");
+
+    await tap(page.locator(".tone-io .pedal-handle-out"));
+    await tap(pedal.locator(".pedal-handle-in"));
+    const edges = page.locator(".react-flow__edge");
+    await edges.first().waitFor();
+    await tap(hand);
+    await knob.waitFor({ state: "hidden" });
+    await tap(pedal.locator(".pedal-handle-out"));
+    await tap(page.locator(".tone-io .pedal-handle-in"));
+    await edges.nth(1).waitFor();
+
+    await stroke(await point(pedal.locator(".pedal-knob").first()), 0, 70);
+    assert.ok((await head()).y > origin.y + 30, "配置中につまみを掴んでも動かない");
+    assert.equal(await view(), initial, "機材移動で画面も動いた");
+    // 配置中はスイッチの位置を押しても、入力は筐体が受け取る。
+    await stroke(await point(foot), 0, 0);
+    await tap(hand);
+    await expectAttr(knob, "aria-valuenow", "0.7");
+    await expectAttr(foot, "aria-pressed", "true");
+    const width = (await pedal.boundingBox()).width;
+    await zoom(await head());
+    await page.waitForFunction(w => document.querySelector(".product-ts808").getBoundingClientRect().width > w + 1, width);
+    assert.deepEqual(errors, []);
+  });
+}

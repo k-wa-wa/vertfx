@@ -119,8 +119,8 @@
   min-height: calc(var(--toolbar-height) + var(--safe-top));
   padding: calc(6px + var(--safe-top)) calc(12px + var(--safe-right)) 6px
     calc(12px + var(--safe-left));
-  background: rgba(18, 23, 29, 0.96);
-  border-bottom: 1px solid var(--line);
+  background: #1c1d1f;
+  border-bottom: 1px solid #ffffff12;
   z-index: 30;
   flex-shrink: 0;
 }
@@ -205,7 +205,11 @@
   flex: 1;
   min-height: 0;
   width: 100%;
-  background: radial-gradient(circle at 50% 45%, #161c24 0%, #0d1116 100%);
+  background:
+    radial-gradient(ellipse, transparent 20%, #0007),
+    repeating-linear-gradient(90deg, #ffffff08 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(0deg, #0004 0 1px, transparent 1px 3px),
+    repeating-conic-gradient(#202123 0 25%, #18191a 0 50%) 0 0 / 6px 6px;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -215,7 +219,8 @@
   --xy-background-color: transparent;
 }
 
-/* 置いた箱が全部見えるところへ戻る */
+/* 左下のキャンバス操作 */
+.placement-button,
 .fit-view-button {
   position: absolute;
   left: calc(16px + env(safe-area-inset-left));
@@ -228,15 +233,27 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--surface);
-  color: var(--fg);
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  background: #383a3de0;
+  box-shadow: 0 2px 6px #0003;
+  color: #eee;
+  border: 1px solid #ffffff12;
+  border-radius: 50%;
   cursor: pointer;
   touch-action: manipulation;
   transition: transform var(--duration-release) var(--ease-spring);
 }
 
+.placement-button {
+  bottom: calc(74px + env(safe-area-inset-bottom));
+}
+
+.placement-button[aria-pressed="true"] {
+  background: #193c58;
+  color: #60bcff;
+  border-color: #469ed7;
+}
+
+.placement-button:active,
 .fit-view-button:active {
   transform: scale(var(--scale-button-active));
   transition-duration: var(--duration-press);
@@ -283,8 +300,18 @@
 }
 
 .pedal-node.tone-io {
-  background: linear-gradient(180deg, #1c4b4e, #123336);
-  border-color: #2f8187;
+  padding: 9px 17px 8px;
+  color: #e2e2de;
+  border-color: #38393a;
+  border-radius: 13px;
+  background: linear-gradient(155deg, #353638, #222325);
+  box-shadow: inset 0 1px #ffffff18, 0 3px #121314, 0 6px 10px #0007;
+}
+
+.tone-io .pedal-node-title {
+  font-size: 13px;
+  letter-spacing: 0.05em;
+  font-weight: 650;
 }
 
 .pedal-node.tone-other {
@@ -544,6 +571,40 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
+}
+
+.pedal-knob.nodrag {
+  pointer-events: auto;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.pedal-footswitch.nodrag {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.pedal-footswitch:active .pedal-footswitch-cap {
+  transform: translateY(2px);
+}
+
+.knob-zoom {
+  position: fixed;
+  z-index: 100;
+  pointer-events: none;
+  width: 144px;
+  transform: translateX(-50%);
+  padding: 9px;
+  border-radius: 14px;
+  border: 1px solid #737477;
+  background: linear-gradient(#383a3e, #141518);
+  color: white;
+  box-shadow: 0 6px 18px #000b;
+}
+
+.knob-zoom .knob-display {
+  color: #bbffab;
+  font-size: 15px;
 }
 
 .pedal-knob-svg {
@@ -1306,14 +1367,20 @@
 .pedal-io-value {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 6px;
-  font-weight: 600;
-  color: #fff;
+  padding-inline: 6px;
+  border-radius: 5px;
+  background: #17191a;
+  box-shadow: inset 0 1px 3px #0009, 0 1px #ffffff12;
+  font-weight: 500;
   min-width: 0;
 }
 
 .pedal-io-port {
+  flex: 1;
+  color: #e6e6df;
+  padding-block: 4px;
+  font-size: 12px;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -1322,18 +1389,15 @@
 
 .io-state-pill {
   font-size: 10px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 99px;
-  background: rgba(0, 0, 0, 0.38);
-  color: rgba(255, 255, 255, 0.78);
+  padding-block: 5px;
+  color: #ccc;
   flex-shrink: 0;
   white-space: nowrap;
 }
 
-.io-state-pill.on {
-  background: rgba(52, 199, 89, 0.25);
-  color: #9bf0b0;
+.io-state-pill.on,
+.listen-pill.on {
+  color: #9fd4ac;
 }
 
 .pedal-io-sub {
@@ -1342,18 +1406,9 @@
 }
 
 .listen-pill {
-  font-size: 10px;
-  font-weight: 700;
-  padding: 1px 6px;
-  border-radius: 99px;
-  background: rgba(0, 0, 0, 0.4);
-  color: var(--muted);
+  display: inline-flex;
+  padding-block: 1px;
   flex-shrink: 0;
-}
-
-.listen-pill.on {
-  background: var(--success);
-  color: #04210d;
 }
 
 .node-meter {
@@ -1364,22 +1419,28 @@
 
 .node-meter-bar {
   height: 6px;
-  border-radius: 99px;
-  background: rgba(0, 0, 0, 0.45);
+  margin-block: 3px 1px;
+  opacity: 0.78;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #83c99a 70%, #e4bc71 90%, #e37866);
+  box-shadow: 0 1px #ffffff29;
   overflow: hidden;
+  position: relative;
 }
 
-/* 幅ではなく拡大率で伸ばす。長さ 0 から現れる要素があると、iOS の Safari がタップを「なぞった」扱いにして押したことにしないため */
-.node-meter-fill {
+.node-meter-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, #242526 0 1px, transparent 1px 5%);
+}
+
+/* 色の境界を固定し、消灯部分だけを動かす。計測で要素を出し入れしない。 */
+.node-meter-mask {
   width: 100%;
   height: 100%;
-  background: linear-gradient(90deg, #34c759, #ffd60a);
-  transform-origin: left center;
+  background: #494a4b;
   transition: transform 0.08s linear;
-}
-
-.node-meter-fill.hot {
-  background: linear-gradient(90deg, #ffd60a, #ff453a);
 }
 
 .node-meter-text {
@@ -1405,8 +1466,10 @@
   width: 26px;
   height: 26px;
   border-radius: 50%;
-  background: #141920;
-  border: 3px solid #9eb0c4;
+  background:
+    radial-gradient(circle, #050505 36%, #515155 39%, #111 48%, transparent 50%),
+    conic-gradient(#eee, #646469, #fff, #67686b, #eee);
+  border: 2px solid #171719;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
   pointer-events: all;
   touch-action: none;
@@ -1493,14 +1556,15 @@
 .cable-edge-outline {
   fill: none;
   stroke: #07090c;
-  stroke-width: 8.2;
+  stroke-width: 10;
+  filter: drop-shadow(0 3px 2px #000a);
   stroke-linecap: round;
 }
 
 .react-flow__edge-path.cable-edge-path {
   fill: none;
-  stroke: #1f242c;
-  stroke-width: 5.5;
+  stroke: #292a2c;
+  stroke-width: 7;
   stroke-linecap: round;
   transition: stroke 0.12s, stroke-width 0.12s;
 }
@@ -1510,7 +1574,7 @@
   stroke: rgba(255, 255, 255, 0.24);
   stroke-width: 1.4;
   stroke-linecap: round;
-  transform: translateY(-1.1px);
+  transform: translateY(-1.8px);
 }
 
 .cable-edge-halo {
@@ -1689,6 +1753,9 @@
 }
 
 .fab-add {
+  background: var(--accent);
+  color: #001326;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
   position: absolute;
   right: calc(18px + env(safe-area-inset-right));
   bottom: calc(18px + env(safe-area-inset-bottom));
@@ -1702,15 +1769,19 @@
   font-size: 28px;
   font-weight: 700;
   line-height: 1;
-  background: var(--accent);
-  color: #001326;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   touch-action: manipulation;
   transition: transform var(--duration-release) var(--ease-spring);
+}
+
+.topbar-right button {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: #d2d3d4;
 }
 
 .fab-add:active {
