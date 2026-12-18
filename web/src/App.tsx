@@ -992,7 +992,6 @@ export function FlowWorkspace({
           system={system}
           initialCategory={settingsCategory}
           isKiosk={isKiosk}
-          isCaptiveLaunch={isCaptiveLaunch}
           onChangeBufferSize={(size) => onSend({ t: "set_buffer_size", size })}
           onSystemChange={onSystemChange}
           onClose={() => setSettingsOpen(false)}

@@ -11,7 +11,12 @@ export function createApiHandlers({
   wifi?: WifiState;
   wifiErrorStatus?: number;
 } = {}) {
+  function busyResponse() {
+    return HttpResponse.json({ error: "Wi-Fi の切り替え中" }, { status: 409 });
+  }
+
   function switchTo(ssid: string) {
+    if (wifi.switching_to) return busyResponse();
     const saved = wifi.saved.some((s) => s.ssid === ssid)
       ? wifi.saved
       : [...wifi.saved, { name: ssid, ssid, uuid: crypto.randomUUID(), active: false }];
@@ -79,6 +84,7 @@ export function createApiHandlers({
     }),
     http.post("/api/wifi/scan", () => HttpResponse.json(wifi)),
     http.post("/api/wifi/ap", () => {
+      if (wifi.switching_to) return busyResponse();
       wifi = {
         ...WIFI_AP,
         active_ssid: null,

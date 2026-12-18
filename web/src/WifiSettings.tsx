@@ -31,19 +31,20 @@ interface Props {
   wifi: WifiState | null;
   loading: boolean;
   wifiError: string | null;
-  isCaptiveLaunch: boolean;
+  hostname: string;
   isKiosk: boolean;
   onWifiChange: Dispatch<SetStateAction<WifiState | null>>;
   onReload: () => Promise<void>;
 }
 
 const URL_LOCAL = "http://vertfx.local:8787";
+const AP_GUIDE = "切断後は、この端末の Wi-Fi 設定で本体の「vertfx-XXXX」に接続する。";
 
 type Dialog =
   | { kind: "ap" | "edit" }
   | { kind: "info"; ssid: string }
   | { kind: "delete"; saved: SavedWifi }
-  | { kind: "join"; network?: WifiNetwork; saved?: SavedWifi };
+  | { kind: "join"; network?: WifiNetwork; saved?: SavedWifi; retry?: boolean };
 
 function escapeQr(value: string) {
   return value.replace(/[\\;,":]/g, "\\$&");
@@ -88,7 +89,7 @@ export function WifiSettings({
   wifi,
   loading,
   wifiError,
-  isCaptiveLaunch,
+  hostname,
   isKiosk,
   onWifiChange,
   onReload,
@@ -97,7 +98,8 @@ export function WifiSettings({
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [operation, setOperation] = useState<"scan" | "other" | { ssid: string } | null>(null);
   const busy = operation !== null;
-  const [startingAp, setStartingAp] = useState(false);
+  const [apRequest, setApRequest] = useState<"starting" | "timeout" | null>(null);
+  const startingAp = apRequest === "starting";
   const [error, setError] = useState<string | null>(null);
   const [pollError, setPollError] = useState<string | null>(null);
   const [ssid, setSsid] = useState("");
@@ -107,7 +109,8 @@ export function WifiSettings({
   const disabled = busy || startingAp || !!target;
   const ap = wifi?.mode === "ap";
   const showAp = ap && !browse && !target;
-  const remoteAp = ap && !isKiosk && (isCaptiveLaunch || location.hostname === "192.168.4.1");
+  const remote = !isKiosk && !/^(localhost\.?|127(?:\.\d+){3}|\[::1\])$/i.test(hostname);
+  const remoteAp = ap && remote;
 
   // 操作前に開始した取得の結果で、新しい接続先やスキャン結果を上書きしない。
   useEffect(() => {
@@ -121,10 +124,16 @@ export function WifiSettings({
         setPollError(null);
         onWifiChange(next);
         if (next.mode !== "ap" && !next.switching_to) setBrowse(false);
-        if (next.mode === "ap" || next.last_error) setStartingAp(false);
+        if (next.mode === "ap" || next.last_error) setApRequest(null);
       } catch (e) {
         if (!cancelled) {
-          setPollError(String(e));
+          setPollError(
+            e instanceof TypeError
+              ? startingAp && remote
+                ? "本体との通信が切れた。"
+                : "本体と通信できない。Wi-Fi の接続先を確認する。"
+              : String(e),
+          );
           timer = window.setTimeout(poll, 3000);
         }
       }
@@ -134,13 +143,12 @@ export function WifiSettings({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [busy, loading, wifi, target, startingAp, onWifiChange]);
+  }, [busy, loading, wifi, target, startingAp, remote, onWifiChange]);
 
   useEffect(() => {
     if (!startingAp) return;
     const timer = window.setTimeout(() => {
-      setStartingAp(false);
-      setError("AP の起動を確認できない。接続先と本体の状態を確認する。");
+      setApRequest("timeout");
     }, 45000);
     return () => window.clearTimeout(timer);
   }, [startingAp]);
@@ -155,12 +163,19 @@ export function WifiSettings({
 
   async function run(action: () => Promise<void>, kind: NonNullable<typeof operation> = "other") {
     setOperation(kind);
+    setApRequest(null);
     setError(null);
     try {
       await action();
       open(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(
+        e instanceof TypeError && dialog?.kind === "ap" && remote
+          ? "本体との通信が切れたため、切り替え結果を確認できない。"
+          : e instanceof Error
+            ? e.message
+            : String(e),
+      );
     } finally {
       setOperation(null);
     }
@@ -169,9 +184,10 @@ export function WifiSettings({
   function join(name: string, saved?: SavedWifi, hidden = false) {
     return run(
       async () => {
-        const result = saved
-          ? await useSavedWifi(saved.uuid)
-          : await connectWifi(name, password, hidden);
+        const result =
+          saved && !password
+            ? await useSavedWifi(saved.uuid)
+            : await connectWifi(name, password, hidden);
         onWifiChange((prev) => prev && { ...prev, switching_to: result.ssid, last_error: null });
       },
       { ssid: name },
@@ -200,6 +216,15 @@ export function WifiSettings({
   const others = nearby.filter((name) => !savedFor(name));
   if (target && target !== active && !networks.has(target)) mine.unshift(target);
 
+  function selectNetwork(name: string, network?: WifiNetwork, saved?: SavedWifi) {
+    const retry = wifi?.last_error?.ssid === name && (!network || secured(network));
+    if (remoteAp || retry || (!saved && network && secured(network))) {
+      open({ kind: "join", network, saved, retry });
+    } else {
+      void join(name, saved);
+    }
+  }
+
   function row(name: string) {
     const network = networks.get(name);
     const saved = savedFor(name);
@@ -211,8 +236,7 @@ export function WifiSettings({
           disabled={disabled}
           onClick={() => {
             if (active === name || !network) info();
-            else if (remoteAp || (!saved && secured(network))) open({ kind: "join", network, saved });
-            else void join(name, saved);
+            else selectNetwork(name, network, saved);
           }}
         >
           <span className="settings-check-icon">
@@ -239,7 +263,9 @@ export function WifiSettings({
   const saved = detail ? savedFor(detail) : undefined;
   const network = detail ? networks.get(detail) : undefined;
   const joining = dialog?.kind === "join" ? dialog.network : undefined;
-  const needsPassword = dialog?.kind === "join" && !dialog.saved && (!joining || secured(joining));
+  const joiningSsid = joining?.ssid ?? (dialog?.kind === "join" ? dialog.saved?.ssid : undefined);
+  const needsPassword =
+    dialog?.kind === "join" && (dialog.retry || (!dialog.saved && (!joining || secured(joining))));
   const message = error ?? wifiError ?? pollError;
   const title =
     dialog?.kind === "ap"
@@ -248,7 +274,7 @@ export function WifiSettings({
         ? "保存済みのネットワーク"
         : dialog?.kind === "delete"
           ? "ネットワーク設定を削除する？"
-          : (detail ?? joining?.ssid ?? "その他のネットワーク");
+          : (detail ?? joiningSsid ?? "その他のネットワーク");
 
   return (
     <div className="settings-stack wifi-settings">
@@ -257,7 +283,11 @@ export function WifiSettings({
           aria-label="Wi-Fi モード"
           value={showAp || startingAp ? "ap" : "client"}
           disabled={disabled}
-          onChange={(e) => (e.target.value === "ap" ? open({ kind: "ap" }) : setBrowse(true))}
+          onChange={(e) => {
+            if (e.target.value === "client") setBrowse(true);
+            else if (ap) setBrowse(false);
+            else open({ kind: "ap" });
+          }}
           options={[
             { value: "client", label: "Wi-Fi に接続" },
             { value: "ap", label: "アクセスポイント（AP）" },
@@ -270,12 +300,18 @@ export function WifiSettings({
         )}
       </div>
       {startingAp && <LoadingState message="AP を起動中…" />}
+      {apRequest === "timeout" && (
+        <Alert tone="warn">AP の起動を確認できない。本体の状態を確認する。</Alert>
+      )}
+      {apRequest && remote && <Alert tone="accent">{AP_GUIDE}</Alert>}
       {remoteAp && wifi.switching_to && (
         <Alert tone="accent">
           この端末も「{wifi.switching_to}」に戻り、{URL_LOCAL} を開く。
         </Alert>
       )}
-      {message && !dialog && <Alert tone="warn">{message}</Alert>}
+      {message && !dialog && (
+        <Alert tone={startingAp && remote && pollError === message ? "accent" : "warn"}>{message}</Alert>
+      )}
       {wifi.last_error && !target && (
         <Alert tone="warn" title={`「${wifi.last_error.ssid}」の接続に失敗`}>
           <div className="settings-alert-row">
@@ -333,6 +369,7 @@ export function WifiSettings({
             {dialog.kind === "ap" && (
               <>
                 <p>現在の Wi-Fi から切断する。Wi-Fi 経由で操作中の端末は本体との接続が切れる。</p>
+                {remote && <p>{AP_GUIDE}</p>}
                 <div className="wifi-actions">
                   <Button variant="secondary" disabled={busy} onClick={() => open(null)}>
                     キャンセル
@@ -344,7 +381,7 @@ export function WifiSettings({
                       run(async () => {
                         await startWifiAp();
                         setBrowse(false);
-                        setStartingAp(true);
+                        setApRequest("starting");
                         onWifiChange({ ...wifi, last_error: null });
                       })
                     }
@@ -359,10 +396,10 @@ export function WifiSettings({
                 className="wifi-dialog"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  void join(joining?.ssid ?? ssid.trim(), dialog.saved, !joining);
+                  void join(joiningSsid ?? ssid.trim(), dialog.saved, !joining);
                 }}
               >
-                {!joining && (
+                {!joiningSsid && (
                   <TextField
                     label="SSID"
                     value={ssid}
@@ -376,9 +413,9 @@ export function WifiSettings({
                   <div className="wifi-pw-field">
                     <TextField
                       className="wifi-pw-input"
-                      label={joining ? "パスワード" : "パスワード（公開の場合は空欄）"}
+                      label={joiningSsid ? "パスワード" : "パスワード（公開の場合は空欄）"}
                       type={showPassword ? "text" : "password"}
-                      required={!!joining}
+                      required={!!joining && !dialog.saved}
                       value={password}
                       autoCapitalize="none"
                       autoCorrect="off"
@@ -392,6 +429,9 @@ export function WifiSettings({
                     />
                   </div>
                 )}
+                {dialog.saved && needsPassword && (
+                  <p>パスワードを入力し直すか、空欄のまま保存済みの設定で接続する。</p>
+                )}
                 {remoteAp && (
                   <Alert tone="accent">
                     接続すると AP が切れる。この端末も同じ Wi-Fi に戻り、{URL_LOCAL} を開く。
@@ -402,7 +442,7 @@ export function WifiSettings({
                   variant="primary"
                   block
                   loading={busy}
-                  disabled={!joining && !ssid.trim()}
+                  disabled={!joiningSsid && !ssid.trim()}
                 >
                   接続
                 </Button>
@@ -417,13 +457,25 @@ export function WifiSettings({
                       title={s.ssid}
                       subtitle={s.active ? "接続中" : networks.has(s.ssid) ? undefined : "圏外"}
                       end={
-                        <Button
-                          size="sm"
-                          variant="danger"
-                          onClick={() => open({ kind: "delete", saved: s })}
-                        >
-                          削除
-                        </Button>
+                        <div className="settings-inline-actions">
+                          {!s.active && !networks.has(s.ssid) && (
+                            <Button
+                              size="sm"
+                              disabled={disabled}
+                              onClick={() => selectNetwork(s.ssid, undefined, s)}
+                            >
+                              接続
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={disabled}
+                            onClick={() => open({ kind: "delete", saved: s })}
+                          >
+                            削除
+                          </Button>
+                        </div>
                       }
                     />
                   ))}
@@ -457,6 +509,11 @@ export function WifiSettings({
                     </>
                   )}
                 </ListSection>
+                {saved && network && secured(network) && detail !== active && (
+                  <Button onClick={() => open({ kind: "join", network, saved, retry: true })}>
+                    パスワードを入力し直す
+                  </Button>
+                )}
                 {saved && (
                   <Button variant="danger" onClick={() => open({ kind: "delete", saved })}>
                     このネットワーク設定を削除

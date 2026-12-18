@@ -303,6 +303,7 @@ export async function fetchWifiState(): Promise<WifiState> {
   return readJsonOrThrow<WifiState>(await fetch("/api/wifi", { cache: "no-store" }));
 }
 
+// AP・新規接続・保存済み接続の要求が重なると、後の要求は 409 と理由を返す。
 export async function startWifiAp(): Promise<void> {
   await readJsonOrThrow(await fetch("/api/wifi/ap", { method: "POST" }));
 }

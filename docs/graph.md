@@ -174,11 +174,13 @@ Graph:
 
 `connect` のパスワードが空または省略された場合、同じ SSID の保存済みプロファイルがあれば UUID・認証情報・ステルス設定をそのまま使う。新規の場合だけ公開ネットワークとして保存する。
 
+クライアントへの切り替え処理中は `connect`・`use`・`ap` への新たな要求を HTTP 409 と `{ error }` で拒否する。先の要求が完了するまで接続先や保存済み設定を上書きしない。
+
 切り替え要求の応答は受付を表す。画面は `GET /api/wifi` で結果を追う。
 
 - `switching_to` はクライアント接続の処理中だけ対象 SSID、それ以外は `null` である。成功時は `mode: "client"` と `active_ssid`、失敗時は `last_error` の `ssid`・`reason`・`at` を確認する。
 - AP 起動後は `mode: "ap"` となる。`ap_ssid` と `ap_passphrase`（公開の設定用パスフレーズ）を使い、Web 側で接続用 QR を生成する。AP 以外では両方とも `null` である。クライアントのパスワードは返さない。
-- 手動指定は `/run/vertfx-wifi/manual-ap` で共有する。クライアントへの切り替え中は監視を休止し、成功時に手動指定を解除する。失敗時は指定を残して AP を再開する。
+- 手動指定は `/run/vertfx-wifi/manual-ap` で共有する。クライアントへの切り替え中は監視を休止し、成功時に手動指定を解除する。失敗時は指定を残して AP を再開する。AP 自体の起動失敗も指定を解除せず、接続失敗と別に記録する。両方が失敗した場合は接続先の `last_error.reason` に両方の理由を表示し、AP 起動後は接続失敗の理由だけを残す。
 
 AP 動作中（`/run/vertfx-wifi/ap-active` が存在するとき）および各 OS の captive portal 判定パス（`/hotspot-detect.html`, `/generate_204` 等）へのリクエストは、`http://192.168.4.1:8787/?wifi=1` へ `302 Found`（`Cache-Control: no-store`）で転送し、画面は設定画面の「Wi-Fi」を最初から開く。
 

@@ -26,6 +26,7 @@ pub const DEFAULT_IFACE: &str = "wlan0";
 pub const DEFAULT_RUN_DIR: &str = "/run/vertfx-wifi";
 
 const SCAN_CACHE_FILE: &str = "wifi-scan.json";
+const AP_ERROR_FILE: &str = "ap-error.json";
 const ERROR_FILE: &str = "wifi-error.json";
 const SWITCHING_FILE: &str = "wifi-switching";
 const MANUAL_AP_FILE: &str = "manual-ap";
@@ -115,6 +116,7 @@ pub struct WifiConfig {
     pub iface: String,
     pub run_dir: PathBuf,
     pub fake: Option<Arc<Mutex<FakeWifiState>>>,
+    switch_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Default for WifiConfig {
@@ -131,11 +133,22 @@ impl Default for WifiConfig {
             iface,
             run_dir,
             fake: None,
+            switch_lock: Arc::default(),
         }
     }
 }
 
 impl WifiConfig {
+    /// プロファイルを変更する前から非同期の切り替え完了まで、同時に一つだけ受け付ける。
+    pub fn try_switch_lock(&self) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        let guard = self.switch_lock.clone().try_lock_owned().ok()?;
+        let busy = match &self.fake {
+            Some(fake) => fake.lock().unwrap().switching_to.is_some(),
+            None => switching_to(&self.run_dir).is_some(),
+        };
+        (!busy).then_some(guard)
+    }
+
     /// 環境変数から設定を読む（`VERTFX_WIFI_FAKE=ap|client` の検証を含む）。
     pub fn from_env() -> Result<Self> {
         let mut cfg = Self::default();
@@ -264,12 +277,16 @@ pub fn load_scan_cache(run_dir: &Path) -> Option<ScanCache> {
 }
 
 pub fn save_error_info(run_dir: &Path, ssid: &str, reason: &str) -> Result<WifiErrorInfo> {
+    save_error_file(run_dir, ERROR_FILE, ssid, reason)
+}
+
+fn save_error_file(run_dir: &Path, file: &str, ssid: &str, reason: &str) -> Result<WifiErrorInfo> {
     let info = WifiErrorInfo {
         ssid: ssid.to_string(),
         reason: reason.to_string(),
         at: unix_now(),
     };
-    write_atomic_json(run_dir, ERROR_FILE, &info)?;
+    write_atomic_json(run_dir, file, &info)?;
     Ok(info)
 }
 
@@ -277,7 +294,29 @@ pub fn load_error_info(run_dir: &Path) -> Option<WifiErrorInfo> {
     read_json_opt(run_dir, ERROR_FILE)
 }
 
+/// 監視が接続失敗を検出するファイルには AP 自体の起動失敗を混ぜない。
+fn display_error(run_dir: &Path) -> Option<WifiErrorInfo> {
+    let client = load_error_info(run_dir);
+    let ap: Option<WifiErrorInfo> = read_json_opt(run_dir, AP_ERROR_FILE);
+    match (client, ap) {
+        (Some(mut client), Some(ap)) => {
+            client.reason.push_str(&format!("。{}", ap.reason));
+            Some(client)
+        }
+        (client, ap) => client.or(ap),
+    }
+}
+
+fn clear_ap_error(run_dir: &Path) {
+    if let Err(e) = fs::remove_file(run_dir.join(AP_ERROR_FILE))
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::error!("AP 起動失敗理由の解除に失敗: {e}");
+    }
+}
+
 pub fn clear_error_info(run_dir: &Path) {
+    clear_ap_error(run_dir);
     let _ = fs::remove_file(run_dir.join(ERROR_FILE));
 }
 
@@ -303,8 +342,12 @@ pub fn begin_switch(cfg: &WifiConfig, ssid: &str) -> Result<()> {
 }
 
 fn switching_to(run_dir: &Path) -> Option<String> {
+    switching_to_at(run_dir, unix_now())
+}
+
+fn switching_to_at(run_dir: &Path, now: u64) -> Option<String> {
     let (ts, ssid): (u64, String) = read_json_opt(run_dir, SWITCHING_FILE)?;
-    (unix_now().saturating_sub(ts) < 60).then_some(ssid)
+    (now.saturating_sub(ts) < 60).then_some(ssid)
 }
 
 fn ap_passphrase() -> Result<String> {
@@ -318,15 +361,23 @@ fn ap_passphrase() -> Result<String> {
 /// /run の指定を監視サービスが拾う。Wi-Fi 接続成功か再起動まで保持する。
 pub fn request_manual_ap(cfg: &WifiConfig) -> Result<()> {
     if let Some(fake) = &cfg.fake {
-        fake.lock().unwrap().activate_ap();
+        let mut state = fake.lock().unwrap();
+        if state.switching_to.is_some() {
+            bail!("Wi-Fi の切り替え中");
+        }
+        state.activate_ap();
         return Ok(());
     }
-    ap_passphrase()?;
     if switching_to(&cfg.run_dir).is_some() {
         bail!("Wi-Fi の切り替え中");
     }
-    clear_error_info(&cfg.run_dir);
-    fs::write(cfg.run_dir.join(MANUAL_AP_FILE), "1").context("AP の起動を依頼できない")
+    ap_passphrase()?;
+    mark_manual_ap(&cfg.run_dir)
+}
+
+fn mark_manual_ap(run_dir: &Path) -> Result<()> {
+    clear_error_info(run_dir);
+    fs::write(run_dir.join(MANUAL_AP_FILE), "1").context("AP の起動を依頼できない")
 }
 
 fn clear_manual_ap(run_dir: &Path) {
@@ -459,7 +510,7 @@ pub fn get_state(cfg: &WifiConfig, force_rescan: bool) -> WifiState {
         }
     };
 
-    let last_error = load_error_info(&cfg.run_dir);
+    let last_error = display_error(&cfg.run_dir);
 
     WifiState {
         available: true,
@@ -677,7 +728,12 @@ pub fn delete_saved_wifi(cfg: &WifiConfig, uuid: &str) -> Result<()> {
 
 /// バックグラウンドで AP を落として指定 Wi-Fi へ切り替える。
 /// 失敗時は理由を記録し、監視サービスが即座に AP へ戻せるよう状態を片付ける。
-pub async fn switch_to_profile_after_reply(cfg: WifiConfig, uuid: String, ssid: String) {
+pub async fn switch_to_profile_after_reply(
+    cfg: WifiConfig,
+    uuid: String,
+    ssid: String,
+    _guard: tokio::sync::OwnedMutexGuard<()>,
+) {
     // 先に HTTP 応答をクライアントへ届け切ってから AP を落とす
     tokio::time::sleep(Duration::from_millis(800)).await;
     if let Some(fake) = &cfg.fake {
@@ -719,6 +775,75 @@ pub async fn switch_to_profile_after_reply(cfg: WifiConfig, uuid: String, ssid: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switch_marker_expires_and_manual_ap_is_released_on_success() {
+        let dir = std::env::temp_dir().join(format!("vertfx-wifi-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let cfg = WifiConfig {
+            run_dir: dir.clone(),
+            ..WifiConfig::default()
+        };
+        let guard = cfg.try_switch_lock().unwrap();
+        assert!(cfg.clone().try_switch_lock().is_none());
+        begin_switch(&cfg, "Home").unwrap();
+        drop(guard);
+        assert!(cfg.try_switch_lock().is_none());
+        assert_eq!(
+            request_manual_ap(&cfg).unwrap_err().to_string(),
+            "Wi-Fi の切り替え中"
+        );
+        assert!(!dir.join(MANUAL_AP_FILE).exists());
+        let (ts, _): (u64, String) = read_json_opt(&dir, SWITCHING_FILE).unwrap();
+        assert_eq!(switching_to_at(&dir, ts + 59).as_deref(), Some("Home"));
+        assert_eq!(switching_to_at(&dir, ts + 60), None);
+        fs::remove_file(dir.join(SWITCHING_FILE)).unwrap();
+        let _guard = cfg.try_switch_lock().unwrap();
+        mark_manual_ap(&dir).unwrap();
+        assert!(dir.join(MANUAL_AP_FILE).exists());
+        let client = save_error_info(&dir, "Home", "認証失敗").unwrap();
+        save_error_file(&dir, AP_ERROR_FILE, "AP", "AP 起動失敗").unwrap();
+        assert_eq!(display_error(&dir).unwrap().reason, "認証失敗。AP 起動失敗");
+        assert_eq!(load_error_info(&dir), Some(client.clone()));
+        clear_ap_error(&dir);
+        assert_eq!(display_error(&dir), Some(client));
+        clear_manual_ap(&dir);
+        assert!(!dir.join(MANUAL_AP_FILE).exists());
+        clear_error_info(&dir);
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn new_password_modifies_saved_uuid() {
+        let saved = SavedWifi {
+            uuid: "saved-id".into(),
+            name: "vertfx-Home".into(),
+            ssid: "Home".into(),
+            active: false,
+        };
+        let req = ConnectRequest {
+            ssid: "Home".into(),
+            password: "x".repeat(12),
+            hidden: true,
+        };
+        let mut modified = false;
+        let result = reuse_wifi_profile(saved, &req, |args| {
+            assert_eq!(&args[..4], &["connection", "modify", "uuid", "saved-id"]);
+            assert!(
+                args.windows(2)
+                    .any(|pair| pair == ["802-11-wireless.hidden", "yes"])
+            );
+            assert!(
+                args.windows(2)
+                    .any(|pair| pair == ["802-11-wireless-security.psk", req.password.as_str()])
+            );
+            modified = true;
+            Ok(String::new())
+        })
+        .unwrap();
+        assert!(modified);
+        assert_eq!(result, ("saved-id".into(), "Home".into()));
+    }
 
     #[test]
     fn empty_password_keeps_saved_profile_without_nmcli_changes() {
