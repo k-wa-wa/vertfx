@@ -120,7 +120,6 @@ description: 実在のエフェクター（ペダル）を、公開されてい�
 ## 7. 仕上げ
 
 - `npm --prefix web run build`（`build.rs` が `web/dist/index.html` を要求するため先に行う）・`cargo test --release --workspace`・`cargo clippy --release --workspace --all-targets -- -D warnings`・`cargo fmt`・`npm --prefix web run typecheck` を通す（まとめて検査するときは `./scripts/check.sh`）。
-- README の「置けるもの」に足す。
 - コミットは「DK ソルバの変更（あれば）」「モデル＋参照回路＋テスト＋記録」「製品への登録」に分ける。
 
 ## 判断が要るところ（任せる側への注意）
