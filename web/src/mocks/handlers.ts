@@ -11,6 +11,8 @@ export function createApiHandlers({
   wifi?: WifiState;
   wifiErrorStatus?: number;
 } = {}) {
+  let disconnectedBeforeAp = false;
+
   function busyResponse() {
     return HttpResponse.json({ error: "Wi-Fi の切り替え中" }, { status: 409 });
   }
@@ -23,6 +25,7 @@ export function createApiHandlers({
     wifi = { ...wifi, saved, switching_to: ssid, last_error: null };
     setTimeout(() => {
       if (ssid === "WrongNet") {
+        disconnectedBeforeAp = wifi.mode === "ap";
         wifi = {
           ...wifi,
           switching_to: null,
@@ -80,6 +83,19 @@ export function createApiHandlers({
           { error: "NetworkManager D-Bus への接続に失敗した" },
           { status: wifiErrorStatus },
         );
+      }
+      // AP 復帰前の未接続を必ず一度返す。ポーリング間隔に依存させない。
+      if (disconnectedBeforeAp) {
+        disconnectedBeforeAp = false;
+        return HttpResponse.json({
+          ...wifi,
+          mode: "disconnected",
+          ap_ssid: null,
+          ap_passphrase: null,
+          ip: null,
+          scan_from_cache: false,
+          scan_note: null,
+        });
       }
       return HttpResponse.json(wifi);
     }),

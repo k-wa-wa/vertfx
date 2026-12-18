@@ -376,9 +376,42 @@ pub fn request_manual_ap(cfg: &WifiConfig) -> Result<()> {
     mark_manual_ap(&cfg.run_dir)
 }
 
+// サーバーの再依頼と監視の照合・更新を直列化する。置き換わる指定ファイルではなく
+// 両プロセスで共有するディレクトリをロックする。
+fn lock_manual_ap(run_dir: &Path) -> Result<fs::File> {
+    let dir = fs::File::open(run_dir)?;
+    dir.lock().context("手動 AP の指定をロックできない")?;
+    Ok(dir)
+}
+
+fn manual_ap_request(run_dir: &Path) -> Result<Option<u128>> {
+    match fs::read(run_dir.join(MANUAL_AP_FILE)) {
+        Ok(data) => Ok(Some(
+            serde_json::from_slice(&data).context("手動 AP の指定が不正")?,
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).context("手動 AP の指定を読み取れない"),
+    }
+}
+
 fn mark_manual_ap(run_dir: &Path) -> Result<()> {
+    let _lock = lock_manual_ap(run_dir)?;
+    let request = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    write_atomic_json(run_dir, MANUAL_AP_FILE, &request).context("AP の起動を依頼できない")?;
     clear_error_info(run_dir);
-    fs::write(run_dir.join(MANUAL_AP_FILE), "1").context("AP の起動を依頼できない")
+    Ok(())
+}
+
+fn update_manual_ap_if_current(
+    run_dir: &Path,
+    request: u128,
+    update: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let _lock = lock_manual_ap(run_dir)?;
+    if manual_ap_request(run_dir)? == Some(request) {
+        update()?;
+    }
+    Ok(())
 }
 
 /// 無線が利用できないときも手動指定を取り消せるようにする。失敗理由は残す。
@@ -387,7 +420,12 @@ pub fn cancel_manual_ap(cfg: &WifiConfig) -> Result<()> {
         fake.lock().unwrap().cancel_manual_ap();
         return Ok(());
     }
-    match fs::remove_file(cfg.run_dir.join(MANUAL_AP_FILE)) {
+    let _lock = lock_manual_ap(&cfg.run_dir)?;
+    remove_manual_ap(&cfg.run_dir)
+}
+
+fn remove_manual_ap(run_dir: &Path) -> Result<()> {
+    match fs::remove_file(run_dir.join(MANUAL_AP_FILE)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e).context("手動 AP の解除に失敗"),
@@ -818,6 +856,22 @@ mod tests {
         cancel_manual_ap(&cfg).unwrap();
         assert!(!dir.join(MANUAL_AP_FILE).exists());
         clear_error_info(&dir);
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn previous_ap_failure_cannot_cancel_a_new_request() {
+        let dir = std::env::temp_dir().join(format!("vertfx-ap-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        mark_manual_ap(&dir).unwrap();
+        let first = manual_ap_request(&dir).unwrap().unwrap();
+        mark_manual_ap(&dir).unwrap();
+        let second = manual_ap_request(&dir).unwrap().unwrap();
+        assert_ne!(first, second);
+        update_manual_ap_if_current(&dir, first, || remove_manual_ap(&dir)).unwrap();
+        assert_eq!(manual_ap_request(&dir).unwrap(), Some(second));
+        update_manual_ap_if_current(&dir, second, || remove_manual_ap(&dir)).unwrap();
+        assert_eq!(manual_ap_request(&dir).unwrap(), None);
         fs::remove_dir(dir).unwrap();
     }
 

@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { http, HttpResponse } from "msw";
 import { useEffect, useState } from "react";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import type { SystemState } from "../api";
@@ -173,6 +174,43 @@ export const WifiKiosk: Story = {
   },
 };
 
+export const WifiKioskRetryAfterDisconnect: Story = {
+  name: "Wi-Fi / 本体で接続失敗後に AP に戻り再入力",
+  args: { initialCategory: "wifi", isKiosk: true },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({
+        wifi: {
+          ...WIFI_AP,
+          networks: [
+            ...WIFI_AP.networks,
+            { ssid: "WrongNet", signal: 70, security: "WPA2", in_use: false },
+          ],
+          saved: [
+            ...WIFI_AP.saved,
+            { uuid: "uuid-wrong", name: "WrongNet", ssid: "WrongNet", active: false },
+          ],
+        },
+      }),
+    },
+  },
+  play: async () => {
+    const screen = within(document.body);
+    const mode = await screen.findByLabelText("Wi-Fi モード");
+    await userEvent.selectOptions(mode, "client");
+    await userEvent.click(await screen.findByText("WrongNet"));
+    await expect(await screen.findByText("認証に失敗した", {}, { timeout: 5000 })).toBeVisible();
+    // 未接続時には消える AP の注記が、次のポーリングで一覧に戻ることを確かめる。
+    const note = /AP モード中のため起動前の一覧を表示/;
+    await expect(screen.queryByText(note)).toBeNull();
+    await expect(await screen.findByText(note, {}, { timeout: 10000 })).toBeVisible();
+    await expect(mode).toHaveValue("client");
+    await expect(screen.getByText("認証に失敗した")).toBeVisible();
+    await userEvent.click(screen.getByText("WrongNet"));
+    await expect(await screen.findByLabelText("パスワード")).toBeEnabled();
+  },
+};
+
 export const WifiManualApFailed: Story = {
   name: "Wi-Fi / 手動 AP の起動失敗と解除",
   args: { initialCategory: "wifi", isKiosk: true },
@@ -192,6 +230,37 @@ export const WifiManualApFailed: Story = {
         },
       }),
     },
+  },
+  play: async () => {
+    const screen = within(document.body);
+    await userEvent.click(await screen.findByRole("button", { name: "手動 AP を解除" }));
+    await waitFor(() => expect(screen.queryByText("手動 AP を解除")).toBeNull());
+    await expect(screen.getByText("AP の起動に失敗した")).toBeVisible();
+    await expect(screen.getByLabelText("Wi-Fi モード")).toBeEnabled();
+  },
+};
+
+export const WifiApCancelledWhileStarting: Story = {
+  name: "Wi-Fi / 起動待ちに別の端末が手動 AP を解除",
+  args: { initialCategory: "wifi", isKiosk: true },
+  parameters: {
+    msw: {
+      handlers: [
+        // 依頼は受け付けるが、次の状態取得までに指定が解除されている。
+        http.post("/api/wifi/ap", () => HttpResponse.json({ ok: true, switching: true })),
+        ...createApiHandlers({ wifi: WIFI_CLIENT }),
+      ],
+    },
+  },
+  play: async () => {
+    const screen = within(document.body);
+    const mode = await screen.findByLabelText("Wi-Fi モード");
+    await userEvent.selectOptions(mode, "ap");
+    await userEvent.click(await screen.findByRole("button", { name: "OK" }));
+    await expect(await screen.findByText("AP を起動中…")).toBeVisible();
+    await waitFor(() => expect(mode).toBeEnabled(), { timeout: 5000 });
+    await expect(mode).toHaveValue("client");
+    await expect(screen.queryByText("AP を起動中…")).toBeNull();
   },
 };
 

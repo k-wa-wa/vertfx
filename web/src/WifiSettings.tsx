@@ -126,7 +126,7 @@ export function WifiSettings({
         onWifiChange(next);
         // 失敗から AP 復帰までの間に一度切断されても、再入力する一覧を保つ。
         if (next.mode !== "ap" && !next.switching_to && !next.last_error) setBrowse(false);
-        if (next.mode === "ap" || next.last_error) setApRequest(null);
+        if (next.mode === "ap" || next.last_error || !next.manual_ap) setApRequest(null);
       } catch (e) {
         if (!cancelled) {
           setPollError(
