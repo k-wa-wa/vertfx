@@ -331,6 +331,7 @@ export const SYSTEM_SSH_UNAVAILABLE: SystemState = {
 export const WIFI_AP: WifiState = {
   available: true,
   mode: "ap",
+  manual_ap: false,
   ap_ssid: "vertfx-ABCD",
   ap_passphrase: "vertfx-setup",
   ip: "192.168.4.1",
@@ -351,6 +352,7 @@ export const WIFI_AP: WifiState = {
 export const WIFI_CLIENT: WifiState = {
   available: true,
   mode: "client",
+  manual_ap: false,
   active_ssid: "HomeStudio-5G",
   ip: "192.168.10.42",
   networks: [
@@ -373,6 +375,7 @@ export const WIFI_UNAVAILABLE: WifiState = {
   available: false,
   unavailable_reason: "この環境では Wi-Fi の設定はできない（NetworkManager が利用できない環境である）。",
   mode: "unavailable",
+  manual_ap: false,
   networks: [],
   scan_from_cache: false,
   saved: [],

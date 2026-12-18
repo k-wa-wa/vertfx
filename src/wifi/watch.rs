@@ -23,6 +23,7 @@ pub enum LinkState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WatchPhase {
     Searching { since: Instant },
+    ManualAp,
     ManualApFailed { since: Instant },
     Client,
     Ap { idle_since: Option<Instant> },
@@ -46,6 +47,7 @@ pub trait WatchBackend {
     fn deactivate_ap_and_rescan(&mut self) -> Result<()>;
     fn ap_clients(&mut self) -> Result<usize>;
     fn manual_ap(&self) -> bool;
+    fn cancel_manual_ap(&mut self) -> Result<()>;
     fn manual_ap_failed(&mut self, ssid: &str, reason: &str);
     fn is_switching(&self) -> bool;
     fn latest_error(&self) -> Option<WifiErrorInfo>;
@@ -199,6 +201,10 @@ impl WatchBackend for NmWatchBackend {
         self.cfg.run_dir.join(super::MANUAL_AP_FILE).exists()
     }
 
+    fn cancel_manual_ap(&mut self) -> Result<()> {
+        super::cancel_manual_ap(&self.cfg)
+    }
+
     fn manual_ap_failed(&mut self, ssid: &str, reason: &str) {
         if let Err(e) =
             super::save_error_file(&self.cfg.run_dir, super::AP_ERROR_FILE, ssid, reason)
@@ -260,17 +266,41 @@ impl WatchMachine {
         if backend.manual_ap() {
             if link == LinkState::Ap {
                 backend.mark_ap_active(true);
-                self.phase = WatchPhase::Ap { idle_since: None };
-            } else {
-                if let WatchPhase::ManualApFailed { since } = self.phase
-                    && now.duration_since(since) < self.boot_wait
-                {
+                self.phase = WatchPhase::ManualAp;
+                return;
+            }
+            if let WatchPhase::ManualApFailed { since } = self.phase {
+                // AP 自体が起動できず Wi-Fi に戻れたら、その接続を再試行で切らない。
+                if matches!(link, LinkState::Client(_)) {
+                    if let Err(e) = backend.cancel_manual_ap() {
+                        tracing::error!("{e:#}");
+                        return;
+                    }
+                    self.phase = WatchPhase::Client;
                     return;
                 }
-                backend.scan_and_cache();
-                if !backend.is_switching() && backend.manual_ap() {
-                    self.enter_ap(backend, now);
+                if now.duration_since(since) < self.boot_wait {
+                    return;
                 }
+            }
+            if let Some(err) = backend.latest_error() {
+                // 手動指定の解除後に同じ接続失敗で再び AP が起動するのを防ぐ。
+                self.last_error_at = err.at;
+            }
+            backend.scan_and_cache();
+            if !backend.is_switching() && backend.manual_ap() {
+                // スキャン中に保存済み Wi-Fi に復帰した場合も次の監視で解除する。
+                if matches!(self.phase, WatchPhase::ManualApFailed { .. }) {
+                    match backend.link_state() {
+                        Ok(LinkState::Disconnected) => {}
+                        Ok(_) => return,
+                        Err(e) => {
+                            tracing::warn!("再試行前の Wi-Fi 状態の取得に失敗: {e:#}");
+                            return;
+                        }
+                    }
+                }
+                self.enter_ap(backend, now, true);
             }
             return;
         }
@@ -282,6 +312,9 @@ impl WatchMachine {
                 }
                 backend.mark_ap_active(false);
                 self.phase = WatchPhase::Client;
+            }
+            (WatchPhase::ManualAp, LinkState::Ap) => {
+                self.stop_ap(backend, now);
             }
             (WatchPhase::Ap { idle_since }, LinkState::Ap) => {
                 backend.mark_ap_active(true);
@@ -304,11 +337,7 @@ impl WatchMachine {
                             "AP に端末がつながっていない状態が {} 秒続いたため再探索する",
                             self.ap_idle.as_secs()
                         );
-                        backend.mark_ap_active(false);
-                        if let Err(e) = backend.deactivate_ap_and_rescan() {
-                            tracing::error!("AP 停止と再探索に失敗: {e:#}");
-                        }
-                        self.phase = WatchPhase::Searching { since: now };
+                        self.stop_ap(backend, now);
                     } else {
                         self.phase = WatchPhase::Ap {
                             idle_since: Some(started),
@@ -321,7 +350,10 @@ impl WatchMachine {
                 backend.mark_ap_active(true);
                 self.phase = WatchPhase::Ap { idle_since: None };
             }
-            (WatchPhase::Client | WatchPhase::ManualApFailed { .. }, LinkState::Disconnected) => {
+            (
+                WatchPhase::Client | WatchPhase::ManualAp | WatchPhase::ManualApFailed { .. },
+                LinkState::Disconnected,
+            ) => {
                 tracing::warn!("Wi-Fi が切断されたため、保存済み Wi-Fi の再接続を待つ");
                 backend.mark_ap_active(false);
                 self.phase = WatchPhase::Searching { since: now };
@@ -337,7 +369,7 @@ impl WatchMachine {
                         err.ssid,
                         err.reason
                     );
-                    self.enter_ap(backend, now);
+                    self.enter_ap(backend, now, false);
                 } else {
                     tracing::info!("AP が停止したため、保存済み Wi-Fi を確認する");
                     self.phase = WatchPhase::Searching { since: now };
@@ -354,7 +386,7 @@ impl WatchMachine {
                         err.ssid,
                         err.reason
                     );
-                    self.enter_ap(backend, now);
+                    self.enter_ap(backend, now, false);
                     return;
                 }
                 if now.duration_since(*since) >= self.boot_wait {
@@ -363,18 +395,30 @@ impl WatchMachine {
                         self.boot_wait.as_secs()
                     );
                     backend.scan_and_cache();
-                    self.enter_ap(backend, now);
+                    self.enter_ap(backend, now, false);
                 }
             }
         }
     }
 
-    fn enter_ap<B: WatchBackend>(&mut self, backend: &mut B, now: Instant) {
+    fn stop_ap<B: WatchBackend>(&mut self, backend: &mut B, now: Instant) {
+        backend.mark_ap_active(false);
+        if let Err(e) = backend.deactivate_ap_and_rescan() {
+            tracing::error!("AP 停止と再探索に失敗: {e:#}");
+        }
+        self.phase = WatchPhase::Searching { since: now };
+    }
+
+    fn enter_ap<B: WatchBackend>(&mut self, backend: &mut B, now: Instant, manual: bool) {
         let ap_ssid = self.ap_ssid.clone();
         match backend.activate_ap(&ap_ssid) {
             Ok(()) => {
                 backend.mark_ap_active(true);
-                self.phase = WatchPhase::Ap { idle_since: None };
+                self.phase = if manual {
+                    WatchPhase::ManualAp
+                } else {
+                    WatchPhase::Ap { idle_since: None }
+                };
             }
             Err(e) => {
                 tracing::error!("AP ({ap_ssid}) の起動に失敗: {e:#}");
@@ -503,6 +547,10 @@ mod tests {
         fn manual_ap(&self) -> bool {
             self.manual
         }
+        fn cancel_manual_ap(&mut self) -> Result<()> {
+            self.manual = false;
+            Ok(())
+        }
         fn manual_ap_failed(&mut self, _: &str, reason: &str) {
             self.ap_error = Some(reason.to_owned());
         }
@@ -623,6 +671,57 @@ mod tests {
         m.step(&mut b, t + Duration::from_secs(31));
         m.step(&mut b, t + Duration::from_secs(152));
         assert_eq!(b.deactivated, 0);
+    }
+
+    #[test]
+    fn failed_manual_ap_stops_retrying_when_saved_wifi_recovers() {
+        let t = Instant::now();
+        let mut m = WatchMachine::new(
+            "vertfx-1234".into(),
+            Duration::from_secs(30),
+            Duration::from_secs(120),
+            t,
+        );
+        let mut b = MockBackend::new();
+        b.manual = true;
+        b.fail_ap = true;
+        m.step(&mut b, t);
+        b.link = LinkState::Client("Home".into());
+        for seconds in [2, 30, 60, 120] {
+            m.step(&mut b, t + Duration::from_secs(seconds));
+            assert_eq!(m.phase, WatchPhase::Client);
+            assert!(!b.manual);
+            assert_eq!(b.activated, 1);
+            assert!(b.ap_error.as_ref().unwrap().contains("テスト用の起動失敗"));
+        }
+    }
+
+    #[test]
+    fn cancelling_manual_ap_rescans_without_replaying_client_error() {
+        let t = Instant::now();
+        let mut m = WatchMachine::new(
+            "vertfx-1234".into(),
+            Duration::from_secs(30),
+            Duration::from_secs(120),
+            t,
+        );
+        let mut b = MockBackend::new();
+        b.manual = true;
+        m.step(&mut b, t);
+        b.link = LinkState::Client("Other".into());
+        b.err = Some(WifiErrorInfo {
+            ssid: "Home".into(),
+            reason: "認証失敗".into(),
+            at: 1,
+        });
+        m.step(&mut b, t + Duration::from_secs(2));
+        assert_eq!(b.activated, 2);
+        b.manual = false;
+        m.step(&mut b, t + Duration::from_secs(4));
+        m.step(&mut b, t + Duration::from_secs(6));
+        assert_eq!(b.deactivated, 1);
+        assert_eq!(b.activated, 2);
+        assert!(matches!(m.phase, WatchPhase::Searching { .. }));
     }
 
     #[test]

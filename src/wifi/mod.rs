@@ -74,6 +74,7 @@ pub struct WifiState {
     pub available: bool,
     pub unavailable_reason: Option<String>,
     pub mode: WifiMode,
+    pub manual_ap: bool,
     pub active_ssid: Option<String>,
     pub ap_ssid: Option<String>,
     pub ap_passphrase: Option<String>,
@@ -358,7 +359,7 @@ fn ap_passphrase() -> Result<String> {
     Ok(value)
 }
 
-/// /run の指定を監視サービスが拾う。Wi-Fi 接続成功か再起動まで保持する。
+/// /run の手動指定を監視サービスが拾う。
 pub fn request_manual_ap(cfg: &WifiConfig) -> Result<()> {
     if let Some(fake) = &cfg.fake {
         let mut state = fake.lock().unwrap();
@@ -380,11 +381,16 @@ fn mark_manual_ap(run_dir: &Path) -> Result<()> {
     fs::write(run_dir.join(MANUAL_AP_FILE), "1").context("AP の起動を依頼できない")
 }
 
-fn clear_manual_ap(run_dir: &Path) {
-    if let Err(e) = fs::remove_file(run_dir.join(MANUAL_AP_FILE))
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        tracing::error!("手動 AP の解除に失敗: {e}");
+/// 無線が利用できないときも手動指定を取り消せるようにする。失敗理由は残す。
+pub fn cancel_manual_ap(cfg: &WifiConfig) -> Result<()> {
+    if let Some(fake) = &cfg.fake {
+        fake.lock().unwrap().cancel_manual_ap();
+        return Ok(());
+    }
+    match fs::remove_file(cfg.run_dir.join(MANUAL_AP_FILE)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).context("手動 AP の解除に失敗"),
     }
 }
 
@@ -414,9 +420,10 @@ pub fn check_available(cfg: &WifiConfig) -> Result<(), String> {
     nmcli::check_nm_available(&cfg.iface)
 }
 
-fn unavailable_state(reason: String) -> WifiState {
+fn unavailable_state(cfg: &WifiConfig, reason: String) -> WifiState {
     WifiState {
         available: false,
+        manual_ap: cfg.run_dir.join(MANUAL_AP_FILE).exists(),
         unavailable_reason: Some(reason),
         mode: WifiMode::Unavailable,
         active_ssid: None,
@@ -464,13 +471,13 @@ pub fn get_state(cfg: &WifiConfig, force_rescan: bool) -> WifiState {
         return fake.lock().unwrap().get_state(force_rescan);
     }
     if let Err(reason) = nmcli::check_nm_available(&cfg.iface) {
-        return unavailable_state(reason);
+        return unavailable_state(cfg, reason);
     }
 
     let switching_to = switching_to(&cfg.run_dir);
     let dev = match nmcli::device_status(&cfg.iface) {
         Ok(d) => d,
-        Err(e) => return unavailable_state(format!("Wi-Fi の状態を取得できない: {e}")),
+        Err(e) => return unavailable_state(cfg, format!("Wi-Fi の状態を取得できない: {e}")),
     };
 
     let (mode, active_ssid, ap_ssid) = match (dev.state.as_str(), dev.connection.as_deref()) {
@@ -514,6 +521,7 @@ pub fn get_state(cfg: &WifiConfig, force_rescan: bool) -> WifiState {
 
     WifiState {
         available: true,
+        manual_ap: cfg.run_dir.join(MANUAL_AP_FILE).exists(),
         unavailable_reason: None,
         switching_to,
         ap_passphrase: if mode == WifiMode::Ap {
@@ -656,7 +664,7 @@ fn reuse_wifi_profile(
     run: impl FnOnce(&[&str]) -> Result<String>,
 ) -> Result<(String, String)> {
     if !req.password.is_empty() {
-        let hidden = if req.hidden { "yes" } else { "no" };
+        // 一覧への掲載有無ではステルス設定を判別できない。既存の値には触れない。
         run(&[
             "connection",
             "modify",
@@ -664,8 +672,6 @@ fn reuse_wifi_profile(
             &existing.uuid,
             "connection.autoconnect",
             "yes",
-            "802-11-wireless.hidden",
-            hidden,
             "802-11-wireless-security.key-mgmt",
             "wpa-psk",
             "802-11-wireless-security.psk",
@@ -753,7 +759,9 @@ pub async fn switch_to_profile_after_reply(
 
         match nmcli::run_nmcli(&["--wait", "25", "connection", "up", "uuid", &uuid]) {
             Ok(_) => {
-                clear_manual_ap(&cfg.run_dir);
+                if let Err(e) = cancel_manual_ap(&cfg) {
+                    tracing::error!("{e:#}");
+                }
                 clear_error_info(&cfg.run_dir);
                 tracing::info!("Wi-Fi '{ssid}' に接続した");
             }
@@ -807,42 +815,39 @@ mod tests {
         assert_eq!(load_error_info(&dir), Some(client.clone()));
         clear_ap_error(&dir);
         assert_eq!(display_error(&dir), Some(client));
-        clear_manual_ap(&dir);
+        cancel_manual_ap(&cfg).unwrap();
         assert!(!dir.join(MANUAL_AP_FILE).exists());
         clear_error_info(&dir);
         fs::remove_dir(dir).unwrap();
     }
 
     #[test]
-    fn new_password_modifies_saved_uuid() {
+    fn new_password_modifies_saved_uuid_without_changing_hidden() {
         let saved = SavedWifi {
             uuid: "saved-id".into(),
             name: "vertfx-Home".into(),
             ssid: "Home".into(),
             active: false,
         };
-        let req = ConnectRequest {
-            ssid: "Home".into(),
-            password: "x".repeat(12),
-            hidden: true,
-        };
-        let mut modified = false;
-        let result = reuse_wifi_profile(saved, &req, |args| {
-            assert_eq!(&args[..4], &["connection", "modify", "uuid", "saved-id"]);
-            assert!(
-                args.windows(2)
-                    .any(|pair| pair == ["802-11-wireless.hidden", "yes"])
-            );
-            assert!(
-                args.windows(2)
-                    .any(|pair| pair == ["802-11-wireless-security.psk", req.password.as_str()])
-            );
-            modified = true;
-            Ok(String::new())
-        })
-        .unwrap();
-        assert!(modified);
-        assert_eq!(result, ("saved-id".into(), "Home".into()));
+        for hidden in [false, true] {
+            let req = ConnectRequest {
+                ssid: "Home".into(),
+                password: "x".repeat(12),
+                hidden,
+            };
+            let mut modified = false;
+            let result = reuse_wifi_profile(saved.clone(), &req, |args| {
+                assert_eq!(&args[..4], &["connection", "modify", "uuid", "saved-id"]);
+                assert!(!args.contains(&"802-11-wireless.hidden"));
+                let psk = ["802-11-wireless-security.psk", req.password.as_str()];
+                assert!(args.windows(2).any(|pair| pair == psk));
+                modified = true;
+                Ok(String::new())
+            })
+            .unwrap();
+            assert!(modified);
+            assert_eq!(result, ("saved-id".into(), "Home".into()));
+        }
     }
 
     #[test]

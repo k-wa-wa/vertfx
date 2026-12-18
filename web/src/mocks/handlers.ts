@@ -38,6 +38,7 @@ export function createApiHandlers({
         ...wifi,
         switching_to: null,
         mode: "client",
+        manual_ap: false,
         active_ssid: ssid,
         ip: "192.168.10.42",
         ap_ssid: null,
@@ -87,11 +88,30 @@ export function createApiHandlers({
       if (wifi.switching_to) return busyResponse();
       wifi = {
         ...WIFI_AP,
+        manual_ap: true,
         active_ssid: null,
         saved: wifi.saved.map((s) => ({ ...s, active: false })),
         networks: wifi.networks.map((n) => ({ ...n, in_use: false })),
       };
       return HttpResponse.json({ ok: true, switching: true });
+    }),
+    http.delete("/api/wifi/ap", () => {
+      if (wifi.switching_to) return busyResponse();
+      if (wifi.manual_ap) {
+        wifi = {
+          ...wifi,
+          manual_ap: false,
+          ...(wifi.mode === "ap" && {
+            mode: "disconnected" as const,
+            ap_ssid: null,
+            ap_passphrase: null,
+            ip: null,
+            scan_from_cache: false,
+            scan_note: null,
+          }),
+        };
+      }
+      return HttpResponse.json({ ok: true });
     }),
     http.post("/api/wifi/connect", async ({ request }) => {
       const { ssid } = (await request.json()) as { ssid: string };

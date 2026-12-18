@@ -15,6 +15,7 @@ import { Check, Eye, EyeOff, Info, LockKeyhole, Wifi, WifiHigh, WifiLow, WifiZer
 import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import {
+  cancelWifiAp,
   connectWifi,
   deleteSavedWifi,
   dismissWifiError,
@@ -123,7 +124,8 @@ export function WifiSettings({
         if (cancelled) return;
         setPollError(null);
         onWifiChange(next);
-        if (next.mode !== "ap" && !next.switching_to) setBrowse(false);
+        // 失敗から AP 復帰までの間に一度切断されても、再入力する一覧を保つ。
+        if (next.mode !== "ap" && !next.switching_to && !next.last_error) setBrowse(false);
         if (next.mode === "ap" || next.last_error) setApRequest(null);
       } catch (e) {
         if (!cancelled) {
@@ -181,7 +183,7 @@ export function WifiSettings({
     }
   }
 
-  function join(name: string, saved?: SavedWifi, hidden = false) {
+  function join(name: string, saved?: SavedWifi, hidden?: boolean) {
     return run(
       async () => {
         const result =
@@ -204,8 +206,28 @@ export function WifiSettings({
       <LoadingState fill message="Wi-Fi の状態を読み込んでいる…" />
     );
   }
+  const cancelAp = wifi.manual_ap && !showAp && !target && (
+    <Button
+      variant="secondary"
+      disabled={busy}
+      onClick={() =>
+        run(async () => {
+          await cancelWifiAp();
+          onWifiChange({ ...wifi, manual_ap: false });
+        })
+      }
+    >
+      {remoteAp ? "手動 AP を解除して切断する" : "手動 AP を解除"}
+    </Button>
+  );
   if (!wifi.available) {
-    return <EmptyState>{wifi.unavailable_reason ?? "Wi-Fi を利用できない"}</EmptyState>;
+    return (
+      <>
+        <EmptyState>{wifi.unavailable_reason ?? "Wi-Fi を利用できない"}</EmptyState>
+        {error && <Alert tone="warn">{error}</Alert>}
+        {cancelAp}
+      </>
+    );
   }
 
   const active = wifi.active_ssid;
@@ -214,7 +236,11 @@ export function WifiSettings({
   const nearby = [...networks.keys()].filter((name) => name !== active && name !== wifi.ap_ssid);
   const mine = nearby.filter((name) => savedFor(name));
   const others = nearby.filter((name) => !savedFor(name));
-  if (target && target !== active && !networks.has(target)) mine.unshift(target);
+  const failed = wifi.last_error?.ssid;
+  const pendingOrFailed = target ?? (failed && savedFor(failed) ? failed : null);
+  if (pendingOrFailed && pendingOrFailed !== active && !networks.has(pendingOrFailed)) {
+    mine.unshift(pendingOrFailed);
+  }
 
   function selectNetwork(name: string, network?: WifiNetwork, saved?: SavedWifi) {
     const retry = wifi?.last_error?.ssid === name && (!network || secured(network));
@@ -235,7 +261,7 @@ export function WifiSettings({
           className="wifi-network nui-pressable"
           disabled={disabled}
           onClick={() => {
-            if (active === name || !network) info();
+            if (active === name || (!network && !saved)) info();
             else selectNetwork(name, network, saved);
           }}
         >
@@ -332,6 +358,7 @@ export function WifiSettings({
           </div>
         </Alert>
       )}
+      {cancelAp}
       {showAp ? (
         <ApCode wifi={wifi} />
       ) : (
@@ -382,7 +409,7 @@ export function WifiSettings({
                         await startWifiAp();
                         setBrowse(false);
                         setApRequest("starting");
-                        onWifiChange({ ...wifi, last_error: null });
+                        onWifiChange({ ...wifi, manual_ap: true, last_error: null });
                       })
                     }
                   >
@@ -396,7 +423,9 @@ export function WifiSettings({
                 className="wifi-dialog"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  void join(joiningSsid ?? ssid.trim(), dialog.saved, !joining);
+                  const name = joiningSsid ?? ssid.trim();
+                  const newHidden = !joiningSsid && !savedFor(name);
+                  void join(name, dialog.saved, newHidden ? true : undefined);
                 }}
               >
                 {!joiningSsid && (

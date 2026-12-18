@@ -271,6 +271,7 @@ export interface WifiState {
   available: boolean;
   unavailable_reason?: string | null;
   mode: WifiMode;
+  manual_ap: boolean;
   active_ssid?: string | null;
   ap_ssid?: string | null;
   ap_passphrase?: string | null;
@@ -308,6 +309,10 @@ export async function startWifiAp(): Promise<void> {
   await readJsonOrThrow(await fetch("/api/wifi/ap", { method: "POST" }));
 }
 
+export async function cancelWifiAp(): Promise<void> {
+  await readJsonOrThrow(await fetch("/api/wifi/ap", { method: "DELETE" }));
+}
+
 export async function scanWifi(): Promise<WifiState> {
   return readJsonOrThrow<WifiState>(await fetch("/api/wifi/scan", { method: "POST" }));
 }
@@ -315,7 +320,7 @@ export async function scanWifi(): Promise<WifiState> {
 export async function connectWifi(
   ssid: string,
   password: string,
-  hidden: boolean,
+  hidden?: boolean,
 ): Promise<WifiConnectResult> {
   return readJsonOrThrow<WifiConnectResult>(
     await fetch("/api/wifi/connect", {

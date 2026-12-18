@@ -173,6 +173,28 @@ export const WifiKiosk: Story = {
   },
 };
 
+export const WifiManualApFailed: Story = {
+  name: "Wi-Fi / 手動 AP の起動失敗と解除",
+  args: { initialCategory: "wifi", isKiosk: true },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({
+        wifi: {
+          ...WIFI_AP,
+          mode: "disconnected",
+          manual_ap: true,
+          ap_ssid: null,
+          ap_passphrase: null,
+          ip: null,
+          scan_from_cache: false,
+          scan_note: null,
+          last_error: { ssid: "vertfx-ABCD", reason: "AP の起動に失敗した", at: 1 },
+        },
+      }),
+    },
+  },
+};
+
 export const WifiSwitching: Story = {
   name: "Wi-Fi / 接続処理中",
   args: { initialCategory: "wifi" },

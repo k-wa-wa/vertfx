@@ -166,21 +166,22 @@ Graph:
 | :-- | :-- | :-- |
 | `GET /api/wifi` | 現在の接続状態・周辺ネットワーク一覧（AP 中は開始前キャッシュ含む）・保存済み一覧・直前の失敗理由を返す | `WifiState` JSON（NetworkManager が無い環境では `available: false` と理由） |
 | `POST /api/wifi/ap` | 手動 AP を監視サービスに依頼する。要求本文は不要 | `{ ok: true, switching: true }`（依頼できない場合は 503 と `{ error }`） |
+| `DELETE /api/wifi/ap` | 手動指定を取り消す。稼働中の手動 AP は監視が停止して保存先を再探索する。自動 AP と接続中の Wi-Fi は維持する | `{ ok: true }`（解除できない場合は 503 と `{ error }`） |
 | `POST /api/wifi/scan` | 周辺の Wi-Fi を再スキャンして最新の `WifiState` を返す | `WifiState` JSON（非対応環境は HTTP 501 `{ error }`） |
 | `POST /api/wifi/connect` | `{ ssid, password, hidden? }` を保存し、応答後（約 0.8 秒後）に AP を落としてその Wi-Fi へ切り替える | `{ ok: true, ssid, switching: true }`（検証エラーは 400、非対応環境は 501） |
 | `POST /api/wifi/use` | `{ uuid }` で指定した保存済み Wi-Fi へ切り替える | `{ ok: true, ssid, switching: true }` |
 | `DELETE /api/wifi/connections/{uuid}` | 保存済み Wi-Fi 設定を削除する（AP 用の `vertfx-ap` は削除不可） | `{ ok: true }` |
 | `POST /api/wifi/error/dismiss` | 直前の接続失敗理由を消す | `{ ok: true }` |
 
-`connect` のパスワードが空または省略された場合、同じ SSID の保存済みプロファイルがあれば UUID・認証情報・ステルス設定をそのまま使う。新規の場合だけ公開ネットワークとして保存する。
+`connect` のパスワードが空または省略された場合、同じ SSID の保存済みプロファイルがあれば UUID・認証情報・ステルス設定をそのまま使う。新規の場合だけ公開ネットワークとして保存する。`hidden` は新規作成時だけ適用する。「その他…」から新規に手入力するときは `true` を送る。保存済みならパスワードを更新しても `802-11-wireless.hidden` を変更しない。
 
 クライアントへの切り替え処理中は `connect`・`use`・`ap` への新たな要求を HTTP 409 と `{ error }` で拒否する。先の要求が完了するまで接続先や保存済み設定を上書きしない。
 
 切り替え要求の応答は受付を表す。画面は `GET /api/wifi` で結果を追う。
 
-- `switching_to` はクライアント接続の処理中だけ対象 SSID、それ以外は `null` である。成功時は `mode: "client"` と `active_ssid`、失敗時は `last_error` の `ssid`・`reason`・`at` を確認する。
+- `switching_to` はクライアント接続の処理中だけ対象 SSID、それ以外は `null` である。成功時は `mode: "client"` と `active_ssid`、失敗時は `last_error` の `ssid`・`reason`・`at` を確認する。AP 復帰前に `mode: "disconnected"` を受け取っても、失敗理由と接続先の一覧を表示し続ける。
 - AP 起動後は `mode: "ap"` となる。`ap_ssid` と `ap_passphrase`（公開の設定用パスフレーズ）を使い、Web 側で接続用 QR を生成する。AP 以外では両方とも `null` である。クライアントのパスワードは返さない。
-- 手動指定は `/run/vertfx-wifi/manual-ap` で共有する。クライアントへの切り替え中は監視を休止し、成功時に手動指定を解除する。失敗時は指定を残して AP を再開する。AP 自体の起動失敗も指定を解除せず、接続失敗と別に記録する。両方が失敗した場合は接続先の `last_error.reason` に両方の理由を表示し、AP 起動後は接続失敗の理由だけを残す。
+- `manual_ap` は手動指定（`/run/vertfx-wifi/manual-ap`）の有無を示す。起動待ちや無線を利用できない間も指定を取り消せる。クライアントへの切り替え中は監視を休止し、成功時に手動指定を解除する。失敗時は指定を残して AP を再開する。AP 自体の起動失敗は接続失敗と別に記録する。未接続なら 30 秒後に再試行し、Wi-Fi に戻れたら失敗理由を残して手動指定を解除する。両方が失敗した場合は接続先の `last_error.reason` に両方の理由を表示し、AP 起動後は接続失敗の理由だけを残す。
 
 AP 動作中（`/run/vertfx-wifi/ap-active` が存在するとき）および各 OS の captive portal 判定パス（`/hotspot-detect.html`, `/generate_204` 等）へのリクエストは、`http://192.168.4.1:8787/?wifi=1` へ `302 Found`（`Cache-Control: no-store`）で転送し、画面は設定画面の「Wi-Fi」を最初から開く。
 

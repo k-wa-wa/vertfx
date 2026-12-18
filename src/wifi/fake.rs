@@ -34,6 +34,7 @@ impl FakeWifiMode {
 #[derive(Clone, Debug)]
 pub struct FakeWifiState {
     mode: WifiMode,
+    manual_ap: bool,
     active_ssid: Option<String>,
     ap_ssid: Option<String>,
     ip: Option<String>,
@@ -101,6 +102,7 @@ impl FakeWifiState {
         match initial {
             FakeWifiMode::Ap => Self {
                 mode: WifiMode::Ap,
+                manual_ap: false,
                 active_ssid: None,
                 ap_ssid: Some(FAKE_AP_SSID.into()),
                 ip: Some(AP_IP.into()),
@@ -117,6 +119,7 @@ impl FakeWifiState {
             },
             FakeWifiMode::Client => Self {
                 mode: WifiMode::Client,
+                manual_ap: false,
                 active_ssid: Some("HomeWiFi".into()),
                 ap_ssid: None,
                 ip: Some(FAKE_CLIENT_IP.into()),
@@ -142,6 +145,7 @@ impl FakeWifiState {
             available: true,
             unavailable_reason: None,
             mode: self.mode.clone(),
+            manual_ap: self.manual_ap,
             active_ssid: self.active_ssid.clone(),
             ap_ssid: self.ap_ssid.clone(),
             ap_passphrase: self.ap_ssid.as_ref().map(|_| "vertfx-setup".into()),
@@ -184,7 +188,23 @@ impl FakeWifiState {
         Ok((target.uuid.clone(), target.ssid.clone()))
     }
 
+    pub fn cancel_manual_ap(&mut self) {
+        if self.manual_ap {
+            self.manual_ap = false;
+            self.mode = WifiMode::Disconnected;
+            self.ap_ssid = None;
+            self.ip = None;
+            self.scan_from_cache = false;
+            self.scan_note = None;
+        }
+    }
+
     pub fn activate_ap(&mut self) {
+        self.manual_ap = true;
+        self.enter_ap();
+    }
+
+    fn enter_ap(&mut self) {
         self.mode = WifiMode::Ap;
         self.active_ssid = None;
         self.ap_ssid = Some(FAKE_AP_SSID.into());
@@ -210,6 +230,7 @@ impl FakeWifiState {
             });
             return;
         }
+        self.manual_ap = false;
         self.mode = WifiMode::Client;
         self.active_ssid = Some(ssid.to_string());
         self.ap_ssid = None;
@@ -237,7 +258,7 @@ impl FakeWifiState {
             .context("指定した Wi-Fi 設定が見つからないか、削除できない項目である")?;
         let removed = self.saved.remove(idx);
         if removed.active {
-            self.activate_ap();
+            self.enter_ap();
         }
         Ok(())
     }
@@ -256,6 +277,21 @@ mod tests {
         assert_eq!(FakeWifiMode::parse("ap").unwrap(), FakeWifiMode::Ap);
         assert_eq!(FakeWifiMode::parse("CLIENT").unwrap(), FakeWifiMode::Client);
         assert!(FakeWifiMode::parse("invalid").is_err());
+    }
+
+    #[test]
+    fn cancellation_only_stops_manual_ap() {
+        let mut st = FakeWifiState::new(FakeWifiMode::Ap);
+        st.cancel_manual_ap();
+        assert_eq!(st.get_state(false).mode, WifiMode::Ap);
+        st.activate_ap();
+        st.switch_to("wrong", "WrongNet");
+        assert!(st.get_state(false).manual_ap);
+        st.cancel_manual_ap();
+        let state = st.get_state(false);
+        assert!(!state.manual_ap);
+        assert_eq!(state.mode, WifiMode::Disconnected);
+        assert!(state.last_error.is_some());
     }
 
     #[test]

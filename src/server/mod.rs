@@ -62,7 +62,7 @@ pub async fn serve(app: Arc<App>, addr: SocketAddr, fail_rx: FailureRx) -> Resul
         .route("/api/state", get(api_state))
         .route("/api/samples/{id}/original", get(api_sample_original))
         .route("/api/wifi", get(api_wifi_state))
-        .route("/api/wifi/ap", post(api_wifi_ap))
+        .route("/api/wifi/ap", post(api_wifi_ap).delete(api_wifi_cancel_ap))
         .route("/api/wifi/scan", post(api_wifi_scan))
         .route("/api/wifi/connect", post(api_wifi_connect))
         .route("/api/wifi/use", post(api_wifi_use))
@@ -258,6 +258,21 @@ async fn api_wifi_ap(State(app): State<Arc<App>>) -> Response {
             .and_then(|()| wifi::request_manual_ap(&cfg));
         match result {
             Ok(()) => Json(json!({ "ok": true, "switching": true })).into_response(),
+            Err(e) => wifi_error_response(StatusCode::SERVICE_UNAVAILABLE, format!("{e:#}")),
+        }
+    })
+    .await
+    .unwrap_or_else(|e| wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+async fn api_wifi_cancel_ap(State(app): State<Arc<App>>) -> Response {
+    let cfg = app.wifi.clone();
+    tokio::task::spawn_blocking(move || {
+        let Some(_guard) = cfg.try_switch_lock() else {
+            return wifi_busy();
+        };
+        match wifi::cancel_manual_ap(&cfg) {
+            Ok(()) => Json(json!({ "ok": true })).into_response(),
             Err(e) => wifi_error_response(StatusCode::SERVICE_UNAVAILABLE, format!("{e:#}")),
         }
     })
@@ -710,7 +725,10 @@ mod tests {
 
     #[tokio::test]
     async fn concurrent_wifi_requests_are_rejected_before_saving() {
-        use super::{Json, State, StatusCode, api_wifi_ap, api_wifi_connect, api_wifi_use};
+        use super::{
+            Json, State, StatusCode, api_wifi_ap, api_wifi_cancel_ap, api_wifi_connect,
+            api_wifi_use,
+        };
         use crate::wifi::{
             ConnectRequest, UseSavedRequest,
             fake::{FakeWifiMode, FakeWifiState},
@@ -739,6 +757,10 @@ mod tests {
             api_wifi_connect(State(app.clone()), Json(req))
                 .await
                 .status(),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            api_wifi_cancel_ap(State(app.clone())).await.status(),
             StatusCode::CONFLICT
         );
         assert_eq!(api_wifi_ap(State(app)).await.status(), StatusCode::CONFLICT);
