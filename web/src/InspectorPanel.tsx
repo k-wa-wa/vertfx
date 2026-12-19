@@ -239,7 +239,7 @@ export function InspectorPanel({
         />
       </div>
 
-      <div className="inspector-body nui-scroll">
+      <div key={node.id} className="inspector-body nui-scroll">
         {node.missing && (
           <Alert tone="warn">
             このエフェクトのモデルやファイルが見つからないため、無音を出力している。不要なら削除できる。
