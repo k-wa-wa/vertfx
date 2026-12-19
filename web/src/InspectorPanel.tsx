@@ -249,10 +249,6 @@ export function InspectorPanel({
                 onChange={(port) => onSelectPort(node.id, port)}
               />
 
-              {normalParams.length > 0 && (
-                <div className="knobs-grid">{normalParams.map(renderKnob)}</div>
-              )}
-
               {isWav ? (
                 <div className="wav-controls">
                   <SelectField
@@ -273,28 +269,21 @@ export function InspectorPanel({
                   </SelectField>
 
                   {sample && sample.duration > 0 && (
-                    <>
+                    <div
+                      className="progress"
+                      onClick={(e) => {
+                        const r = e.currentTarget.getBoundingClientRect();
+                        const ratio = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+                        onSeek(node.id, ratio * sample.duration);
+                      }}
+                    >
                       <div
-                        className="progress"
-                        onClick={(e) => {
-                          const r = e.currentTarget.getBoundingClientRect();
-                          const ratio = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-                          onSeek(node.id, ratio * sample.duration);
+                        className="progress-head"
+                        style={{
+                          left: `${(Math.min(position, sample.duration) / sample.duration) * 100}%`,
                         }}
-                      >
-                        <div
-                          className="progress-head"
-                          style={{
-                            left: `${(Math.min(position, sample.duration) / sample.duration) * 100}%`,
-                          }}
-                        />
-                      </div>
-
-                      <details className="original">
-                        <summary>元の WAV をそのまま聴く（比較用）</summary>
-                        <audio controls preload="none" src={`/api/samples/${sample.id}/original`} />
-                      </details>
-                    </>
+                      />
+                    </div>
                   )}
                 </div>
               ) : (
@@ -309,6 +298,17 @@ export function InspectorPanel({
                     <div className="meters">入力の途切れ {underruns} サンプル</div>
                   )}
                 </>
+              )}
+
+              {normalParams.length > 0 && (
+                <div className="knobs-grid">{normalParams.map(renderKnob)}</div>
+              )}
+
+              {isWav && sample && sample.duration > 0 && (
+                <details className="original">
+                  <summary>元の WAV をそのまま聴く（比較用）</summary>
+                  <audio controls preload="none" src={`/api/samples/${sample.id}/original`} />
+                </details>
               )}
             </section>
           </>
