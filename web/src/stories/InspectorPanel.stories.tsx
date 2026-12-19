@@ -58,7 +58,6 @@ function InspectorHarness({
         onListenOutput={noop}
         onChangeBufferMs={noop}
         onOpenMod={noop}
-        onOpenSchematic={noop}
       />
     </div>
   );

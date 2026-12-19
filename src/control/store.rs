@@ -331,11 +331,16 @@ impl GraphStore {
         r
     }
 
+    /// ノードを動かす。画面では並びの後ろほど手前に描くので、重ねても隠れないよう最後へ移す
     pub fn move_node(&self, id: &str, x: f64, y: f64) -> Result<()> {
         let mut g = self.inner.lock().unwrap();
         let n = node_mut(&mut g, id)?;
         n.x = x;
         n.y = y;
+        let nodes = &mut g.file.nodes;
+        if let Some(pos) = nodes.iter().position(|n| n.id == id) {
+            nodes[pos..].rotate_left(1);
+        }
         drop(g);
         self.save();
         Ok(())

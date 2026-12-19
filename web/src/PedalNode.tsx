@@ -21,15 +21,12 @@ export interface ConnectGuide {
   origin: ConnectOrigin | null;
   /** 割り込み挿入でケーブルの上に重なっているドラッグ中のノード id */
   insertNodeId: string | null;
-  /** ゴミ箱の上に重なっているドラッグ中のノード id */
-  deleteNodeId: string | null;
   handleClass: (nodeId: string, handleId: string | null, handleType: "source" | "target") => string;
 }
 
 export const ConnectGuideContext = createContext<ConnectGuide>({
   origin: null,
   insertNodeId: null,
-  deleteNodeId: null,
   handleClass: () => "",
 });
 
@@ -328,7 +325,6 @@ interface PedalBoxProps extends Pick<PedalNodeData, "onParam" | "onDraggingParam
   product?: Product;
   selected?: boolean;
   isInsertReady?: boolean;
-  isDeleteTarget?: boolean;
   inHandleClass?: string;
   outHandleClass?: string;
   debug?: boolean;
@@ -358,7 +354,6 @@ function PedalBox({
   product,
   selected = false,
   isInsertReady = false,
-  isDeleteTarget = false,
   inHandleClass = "",
   outHandleClass = "",
   debug = false,
@@ -485,7 +480,6 @@ function PedalBox({
         node.bypass && isEffect ? "is-bypass" : "",
         isMissing ? "is-missing" : "",
         isInsertReady ? "is-insert-ready" : "",
-        isDeleteTarget ? "is-delete-target" : "",
         selected ? "is-selected" : "",
       ]
         .filter(Boolean)
@@ -727,7 +721,6 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
       product={product}
       selected={selected}
       isInsertReady={guide.insertNodeId === node.id}
-      isDeleteTarget={guide.deleteNodeId === node.id}
       inHandleClass={guide.handleClass(node.id, null, "target")}
       outHandleClass={guide.handleClass(node.id, null, "source")}
       debug={live.debug}

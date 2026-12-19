@@ -9,7 +9,6 @@ interface Props {
   node: GraphNode;
   product: Product;
   paramValues: Record<string, number>;
-  readOnly?: boolean;
   onClose: () => void;
   onChangeParam: (nodeId: string, paramId: string, v: number) => void;
   onDraggingParam: (nodeId: string, paramId: string, dragging: boolean) => void;
@@ -29,12 +28,11 @@ function provenanceTone(p: PartProvenance | undefined): Tone {
   }
 }
 
-/** 改造パーツを回路図（またはスライダー一覧）から交換・調整、あるいは表示専用で回路図を閲覧するモーダル */
+/** 回路図を見ながら、替えられるパーツだけを交換・調整するモーダル（回路図が無い製品は改造パラメータの一覧を出す） */
 export function ModifyModal({
   node,
   product,
   paramValues,
-  readOnly = false,
   onClose,
   onChangeParam,
   onDraggingParam,
@@ -67,14 +65,14 @@ export function ModifyModal({
   );
 
   const schematic = getSchematic(product.id);
-  const isReadOnly = Boolean(readOnly || schematic?.readOnly);
+  const canModify = advancedParams.length > 0;
   const modifiedParts = useMemo(
-    () => (schematic && !isReadOnly ? getModifiedPartMap(schematic, currentValues, specMap) : {}),
-    [schematic, isReadOnly, currentValues, specMap],
+    () => (schematic ? getModifiedPartMap(schematic, currentValues, specMap) : {}),
+    [schematic, currentValues, specMap],
   );
   const modCount = useMemo(
-    () => (isReadOnly ? 0 : countModifiedParts(product, currentValues)),
-    [isReadOnly, product, currentValues],
+    () => countModifiedParts(product, currentValues),
+    [product, currentValues],
   );
 
   const selectedPart = useMemo(
@@ -85,7 +83,7 @@ export function ModifyModal({
   // 回路図の 2 つ以上のパーツにまたがるプリセット（年代違いの定数など）は、パーツごとの候補に混ぜず
   // 回路図の上に「回路ごと替える」として出す
   const groupPresets = useMemo(() => {
-    if (!schematic || isReadOnly) return [];
+    if (!schematic) return [];
     return modPresets.filter((preset) => {
       const keys = Object.keys(preset.values);
       const touched = schematic.parts.filter((part) =>
@@ -93,7 +91,7 @@ export function ModifyModal({
       );
       return touched.length > 1;
     });
-  }, [schematic, isReadOnly, modPresets]);
+  }, [schematic, modPresets]);
 
   const selectedPartPresets = useMemo(() => {
     if (!selectedPart) return [];
@@ -146,13 +144,13 @@ export function ModifyModal({
   const modalTitle = (
     <span className="mod-modal-title">
       <span>
-        {product.name} {isReadOnly ? "回路図" : "モディファイ"}
+        {product.name} {schematic ? "回路図" : "モディファイ"}
       </span>
-      {!isReadOnly && modCount > 0 && <Chip tone="blocked">MOD {modCount}</Chip>}
+      {modCount > 0 && <Chip tone="blocked">MOD {modCount}</Chip>}
     </span>
   );
 
-  const modalFooter = !isReadOnly ? (
+  const modalFooter = canModify ? (
     <Button variant="secondary" disabled={modCount === 0} onClick={resetAll}>
       すべて純正に戻す
     </Button>
@@ -164,25 +162,23 @@ export function ModifyModal({
       size="lg"
       onClose={onClose}
       title={modalTitle}
-      closeLabel={isReadOnly ? "回路図を閉じる" : "モディファイを閉じる"}
+      closeLabel={schematic ? "回路図を閉じる" : "モディファイを閉じる"}
       footer={modalFooter}
     >
       {Diagram && schematic ? (
         <div className="mod-schematic-layout">
           <div className="mod-schematic-pane">
-            {isReadOnly ? (
-              schematic.legend &&
-              schematic.legend.length > 0 && (
-                <div className="mod-legend">
-                  {schematic.legend.map((item) => (
-                    <span key={item.provenance} className="mod-legend-item">
-                      <span className={`mod-legend-dot prov-${item.provenance}`} />
-                      {item.label}
-                    </span>
-                  ))}
-                </div>
-              )
-            ) : (
+            {schematic.legend && schematic.legend.length > 0 && (
+              <div className="mod-legend">
+                {schematic.legend.map((item) => (
+                  <span key={item.provenance} className="mod-legend-item">
+                    <span className={`mod-legend-dot prov-${item.provenance}`} />
+                    {item.label}
+                  </span>
+                ))}
+              </div>
+            )}
+            {canModify && (
               <div className="mod-legend">
                 <span className="mod-legend-item">
                   <span className="mod-legend-dot stock" />
@@ -254,7 +250,7 @@ export function ModifyModal({
                     </Alert>
                   )}
 
-                  {!isReadOnly && selectedPartPresets.length > 0 && (
+                  {selectedPartPresets.length > 0 && (
                     <div className="mod-part-section">
                       <div className="section-caption">パーツの候補</div>
                       <div className="mod-chips">
@@ -276,7 +272,7 @@ export function ModifyModal({
                     </div>
                   )}
 
-                  {!isReadOnly && selectedPartSpecs.length > 0 && (
+                  {selectedPartSpecs.length > 0 && (
                     <div className="mod-part-section">
                       <div className="section-caption">細かい調整</div>
                       <div className="mod-sliders">
@@ -294,7 +290,7 @@ export function ModifyModal({
                     </div>
                   )}
 
-                  {!isReadOnly && (
+                  {selectedPartSpecs.length > 0 && (
                     <div className="mod-part-footer">
                       <Button
                         block
@@ -310,11 +306,10 @@ export function ModifyModal({
               </Card>
             ) : (
               <Alert tone="accent">
-                {isReadOnly
-                  ? (schematic.hint ??
-                    `光っている部品（${schematic.parts.map((p) => p.ref).join(" / ")}）をタップすると、働きと詳細を確認できる。`)
-                  : (schematic.hint ??
-                    `光っている部品（${schematic.parts.map((p) => p.ref).join(" / ")}）をタップすると、パーツの候補や細かい定数を調整できる。`)}
+                {schematic.hint ??
+                  `光っている部品（${schematic.parts.map((p) => p.ref).join(" / ")}）をタップすると、${
+                    canModify ? "パーツの候補や細かい定数を調整できる。" : "働きと詳細を確認できる。"
+                  }`}
               </Alert>
             )}
           </div>

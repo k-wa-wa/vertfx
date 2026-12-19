@@ -1,5 +1,5 @@
 import { Alert, Button, Chip, IconButton, SelectField } from "@nuage/ui";
-import { Headphones, Play, Power, Square, Volume2, X } from "lucide-react";
+import { Headphones, Play, Power, Square, Trash2, Volume2, X } from "lucide-react";
 import { useMemo } from "react";
 import type { DeviceInfo, GraphNode, ParamSpec, Product, ServerState, Status } from "./api";
 import type { PcmPlayer, PlayerStats } from "./audio";
@@ -44,7 +44,6 @@ interface Props {
   onListenOutput: (nodeId: string) => void;
   onChangeBufferMs: (ms: number) => void;
   onOpenMod: (nodeId: string) => void;
-  onOpenSchematic: (nodeId: string) => void;
 }
 
 /** 入出力のポートの選択欄。既定（WAV・ブラウザ）と、インターフェースごとのチャンネルを並べる */
@@ -129,7 +128,6 @@ export function InspectorPanel({
   onListenOutput,
   onChangeBufferMs,
   onOpenMod,
-  onOpenSchematic,
 }: Props) {
   const isInput = node.kind === "input";
   const isOutput = node.kind === "output";
@@ -152,6 +150,7 @@ export function InspectorPanel({
   const hasBypass = isEffect && node.kind !== "switcher" && !node.missing;
   const advancedParams = (product?.params ?? []).filter((p) => p.advanced);
   const hasSchematic = Boolean(product && getSchematic(product.id));
+  const canOpenMod = !node.missing && (hasSchematic || advancedParams.length > 0);
   const { normalPresets } = useMemo(
     () => partitionPresets(product?.presets, specMap),
     [product?.presets, specMap],
@@ -387,12 +386,6 @@ export function InspectorPanel({
                 </div>
               )}
             </section>
-
-            <section className="inspector-footer">
-              <Button variant="danger" block onClick={() => onRemoveNode(node.id)}>
-                入力を削除
-              </Button>
-            </section>
           </>
         )}
 
@@ -477,16 +470,10 @@ export function InspectorPanel({
                 </div>
               )}
             </section>
-
-            <section className="inspector-footer">
-              <Button variant="danger" block onClick={() => onRemoveNode(node.id)}>
-                出力を削除
-              </Button>
-            </section>
           </>
         )}
 
-        {/* エフェクトノードのつまみ・通常プリセット・スイッチ・モディファイ */}
+        {/* エフェクトノードのつまみ・通常プリセット・スイッチ */}
         {isEffect && (
           <>
             {!node.missing && (
@@ -537,44 +524,33 @@ export function InspectorPanel({
                     })}
                   </section>
                 )}
-
-                {(advancedParams.length > 0 || hasSchematic) && (
-                  <section className="inspector-section">
-                    {advancedParams.length > 0 && (
-                      <Button
-                        variant="secondary"
-                        block
-                        className={modCount > 0 ? "mod-open-btn has-mod" : "mod-open-btn"}
-                        onClick={() => onOpenMod(node.id)}
-                      >
-                        <span className="mod-open-label">
-                          <span>モディファイ</span>
-                          {modCount > 0 && <Chip tone="blocked">MOD {modCount}</Chip>}
-                        </span>
-                      </Button>
-                    )}
-                    {hasSchematic && (
-                      <Button
-                        variant="secondary"
-                        block
-                        className="mod-open-btn"
-                        onClick={() => onOpenSchematic(node.id)}
-                      >
-                        回路図
-                      </Button>
-                    )}
-                  </section>
-                )}
               </>
             )}
-
-            <section className="inspector-footer">
-              <Button variant="danger" block onClick={() => onRemoveNode(node.id)}>
-                エフェクトを削除
-              </Button>
-            </section>
           </>
         )}
+
+        {/* 削除は取り消せないので、閉じるボタンから離して下端の右に置く */}
+        <section className="inspector-footer">
+          {canOpenMod && (
+            <Button
+              variant="secondary"
+              className={modCount > 0 ? "mod-open-btn has-mod" : "mod-open-btn"}
+              onClick={() => onOpenMod(node.id)}
+            >
+              <span className="mod-open-label">
+                <span>{hasSchematic ? "回路図" : "モディファイ"}</span>
+                {modCount > 0 && <Chip tone="blocked">MOD {modCount}</Chip>}
+              </span>
+            </Button>
+          )}
+          <IconButton
+            label={isInput ? "入力を削除" : isOutput ? "出力を削除" : "エフェクトを削除"}
+            variant="danger"
+            className="inspector-remove"
+            icon={<Trash2 size={20} aria-hidden="true" />}
+            onClick={() => onRemoveNode(node.id)}
+          />
+        </section>
       </div>
     </aside>
   );

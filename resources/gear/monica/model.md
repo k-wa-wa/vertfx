@@ -60,7 +60,7 @@ u2_out ─C8 1µ─ R14 1k─ VR3 VOLUME 100k(A)─ GND、 ワイパ ─ 出力
 | Volume | 100kΩ | A（`deluxe::audio_taper`） | 0.55 | 左上 |
 | Gain | 500kΩ | A（`deluxe::audio_taper`） | 0.5 | 右上 |
 | Tone | 20kΩ | G（`ts808::g_taper`） | 0.5 | 中央下 |
-| Low Boost | 10kΩ | B（リニア） | 0.5 | モディファイ画面（実機上面トリム、`advanced: true`） |
+| Low Boost | 10kΩ | B（リニア） | 0.5 | 回路図の画面（実機上面トリム、`advanced: true`） |
 
 - 既定値（`Volume 0.55・Tone 0.5・Gain 0.5・Low Boost 0.5`）で、典型的なギター信号（`0.06 Vrms`, `440Hz`）に対する出力差は **`-1.5 dB`** である。
 

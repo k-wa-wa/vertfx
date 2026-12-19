@@ -1,7 +1,7 @@
 # 回路図（schematic.tsx）の作成と登録
 
-詳細パネルの「モディファイ」または「回路図」ボタンから開く対話式 SVG 回路図を作る手順である。
-手本は改造できる回路図の `resources/gear/bd2/schematic.tsx`・`resources/gear/monica/schematic.tsx`、表示専用の `resources/gear/stella/schematic.tsx` である。
+詳細パネルの「回路図」ボタンから開く対話式 SVG 回路図を作る手順である。
+手本は改造できる回路図の `resources/gear/bd2/schematic.tsx`・`resources/gear/monica/schematic.tsx`、解説だけの `resources/gear/stella/schematic.tsx` である。
 
 ## 1. 置き場所と登録
 
@@ -9,7 +9,7 @@
   - `web/tsconfig.json` の `"include"` に `"../resources/gear/*/schematic.tsx"` が入っており、`@web/*`（`web/src/*`）と `@gear/*`（`resources/gear/*`）のパスエイリアスが使える。
 - **公開する定数:** `web/src/schematics/types.ts` の `ProductSchematic` 型に合う定数（例: `export const <ID>_SCHEMATIC: ProductSchematic = ...`）を export する。
 - **登録:** `web/src/schematics/index.ts` に import を足し、`SCHEMATICS` マップに `<id>: <ID>_SCHEMATIC` を登録する。
-  - `web/src/InspectorPanel.tsx` が `getSchematic(product.id)` を参照し、登録されていれば詳細パネルに「回路図」ボタンを出し、`advanced: true` のパラメータも持つ場合は「モディファイ」ボタンと合わせて `web/src/ModifyModal.tsx` を開く。
+  - `web/src/InspectorPanel.tsx` が `getSchematic(product.id)` を参照し、登録されていれば詳細パネルに「回路図」ボタンを出して `web/src/ModifyModal.tsx` を開く。画面は 1 つで、`paramIds` を持つ部品だけが替えられる。
 
 ## 2. 2 つの使い方
 
@@ -17,17 +17,16 @@
 
 ### A. 改造できる回路図（BD-2・monica 型）
 
-- `readOnly` は省略（または `false`）にする。
 - `parts: ModPartSpec[]` の各要素で、`paramIds` に `src/nodes/params.rs` で定義した `advanced: true` のパラメータ `id` を並べる。
 - 凡例は `ModifyModal.tsx` が自動で「交換可（純正）」「改造済み」を出し、`values` が既定値から変わっているパーツは `modifiedParts[id]` が `true` になる（`.schem-part` が `.schem-part.is-mod` として橙色に変わる）。
 - パーツをタップすると、右（スマホでは下）の詳細カードに `title`・`description`・該当 `paramIds` を含むパーツ候補プリセット・`ParamSlider`・「このパーツを純正に戻す」が出る。
 - パーツの現在値バッジ（例: `18nF` やダイヤル値 `5.0`）を SVG 上に出すときは `props.values`・`props.specMap`・`props.presets` を読む。
 
-### B. 表示専用の回路図（Stella 型）
+### B. 解説だけの回路図（Stella 型）
 
-- `ProductSchematic` に `readOnly: true`・`legend: SchematicLegendItem[]`・必要なら未選択時の `hint` を設定する。
+- `ProductSchematic` に `legend: SchematicLegendItem[]`・必要なら未選択時の `hint` を設定する。
 - `parts` の各要素は `paramIds: []` とし、**`provenance`（出どころ区分）** と **`basis`（根拠の文章）** を書く。
-- 「回路図」ボタンから表示専用モードで開き、凡例は `legend` が使われ、スライダーやリセットボタンは表示されない。つまみの現在値バッジだけは SVG 上に出せる。
+- `paramIds` が空の部品には、スライダーやリセットボタンが表示されない。凡例は `legend` が使われる。改造できる部品と解説だけの部品を 1 枚に混ぜてもよい。つまみの現在値バッジだけは SVG 上に出せる。
 
 ## 3. 出どころの塗り分け（`PartProvenance`）
 
@@ -35,7 +34,7 @@
 
 - 現在 `PartProvenance` は `"rat" | "inferred" | "photo"` の 3 つであり、Stella（ProCo RAT を骨格とした推定回路）向けの名前になっている。
 - `web/src/style.css` の塗り分けスタイル（`.mod-legend-dot.prov-*`・`.mod-part-ref.prov-*`・`.mod-prov-tag.prov-*`・`.schem-part.is-prov-*`）も、この 3 種類だけが定義されている（`rat`: 青、`inferred`: 橙、`photo`: 緑）。
-- **骨格が RAT でない別のペダルで表示専用回路図を作るとき**は、`PartProvenance` の型と `web/src/style.css` の `prov-*` クラスを広げる（または汎用区分を追加する）必要がある。不要な範囲に手を出さないため、型と CSS を広げるかどうかは対象ペダルの作業の中で判断する。
+- **骨格が RAT でない別のペダルで出どころを塗り分けるとき**は、`PartProvenance` の型と `web/src/style.css` の `prov-*` クラスを広げる（または汎用区分を追加する）必要がある。不要な範囲に手を出さないため、型と CSS を広げるかどうかは対象ペダルの作業の中で判断する。
 
 ## 4. タップ操作・`basis`・`model.md` との整合
 
@@ -56,7 +55,7 @@
    npm --prefix web run typecheck
    npm --prefix web run build
    ```
-2. `./scripts/build.sh && ./target/release/vertfx serve` でサーバーを起動し、ブラウザで該当ペダルの詳細パネルから「回路図」（または「モディファイ」）を開く。
+2. `./scripts/build.sh && ./target/release/vertfx serve` でサーバーを起動し、ブラウザで該当ペダルの詳細パネルから「回路図」を開く。
 3. **PC 幅** と **スマホ幅（390px）** の両方で次を確かめる。
    - SVG が枠からはみ出さず、部品番号・定数・段のラベルが読めること。
    - すべての操作・解説対象（`parts`）をタップおよびキーボード操作で選択でき、説明と `basis`（または改造プリセット・スライダー）が正しく表示されること。

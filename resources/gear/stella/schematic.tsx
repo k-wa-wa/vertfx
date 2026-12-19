@@ -647,7 +647,6 @@ export function StellaSchematic(props: SchematicProps) {
 export const STELLA_SCHEMATIC: ProductSchematic = {
   parts: STELLA_PARTS,
   Diagram: StellaSchematic,
-  readOnly: true,
   legend: [
     { provenance: "rat", label: "RAT の回路図から" },
     { provenance: "inferred", label: "推定" },
