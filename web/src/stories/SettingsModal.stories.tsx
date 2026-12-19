@@ -387,6 +387,17 @@ export const UpdateAvailable: Story = {
   },
 };
 
+export const UpdatePreview: Story = {
+  ...UpdateAvailable,
+  name: "アップデート / PR の詳細",
+  play: async () => {
+    const body = within(document.body);
+    await userEvent.click(await body.findByRole("button", { name: /PR 24/ }));
+    const dialog = within(await body.findByRole("dialog", { name: "バージョンの詳細" }));
+    await dialog.findByText("UI 刷新");
+  },
+};
+
 export const UpdateRunning: Story = {
   name: "アップデート / 更新実行中",
   args: {
@@ -439,9 +450,9 @@ export const UpdateConfirmModal: Story = {
   },
   play: async () => {
     const body = within(document.body);
-    const updateBtn = await body.findByRole("button", { name: "更新" });
+    const updateBtn = await body.findByRole("button", { name: /master/ });
     await userEvent.click(updateBtn);
-    await body.findByText("更新して再起動する");
+    await body.findByText("インストールして再起動");
   },
 };
 

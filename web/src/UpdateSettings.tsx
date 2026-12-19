@@ -2,23 +2,21 @@ import {
   Alert,
   Button,
   Chip,
+  IconButton,
   ListItem,
-  ListRadioGroup,
-  ListRadioItem,
   ListSection,
   LoadingState,
   Modal,
   Spinner,
   Stack,
 } from "@nuage/ui";
-import { Check } from "lucide-react";
-import { useEffect, useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import {
   applySystemUpdate,
   checkSystemUpdates,
   dismissSystemRollback,
   fetchSystemState,
-  updateDeveloperSettings,
   type ChannelInfo,
   type SystemState,
 } from "./api";
@@ -31,7 +29,6 @@ export function formatTime(unixSecs: number): string {
   return new Date(unixSecs * 1000).toLocaleTimeString("ja-JP", {
     hour: "2-digit",
     minute: "2-digit",
-    second: "2-digit",
   });
 }
 
@@ -43,14 +40,29 @@ export function channelLabel(id: string, channels: ChannelInfo[]): string {
   return m ? `PR #${m[1]}` : id;
 }
 
-export function isSystemUpdateAvailable(system: SystemState | null): boolean {
-  if (!system) return false;
-  const selectedChannel = system.update.channels.find((c) => c.id === system.developer.channel);
-  if (!selectedChannel) return false;
-  return Boolean(
-    selectedChannel.commit !== system.current_commit ||
-      (system.current_toplevel != null && selectedChannel.toplevel !== system.current_toplevel),
+function isInstalled(system: SystemState, version: ChannelInfo): boolean {
+  return version.commit === system.current_commit &&
+    (system.current_toplevel == null || version.toplevel === system.current_toplevel);
+}
+
+function versionName(version: ChannelInfo): string {
+  return version.id.replace(/^pr-/, "PR ");
+}
+
+function buildInfo(version: ChannelInfo) {
+  const date = new Date(version.created_at);
+  return (
+    <>
+      <code title={version.commit}>{shortCommit(version.commit)}</code>
+      {Number.isFinite(date.getTime()) && ` · ${date.toLocaleDateString("ja-JP")}`}
+    </>
   );
+}
+
+export function isSystemUpdateAvailable(system: SystemState | null): boolean {
+  if (!system || system.update.check_error) return false;
+  const versions = system.update.channels;
+  return versions.some((v) => v.id === "master") && !versions.some((v) => isInstalled(system, v));
 }
 
 interface Props {
@@ -62,22 +74,47 @@ interface Props {
 
 export function UpdateSettings({ system, systemError, onRetrySystem, onSystemChange }: Props) {
   const [busy, setBusy] = useState(false);
-  const [checking, setChecking] = useState(false);
-  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(true);
+  const [selected, setSelected] = useState<ChannelInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const selectedChannelId = system?.developer.channel ?? "";
-  const channels = system?.update.channels ?? [];
-  const selectedChannel = channels.find((c) => c.id === selectedChannelId) ?? null;
-  const updatePhase = system?.update.status.state ?? "idle";
+  const updatePhase = system?.update.status.state;
   const isUpdating = updatePhase === "running" || updatePhase === "rebooting";
-  const isUpdateAvailable = isSystemUpdateAvailable(system);
+  const mounted = useRef(false);
+  const opened = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const handleCheck = useCallback(async () => {
+    setChecking(true);
+    setCheckError(null);
+    setError(null);
+    setSelected(null);
+    try {
+      const next = await checkSystemUpdates();
+      if (mounted.current) onSystemChange(next);
+    } catch (e) {
+      setCheckError(e instanceof Error ? e.message : String(e));
+      // check_error を反映させるため状態を再取得する
+      const snapshot = await fetchSystemState().catch(() => null);
+      if (snapshot && mounted.current) onSystemChange(snapshot);
+    } finally {
+      setChecking(false);
+    }
+  }, [onSystemChange]);
 
   useEffect(() => {
-    if (confirmOpen && (!selectedChannel || !isUpdateAvailable || isUpdating)) {
-      setConfirmOpen(false);
-    }
-  }, [confirmOpen, selectedChannel, isUpdateAvailable, isUpdating]);
+    if (!system || opened.current) return;
+    opened.current = true;
+    // 設定を行き来するたびに GitHub の取得枠を消費しない。
+    const lastCheck = system.update.last_checked_at;
+    const age = lastCheck == null ? Infinity : Date.now() / 1000 - lastCheck;
+    if (isUpdating || (age >= 0 && age < 300 && !system.update.checking)) setChecking(false);
+    else void handleCheck();
+  }, [system, isUpdating, handleCheck]);
 
   if (!system) {
     if (systemError) {
@@ -99,66 +136,25 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
     return <LoadingState fill message="システムの状態を読み込んでいる…" />;
   }
 
-  const hasChecked = system.update.last_checked_at != null;
-
-  // 「更新を確認」前でもいま選ばれているチャンネルが選択肢に出るようにする
-  const channelOptions: { id: string; label: string }[] = [
-    {
-      id: "master",
-      label: channels.find((c) => c.id === "master")?.label ?? "master",
-    },
-    ...channels
-      .filter((c) => c.id !== "master")
-      .map((c) => ({ id: c.id, label: c.label })),
-  ];
-  if (!channelOptions.some((o) => o.id === selectedChannelId)) {
-    channelOptions.push({
-      id: selectedChannelId,
-      label: channelLabel(selectedChannelId, channels),
-    });
-  }
-
-  const handleChannelChange = async (channel: string) => {
-    setBusy(true);
-    setError(null);
-    setConfirmOpen(false);
-    try {
-      const next = await updateDeveloperSettings({ channel });
-      onSystemChange(next);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleCheck = async () => {
-    setChecking(true);
-    setError(null);
-    setConfirmOpen(false);
-    try {
-      const next = await checkSystemUpdates();
-      onSystemChange(next);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      // check_error を反映させるため状態を再取得する
-      fetchSystemState().then(onSystemChange).catch(() => {});
-    } finally {
-      setChecking(false);
-    }
-  };
+  const channels = system.update.channels;
+  const installed = channels.find((v) => isInstalled(system, v));
+  const versions = channels.filter((v) => !isInstalled(system, v))
+    .sort((a, b) => Number(b.id === "master") - Number(a.id === "master"));
+  // 一覧の再取得で同じ PR のビルドが変わった場合は、再選択を求める。
+  const target = versions.find((v) => v.id === selected?.id &&
+    v.commit === selected.commit && v.toplevel === selected.toplevel);
 
   const handleApply = async () => {
-    if (!selectedChannel) return;
+    if (!target || isUpdating) return;
     setBusy(true);
     setError(null);
     try {
       const res = await applySystemUpdate({
-        channel: selectedChannel.id,
-        commit: selectedChannel.commit,
-        toplevel: selectedChannel.toplevel,
+        channel: target.id,
+        commit: target.commit,
+        toplevel: target.toplevel,
       });
-      setConfirmOpen(false);
+      setSelected(null);
       onSystemChange(res.system);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -183,14 +179,12 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
   const rollback = system.update.rollback;
   const updateStatus = system.update.status;
 
-  const statusFooterParts: string[] = [];
-  if (system.update.last_checked_at != null) {
-    statusFooterParts.push(`最終確認: ${formatTime(system.update.last_checked_at)}`);
-  }
-  if (!system.update.available && system.update.unavailable_reason) {
-    statusFooterParts.push(system.update.unavailable_reason);
-  }
-  const statusFooter = statusFooterParts.length > 0 ? statusFooterParts.join(" · ") : undefined;
+  const checkFailed = checkError ?? system.update.check_error;
+  const waiting = checking || system.update.checking;
+  const closeDetails = () => {
+    setSelected(null);
+    setError(null);
+  };
 
   return (
     <div className="settings-stack">
@@ -207,7 +201,7 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
         </Alert>
       )}
 
-      {error && (
+      {error && !target && (
         <Alert tone="warn">
           <div className="settings-alert-row">
             <span>{error}</span>
@@ -241,137 +235,125 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
         </Alert>
       )}
 
-      <ListSection title="本体の状態" footer={statusFooter}>
+      <ListSection title="現在のバージョン">
         <ListItem
-          title="現在のバージョン"
+          title={installed ? versionName(installed) : "vertfx"}
+          subtitle={installed?.pr_title}
           htmlTitle={system.current_commit}
           end={<code className="settings-commit">{shortCommit(system.current_commit)}</code>}
         />
-        <ListItem
-          title="最新のバージョン"
-          end={
-            selectedChannel ? (
-              <span className="settings-inline-actions">
-                <code className="settings-commit" title={selectedChannel.commit}>
-                  {shortCommit(selectedChannel.commit)}
-                </code>
-                {isUpdateAvailable ? (
-                  <Chip tone="accent">更新あり</Chip>
-                ) : (
-                  <Chip tone="success">最新</Chip>
-                )}
-              </span>
-            ) : hasChecked ? (
-              <span className="settings-muted-text">このチャンネルのビルドがまだ無い</span>
-            ) : (
-              <span className="settings-muted-text">未確認</span>
-            )
-          }
-        />
-        <div className="settings-list-action">
-          <Button
-            size="sm"
-            variant="secondary"
-            loading={checking}
-            disabled={busy || isUpdating}
-            onClick={() => void handleCheck()}
-          >
-            更新を確認
-          </Button>
-        </div>
       </ListSection>
 
-      {system.update.check_error && (
-        <Alert tone="warn">確認に失敗した: {system.update.check_error}</Alert>
+      {isUpdating && (
+        <ListSection>
+          <ListItem
+            title={updatePhase === "rebooting" ? "再起動中…" : "インストール中…"}
+            subtitle={updateStatus.message}
+            start={<Spinner size={16} />}
+          />
+        </ListSection>
       )}
 
-      {(updateStatus.state === "running" || updateStatus.state === "rebooting") && (
-        <Alert tone="accent">
-          <div className="settings-status-row">
-            <Spinner size={16} />
-            <div>
-              <div className="nui-alert-title">
-                {updateStatus.state === "rebooting" ? "再起動している…" : "更新を適用している…"}
-              </div>
-              <p>{updateStatus.message ?? "処理中"}</p>
-            </div>
-          </div>
+      {checkFailed && !waiting && !isUpdating && (
+        <Alert tone="warn">
+          <details className="update-error">
+            <summary>最新情報を取得できませんでした</summary>
+            {checkFailed}
+          </details>
         </Alert>
       )}
-
+      {!system.update.available && system.update.unavailable_reason && (
+        <Alert tone="warn">{system.update.unavailable_reason}</Alert>
+      )}
       {updateStatus.state === "failed" && updateStatus.error && (
         <Alert tone="warn" title="更新に失敗した（現在の環境のまま動作を続ける）">
           {updateStatus.error}
         </Alert>
       )}
 
-      {selectedChannel && isUpdateAvailable && !isUpdating && (
-        <Button
-          variant="primary"
-          block
-          disabled={busy || !system.update.available}
-          onClick={() => setConfirmOpen(true)}
+      {!isUpdating && (
+        <ListSection
+          className="update-versions"
+          title={
+            <>
+              <span>{checkFailed ? "前回取得したバージョン" : "インストール可能なバージョン"}</span>
+              <IconButton
+                label="バージョン一覧を更新"
+                icon={<RefreshCw size={16} />}
+                loading={waiting}
+                disabled={busy || waiting}
+                onClick={() => void handleCheck()}
+              />
+            </>
+          }
+          footer={!waiting && !checkFailed && system.update.last_checked_at != null
+            ? `最終確認 ${formatTime(system.update.last_checked_at)}`
+            : undefined}
         >
-          更新
-        </Button>
+          {waiting && versions.length === 0 ? (
+            <ListItem title="バージョンを確認中…" />
+          ) : versions.length === 0 ? (
+            <ListItem title={installed && !checkFailed ? "最新の状態です" : "候補がありません"} />
+          ) : versions.map((version) => (
+            <ListItem
+              key={version.id}
+              title={versionName(version)}
+              subtitle={
+                <>
+                  {version.pr_title && <>{version.pr_title}<br /></>}
+                  {buildInfo(version)}
+                </>
+              }
+              end={version.commit === system.current_commit ? (
+                <Chip>別ビルド</Chip>
+              ) : version.id === "master" && !checkFailed ? (
+                <Chip tone="accent">最新</Chip>
+              ) : undefined}
+              chevron
+              disabled={busy || waiting}
+              onClick={() => {
+                setError(null);
+                setSelected(version);
+              }}
+            />
+          ))}
+        </ListSection>
       )}
 
-      <ListRadioGroup
-        title="更新チャンネル"
-        footer="既定は master。開いている PR は「更新を確認」で一覧を取得する。"
-      >
-        {channelOptions.map((opt) => {
-          const checked = selectedChannelId === opt.id;
-          return (
-            <ListRadioItem
-              key={opt.id}
-              title={opt.label}
-              value={opt.id}
-              checked={checked}
-              disabled={busy || isUpdating}
-              end={checked ? <Check size={16} className="settings-check-icon" aria-hidden="true" /> : undefined}
-              onChange={() => void handleChannelChange(opt.id)}
-            />
-          );
-        })}
-      </ListRadioGroup>
-
       <Modal
-        open={confirmOpen && Boolean(selectedChannel) && isUpdateAvailable && !isUpdating}
-        onClose={() => setConfirmOpen(false)}
-        title="更新の確認"
+        open={Boolean(target) && !isUpdating && !waiting}
+        onClose={closeDetails}
+        title="バージョンの詳細"
         size="sm"
         elevated
         closeDisabled={busy}
         footer={
           <>
-            <Button variant="secondary" disabled={busy} onClick={() => setConfirmOpen(false)}>
+            <Button variant="secondary" disabled={busy} onClick={closeDetails}>
               キャンセル
             </Button>
             <Button
               variant="primary"
               loading={busy}
-              disabled={!system.update.available || !isUpdateAvailable || isUpdating}
+              disabled={!system.update.available}
               onClick={() => void handleApply()}
             >
-              更新して再起動する
+              インストールして再起動
             </Button>
           </>
         }
       >
-        {selectedChannel && (
+        {target && (
           <Stack gap="sm">
-            <p>
-              <strong>
-                {channelLabel(selectedChannel.id, channels)}（
-                {shortCommit(selectedChannel.commit)}）
-              </strong>
-              へ更新する。
-            </p>
-            <p className="settings-muted-text">
-              {shortCommit(system.current_commit)} → {shortCommit(selectedChannel.commit)}
-              。完了後に自動で再起動し、数十秒操作できなくなる。失敗した場合は元の環境のまま動き続ける。
-            </p>
+            <strong>{versionName(target)}</strong>
+            {target.pr_title && <p>{target.pr_title}</p>}
+            <p className="settings-muted-text">{buildInfo(target)}</p>
+            {checkFailed && <Alert tone="warn">前回取得したバージョンです。</Alert>}
+            {target.commit === system.current_commit && <p>現在と同じコミットの別ビルドです。</p>}
+            {!system.update.available && (
+              <Alert tone="warn">{system.update.unavailable_reason ?? "インストールできません"}</Alert>
+            )}
+            {error && <Alert tone="warn">{error}</Alert>}
           </Stack>
         )}
       </Modal>
