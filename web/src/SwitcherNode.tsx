@@ -1,7 +1,8 @@
-import { memo, useContext, useRef } from "react";
+import { memo, useContext } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import type { GraphNode, Product } from "./api";
 import { ConnectGuideContext, type PedalFlowNode, type PedalNodeData } from "./PedalNode";
+import { useLongPress } from "./useLongPress";
 import "./switcher.css";
 
 /** ループの数（サーバーの rig::LOOPS と同じ） */
@@ -14,9 +15,6 @@ export interface SwitcherData extends PedalNodeData {
   /** ループを踏む（param は loop1..loop4、v は 0 か 1） */
   onParam?: (id: string, param: string, v: number) => void;
 }
-
-const LONG_PRESS_MS = 450;
-const LONG_PRESS_SLOP_PX = 8;
 
 /** 端子の横の位置（%）。ループ l（0 始まり）の列の真ん中を挟んで SEND と RETURN を並べる */
 function jackLeft(l: number, ret: boolean): string {
@@ -46,48 +44,7 @@ function SwitcherBox({
   handleClass,
   preview = false,
 }: SwitcherBoxProps) {
-  const press = useRef<{ timer: number; x: number; y: number } | null>(null);
-  const longPressed = useRef(false);
-  const cancelPress = () => {
-    if (press.current) clearTimeout(press.current.timer);
-    press.current = null;
-  };
-
-  const pointerHandlers = !onLongPress
-    ? {}
-    : {
-        onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
-          const t = e.target as Element;
-          if (!e.isPrimary || t.closest(".react-flow__handle")) return;
-          cancelPress();
-          longPressed.current = false;
-          press.current = {
-            x: e.clientX,
-            y: e.clientY,
-            timer: window.setTimeout(() => {
-              press.current = null;
-              longPressed.current = true;
-              onLongPress?.(node.id);
-            }, LONG_PRESS_MS),
-          };
-        },
-        onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
-          const p = press.current;
-          if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > LONG_PRESS_SLOP_PX) {
-            cancelPress();
-          }
-        },
-        onPointerUp: cancelPress,
-        onPointerCancel: cancelPress,
-        onClickCapture: (e: React.MouseEvent<HTMLDivElement>) => {
-          // キーボードからの操作（detail が 0）は、長押しの後でも通す
-          if (longPressed.current && e.detail !== 0) {
-            longPressed.current = false;
-            e.stopPropagation();
-          }
-        },
-        onContextMenu: (e: React.MouseEvent<HTMLDivElement>) => e.preventDefault(),
-      };
+  const pointerHandlers = useLongPress(onLongPress && (() => onLongPress(node.id)));
 
   return (
     <div
@@ -205,7 +162,7 @@ export const SwitcherPreview = memo(function SwitcherPreview({ product }: { prod
 /**
  * ループスイッチャー。小型の 4 ループのルーパー（黒いアルミの箱に、ループごとの LED とフットスイッチ）をデフォルメした形。
  * IN は左、OUT は右、ループごとの SEND と RETURN は上の辺に並ぶ。
- * 箱のタップでは何もしない（ループごとのフットスイッチで切り替える）。フットスイッチの上も含めて、長押しで面板を開く
+ * ループはフットスイッチで切り替え、長押しで面板を開く
  */
 export const SwitcherNode = memo(function SwitcherNode({ data, selected }: NodeProps<PedalFlowNode>) {
   const d = data as SwitcherData;

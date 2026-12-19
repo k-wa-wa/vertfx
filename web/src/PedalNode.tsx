@@ -6,6 +6,7 @@ import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type { DeviceInfo, GraphNode, KnobTicks, ParamSpec, Product, Status } from "./api";
 import { getAmpSkin, getCabSkin, getGearDisplayName, getGearNameParts } from "./gearLooks";
 import { fmtParamValue, fromNorm, formatInputPort, formatOutputPort, genreToneClass, parsePort, toNorm } from "./params";
+import { useLongPress } from "./useLongPress";
 
 /**
  * 接続中（ドラッグ・差し替え・タップでつなぐ）の端子の案内。
@@ -91,10 +92,6 @@ function ioView(node: GraphNode, live: NodeLive) {
     listening: isBrowser && live.listeningOutId === node.id,
   };
 }
-
-/** 長押しとみなす時間と、指が動いてもよい距離 */
-const LONG_PRESS_MS = 450;
-const LONG_PRESS_SLOP_PX = 8;
 
 export type PedalFlowNode = Node<PedalNodeData, "pedal">;
 
@@ -420,50 +417,7 @@ function PedalBox({
 
   const ledTitle = isEffect ? (node.bypass ? "OFF" : "ON") : ledOn ? "有効" : "停止";
 
-  // 長押し: 指を置いたまま動かさなければ面板を開く（動かしたらドラッグとして扱い、開かない）
-  const press = useRef<{ timer: number; x: number; y: number } | null>(null);
-  // 長押しやドラッグの後は、指を離したときのクリックをタップ（ON/OFF など）として扱わない
-  const suppressClick = useRef(false);
-  const cancelPress = () => {
-    if (press.current) clearTimeout(press.current.timer);
-    press.current = null;
-  };
-
-  const pointerHandlers = !onLongPress
-    ? {}
-    : {
-        onPointerDownCapture: (e: React.PointerEvent<HTMLDivElement>) => {
-          if (!e.isPrimary) return;
-          cancelPress();
-          suppressClick.current = false;
-          if ((e.target as Element).closest(".react-flow__handle, .nodrag")) return;
-          press.current = {
-            x: e.clientX,
-            y: e.clientY,
-            timer: window.setTimeout(() => {
-              press.current = null;
-              suppressClick.current = true;
-              onLongPress?.(node.id);
-            }, LONG_PRESS_MS),
-          };
-        },
-        onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
-          const p = press.current;
-          if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > LONG_PRESS_SLOP_PX) {
-            suppressClick.current = true;
-            cancelPress();
-          }
-        },
-        onPointerUp: cancelPress,
-        onPointerCancel: cancelPress,
-        onClickCapture: (e: React.MouseEvent<HTMLDivElement>) => {
-          if (suppressClick.current && e.detail !== 0) {
-            suppressClick.current = false;
-            e.stopPropagation();
-          }
-        },
-        onContextMenu: (e: React.MouseEvent<HTMLDivElement>) => e.preventDefault(),
-      };
+  const pointerHandlers = useLongPress(onLongPress && (() => onLongPress(node.id)));
 
   return (
     <div

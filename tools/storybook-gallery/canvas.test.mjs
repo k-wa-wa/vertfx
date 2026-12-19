@@ -157,9 +157,6 @@ for (const touch of [false, true]) {
     await tap(page.locator(".fit-view-button"));
     await page.waitForFunction(value => document.querySelector(".react-flow__viewport").style.transform === value, initial);
 
-    await stroke(await head(), 0, 0);
-    await tap(close);
-    await close.waitFor({ state: "hidden" });
     await stroke(await head(), 0, 0, () => close.waitFor());
     await tap(close);
     await close.waitFor({ state: "hidden" });
@@ -220,7 +217,7 @@ for (const touch of [false, true]) {
     await page.waitForFunction(w => document.querySelector(".product-ts808").getBoundingClientRect().width > w + 1, width);
 
     // 面板のゴミ箱のアイコンで機材を消すと、面板も閉じる。
-    await stroke(await head(), 0, 0);
+    await stroke(await head(), 0, 0, () => close.waitFor());
     await tap(page.getByRole("button", { name: "エフェクトを削除" }));
     await pedal.waitFor({ state: "detached" });
     await close.waitFor({ state: "hidden" });

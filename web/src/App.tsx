@@ -721,24 +721,6 @@ export function FlowWorkspace({
     modProduct && (getSchematic(modProduct.id) || modProduct.params.some((p) => p.advanced)),
   );
 
-  // タップ: エフェクトは ON/OFF、WAV の入力は再生/停止、ブラウザ出力は「この端末で聴く」の切り替え
-  const handleNodeTap = useCallback(
-    (id: string) => {
-      const n = graph.nodes.find((x) => x.id === id);
-      if (!n) return;
-      if (n.kind === "input") {
-        if (n.port === "wav") onPlayInput(id, !status?.node_meters?.[id]?.playing);
-      } else if (n.kind === "output") {
-        if (n.port === "browser") onListenOutput(id);
-      } else if (n.kind === "switcher") {
-        // ループはフットスイッチで切り替える。箱のタップでは何もしない
-      } else {
-        onSend({ t: "node_bypass", id, on: !n.bypass });
-      }
-    },
-    [graph.nodes, onListenOutput, onPlayInput, onSend, status],
-  );
-
   return (
     <>
       <TopBar
@@ -774,13 +756,10 @@ export function FlowWorkspace({
                   updateConnectionClickStart(null);
                   return;
                 }
-                if (placing) return;
-                const target = e.target as Element;
-                if (target.closest(".is-pedal") && !target.closest(".pedal-footswitch")) {
-                  openInspector(node.id);
-                  return;
+                // タップで動くのはフットスイッチだけ。面板は長押しで開く
+                if ((e.target as Element).closest(".pedal-footswitch")) {
+                  onSend({ t: "node_bypass", id: node.id, on: !node.data.node.bypass });
                 }
-                handleNodeTap(node.id);
               }}
               onEdgeClick={(e, edge) => {
                 if (clickStartHandle) updateConnectionClickStart(null);
