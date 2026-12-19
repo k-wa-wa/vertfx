@@ -148,9 +148,7 @@ export function InspectorPanel({
   const switchParams = (product?.params ?? []).filter((p) => p.display === "switch");
   // 入出力とスイッチャーは箱ごとの ON / OFF（バイパス）を持たない
   const hasBypass = isEffect && node.kind !== "switcher" && !node.missing;
-  const advancedParams = (product?.params ?? []).filter((p) => p.advanced);
-  const hasSchematic = Boolean(product && getSchematic(product.id));
-  const canOpenMod = !node.missing && (hasSchematic || advancedParams.length > 0);
+  const hasSchematic = !node.missing && Boolean(product && getSchematic(product.id));
   const { normalPresets } = useMemo(
     () => partitionPresets(product?.presets, specMap),
     [product?.presets, specMap],
@@ -531,14 +529,14 @@ export function InspectorPanel({
 
         {/* 削除は取り消せないので、閉じるボタンから離して下端の右に置く */}
         <section className="inspector-footer">
-          {canOpenMod && (
+          {hasSchematic && (
             <Button
               variant="secondary"
               className={modCount > 0 ? "mod-open-btn has-mod" : "mod-open-btn"}
               onClick={() => onOpenMod(node.id)}
             >
               <span className="mod-open-label">
-                <span>{hasSchematic ? "回路図" : "モディファイ"}</span>
+                <span>回路図</span>
                 {modCount > 0 && <Chip tone="blocked">MOD {modCount}</Chip>}
               </span>
             </Button>

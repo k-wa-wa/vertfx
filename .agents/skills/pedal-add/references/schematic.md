@@ -9,7 +9,7 @@
   - `web/tsconfig.json` の `"include"` に `"../resources/gear/*/schematic.tsx"` が入っており、`@web/*`（`web/src/*`）と `@gear/*`（`resources/gear/*`）のパスエイリアスが使える。
 - **公開する定数:** `web/src/schematics/types.ts` の `ProductSchematic` 型に合う定数（例: `export const <ID>_SCHEMATIC: ProductSchematic = ...`）を export する。
 - **登録:** `web/src/schematics/index.ts` に import を足し、`SCHEMATICS` マップに `<id>: <ID>_SCHEMATIC` を登録する。
-  - `web/src/InspectorPanel.tsx` が `getSchematic(product.id)` を参照し、登録されていれば詳細パネルに「回路図」ボタンを出して `web/src/ModifyModal.tsx` を開く。画面は 1 つで、`paramIds` を持つ部品だけが替えられる。
+  - `web/src/InspectorPanel.tsx` が `getSchematic(product.id)` を参照し、登録されていれば詳細パネルに「回路図」ボタンを出して `web/src/ModifyModal.tsx` を開く。画面は 1 つで、`paramIds` を持つ部品だけが替えられる。`advanced: true` のパラメータは、どれかの部品の `paramIds` に入れないと画面から触れない。
 
 ## 2. 2 つの使い方
 

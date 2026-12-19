@@ -287,24 +287,21 @@ export const FootswitchAndInspector: Story = {
   },
 };
 
-export const TouchingAmpKeepsSound: Story = {
-  name: "アンプは触れても音が切れず、長押しで面板から切る",
+export const AmpPowerLamp: Story = {
+  name: "アンプは電源ランプで ON/OFF し、本体に触れただけでは切れない",
   args: {
     onSend: fn(),
   },
   play: async ({ args, canvasElement }) => {
-    const amp = await waitFor(() => {
-      const el = canvasElement.querySelector<HTMLElement>(".is-amp .pedal-node-head");
-      if (!el) throw new Error("アンプが見つからない");
-      return el;
-    });
-    await userEvent.click(amp);
-    const panel = await openPanel(canvasElement, ".is-amp");
-    const power = within(panel).getByRole("button", { name: /の電源$/ });
-    await expect(power).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(power);
-    await expect(args.onSend).toHaveBeenCalledTimes(1);
+    const canvas = within(canvasElement);
+    const lamp = await canvas.findByRole("button", { name: /^Deluxe Reverb.* ON\/OFF$/ });
+    await userEvent.click(canvasElement.querySelector(".is-amp .pedal-node-title")!);
+    await expect(lamp).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(lamp);
     await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "amp1", on: true });
+    await expect(lamp).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(lamp);
+    await expect(lamp).toHaveAttribute("aria-pressed", "true");
   },
 };
 

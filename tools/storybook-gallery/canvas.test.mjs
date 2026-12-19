@@ -66,15 +66,17 @@ async function point(locator, x = 0.5, y = 0.5) {
 async function gestures(page, touch) {
   const cdp = await page.context().newCDPSession(page);
   const send = (type, ...touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
-  async function stroke({ x, y }, dx, dy, whileDown) {
+  async function stroke({ x, y }, dx, dy, whileDown, beforeMove) {
     if (touch) {
       await send("touchStart", { x, y });
+      await beforeMove?.();
       for (let i = 1; i <= 10 && (dx || dy); i++) {
         await send("touchMove", { x: x + dx * i / 10, y: y + dy * i / 10 });
       }
     } else {
       await page.mouse.move(x, y);
       await page.mouse.down();
+      await beforeMove?.();
       if (dx || dy) await page.mouse.move(x + dx, y + dy, { steps: 10 });
     }
     await whileDown?.();
@@ -221,6 +223,28 @@ for (const touch of [false, true]) {
     await tap(page.getByRole("button", { name: "エフェクトを削除" }));
     await pedal.waitFor({ state: "detached" });
     await close.waitFor({ state: "hidden" });
+
+    // 長押しで面板を開いたまま右下へ動かしても、消さずに動かすだけにする。
+    const switcher = page.locator(".switcher-node");
+    const trash = page.locator(".trash-zone");
+    const toTrash = async (beforeMove) => {
+      const grip = await point(page.locator(".switcher-title"));
+      const goal = await point(trash);
+      await stroke(grip, goal.x - grip.x, goal.y - grip.y, undefined, beforeMove);
+    };
+    await tap(page.locator(".fit-view-button"));
+    await delay(400);
+    const placed = await point(switcher);
+    await toTrash(() => close.waitFor());
+    const carried = await point(switcher);
+    assert.ok(Math.hypot(carried.x - placed.x, carried.y - placed.y) > 20, "面板を開いたまま動かせない");
+    await tap(close);
+    await close.waitFor({ state: "hidden" });
+    // 面板を開いていなければ、右下のゴミ箱へ引いて消せる。
+    await tap(page.locator(".fit-view-button"));
+    await delay(400);
+    await toTrash();
+    await switcher.waitFor({ state: "detached" });
     assert.deepEqual(errors, []);
   });
 }

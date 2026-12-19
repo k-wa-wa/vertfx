@@ -22,12 +22,15 @@ export interface ConnectGuide {
   origin: ConnectOrigin | null;
   /** 割り込み挿入でケーブルの上に重なっているドラッグ中のノード id */
   insertNodeId: string | null;
+  /** ゴミ箱の上に重なっているドラッグ中のノード id */
+  deleteNodeId: string | null;
   handleClass: (nodeId: string, handleId: string | null, handleType: "source" | "target") => string;
 }
 
 export const ConnectGuideContext = createContext<ConnectGuide>({
   origin: null,
   insertNodeId: null,
+  deleteNodeId: null,
   handleClass: () => "",
 });
 
@@ -322,6 +325,7 @@ interface PedalBoxProps extends Pick<PedalNodeData, "onParam" | "onDraggingParam
   product?: Product;
   selected?: boolean;
   isInsertReady?: boolean;
+  isDeleteTarget?: boolean;
   inHandleClass?: string;
   outHandleClass?: string;
   debug?: boolean;
@@ -351,6 +355,7 @@ function PedalBox({
   product,
   selected = false,
   isInsertReady = false,
+  isDeleteTarget = false,
   inHandleClass = "",
   outHandleClass = "",
   debug = false,
@@ -417,6 +422,25 @@ function PedalBox({
 
   const ledTitle = isEffect ? (node.bypass ? "OFF" : "ON") : ledOn ? "有効" : "停止";
 
+  // ON/OFF のスイッチ。ペダルは踏む部分、アンプとキャビは電源ランプに付ける（切り替えは App の onNodeClick）
+  const powerProps: (React.HTMLAttributes<HTMLElement> & { "data-power": true }) | undefined =
+    onParam && isEffect && !isMissing
+      ? {
+          "data-power": true,
+          role: "button",
+          tabIndex: 0,
+          "aria-label": `${title} ON/OFF`,
+          "aria-pressed": !node.bypass,
+          onKeyDown: (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              e.stopPropagation();
+              if (!e.repeat) e.currentTarget.click();
+            }
+          },
+        }
+      : undefined;
+
   const pointerHandlers = useLongPress(onLongPress && (() => onLongPress(node.id)));
 
   return (
@@ -434,6 +458,7 @@ function PedalBox({
         node.bypass && isEffect ? "is-bypass" : "",
         isMissing ? "is-missing" : "",
         isInsertReady ? "is-insert-ready" : "",
+        isDeleteTarget ? "is-delete-target" : "",
         selected ? "is-selected" : "",
       ]
         .filter(Boolean)
@@ -462,6 +487,7 @@ function PedalBox({
         <span
           className={`node-led ${ledOn ? "on" : ""} ${isInput || isOutput ? "io" : ""}`}
           title={ledTitle}
+          {...(isPedal ? undefined : powerProps)}
         />
         <span className="pedal-node-title">{isInput ? "INPUT" : isOutput ? "OUTPUT" : headLabel}</span>
         {/* 計測値で出し入れせず、いつも置いておく（iOS でタップが効かなくなるのを防ぐ） */}
@@ -558,18 +584,8 @@ function PedalBox({
               )}
             </div>
             <div
-              className={!onParam ? "pedal-footswitch" : "pedal-footswitch is-active"}
-              role={!onParam ? undefined : "button"}
-              tabIndex={!onParam ? undefined : 0}
-              aria-label={!onParam ? undefined : title + " ON/OFF"}
-              aria-pressed={onParam ? !node.bypass : undefined}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  if (!e.repeat) e.currentTarget.click();
-                }
-              }}
+              className={powerProps ? "pedal-footswitch is-active" : "pedal-footswitch"}
+              {...powerProps}
             >
               <div className="pedal-footswitch-cap" />
             </div>
@@ -675,6 +691,7 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
       product={product}
       selected={selected}
       isInsertReady={guide.insertNodeId === node.id}
+      isDeleteTarget={guide.deleteNodeId === node.id}
       inHandleClass={guide.handleClass(node.id, null, "target")}
       outHandleClass={guide.handleClass(node.id, null, "source")}
       debug={live.debug}

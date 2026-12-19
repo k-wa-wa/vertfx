@@ -40,7 +40,7 @@
     transparent 100%
   );
 
-  /* ノードエディタ専用変数（欠損・キャンバス補助用） */
+  /* ノードエディタ専用変数（欠損・削除対象・キャンバス補助用） */
   --surface: #171d24;
   --danger: #ff453a;
 }
@@ -343,6 +343,18 @@
     0 0 22px rgba(52, 199, 89, 0.55);
 }
 
+.pedal-node.is-delete-target,
+.pedal-node.is-pedal.is-delete-target,
+.pedal-node.is-amp.is-delete-target,
+.pedal-node.is-cab.is-delete-target {
+  opacity: 0.55;
+  outline: 3px solid var(--danger);
+  outline-offset: 3px;
+  box-shadow:
+    0 0 0 4px rgba(255, 69, 58, 0.3),
+    0 0 22px rgba(255, 69, 58, 0.65);
+}
+
 .pedal-node-head {
   display: flex;
   align-items: center;
@@ -371,6 +383,19 @@
 .node-led.io.on {
   background: var(--success);
   box-shadow: 0 0 8px var(--success);
+}
+
+/* 電源ランプのスイッチ。ランプは小さいので、まわりまで押せるようにする */
+.node-led[data-power] {
+  position: relative;
+  cursor: pointer;
+}
+
+.node-led[data-power]::after {
+  content: "";
+  position: absolute;
+  /* 下はアンプのつまみに被らない所まで */
+  inset: -24px -20px -14px;
 }
 
 .pedal-node-title {
@@ -1685,7 +1710,50 @@
   transition: none;
 }
 
-/* ---------------------------------------------------------------- 追加ボタン（FAB） */
+/* ---------------------------------------------------------------- 追加ボタン（FAB）・ゴミ箱 */
+.trash-zone {
+  position: absolute;
+  right: calc(14px + env(safe-area-inset-right));
+  bottom: calc(92px + env(safe-area-inset-bottom));
+  z-index: 28;
+  width: 68px;
+  height: 68px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.trash-zone.is-visible {
+  opacity: 1;
+}
+
+.trash-zone-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 16px;
+  border: 2px dashed rgba(255, 130, 122, 0.65);
+  background: rgba(34, 20, 22, 0.92);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: #ffc5c1;
+  transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.trash-zone.is-over .trash-zone-inner {
+  transform: scale(1.1);
+  border-style: solid;
+  border-color: #ff6961;
+  background: rgba(132, 24, 22, 0.96);
+  color: #fff;
+  box-shadow:
+    0 0 0 4px rgba(255, 69, 58, 0.28),
+    0 12px 30px rgba(255, 69, 58, 0.45);
+}
+
 .fab-add {
   background: var(--accent);
   color: #001326;

@@ -28,6 +28,7 @@ interface SwitcherBoxProps {
   onParam?: (id: string, param: string, v: number) => void;
   onLongPress?: (id: string) => void;
   selected?: boolean;
+  isDeleteTarget?: boolean;
   handleClass?: (handleId: string, handleType: "source" | "target") => string;
   preview?: boolean;
 }
@@ -41,6 +42,7 @@ function SwitcherBox({
   onParam,
   onLongPress,
   selected = false,
+  isDeleteTarget = false,
   handleClass,
   preview = false,
 }: SwitcherBoxProps) {
@@ -49,7 +51,7 @@ function SwitcherBox({
   return (
     <div
       {...pointerHandlers}
-      className={`switcher-node ${selected ? "is-selected" : ""}`}
+      className={`switcher-node ${isDeleteTarget ? "is-delete-target" : ""} ${selected ? "is-selected" : ""}`}
     >
       {!preview && (
         <>
@@ -176,6 +178,7 @@ export const SwitcherNode = memo(function SwitcherNode({ data, selected }: NodeP
       onParam={d.onParam}
       onLongPress={d.onLongPress}
       selected={selected}
+      isDeleteTarget={guide.deleteNodeId === node.id}
       handleClass={(id, type) => guide.handleClass(node.id, id, type)}
     />
   );

@@ -28,6 +28,15 @@
   outline-offset: 3px;
 }
 
+.switcher-node.is-delete-target {
+  opacity: 0.55;
+  outline: 3px solid var(--danger);
+  outline-offset: 3px;
+  box-shadow:
+    0 0 0 4px rgba(255, 69, 58, 0.3),
+    0 0 22px rgba(255, 69, 58, 0.65);
+}
+
 /* 上の辺の端子（SEND・RETURN）。React Flow の Top の位置に、横の位置だけ足す */
 .react-flow .pedal-handle.switcher-jack {
   top: 0;
