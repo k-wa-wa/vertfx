@@ -24,7 +24,7 @@
 
 ### B. 解説だけの回路図（Stella 型）
 
-- `ProductSchematic` に `legend: SchematicLegendItem[]`・必要なら未選択時の `hint` を設定する。
+- `ProductSchematic` に `legend: SchematicLegendItem[]` を設定する。
 - `parts` の各要素は `paramIds: []` とし、**`provenance`（出どころ区分）** と **`basis`（根拠の文章）** を書く。
 - `paramIds` が空の部品には、スライダーやリセットボタンが表示されない。凡例は `legend` が使われる。改造できる部品と解説だけの部品を 1 枚に混ぜてもよい。つまみの現在値バッジだけは SVG 上に出せる。
 

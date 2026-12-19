@@ -138,11 +138,14 @@ fn main() -> Result<()> {
             sets,
         } => app::bench(seconds, &irs, &nams, &sets),
         Cmd::Devices => {
-            for d in list_devices() {
+            for d in list_devices(None) {
                 println!(
                     "{}\t{}\t入力 {}・出力 {}",
                     d.id, d.label, d.inputs, d.outputs
                 );
+                for a in &d.aliases {
+                    println!("\t同じ機器: {a}");
+                }
             }
             Ok(())
         }

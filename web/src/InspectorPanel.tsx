@@ -99,11 +99,6 @@ function PortSelect({
   );
 }
 
-function fmtPeak(db: number | undefined): string {
-  if (db === undefined || !Number.isFinite(db) || db <= -90) return "-∞ dBFS";
-  return `${db.toFixed(1)} dBFS`;
-}
-
 export function InspectorPanel({
   node,
   product,
@@ -175,6 +170,13 @@ export function InspectorPanel({
 
   const meter = status?.node_meters?.[node.id];
   const noInterface = state.interface === "none";
+  const underruns = status?.input_underruns ?? 0;
+  const ampFailures = status?.amp_failures ?? 0;
+  const outputWarnings: string[] = [];
+  if (meter?.limiter_db !== undefined && meter.limiter_db < -0.1) {
+    outputWarnings.push(`リミッター ${meter.limiter_db.toFixed(1)} dB`);
+  }
+  if (ampFailures > 0) outputWarnings.push(`アンプ未収束 ${ampFailures}`);
   const isWav = node.port === "wav";
   const isBrowserOut = node.port === "browser";
   const listeningThis = listeningOutId === node.id;
@@ -210,7 +212,6 @@ export function InspectorPanel({
       aria-label={`${title} の操作パネル`}
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="inspector-grabber" aria-hidden="true" />
       <div className="inspector-head">
         {hasBypass && (
           <button
@@ -365,22 +366,22 @@ export function InspectorPanel({
                   )}
                 </div>
               ) : (
-                <p className="note">
-                  {devUnavailable
-                    ? `このインターフェースを開けていないため、無音になる（接続すると自動で開き直す）。${state.interface_error ? ` 理由: ${state.interface_error}` : ""}`
-                    : `${formatInputPort(node.port, undefined, state.devices)} を処理している。`}
-                  {!noInterface && status && (status.input_underruns ?? 0) > 0
-                    ? `（入力の途切れ: ${status.input_underruns} サンプル）`
-                    : ""}
-                </p>
+                <>
+                  {devUnavailable && (
+                    <p className="note">
+                      このインターフェースを開けていないため、無音になる（接続すると自動で開き直す）。
+                      {state.interface_error ? ` 理由: ${state.interface_error}` : ""}
+                    </p>
+                  )}
+                  {!noInterface && underruns > 0 && (
+                    <div className="meters">入力の途切れ {underruns} サンプル</div>
+                  )}
+                </>
               )}
 
-              {meter && (
+              {meter && isWav && sample && (
                 <div className="meters">
-                  入力ピーク {fmtPeak(meter.peak_db)}
-                  {isWav && sample
-                    ? ` · 位置 ${fmtTime(position)} / ${fmtTime(sample.duration)}`
-                    : ""}
+                  位置 {fmtTime(position)} / {fmtTime(sample.duration)}
                 </div>
               )}
             </section>
@@ -449,23 +450,16 @@ export function InspectorPanel({
                   </p>
                 </div>
               ) : (
-                <p className="note">
-                  {devUnavailable
-                    ? `このインターフェースを開けていないため、音は出ない（接続すると自動で開き直す）。${state.interface_error ? ` 理由: ${state.interface_error}` : ""}`
-                    : `音は ${formatOutputPort(node.port, state.devices)} から出る。`}
-                </p>
+                devUnavailable && (
+                  <p className="note">
+                    このインターフェースを開けていないため、音は出ない（接続すると自動で開き直す）。
+                    {state.interface_error ? ` 理由: ${state.interface_error}` : ""}
+                  </p>
+                )
               )}
 
-              {(meter || (status && status.amp_failures > 0)) && (
-                <div className="meters">
-                  {meter ? `出力ピーク ${fmtPeak(meter.peak_db)}` : ""}
-                  {meter?.limiter_db !== undefined && meter.limiter_db < -0.1
-                    ? `${meter ? " · " : ""}リミッター ${meter.limiter_db.toFixed(1)} dB`
-                    : ""}
-                  {status && status.amp_failures > 0
-                    ? `${meter ? " · " : ""}アンプ未収束 ${status.amp_failures}`
-                    : ""}
-                </div>
+              {outputWarnings.length > 0 && (
+                <div className="meters">{outputWarnings.join(" · ")}</div>
               )}
             </section>
           </>
