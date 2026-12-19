@@ -227,3 +227,84 @@ for (const touch of [false, true]) {
     assert.deepEqual(errors, []);
   });
 }
+
+test("通常の動きで面板の切り替え・閉じる途中の再選択・連続 Esc を検査する", async t => {
+  const url = await startServer(t);
+  const { browser } = await launchResolvedChromium();
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    reducedMotion: "no-preference",
+  });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.goto(url);
+  const { stroke } = await gestures(page, false);
+  const panel = page.locator(".inspector");
+  const close = page.getByRole("button", { name: "パネルを閉じる" });
+  const loop = page.locator(".switcher-foot").first();
+  await loop.waitFor();
+
+  for (const closing of [false, true]) {
+    await stroke(await point(loop), 0, 0, () => close.waitFor());
+    await panel.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    // 160ms の間に通信を挟まず、各クリックの描画だけを待つ。
+    const result = await panel.evaluate(async (el, closing) => {
+      const body = el.querySelector(".inspector-body");
+      if (closing) {
+        el.querySelector('[aria-label="パネルを閉じる"]').click();
+        await Promise.resolve();
+      }
+      const state = el.parentElement.dataset.state;
+      const pointerEvents = getComputedStyle(el).pointerEvents;
+      document.querySelector(".product-ts808 .pedal-node-head").click();
+      await Promise.resolve();
+      return {
+        state, pointerEvents, samePanel: el.isConnected, oldBody: body.isConnected,
+        animations: el.getAnimations().length,
+      };
+    }, closing);
+    assert.equal(result.state, closing ? "exiting" : "open");
+    if (closing) {
+      assert.equal(result.pointerEvents, "none");
+    } else {
+      assert.ok(result.samePanel, "機材の切り替えで面板の外枠が作り直された");
+      assert.equal(result.animations, 0, "機材の切り替えで面板が入り直した");
+    }
+    assert.equal(result.oldBody, false);
+    await page.getByRole("complementary", { name: "TS808 の操作パネル" }).waitFor();
+    await close.click();
+    await panel.waitFor({ state: "detached" });
+  }
+
+  await page.getByRole("button", { name: "設定" }).click();
+  await page.getByRole("button", { name: /^Wi-Fi/ }).click();
+  await page.getByLabel("Wi-Fi モード").selectOption("ap");
+  await page.getByRole("dialog", { name: "アクセスポイントに切り替える？" }).waitFor();
+  const result = await page.evaluate(async () => {
+    const settings = document.querySelector(".settings-overlay");
+    const wifi = document.querySelector('[data-elevated="true"]');
+    const escape = () => !window.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "Escape", cancelable: true,
+    }));
+    const closedWifi = escape();
+    await Promise.resolve();
+    const wifiState = wifi.dataset.state;
+    const settingsRole = settings.getAttribute("role");
+    const closedSettings = escape();
+    await Promise.resolve();
+    return {
+      closedWifi, wifiState, settingsRole, closedSettings,
+      state: settings.parentElement.dataset.state,
+      role: settings.getAttribute("role"), modal: settings.getAttribute("aria-modal"),
+      handledAgain: escape(),
+    };
+  });
+  assert.deepEqual(result, {
+    closedWifi: true, wifiState: "exiting", settingsRole: "dialog", closedSettings: true,
+    state: "exiting", role: null, modal: null, handledAgain: false,
+  });
+  await page.locator(".settings-overlay, .nui-modal-backdrop").first().waitFor({ state: "detached" });
+  assert.deepEqual(errors, []);
+});

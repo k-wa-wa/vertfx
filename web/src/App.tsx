@@ -885,7 +885,6 @@ export function FlowWorkspace({
         <Presence>
           {selectedNode && (
             <InspectorPanel
-              key={selectedNode.id}
               node={selectedNode}
               product={selectedProduct}
               state={state}

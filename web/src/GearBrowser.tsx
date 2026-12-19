@@ -135,7 +135,9 @@ function ProductTile({
 export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props) {
   const [query, setQuery] = useState("");
   const [activeGroupPrefix, setActiveGroupPrefix] = useState<string | null>(null);
-  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLDivElement | null>(null);
+  const shelfRef = useRef<HTMLDivElement | null>(null);
+  const savedShelfScroll = useRef(0);
 
   const availableProducts = useMemo(() => {
     return catalog.products.filter((p) => {
@@ -206,8 +208,15 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
   const trimmedQuery = query.trim().toLowerCase();
 
   useLayoutEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [trimmedQuery]);
+    if (searchRef.current) searchRef.current.scrollTop = 0;
+    // 検索を消すと棚が再生成されるため、グループから戻る前にスクロール位置を復元する。
+    if (shelfRef.current && activeGroupPrefix) shelfRef.current.scrollTop = savedShelfScroll.current;
+  }, [trimmedQuery, activeGroupPrefix]);
+
+  const openGroup = (prefix: string) => {
+    savedShelfScroll.current = shelfRef.current!.scrollTop;
+    setActiveGroupPrefix(prefix);
+  };
 
   const searchResults = useMemo(() => {
     if (!trimmedQuery) return [];
@@ -244,7 +253,7 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
         </div>
 
         {trimmedQuery ? (
-          <div className="gear-browser-scroll nui-scroll" ref={scrollRef}>
+          <div className="gear-browser-scroll nui-scroll" ref={searchRef}>
             {searchResults.length === 0 ? (
               <EmptyState>一致する機材がない。</EmptyState>
             ) : (
@@ -270,7 +279,7 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
         ) : (
           <ListDetail
             list={
-              <div className="gear-browser-scroll nui-scroll">
+              <div className="gear-browser-scroll nui-scroll" ref={shelfRef}>
                 <div className="browser-shelves">
                   {shelves.map((shelf) => {
                     const isFloorCorner = FLOOR_CORNER_GENRES.has(shelf.id);
@@ -286,7 +295,7 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
                           countBadge={`${entry.items.length}`}
                           stageW={stageW}
                           stageH={stageH}
-                          onClick={() => setActiveGroupPrefix(entry.rule.prefix)}
+                          onClick={() => openGroup(entry.rule.prefix)}
                         />
                       ) : (
                         <ProductTile

@@ -489,6 +489,8 @@ export const ReopenInspector: Story = {
     await canvas.findByRole("button", { name: "TS808 ON/OFF" });
     await userEvent.click(canvasElement.querySelector(".product-ts808 .pedal-node-head")!);
     const first = await canvas.findByRole("complementary", { name: "TS808 の操作パネル" });
+    const firstBody = first.querySelector(".inspector-body");
+    await expect(firstBody).toBeInTheDocument();
     const close = within(first).getByRole("button", { name: "パネルを閉じる" });
     const next = canvasElement.querySelector<HTMLElement>(".product-bd2 .pedal-node-head")!;
     flushSync(() => close.click());
@@ -500,7 +502,8 @@ export const ReopenInspector: Story = {
     }
     await userEvent.click(next);
     const second = await canvas.findByRole("complementary", { name: "BD-2 の操作パネル" });
-    await expect(first).not.toBeInTheDocument();
+    await expect(firstBody).not.toBeInTheDocument();
+    await expect(canvas.queryByRole("complementary", { name: "TS808 の操作パネル" })).toBeNull();
     await userEvent.click(within(second).getByRole("button", { name: "エフェクトを削除" }));
     await expect(args.onSend).toHaveBeenCalledWith({ t: "remove_node", id: "bd1" });
     await waitFor(() => expect(second).not.toBeInTheDocument());
