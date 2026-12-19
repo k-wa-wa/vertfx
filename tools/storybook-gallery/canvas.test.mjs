@@ -164,6 +164,30 @@ for (const touch of [false, true]) {
     await tap(close);
     await close.waitFor({ state: "hidden" });
 
+    // フットスイッチの長押しでも面板を開く。指を離しても ON/OFF とループは切り替わらない。
+    const power = page.getByRole("button", { name: "TS808 の電源" });
+    await stroke(await point(loop), 0, 0, () => close.waitFor());
+    assert.equal(await page.locator(".inspector-power").count(), 0, "スイッチャーに電源アイコンが出た");
+    await tap(close);
+    await close.waitFor({ state: "hidden" });
+    await stroke(await point(foot), 0, 0, () => close.waitFor());
+    // 長押しで切り替わっていれば、電源アイコンを押した後の状態が逆になる。
+    await tap(power);
+    await expectAttr(power, "aria-pressed", "false");
+    await expectAttr(foot, "aria-pressed", "false");
+    await tap(power);
+    await expectAttr(power, "aria-pressed", "true");
+    await expectAttr(foot, "aria-pressed", "true");
+    await expectAttr(loop, "aria-pressed", "true");
+    await tap(close);
+    await close.waitFor({ state: "hidden" });
+
+    // 動かしてから押し続けても、長押しとして扱わない。
+    await stroke(await point(foot), 0, 40, () => delay(600));
+    assert.equal(await close.count(), 0, "フットスイッチを引いて止めると面板が開いた");
+    await stroke(await point(foot), 0, -40);
+    await expectAttr(foot, "aria-pressed", "true");
+
     const popup = page.locator(".knob-zoom");
     await stroke(await point(knob, 0.5, 0.28), 0, -40, () => popup.waitFor());
     await popup.waitFor({ state: "hidden" });

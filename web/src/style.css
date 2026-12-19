@@ -1845,20 +1845,40 @@
   border-bottom: 1px solid var(--line);
 }
 
-.inspector.tone-drive .inspector-head {
-  border-top: 3px solid #3f7fe3;
+/* 押せる範囲は 44px、見える丸は 36px */
+.inspector-power {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  margin: -2px -4px -2px -4px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
 }
-.inspector.tone-amp .inspector-head {
-  border-top: 3px solid #8a92a0;
+
+.inspector-power-face {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.35);
 }
-.inspector.tone-cab .inspector-head {
-  border-top: 3px solid #9e6e44;
-}
-.inspector.tone-io .inspector-head {
-  border-top: 3px solid #2f8187;
+
+/* 赤は削除と紛れるので、つまみと同じ色にする。塗りつぶすと面板で一番強くなるので、地は薄くする */
+.inspector-power.on .inspector-power-face {
+  border-color: var(--accent-border);
+  background: var(--accent-emphasis);
+  color: var(--accent);
 }
 
 .inspector-title-group {
+  flex: 1;
   min-width: 0;
 }
 

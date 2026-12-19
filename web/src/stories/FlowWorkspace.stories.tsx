@@ -270,6 +270,55 @@ export const FootswitchAndInspector: Story = {
   },
 };
 
+export const FootswitchLongPress: Story = {
+  name: "フットスイッチの長押しで面板（ON/OFF は変えない）",
+  args: {
+    onSend: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const user = userEvent.setup();
+    const canvas = within(canvasElement);
+    const footswitch = await canvas.findByRole("button", { name: "TS808 ON/OFF" });
+
+    await user.pointer({ keys: "[MouseLeft>]", target: footswitch });
+    await expect(
+      await canvas.findByRole("complementary", { name: "TS808 の操作パネル" }),
+    ).toBeInTheDocument();
+    await user.pointer({ keys: "[/MouseLeft]", target: footswitch });
+    await expect(footswitch).toHaveAttribute("aria-pressed", "true");
+    await expect(args.onSend).not.toHaveBeenCalled();
+
+    // 面板の電源アイコンで切り替える
+    const power = await canvas.findByRole("button", { name: "TS808 の電源" });
+    await expect(power).toHaveAttribute("aria-pressed", "true");
+    await user.click(power);
+    await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "ts1", on: true });
+    await expect(power).toHaveAttribute("aria-pressed", "false");
+  },
+};
+
+export const SwitcherFootLongPress: Story = {
+  name: "スイッチャーのフットスイッチの長押しで面板（ループは変えない）",
+  args: {
+    initialGraph: GRAPH_PARALLEL_SWITCHER,
+    onSend: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const user = userEvent.setup();
+    const canvas = within(canvasElement);
+    const foot = await canvas.findByRole("button", { name: /^ループ 1 を/ });
+    const before = foot.getAttribute("aria-pressed");
+
+    await user.pointer({ keys: "[MouseLeft>]", target: foot });
+    await expect(
+      await canvas.findByRole("complementary", { name: /の操作パネル$/ }),
+    ).toBeInTheDocument();
+    await user.pointer({ keys: "[/MouseLeft]", target: foot });
+    await expect(foot).toHaveAttribute("aria-pressed", before);
+    await expect(args.onSend).not.toHaveBeenCalled();
+  },
+};
+
 export const AddGearKeepsMode: Story = {
   name: "機材追加前のモードを維持",
   args: {

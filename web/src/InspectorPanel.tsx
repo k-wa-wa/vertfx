@@ -1,5 +1,5 @@
 import { Alert, Button, Chip, IconButton, SelectField } from "@nuage/ui";
-import { Headphones, Play, Square, Volume2, X } from "lucide-react";
+import { Headphones, Play, Power, Square, Volume2, X } from "lucide-react";
 import { useMemo } from "react";
 import type { DeviceInfo, GraphNode, ParamSpec, Product, ServerState, Status } from "./api";
 import type { PcmPlayer, PlayerStats } from "./audio";
@@ -11,7 +11,6 @@ import {
   formatInputPort,
   formatOutputPort,
   fromNorm,
-  genreToneClass,
   parsePort,
   partitionPresets,
   presetMatches,
@@ -147,10 +146,10 @@ export function InspectorPanel({
   const normalParams = (product?.params ?? []).filter(
     (p) => !p.advanced && p.display !== "switch",
   );
-  // ON / OFF の切り替え（スイッチャーのループ）は、つまみでなくフットスイッチで出す
+  // ON / OFF の切り替え（スイッチャーのループ）は、つまみでなくボタンで出す
   const switchParams = (product?.params ?? []).filter((p) => p.display === "switch");
-  // スイッチャーは箱ごとの ON / OFF（バイパス）を持たない
-  const hasBypass = node.kind !== "switcher";
+  // 入出力とスイッチャーは箱ごとの ON / OFF（バイパス）を持たない
+  const hasBypass = isEffect && node.kind !== "switcher" && !node.missing;
   const advancedParams = (product?.params ?? []).filter((p) => p.advanced);
   const hasSchematic = Boolean(product && getSchematic(product.id));
   const { normalPresets } = useMemo(
@@ -194,7 +193,6 @@ export function InspectorPanel({
   // 選んだインターフェースを開けていない（見つからない・開けない）
   const devUnavailable = devPort !== null && devPort.dev !== state.interface;
 
-  const genreClass = genreToneClass(isInput || isOutput ? "io" : product?.genre);
   const title = product
     ? getGearDisplayName(product)
     : isInput
@@ -211,12 +209,26 @@ export function InspectorPanel({
 
   return (
     <aside
-      className={`inspector ${genreClass}`}
+      className="inspector"
       aria-label={`${title} の操作パネル`}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="inspector-grabber" aria-hidden="true" />
       <div className="inspector-head">
+        {hasBypass && (
+          <button
+            type="button"
+            className={`inspector-power nui-pressable ${node.bypass ? "" : "on"}`}
+            aria-label={`${title} の電源`}
+            aria-pressed={!node.bypass}
+            title={node.bypass ? "OFF（バイパス）" : "ON"}
+            onClick={() => onToggleBypass(node.id, !node.bypass)}
+          >
+            <span className="inspector-power-face">
+              <Power size={20} strokeWidth={2.5} aria-hidden="true" />
+            </span>
+          </button>
+        )}
         <div className="inspector-title-group">
           <div className="inspector-title">
             {title} <span className="inspector-node-id">({node.id})</span>
@@ -474,7 +486,7 @@ export function InspectorPanel({
           </>
         )}
 
-        {/* エフェクトノードのつまみ・通常プリセット・スイッチ・ON/OFF・モディファイ */}
+        {/* エフェクトノードのつまみ・通常プリセット・スイッチ・モディファイ */}
         {isEffect && (
           <>
             {!node.missing && (
@@ -523,19 +535,6 @@ export function InspectorPanel({
                         </button>
                       );
                     })}
-                  </section>
-                )}
-
-                {hasBypass && (
-                  <section className="inspector-section">
-                    <button
-                      type="button"
-                      className={`footswitch nui-pressable ${node.bypass ? "off" : "on"}`}
-                      onClick={() => onToggleBypass(node.id, !node.bypass)}
-                    >
-                      <span className={`led ${node.bypass ? "" : "lit"}`} />
-                      {node.bypass ? "OFF（バイパス）" : "ON"}
-                    </button>
                   </section>
                 )}
 

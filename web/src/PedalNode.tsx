@@ -442,8 +442,6 @@ function PedalBox({
           cancelPress();
           suppressClick.current = false;
           if ((e.target as Element).closest(".react-flow__handle, .nodrag")) return;
-          // フットスイッチは長押しで面板を開かない（タップで ON/OFF、ドラッグで移動）
-          if ((e.target as Element).closest(".pedal-footswitch")) return;
           press.current = {
             x: e.clientX,
             y: e.clientY,
