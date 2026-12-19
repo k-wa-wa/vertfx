@@ -28,7 +28,7 @@ interface Props {
   listeningOutId: string | null;
   bufferMs: number;
   stats: PlayerStats | null;
-  /** 計測表示。真のときだけ再生バッファの計測値を出す */
+  /** 計測表示。真のときだけ再生バッファと入力の途切れを出す */
   debug: boolean;
   onClose: () => void;
   onChangeParam: (nodeId: string, paramId: string, v: number) => void;
@@ -310,7 +310,7 @@ export function InspectorPanel({
                       {state.interface_error ? ` 理由: ${state.interface_error}` : ""}
                     </p>
                   )}
-                  {!noInterface && underruns > 0 && (
+                  {debug && !noInterface && underruns > 0 && (
                     <div className="meters">入力の途切れ {underruns} サンプル</div>
                   )}
                 </>
