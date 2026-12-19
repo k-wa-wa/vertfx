@@ -285,7 +285,7 @@ test("通常の動きで面板の切り替え・閉じる途中の再選択・�
         await Promise.resolve();
         state = el.parentElement.dataset.state;
         pointerEvents = getComputedStyle(el).pointerEvents;
-        // 閉じる動きは 160ms と短いので、長押しが決まるまで止めておく。
+        // 閉じる動きは長押しの判定より短いので、長押しが決まるまで止めておく。
         for (const animation of el.getAnimations()) animation.pause();
       }
       const limit = performance.now() + 2000;

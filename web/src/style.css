@@ -1807,7 +1807,7 @@
 }
 
 [data-state="exiting"] > :is(.inspector, .settings-overlay) {
-  animation: nui-sheet-out var(--duration-exit) var(--ease-snappy) forwards;
+  animation: nui-sheet-out var(--duration-exit) var(--ease-exit) forwards;
   pointer-events: none;
 }
 
