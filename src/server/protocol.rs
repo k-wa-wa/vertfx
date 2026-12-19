@@ -62,15 +62,6 @@ pub(super) enum Command {
         id: String,
         sample: usize,
     },
-    Play {
-        id: Option<String>,
-        playing: bool,
-    },
-    Loop {
-        id: String,
-        start: f64,
-        end: f64,
-    },
     Seek {
         id: String,
         pos: f64,

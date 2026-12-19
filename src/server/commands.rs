@@ -72,8 +72,6 @@ pub(super) fn apply_command(app: &App, cmd: Command) -> Result<()> {
             sh.graph.set_sample(&id, sample)?;
             send_graph(app);
         }
-        Command::Play { id, playing } => sh.graph.play(id.as_deref(), playing)?,
-        Command::Loop { id, start, end } => sh.graph.set_loop(&id, start, end)?,
         Command::Seek { id, pos } => sh.graph.seek(&id, pos)?,
         Command::SetBufferSize { size } => {
             if size > MAX_BUFFER_SIZE {

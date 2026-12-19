@@ -165,10 +165,7 @@ export const STATUS_NORMAL: Status = {
   node_meters: {
     in1: {
       peak_db: -14.2,
-      playing: true,
       position: 4.2,
-      loop_start: 1.5,
-      loop_end: 8.5,
     },
     out1: {
       peak_db: -8.6,
@@ -192,10 +189,7 @@ export const STATUS_WARN: Status = {
   node_meters: {
     in1: {
       peak_db: -2.1,
-      playing: true,
       position: 3.1,
-      loop_start: 0,
-      loop_end: 0,
     },
     out1: {
       peak_db: -0.4,

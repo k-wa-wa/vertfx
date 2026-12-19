@@ -52,10 +52,8 @@ function InspectorHarness({
         onToggleBypass={noop}
         onRemoveNode={noop}
         onSelectPort={noop}
-        onTogglePlay={noop}
         onSelectSample={noop}
         onSeek={noop}
-        onLoop={noop}
         onListenOutput={noop}
         onChangeBufferMs={noop}
         onOpenMod={noop}
@@ -114,8 +112,16 @@ export const Switcher: Story = {
   },
 };
 
+export const InputWavStopped: Story = {
+  name: "入力（WAV・OFF）",
+  args: {
+    node: makeNode("in1", "input", 0, 0, { port: "wav", sample: "riff1.wav", bypass: true }),
+    status: STATUS_NORMAL,
+  },
+};
+
 export const InputWavPlaying: Story = {
-  name: "入力（WAV 再生中・ループ区間）",
+  name: "入力（WAV・ON で再生中）",
   args: {
     node: makeNode("in1", "input", 0, 0, { port: "wav", sample: "riff1.wav" }),
     status: STATUS_NORMAL,

@@ -120,7 +120,8 @@ export interface WorkspaceProps {
   onChangeParam: (nodeId: string, paramId: string, v: number) => void;
   onDraggingParam: (nodeId: string, paramId: string, dragging: boolean) => void;
   onApplyPreset: (nodeId: string, values: Record<string, number>) => void;
-  onPlayInput: (nodeId: string, playing: boolean) => void;
+  /** WAV の入力を ON にしたとき。誰にも聞こえないままにしないよう、この端末で聴き始める */
+  onWavStart: () => void;
   onListenOutput: (nodeId: string) => void;
   onChangeBufferMs: (ms: number) => void;
 }
@@ -142,11 +143,18 @@ export function FlowWorkspace({
   onChangeParam,
   onDraggingParam,
   onApplyPreset,
-  onPlayInput,
+  onWavStart,
   onListenOutput,
   onChangeBufferMs,
 }: WorkspaceProps) {
   const reactFlow = useReactFlow<PedalFlowNode, CableFlowEdge>();
+
+  const toggleBypass = (id: string, bypass: boolean) => {
+    onSend({ t: "node_bypass", id, on: bypass });
+    const node = graph.nodes.find((n) => n.id === id);
+    if (!bypass && node?.kind === "input" && node.port === "wav") onWavStart();
+  };
+
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const didFitViewRef = useRef(false);
   const dragStartPosRef = useRef<Map<string, { x: number; y: number }>>(new Map());
@@ -788,9 +796,9 @@ export function FlowWorkspace({
                   updateConnectionClickStart(null);
                   return;
                 }
-                // タップで動くのはスイッチ（ペダルの踏む部分・アンプとキャビのランプ）だけ。面板は長押しで開く
+                // タップで動くのはスイッチ（ペダルの踏む部分・アンプ・キャビ・入力のランプ）だけ。面板は長押しで開く
                 if ((e.target as Element).closest("[data-power]")) {
-                  onSend({ t: "node_bypass", id: node.id, on: !node.data.node.bypass });
+                  toggleBypass(node.id, !node.data.node.bypass);
                 }
               }}
               onEdgeClick={(e, edge) => {
@@ -916,16 +924,14 @@ export function FlowWorkspace({
             onChangeParam={onChangeParam}
             onDraggingParam={onDraggingParam}
             onApplyPreset={onApplyPreset}
-            onToggleBypass={(id, on) => onSend({ t: "node_bypass", id, on })}
+            onToggleBypass={toggleBypass}
             onRemoveNode={(id) => {
               onSend({ t: "remove_node", id });
               setSelectedNodeId(null);
             }}
             onSelectPort={(id, port) => onSend({ t: "node_port", id, port })}
-            onTogglePlay={onPlayInput}
             onSelectSample={(id, sample) => onSend({ t: "node_sample", id, sample })}
             onSeek={(id, pos) => onSend({ t: "seek", id, pos })}
-            onLoop={(id, start, end) => onSend({ t: "loop", id, start, end })}
             onListenOutput={onListenOutput}
             onChangeBufferMs={onChangeBufferMs}
             onOpenMod={setModNodeId}
@@ -1181,16 +1187,15 @@ function AppContent() {
     [listeningOutId, startListen, stopListen],
   );
 
-  // 最後に聴いた出力。再生を始めたときに、聴いていなければここ（無ければ最初のブラウザ出力）を聴き始める
+  // 最後に聴いた出力。WAV の入力を ON にしたときに、聴いていなければここ（無ければ最初のブラウザ出力）を聴き始める
   const lastOutRef = useRef<string | null>(null);
   useEffect(() => {
     if (listeningOutId) lastOutRef.current = listeningOutId;
   }, [listeningOutId]);
 
-  const playInput = useCallback(
-    (id: string, playing: boolean) => {
-      conn.current?.send({ t: "play", id, playing });
-      if (!playing || listeningOutId || !graph) return;
+  const startWavListen = useCallback(
+    () => {
+      if (listeningOutId || !graph) return;
       const outs = graph.nodes.filter((n) => n.kind === "output" && n.port === "browser");
       const target = outs.find((n) => n.id === lastOutRef.current) ?? outs[0];
       // タップの中で呼ぶ（iOS は、画面に触れたときでないと音を鳴らし始められない）
@@ -1246,7 +1251,7 @@ function AppContent() {
           onChangeParam={handleChangeParam}
           onDraggingParam={handleDraggingParam}
           onApplyPreset={handleApplyPreset}
-          onPlayInput={playInput}
+          onWavStart={startWavListen}
           onListenOutput={(id) => void toggleListenOutput(id)}
           onChangeBufferMs={handleChangeBufferMs}
         />

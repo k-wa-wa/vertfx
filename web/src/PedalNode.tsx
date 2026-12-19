@@ -75,11 +75,11 @@ function ioView(node: GraphNode, live: NodeLive) {
   const unavailable = p !== null && p.dev !== live.iface;
   if (node.kind === "input") {
     const isWav = node.port === "wav";
-    const playing = Boolean(meter?.playing);
+    const on = !node.bypass;
     return {
       portLabel: formatInputPort(node.port, node.sample, live.devices),
-      subLabel: isWav ? (playing ? "▶ 再生中" : "■ 停止") : unavailable ? "未接続" : "ライブ",
-      ledActive: isWav ? playing : !unavailable,
+      subLabel: isWav ? (on ? "▶ 再生中" : "■ 停止") : unavailable ? "未接続" : on ? "ライブ" : "OFF",
+      ledActive: on && !unavailable,
       peakDb: meter?.peak_db,
       limiterDb: undefined,
       listening: false,
@@ -420,11 +420,11 @@ function PedalBox({
   const limiterDb = ioData?.limiterDb ?? 0;
   const limiting = limiterDb < -0.1;
 
-  const ledTitle = isEffect ? (node.bypass ? "OFF" : "ON") : ledOn ? "有効" : "停止";
+  const ledTitle = isOutput ? (ledOn ? "有効" : "停止") : node.bypass ? "OFF" : "ON";
 
-  // ON/OFF のスイッチ。ペダルは踏む部分、アンプとキャビは電源ランプに付ける（切り替えは App の onNodeClick）
+  // ON/OFF のスイッチ。ペダルは踏む部分、アンプ・キャビ・入力は電源ランプに付ける（切り替えは App の onNodeClick）
   const powerProps: (React.HTMLAttributes<HTMLElement> & { "data-power": true }) | undefined =
-    onParam && isEffect && !isMissing
+    onParam && !isOutput && !isMissing
       ? {
           "data-power": true,
           role: "button",
@@ -455,7 +455,7 @@ function PedalBox({
         skinClass,
         productClass,
         debug ? "is-debug" : "",
-        node.bypass && isEffect ? "is-bypass" : "",
+        node.bypass && !isOutput ? "is-bypass" : "",
         isMissing ? "is-missing" : "",
         isInsertReady ? "is-insert-ready" : "",
         isDeleteTarget ? "is-delete-target" : "",
