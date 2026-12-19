@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useMemo } from "react";
+import { expect, within } from "storybook/test";
 import type { GraphNode, ServerState, Status } from "../api";
-import { PcmPlayer, type PlayerStats } from "../audio";
+import type { PlayerStats } from "../audio";
 import { InspectorPanel } from "../InspectorPanel";
 import { findProduct } from "../mocks/catalog";
 import {
@@ -22,6 +22,7 @@ function InspectorHarness({
   listeningOutId = null,
   bufferMs = 150,
   stats = null,
+  debug = false,
 }: {
   node: GraphNode;
   state: ServerState;
@@ -29,8 +30,8 @@ function InspectorHarness({
   listeningOutId?: string | null;
   bufferMs?: number;
   stats?: PlayerStats | null;
+  debug?: boolean;
 }) {
-  const player = useMemo(() => new PcmPlayer(), []);
   const product = findProduct(node.kind, state.catalog);
 
   return (
@@ -44,7 +45,7 @@ function InspectorHarness({
         listeningOutId={listeningOutId}
         bufferMs={bufferMs}
         stats={stats}
-        player={player}
+        debug={debug}
         onClose={noop}
         onChangeParam={noop}
         onDraggingParam={noop}
@@ -162,14 +163,45 @@ export const InputInterfaceUnavailable: Story = {
   },
 };
 
+export const InputUnderruns: Story = {
+  name: "入力（途切れあり・計測表示なし）",
+  args: {
+    node: makeNode("in1", "input", 0, 0, { port: "ch:1@usb-audio" }),
+    state: makeServerState({ interface: "usb-audio", devices: MOCK_DEVICES }),
+    status: { ...STATUS_NORMAL, input_underruns: 12 },
+  },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).queryByText(/途切れ/)).toBeNull();
+  },
+};
+
+export const InputUnderrunsMetrics: Story = {
+  name: "入力（途切れあり・計測表示あり）",
+  args: { ...InputUnderruns.args, debug: true },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText("入力の途切れ 12 サンプル")).toBeVisible();
+  },
+};
+
 export const OutputBrowserListening: Story = {
-  name: "出力（ブラウザ試聴中・バッファ統計）",
+  name: "出力（ブラウザ試聴中・計測表示なし）",
   args: {
     node: makeNode("out1", "output", 0, 0, { port: "browser", params: { master_db: -3 } }),
     listeningOutId: "out1",
     bufferMs: 150,
     stats: MOCK_PLAYER_STATS,
     status: STATUS_NORMAL,
+  },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).queryByText(/途切れ/)).toBeNull();
+  },
+};
+
+export const OutputBrowserMetrics: Story = {
+  name: "出力（ブラウザ試聴中・計測表示あり）",
+  args: { ...OutputBrowserListening.args, debug: true },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText(/バッファ 148ms · 途切れ 0/)).toBeVisible();
   },
 };
 

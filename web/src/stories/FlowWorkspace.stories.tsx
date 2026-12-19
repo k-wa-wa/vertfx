@@ -1,11 +1,10 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ReactFlowProvider } from "@xyflow/react";
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import type { Connection, Graph, ServerState, Status, SystemState } from "../api";
 import { FlowWorkspace, type WorkspaceProps } from "../App";
-import { PcmPlayer } from "../audio";
 import {
   GRAPH_PARALLEL_SWITCHER,
   GRAPH_SERIAL,
@@ -29,6 +28,7 @@ function WorkspaceHarness({
   listeningOutId = null,
   onSend = noop,
   onWavStart = noop,
+  onListenOutput = noop,
   onDraggingParam = noop,
 }: {
   initialState: ServerState;
@@ -39,10 +39,11 @@ function WorkspaceHarness({
   listeningOutId?: string | null;
   onSend?: WorkspaceProps["onSend"];
   onWavStart?: WorkspaceProps["onWavStart"];
+  onListenOutput?: WorkspaceProps["onListenOutput"];
   onDraggingParam?: WorkspaceProps["onDraggingParam"];
 }) {
   const [graph, setGraph] = useState(initialGraph);
-  const player = useMemo(() => new PcmPlayer(), []);
+  const [listening, setListening] = useState(listeningOutId);
   const draggingNodeIdsRef = useRef<Set<string>>(new Set());
   const [system, setSystem] = useState<SystemState | null>(initialSystem);
 
@@ -78,10 +79,9 @@ function WorkspaceHarness({
           status={status}
           system={system}
           connected={connected}
-          listeningOutId={listeningOutId}
+          listeningOutId={listening}
           bufferMs={150}
           stats={null}
-          player={player}
           draggingNodeIdsRef={draggingNodeIdsRef}
           onSend={handleSend}
           onSystemChange={setSystem}
@@ -99,7 +99,10 @@ function WorkspaceHarness({
               : node),
           }))}
           onWavStart={onWavStart}
-          onListenOutput={noop}
+          onListenOutput={(id) => {
+            onListenOutput(id);
+            setListening((prev) => (prev === id ? null : id));
+          }}
           onChangeBufferMs={noop}
         />
       </ReactFlowProvider>
@@ -335,6 +338,66 @@ export const InputPower: Story = {
     await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "in1", on: false });
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
     await expect(args.onWavStart).toHaveBeenCalledTimes(1);
+  },
+};
+
+export const OutputPower: Story = {
+  name: "ブラウザ出力はランプと面板の電源で、この端末で聴くかを切り替える",
+  args: {
+    onSend: fn(),
+    onListenOutput: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const lamp = await canvas.findByRole("button", { name: "出力 ON/OFF" });
+    await expect(lamp).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(lamp);
+    await expect(args.onListenOutput).toHaveBeenCalledWith("out1");
+    await expect(lamp).toHaveAttribute("aria-pressed", "false");
+    // ブラウザ出力の ON / OFF は端末ごとなので、サーバーの bypass は変えない
+    await expect(args.onSend).not.toHaveBeenCalled();
+
+    const panel = await openPanel(canvasElement, '.react-flow__node[data-id="out1"]');
+    await expect(within(panel).queryByRole("button", { name: /この端末で聴く/ })).toBeNull();
+    const power = within(panel).getByRole("button", { name: "出力 の電源" });
+    await expect(power).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(power);
+    await expect(args.onListenOutput).toHaveBeenCalledTimes(2);
+    await expect(power).toHaveAttribute("aria-pressed", "true");
+    await expect(lamp).toHaveAttribute("aria-pressed", "true");
+  },
+};
+
+export const InterfaceOutputPower: Story = {
+  name: "インターフェース出力はランプと面板の電源で、サーバーの出力を ON/OFF する",
+  args: {
+    initialState: makeServerState({ interface: "usb-audio" }),
+    initialGraph: {
+      ...GRAPH_SERIAL,
+      nodes: GRAPH_SERIAL.nodes.map((n) =>
+        n.id === "out1" ? { ...n, port: "ch:1@usb-audio" } : n,
+      ),
+    },
+    listeningOutId: null,
+    onSend: fn(),
+    onListenOutput: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const lamp = await canvas.findByRole("button", { name: "出力 ON/OFF" });
+    await expect(lamp).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(lamp);
+    await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "out1", on: true });
+    await expect(lamp).toHaveAttribute("aria-pressed", "false");
+
+    const panel = await openPanel(canvasElement, '.react-flow__node[data-id="out1"]');
+    const power = within(panel).getByRole("button", { name: "出力 の電源" });
+    await expect(power).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(power);
+    await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "out1", on: false });
+    await expect(lamp).toHaveAttribute("aria-pressed", "true");
+    // インターフェース出力では、この端末で聴く操作にはならない
+    await expect(args.onListenOutput).not.toHaveBeenCalled();
   },
 };
 

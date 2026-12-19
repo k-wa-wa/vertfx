@@ -14,7 +14,8 @@ use vertfx_dsp::core::BASE_RATE;
 
 use super::compile::{compile, edges, reaches};
 use super::model::{
-    Cable, CableSpec, GraphFile, GraphView, INPUT, NodeDesc, NodeLink, OUTPUT, SWITCHER, Tap, WAV,
+    BROWSER, Cable, CableSpec, GraphFile, GraphView, INPUT, NodeDesc, NodeLink, OUTPUT, SWITCHER,
+    Tap, WAV,
 };
 use super::normalize::{devices_in_use, fill_node, initial, normalize};
 use super::ports::{in_port, out_port, parse_channel, port_value};
@@ -440,12 +441,15 @@ impl GraphStore {
         Ok(v)
     }
 
-    /// OFF にする（on が true）・ON に戻す。エフェクトは素通し、入力は無音になる
+    /// OFF にする（on が true）・ON に戻す。エフェクトは素通し、入出力は無音になる
     pub fn set_bypass(&self, id: &str, on: bool) -> Result<()> {
         let mut g = self.inner.lock().unwrap();
         let n = node_mut(&mut g, id)?;
-        if n.kind == OUTPUT || n.kind == SWITCHER {
-            bail!("出力・スイッチャーは OFF にできない（スイッチャーはループごとに切り替える）");
+        if n.kind == SWITCHER {
+            bail!("スイッチャーは OFF にできない（ループごとに切り替える）");
+        }
+        if n.kind == OUTPUT && n.port == BROWSER {
+            bail!("ブラウザ出力は OFF にできない（聴くかどうかは端末ごとに切り替える）");
         }
         n.bypass = on;
         g.live[id].shared.bypass.store(on, Ordering::Relaxed);
@@ -454,7 +458,8 @@ impl GraphStore {
         Ok(())
     }
 
-    /// 入出力の port を変える。入力は、WAV へ替えると OFF、インターフェースへ替えると ON にする
+    /// 入出力の port を変える。入力は、WAV へ替えると OFF、インターフェースへ替えると ON にする。
+    /// 出力は、ブラウザへ替えると ON にする（ブラウザ出力には OFF を戻す操作が無い）
     pub fn set_port(&self, id: &str, port: &str) -> Result<()> {
         let mut g = self.inner.lock().unwrap();
         let n = node_mut(&mut g, id)?;
@@ -473,6 +478,9 @@ impl GraphStore {
         let is_wav = port == WAV;
         if n.kind == INPUT && is_wav != (n.port == WAV) {
             n.bypass = is_wav;
+        }
+        if n.kind == OUTPUT && port == BROWSER {
+            n.bypass = false;
         }
         n.port = port.to_string();
         let bypass = n.bypass;

@@ -125,6 +125,8 @@ struct InputRt {
 struct OutputRt {
     master: f64,
     env: f64,
+    /// ON / OFF の切り替えのフェード（0 = OFF、1 = ON）
+    on_gain: f64,
     /// ブラウザへ配る音（port がブラウザのときだけ書く）
     browser: rtrb::Producer<f32>,
 }
@@ -187,7 +189,7 @@ impl Slot {
 
     pub fn input(shared: Arc<NodeShared>, max_block: usize) -> Box<Self> {
         let sample_idx = shared.wav.sample.load(Ordering::Relaxed);
-        let on_gain = input_target(&shared);
+        let on_gain = power_target(&shared);
         Self::with(
             Body::Input(InputRt {
                 sample_idx,
@@ -230,10 +232,12 @@ impl Slot {
         max_block: usize,
     ) -> Box<Self> {
         let master = db_to_lin(shared.get(0));
+        let on_gain = power_target(&shared);
         Self::with(
             Body::Output(OutputRt {
                 master,
                 env: 0.0,
+                on_gain,
                 browser,
             }),
             shared,
@@ -492,7 +496,7 @@ impl Rig {
                 Body::Input(rt) => {
                     let port = slot.shared.port.load(Ordering::Relaxed);
                     let gain = db_to_lin(slot.shared.get(0));
-                    let target = input_target(&slot.shared);
+                    let target = power_target(&slot.shared);
                     let out = &mut slot.out[..n];
                     if port < 0 {
                         play_wav(
@@ -523,11 +527,13 @@ impl Rig {
                 Body::Output(rt) => {
                     let port = slot.shared.port.load(Ordering::Relaxed);
                     let master_target = db_to_lin(slot.shared.get(0));
+                    let on_target = power_target(&slot.shared);
                     let mut peak = 0f32;
                     let mut lim = 1f32;
                     for j in 0..n {
                         rt.master = master_target + (rt.master - master_target) * self.master_coef;
-                        let x = self.sum[j] * rt.master;
+                        rt.on_gain = step_toward(rt.on_gain, on_target, self.play_fade_step);
+                        let x = self.sum[j] * rt.master * rt.on_gain;
                         // ピークのエンベロープ（即座に上がり、ゆっくり下がる）でゲインを決める
                         rt.env = x.abs().max(rt.env * self.release);
                         let g = if rt.env > LIMIT { LIMIT / rt.env } else { 1.0 };
@@ -625,8 +631,8 @@ impl Rig {
     }
 }
 
-/// 入力ノードの ON / OFF のフェードの行き先
-fn input_target(shared: &NodeShared) -> f64 {
+/// 入出力ノードの ON / OFF のフェードの行き先
+fn power_target(shared: &NodeShared) -> f64 {
     if shared.bypass.load(Ordering::Relaxed) {
         0.0
     } else {

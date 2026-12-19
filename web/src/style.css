@@ -1955,11 +1955,6 @@
   min-width: 0;
 }
 
-.inspector-listen-btn {
-  flex: 1;
-  min-width: 0;
-}
-
 .inspector-chips {
   display: flex;
   flex-wrap: wrap;

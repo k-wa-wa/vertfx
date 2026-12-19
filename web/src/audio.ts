@@ -9,8 +9,6 @@ export interface PlayerStats {
   buffering: boolean;
 }
 
-export type PlayerMode = "worklet" | "script";
-
 // Safari 16.4 以降の Audio Session API（型定義が無いので最小限を書く）
 interface AudioSessionNavigator {
   audioSession?: { type: string };
@@ -97,15 +95,10 @@ export class PcmPlayer {
   private script: ScriptProcessorNode | null = null;
   private jitter: JitterBuffer | null = null;
   private statsTimer: number | null = null;
-  mode: PlayerMode | null = null;
   onStats: (s: PlayerStats) => void = () => {};
 
   get running(): boolean {
     return this.ctx !== null && this.ctx.state === "running";
-  }
-
-  get contextRate(): number | null {
-    return this.ctx ? this.ctx.sampleRate : null;
   }
 
   // ユーザーのタップの中から呼ぶ（iOS は操作なしに音を出せない）
@@ -127,7 +120,6 @@ export class PcmPlayer {
         });
         this.node.port.onmessage = (e) => this.onStats(e.data as PlayerStats);
         this.node.connect(ctx.destination);
-        this.mode = "worklet";
       } else {
         const jitter = new JitterBuffer(48000, ctx.sampleRate, targetMs);
         // 2048 サンプル（約 43ms）ごとにメインスレッドで埋める
@@ -141,7 +133,6 @@ export class PcmPlayer {
         this.jitter = jitter;
         this.script = script;
         this.statsTimer = window.setInterval(() => this.onStats(jitter.stats()), 250);
-        this.mode = "script";
       }
     }
     await this.ctx.resume();
