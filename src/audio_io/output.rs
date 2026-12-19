@@ -22,6 +22,7 @@ use super::FailureTx;
 use super::buffer::resolve_buffer_size;
 use super::clock::{AudioTx, clock_loop, distribute};
 use super::devices::DEVICE_PREFIX;
+use super::fake;
 use super::input::{self, CaptureStream};
 use crate::control::NO_INTERFACE;
 use crate::control::engine::{Engine, Shared};
@@ -240,6 +241,10 @@ impl AudioManager {
         buffer_size: u32,
         epoch: u64,
     ) -> Result<(Running, usize, usize)> {
+        if fake::enabled()? {
+            let f = fake::start(self.shared.clone(), dev_id, buffer_size)?;
+            return Ok((self.run_device(f.stop, f.join, None)?, f.inputs, f.outputs));
+        }
         // 入力を持つデバイスなら録音を先に始める
         let (capture, ch_in) = if input::input_channels(dev_id) > 0 {
             let (stream, cap) =
@@ -281,7 +286,20 @@ impl AudioManager {
             }
             Err(_) => bail!("出力デバイスのスレッドが応答しない"),
         };
-        // ブラウザ出力を配る係（デバイスの時計で作った音を 10ms ごとに取り出す）
+        Ok((
+            self.run_device(stop_tx, join, capture_stream)?,
+            ch_in,
+            ch_out,
+        ))
+    }
+
+    /// ブラウザ出力を配る係（デバイスの時計で作った音を 10ms ごとに取り出す）を足して、動作中のデバイスにまとめる
+    fn run_device(
+        &self,
+        stop: mpsc::Sender<()>,
+        join: JoinHandle<()>,
+        capture: Option<CaptureStream>,
+    ) -> Result<Running> {
         let dist_stop = Arc::new(AtomicBool::new(false));
         let (shared, tx, ds) = (
             self.shared.clone(),
@@ -296,17 +314,13 @@ impl AudioManager {
                     std::thread::sleep(Duration::from_millis(10));
                 }
             })?;
-        Ok((
-            Running::Device {
-                stop: stop_tx,
-                join,
-                dist_stop,
-                dist,
-                _capture: capture_stream,
-            },
-            ch_in,
-            ch_out,
-        ))
+        Ok(Running::Device {
+            stop,
+            join,
+            dist_stop,
+            dist,
+            _capture: capture,
+        })
     }
 }
 

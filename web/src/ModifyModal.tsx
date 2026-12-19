@@ -224,8 +224,8 @@ export function ModifyModal({
           />
         </div>
 
-        <div className="mod-detail-pane" ref={cardRef}>
-          {selectedPart ? (
+        {selectedPart && (
+          <div className="mod-detail-pane" ref={cardRef}>
             <Card>
               <div className="mod-part-body">
                 <div className="mod-part-head">
@@ -309,15 +309,8 @@ export function ModifyModal({
                 )}
               </div>
             </Card>
-          ) : (
-            <Alert tone="accent">
-              {schematic.hint ??
-                `光っている部品（${schematic.parts.map((p) => p.ref).join(" / ")}）をタップすると、${
-                  canModify ? "パーツの候補や細かい定数を調整できる。" : "働きと詳細を確認できる。"
-                }`}
-            </Alert>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </Modal>
   );

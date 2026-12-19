@@ -42,13 +42,6 @@ export function fmtParamValue(p: ParamSpec, v: number): string {
   return `${v.toFixed(digits)} ${p.unit}`;
 }
 
-/** 秒数を m:ss.d 形式に整形する。 */
-export function fmtTime(seconds: number): string {
-  const s = Math.max(0, seconds);
-  const m = Math.floor(s / 60);
-  return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`;
-}
-
 /** 値の現在値と目標値が許容誤差内で一致しているかを判定する。 */
 function approxMatches(current: number, target: number, relTol: number): boolean {
   if (target === 0) return Math.abs(current) < 1e-6;

@@ -152,7 +152,7 @@ fn render_does_not_allocate() {
     );
     let mut buf = vec![0f32; 480 * 2];
     let g = &shared.graph;
-    g.play(None, true).unwrap();
+    g.set_bypass(input, false).unwrap();
 
     let mut extra: Option<String> = None;
     let mut cable: Option<String> = None;
@@ -252,10 +252,13 @@ fn render_does_not_allocate() {
             g.set_sample(input, 1).unwrap();
         }
         if i == 150 {
-            g.set_loop(input, 0.02, 0.2).unwrap();
+            g.set_bypass(input, true).unwrap();
+            g.set_bypass(&dev_in, true).unwrap();
         }
         if i == 200 {
             g.seek(input, 0.1).unwrap();
+            g.set_bypass(input, false).unwrap();
+            g.set_bypass(&dev_in, false).unwrap();
             g.set_port(&dev_out, "ch:2@device:x").unwrap();
         }
         for k in 0..480 {

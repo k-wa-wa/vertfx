@@ -1848,10 +1848,6 @@
   [data-state="exiting"] > .inspector {
     animation-name: inspector-out;
   }
-
-  .inspector-grabber {
-    display: none;
-  }
 }
 
 /* iPhone など幅が狭い画面: 下からのシート */
@@ -1865,15 +1861,6 @@
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.6);
     padding-bottom: env(safe-area-inset-bottom);
-  }
-
-  .inspector-grabber {
-    width: 40px;
-    height: 4px;
-    border-radius: 99px;
-    background: var(--line);
-    margin: 8px auto 0;
-    flex-shrink: 0;
   }
 }
 
@@ -1940,8 +1927,11 @@
   margin-top: 2px;
 }
 
+/* 長いデバイス名や理由の文が入っても、面板は横に動かさない */
 .inspector-body {
   flex: 1;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
   padding: 14px 16px 20px;
   display: flex;
   flex-direction: column;
@@ -2149,32 +2139,12 @@
   cursor: pointer;
 }
 
-.progress-loop {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  background: rgba(63, 167, 255, 0.25);
-}
-
 .progress-head {
   position: absolute;
   top: 0;
   bottom: 0;
   width: 2px;
   background: var(--accent);
-}
-
-.loop {
-  display: grid;
-  grid-template-columns: 1fr 1fr auto;
-  gap: 8px;
-  align-items: end;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.loop input {
-  width: 100%;
 }
 
 .original {
@@ -2324,11 +2294,17 @@
   flex-shrink: 0;
 }
 
-.settings-list-action {
+.update-versions .nui-list-title {
   display: flex;
-  justify-content: flex-end;
-  padding: var(--space-2) var(--space-3);
-  border-top: 1px solid var(--line);
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  margin-block: -6px;
+}
+
+.update-error {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .wifi-toolbar,
@@ -2427,16 +2403,6 @@
 .wifi-pw-input {
   flex: 1;
   min-width: 0;
-}
-
-.settings-status-row {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-}
-
-.settings-status-row p {
-  margin: 0;
 }
 
 .settings-commit {
@@ -2935,9 +2901,13 @@
 
 .mod-schematic-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) 340px;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: start;
+}
+
+.mod-schematic-layout:has(.mod-detail-pane) {
+  grid-template-columns: minmax(0, 1.35fr) 340px;
 }
 
 .mod-schematic-pane {
@@ -3276,8 +3246,9 @@
 }
 
 @media (max-width: 767px) {
-  .mod-schematic-layout {
-    grid-template-columns: 1fr;
+  .mod-schematic-layout,
+  .mod-schematic-layout:has(.mod-detail-pane) {
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
   }
 

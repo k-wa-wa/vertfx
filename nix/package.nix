@@ -33,7 +33,7 @@ let
     version = "0.1.0";
     src = webSrc;
     sourceRoot = "${webSrc.name}/web";
-    npmDepsHash = "sha256-RcMYfMxcZ0Y7iCXOKm6yx+QMGeejMry0DCn+lF/hcGg=";
+    npmDepsHash = "sha256-BpqvY+v6PJQkpzRm6R3fyiMONWTBxtafm2pBe16aDdk=";
     npmBuildScript = "build";
 
     installPhase = ''

@@ -77,7 +77,7 @@
   },
   "graph": { /* Graph。下記 */ },
   "samples": [ { "id": 0, "name": "riff1", "duration": 16.8, … } ],
-  "devices": [ { "id": "device:…", "label": "…", "inputs": 2, "outputs": 2 } ],  // 利用できるインターフェースの一覧（起動時と、デバイス未接続時の接続・再探索で更新する）
+  "devices": [ { "id": "device:…", "label": "…", "inputs": 2, "outputs": 2 } ],  // 利用できるインターフェースの一覧。ALSA が 1 台を何度も並べても 1 台 1 つにまとめる（起動時と、デバイス未接続時の接続・再探索で更新する）
   "interface": "none",                 // 今開いているインターフェース（箱が選んだチャンネルから決まる）
   "interface_error": null,             // インターフェースを開けない・抜けた理由（問題なければ null または省略）
   "buffer_size": 128,                  // オーディオインターフェースのバッファサイズ（サンプル数。0 はデバイスの既定値）
@@ -99,8 +99,8 @@ Graph:
 ```jsonc
 {
   "nodes": [
-    { "id": "n1", "kind": "input",  "x": 40,  "y": 240, "bypass": false, "params": { "input_db": 0 },
-      "port": "wav", "sample": "riff1" },          // sample は WAV の音源名（port が wav のとき使う）
+    { "id": "n1", "kind": "input",  "x": 40,  "y": 240, "bypass": true, "params": { "input_db": 0 },
+      "port": "wav", "sample": "riff1" },          // sample は WAV の音源名（port が wav のとき使う）。WAV の入力は、起動時と port を wav に替えたときに OFF になる
     { "id": "n2", "kind": "output", "x": 420, "y": 240, "bypass": false, "params": { "master_db": 0 },
       "port": "browser" },
     { "id": "n3", "kind": "bd2", "x": 250, "y": 180, "bypass": false, "params": { "gain": 0.5, … },
@@ -127,12 +127,10 @@ Graph:
 | ケーブルを外す | `{ t: "disconnect", id }` | `{ t: "graph", graph }` |
 | ケーブルをまとめて付け替える | `{ t: "rewire", remove, add }`（`remove`: 外すケーブルの id の配列、`add`: `[{ from, to, from_port?, to_port? }]`。外してからつなぐのを一度に行い、どれか 1 つでも不正なら何も変えない） | `{ t: "graph", graph }` |
 | つまみ | `{ t: "node_param", id, param, v }` | `{ t: "node_param", id, param, v }`（範囲に丸めた値） |
-| ON / OFF | `{ t: "node_bypass", id, on }`（on: true で OFF＝バイパス） | `{ t: "graph", graph }` |
+| ON / OFF | `{ t: "node_bypass", id, on }`（on: true で OFF。エフェクトは素通し、入力は無音になり、WAV はその位置で止まる。出力とスイッチャーには無い） | `{ t: "graph", graph }` |
 | 入出力の port | `{ t: "node_port", id, port }`（入力: `wav` / `ch:<n>@<デバイス>`、出力: `browser` / `ch:<n>@<デバイス>`） | `{ t: "graph", graph }`（使うデバイスが変われば `{ t: "state", … }` も） |
 | WAV の音源 | `{ t: "node_sample", id, sample }`（sample は samples の id） | `{ t: "graph", graph }` |
-| 再生・停止 | `{ t: "play", id?, playing }`（id を省くと WAV の入力すべて） | 計測値に出る |
-| ループ区間 | `{ t: "loop", id, start, end }`（秒。end 0 は最後まで） | 計測値に出る |
-| 位置 | `{ t: "seek", id, pos }`（秒） | 計測値に出る |
+| WAV の再生位置 | `{ t: "seek", id, pos }`（秒） | 計測値に出る |
 | 聴く | `{ t: "listen", on, out? }`（out はブラウザ出力のノード id。省くと最初のブラウザ出力） | — |
 | バッファサイズ | `{ t: "set_buffer_size", size }`（サンプル数。0 はデバイスの既定値） | `{ t: "state", … }` |
 
@@ -151,7 +149,7 @@ Graph:
   "clients": 1,               // 聴いている端末の数
   "node_loads": { "n3": 0.07 },   // 各ノードの処理時間の比（直近 100ms の最大）。計算していないノードは載らない
   "node_meters": {
-    "n1": { "peak_db": -12.0, "playing": true, "position": 3.2, "loop_start": 0, "loop_end": 16.8 },  // WAV の入力
+    "n1": { "peak_db": -12.0, "position": 3.2 },  // WAV の入力
     "n5": { "peak_db": -20.0 },                       // インターフェースの入力
     "n2": { "peak_db": -6.0, "limiter_db": -0.5 }     // 出力
   }

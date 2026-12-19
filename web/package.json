@@ -11,7 +11,7 @@
     "build-storybook": "storybook build"
   },
   "dependencies": {
-    "@nuage/ui": "https://github.com/k-wa-wa/nuage-ui/releases/download/v0.4.0/nuage-ui-0.4.0.tgz",
+    "@nuage/ui": "https://github.com/k-wa-wa/nuage-ui/releases/download/v0.4.1/nuage-ui-0.4.1.tgz",
     "@xyflow/react": "^13.1.0",
     "lucide-react": "^1.92.0",
     "qrcode.react": "^4.2.0",

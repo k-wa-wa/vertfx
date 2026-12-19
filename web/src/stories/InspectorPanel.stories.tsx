@@ -5,6 +5,7 @@ import { PcmPlayer, type PlayerStats } from "../audio";
 import { InspectorPanel } from "../InspectorPanel";
 import { findProduct } from "../mocks/catalog";
 import {
+  HX_STOMP_DEVICES,
   makeNode,
   makeServerState,
   MOCK_DEVICES,
@@ -51,10 +52,8 @@ function InspectorHarness({
         onToggleBypass={noop}
         onRemoveNode={noop}
         onSelectPort={noop}
-        onTogglePlay={noop}
         onSelectSample={noop}
         onSeek={noop}
-        onLoop={noop}
         onListenOutput={noop}
         onChangeBufferMs={noop}
         onOpenMod={noop}
@@ -113,11 +112,40 @@ export const Switcher: Story = {
   },
 };
 
+export const InputWavStopped: Story = {
+  name: "入力（WAV・OFF）",
+  args: {
+    node: makeNode("in1", "input", 0, 0, { port: "wav", sample: "riff1.wav", bypass: true }),
+    status: STATUS_NORMAL,
+  },
+};
+
 export const InputWavPlaying: Story = {
-  name: "入力（WAV 再生中・ループ区間）",
+  name: "入力（WAV・ON で再生中）",
   args: {
     node: makeNode("in1", "input", 0, 0, { port: "wav", sample: "riff1.wav" }),
     status: STATUS_NORMAL,
+  },
+};
+
+const HX_STOMP = "device:alsa:hw:CARD=Stomp,DEV=0";
+
+export const InputHxStomp: Story = {
+  name: "入力（HX Stomp 接続中）",
+  args: {
+    node: makeNode("in1", "input", 0, 0, { port: `ch:1@${HX_STOMP}` }),
+    state: makeServerState({ interface: HX_STOMP, devices: HX_STOMP_DEVICES }),
+  },
+};
+
+export const InputHxStompUnplugged: Story = {
+  name: "入力（HX Stomp を開けない・長い理由）",
+  args: {
+    node: makeNode("in1", "input", 0, 0, { port: `ch:1@${HX_STOMP}` }),
+    state: makeServerState({
+      devices: HX_STOMP_DEVICES,
+      interface_error: `インターフェース ${HX_STOMP} を開けない。なしにした: 入力デバイスが見つからない: alsa:hw:CARD=Stomp,DEV=0`,
+    }),
   },
 };
 

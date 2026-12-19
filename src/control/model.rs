@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 pub const INPUT: &str = "input";
 pub const OUTPUT: &str = "output";
+/// 入力の port のうち、サーバーの音源を鳴らすもの
+pub const WAV: &str = "wav";
 /// ループスイッチャー（端子は IN・OUT と、ループごとの send<n>・ret<n>）
 pub const SWITCHER: &str = "switcher";
 /// オーディオインターフェースを使っていないこと

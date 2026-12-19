@@ -1,5 +1,5 @@
 import { Alert, Button, Chip, IconButton, SelectField } from "@nuage/ui";
-import { Headphones, Play, Power, Square, Trash2, Volume2, X } from "lucide-react";
+import { Headphones, Power, Trash2, Volume2, X } from "lucide-react";
 import { useMemo } from "react";
 import type { DeviceInfo, GraphNode, ParamSpec, Product, ServerState, Status } from "./api";
 import type { PcmPlayer, PlayerStats } from "./audio";
@@ -7,7 +7,6 @@ import { getGearDisplayName } from "./gearLooks";
 import { Knob } from "./Knob";
 import {
   fmtParamValue,
-  fmtTime,
   formatInputPort,
   formatOutputPort,
   fromNorm,
@@ -37,10 +36,8 @@ interface Props {
   onToggleBypass: (nodeId: string, bypass: boolean) => void;
   onRemoveNode: (nodeId: string) => void;
   onSelectPort: (nodeId: string, port: string) => void;
-  onTogglePlay: (nodeId: string, playing: boolean) => void;
   onSelectSample: (nodeId: string, sampleId: number) => void;
   onSeek: (nodeId: string, pos: number) => void;
-  onLoop: (nodeId: string, start: number, end: number) => void;
   onListenOutput: (nodeId: string) => void;
   onChangeBufferMs: (ms: number) => void;
   onOpenMod: (nodeId: string) => void;
@@ -99,11 +96,6 @@ function PortSelect({
   );
 }
 
-function fmtPeak(db: number | undefined): string {
-  if (db === undefined || !Number.isFinite(db) || db <= -90) return "-∞ dBFS";
-  return `${db.toFixed(1)} dBFS`;
-}
-
 export function InspectorPanel({
   node,
   product,
@@ -121,10 +113,8 @@ export function InspectorPanel({
   onToggleBypass,
   onRemoveNode,
   onSelectPort,
-  onTogglePlay,
   onSelectSample,
   onSeek,
-  onLoop,
   onListenOutput,
   onChangeBufferMs,
   onOpenMod,
@@ -146,8 +136,8 @@ export function InspectorPanel({
   );
   // ON / OFF の切り替え（スイッチャーのループ）は、つまみでなくボタンで出す
   const switchParams = (product?.params ?? []).filter((p) => p.display === "switch");
-  // 入出力とスイッチャーは箱ごとの ON / OFF（バイパス）を持たない
-  const hasBypass = isEffect && node.kind !== "switcher" && !node.missing;
+  // 出力とスイッチャーは箱ごとの ON / OFF を持たない。入力の OFF は無音（WAV はその位置で止まる）
+  const hasBypass = !isOutput && node.kind !== "switcher" && !node.missing;
   const hasSchematic = !node.missing && Boolean(product && getSchematic(product.id));
   const { normalPresets } = useMemo(
     () => partitionPresets(product?.presets, specMap),
@@ -175,16 +165,19 @@ export function InspectorPanel({
 
   const meter = status?.node_meters?.[node.id];
   const noInterface = state.interface === "none";
+  const underruns = status?.input_underruns ?? 0;
+  const ampFailures = status?.amp_failures ?? 0;
+  const outputWarnings: string[] = [];
+  if (meter?.limiter_db !== undefined && meter.limiter_db < -0.1) {
+    outputWarnings.push(`リミッター ${meter.limiter_db.toFixed(1)} dB`);
+  }
+  if (ampFailures > 0) outputWarnings.push(`アンプ未収束 ${ampFailures}`);
   const isWav = node.port === "wav";
   const isBrowserOut = node.port === "browser";
   const listeningThis = listeningOutId === node.id;
 
   const sample = state.samples.find((s) => s.name === node.sample);
-  const nodePlaying = Boolean(meter?.playing);
   const position = meter?.position ?? 0;
-  const loopStart = meter?.loop_start ?? 0;
-  const rawLoopEnd = meter?.loop_end ?? 0;
-  const loopEnd = rawLoopEnd > 0 ? rawLoopEnd : (sample?.duration ?? 0);
 
   const devPort = parsePort(node.port);
   // 選んだインターフェースを開けていない（見つからない・開けない）
@@ -210,7 +203,6 @@ export function InspectorPanel({
       aria-label={`${title} の操作パネル`}
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="inspector-grabber" aria-hidden="true" />
       <div className="inspector-head">
         {hasBypass && (
           <button
@@ -218,7 +210,7 @@ export function InspectorPanel({
             className={`inspector-power nui-pressable ${node.bypass ? "" : "on"}`}
             aria-label={`${title} の電源`}
             aria-pressed={!node.bypass}
-            title={node.bypass ? "OFF（バイパス）" : "ON"}
+            title={node.bypass ? (isInput ? "OFF" : "OFF（バイパス）") : "ON"}
             onClick={() => onToggleBypass(node.id, !node.bypass)}
           >
             <span className="inspector-power-face">
@@ -257,131 +249,66 @@ export function InspectorPanel({
                 onChange={(port) => onSelectPort(node.id, port)}
               />
 
+              {isWav ? (
+                <div className="wav-controls">
+                  <SelectField
+                    aria-label="WAV 音源"
+                    value={sample ? String(sample.id) : ""}
+                    onChange={(e) => onSelectSample(node.id, Number(e.target.value))}
+                  >
+                    {!sample && (
+                      <option value="" disabled>
+                        音源を選択…
+                      </option>
+                    )}
+                    {state.samples.map((s) => (
+                      <option key={s.id} value={String(s.id)}>
+                        {s.name}（{s.duration.toFixed(1)} 秒）
+                      </option>
+                    ))}
+                  </SelectField>
+
+                  {sample && sample.duration > 0 && (
+                    <div
+                      className="progress"
+                      onClick={(e) => {
+                        const r = e.currentTarget.getBoundingClientRect();
+                        const ratio = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+                        onSeek(node.id, ratio * sample.duration);
+                      }}
+                    >
+                      <div
+                        className="progress-head"
+                        style={{
+                          left: `${(Math.min(position, sample.duration) / sample.duration) * 100}%`,
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <>
+                  {devUnavailable && (
+                    <p className="note">
+                      このインターフェースを開けていないため、無音になる（接続すると自動で開き直す）。
+                      {state.interface_error ? ` 理由: ${state.interface_error}` : ""}
+                    </p>
+                  )}
+                  {!noInterface && underruns > 0 && (
+                    <div className="meters">入力の途切れ {underruns} サンプル</div>
+                  )}
+                </>
+              )}
+
               {normalParams.length > 0 && (
                 <div className="knobs-grid">{normalParams.map(renderKnob)}</div>
               )}
 
-              {isWav ? (
-                <div className="wav-controls">
-                  <div className="row">
-                    <SelectField
-                      aria-label="WAV 音源"
-                      className="inspector-flex-field"
-                      value={sample ? String(sample.id) : ""}
-                      onChange={(e) => onSelectSample(node.id, Number(e.target.value))}
-                    >
-                      {!sample && (
-                        <option value="" disabled>
-                          音源を選択…
-                        </option>
-                      )}
-                      {state.samples.map((s) => (
-                        <option key={s.id} value={String(s.id)}>
-                          {s.name}（{s.duration.toFixed(1)} 秒）
-                        </option>
-                      ))}
-                    </SelectField>
-                    <Button
-                      variant={nodePlaying ? "primary" : "secondary"}
-                      icon={
-                        nodePlaying ? (
-                          <Square size={14} aria-hidden="true" />
-                        ) : (
-                          <Play size={14} aria-hidden="true" />
-                        )
-                      }
-                      onClick={() => onTogglePlay(node.id, !nodePlaying)}
-                    >
-                      {nodePlaying ? "停止" : "再生"}
-                    </Button>
-                  </div>
-
-                  {sample && sample.duration > 0 && (
-                    <>
-                      <div
-                        className="progress"
-                        onClick={(e) => {
-                          const r = e.currentTarget.getBoundingClientRect();
-                          const ratio = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-                          onSeek(node.id, ratio * sample.duration);
-                        }}
-                      >
-                        <div
-                          className="progress-loop"
-                          style={{
-                            left: `${(loopStart / sample.duration) * 100}%`,
-                            width: `${(Math.max(0, loopEnd - loopStart) / sample.duration) * 100}%`,
-                          }}
-                        />
-                        <div
-                          className="progress-head"
-                          style={{
-                            left: `${(Math.min(position, sample.duration) / sample.duration) * 100}%`,
-                          }}
-                        />
-                      </div>
-
-                      <div className="loop">
-                        <label>
-                          ループ開始 {fmtTime(loopStart)}
-                          <input
-                            type="range"
-                            min={0}
-                            max={1000}
-                            value={Math.round((loopStart / sample.duration) * 1000)}
-                            onChange={(e) => {
-                              const s = (Number(e.target.value) / 1000) * sample.duration;
-                              if (s < loopEnd - 0.2) {
-                                onLoop(node.id, s, rawLoopEnd === 0 ? 0 : loopEnd);
-                              }
-                            }}
-                          />
-                        </label>
-                        <label>
-                          ループ終わり {fmtTime(loopEnd)}
-                          <input
-                            type="range"
-                            min={0}
-                            max={1000}
-                            value={Math.round((loopEnd / sample.duration) * 1000)}
-                            onChange={(e) => {
-                              const en = (Number(e.target.value) / 1000) * sample.duration;
-                              if (en > loopStart + 0.2) {
-                                onLoop(node.id, loopStart, en);
-                              }
-                            }}
-                          />
-                        </label>
-                        <Button size="sm" variant="secondary" onClick={() => onLoop(node.id, 0, 0)}>
-                          全体
-                        </Button>
-                      </div>
-
-                      <details className="original">
-                        <summary>元の WAV をそのまま聴く（サーバーを通さない比較用）</summary>
-                        <audio controls preload="none" src={`/api/samples/${sample.id}/original`} />
-                      </details>
-                    </>
-                  )}
-                </div>
-              ) : (
-                <p className="note">
-                  {devUnavailable
-                    ? `このインターフェースを開けていないため、無音になる（接続すると自動で開き直す）。${state.interface_error ? ` 理由: ${state.interface_error}` : ""}`
-                    : `${formatInputPort(node.port, undefined, state.devices)} を処理している。`}
-                  {!noInterface && status && (status.input_underruns ?? 0) > 0
-                    ? `（入力の途切れ: ${status.input_underruns} サンプル）`
-                    : ""}
-                </p>
-              )}
-
-              {meter && (
-                <div className="meters">
-                  入力ピーク {fmtPeak(meter.peak_db)}
-                  {isWav && sample
-                    ? ` · 位置 ${fmtTime(position)} / ${fmtTime(sample.duration)}`
-                    : ""}
-                </div>
+              {isWav && sample && sample.duration > 0 && (
+                <details className="original">
+                  <summary>元の WAV をそのまま聴く（比較用）</summary>
+                  <audio controls preload="none" src={`/api/samples/${sample.id}/original`} />
+                </details>
               )}
             </section>
           </>
@@ -449,23 +376,16 @@ export function InspectorPanel({
                   </p>
                 </div>
               ) : (
-                <p className="note">
-                  {devUnavailable
-                    ? `このインターフェースを開けていないため、音は出ない（接続すると自動で開き直す）。${state.interface_error ? ` 理由: ${state.interface_error}` : ""}`
-                    : `音は ${formatOutputPort(node.port, state.devices)} から出る。`}
-                </p>
+                devUnavailable && (
+                  <p className="note">
+                    このインターフェースを開けていないため、音は出ない（接続すると自動で開き直す）。
+                    {state.interface_error ? ` 理由: ${state.interface_error}` : ""}
+                  </p>
+                )
               )}
 
-              {(meter || (status && status.amp_failures > 0)) && (
-                <div className="meters">
-                  {meter ? `出力ピーク ${fmtPeak(meter.peak_db)}` : ""}
-                  {meter?.limiter_db !== undefined && meter.limiter_db < -0.1
-                    ? `${meter ? " · " : ""}リミッター ${meter.limiter_db.toFixed(1)} dB`
-                    : ""}
-                  {status && status.amp_failures > 0
-                    ? `${meter ? " · " : ""}アンプ未収束 ${status.amp_failures}`
-                    : ""}
-                </div>
+              {outputWarnings.length > 0 && (
+                <div className="meters">{outputWarnings.join(" · ")}</div>
               )}
             </section>
           </>

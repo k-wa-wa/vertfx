@@ -51,10 +51,6 @@ fn db_to_lin(db: f64) -> f64 {
 /// WAV の入力ノードの再生の操作と状態
 pub struct WavCtl {
     pub sample: AtomicUsize,
-    pub playing: AtomicBool,
-    /// ループ区間（フレーム）。loop_end が 0 なら最後まで
-    pub loop_start: AtomicU64,
-    pub loop_end: AtomicU64,
     /// 再生位置の移動要求（フレーム）。-1 は要求なし
     pub seek: AtomicI64,
     /// 今の再生位置（フレーム）
@@ -65,26 +61,16 @@ impl WavCtl {
     fn new(sample: usize) -> Self {
         Self {
             sample: AtomicUsize::new(sample),
-            playing: AtomicBool::new(false),
-            loop_start: AtomicU64::new(0),
-            loop_end: AtomicU64::new(0),
             seek: AtomicI64::new(-1),
             position: AtomicU64::new(0),
         }
-    }
-
-    /// 長さ len の音源でのループ区間 [start, end)（フレーム）
-    pub fn loop_range(&self, len: usize) -> (usize, usize) {
-        let end = self.loop_end.load(Ordering::Relaxed) as usize;
-        let end = if end == 0 || end > len { len } else { end };
-        let start = (self.loop_start.load(Ordering::Relaxed) as usize).min(end.saturating_sub(1));
-        (start, end)
     }
 }
 
 /// ノードの操作（制御スレッドが書き、音声スレッドがブロックごとに読む）と計測値
 pub struct NodeShared {
     values: Vec<AtomicU64>,
+    /// OFF。エフェクトは素通し、入力は無音（WAV はその位置で止まる）
     pub bypass: AtomicBool,
     /// 入出力の port（PORT_DEFAULT か、インターフェースのチャンネルの番号 0..）
     pub port: AtomicI32,
@@ -127,11 +113,12 @@ impl NodeShared {
     }
 }
 
-/// 入力ノードの再生の状態（音声スレッドだけが触る）
+/// 入力ノードの状態（音声スレッドだけが触る）
 struct InputRt {
     sample_idx: usize,
     pos: usize,
-    play_gain: f64,
+    /// ON / OFF の切り替えのフェード（0 = OFF、1 = ON）
+    on_gain: f64,
 }
 
 /// 出力ノードの状態
@@ -200,11 +187,12 @@ impl Slot {
 
     pub fn input(shared: Arc<NodeShared>, max_block: usize) -> Box<Self> {
         let sample_idx = shared.wav.sample.load(Ordering::Relaxed);
+        let on_gain = input_target(&shared);
         Self::with(
             Body::Input(InputRt {
                 sample_idx,
                 pos: 0,
-                play_gain: 0.0,
+                on_gain,
             }),
             shared,
             max_block,
@@ -504,6 +492,7 @@ impl Rig {
                 Body::Input(rt) => {
                     let port = slot.shared.port.load(Ordering::Relaxed);
                     let gain = db_to_lin(slot.shared.get(0));
+                    let target = input_target(&slot.shared);
                     let out = &mut slot.out[..n];
                     if port < 0 {
                         play_wav(
@@ -511,13 +500,15 @@ impl Rig {
                             &slot.shared.wav,
                             &self.samples,
                             out,
+                            target,
                             self.play_fade_step,
                             self.play_fade_len,
                         );
                     } else if (port as usize) < self.dev_in_channels {
                         let ch = self.dev_in_channels;
                         for (j, o) in out.iter_mut().enumerate() {
-                            *o = self.dev_in[j * ch + port as usize] as f64;
+                            rt.on_gain = step_toward(rt.on_gain, target, self.play_fade_step);
+                            *o = self.dev_in[j * ch + port as usize] as f64 * rt.on_gain;
                         }
                     } else {
                         out.fill(0.0);
@@ -634,12 +625,22 @@ impl Rig {
     }
 }
 
+/// 入力ノードの ON / OFF のフェードの行き先
+fn input_target(shared: &NodeShared) -> f64 {
+    if shared.bypass.load(Ordering::Relaxed) {
+        0.0
+    } else {
+        1.0
+    }
+}
+
 /// WAV の音源をループ再生して out に書く（入力のゲインは呼ぶ側で掛ける）
 fn play_wav(
     rt: &mut InputRt,
     ctl: &WavCtl,
     samples: &[Arc<Sample>],
     out: &mut [f64],
+    target: f64,
     fade_step: f64,
     fade_len: usize,
 ) {
@@ -654,33 +655,22 @@ fn play_wav(
         return;
     };
     let frames = &sample.frames;
-    let (start, end) = ctl.loop_range(frames.len());
+    let last = frames.len() - 1;
     if seek >= 0 {
-        rt.pos = (seek as usize).clamp(start, end - 1);
+        rt.pos = (seek as usize).min(last);
     }
-    if rt.pos < start || rt.pos >= end {
-        rt.pos = start;
-    }
-    let target = if ctl.playing.load(Ordering::Relaxed) {
-        1.0
-    } else {
-        0.0
-    };
     for x in out.iter_mut() {
-        rt.play_gain = step_toward(rt.play_gain, target, fade_step);
-        if rt.play_gain > 0.0 {
+        rt.on_gain = step_toward(rt.on_gain, target, fade_step);
+        if rt.on_gain > 0.0 {
             // ループの継ぎ目でプツッと鳴らないよう、端の数ミリ秒をフェードする
-            let edge = (rt.pos - start).min(end - 1 - rt.pos);
+            let edge = rt.pos.min(last - rt.pos);
             let edge_gain = if edge < fade_len {
                 edge as f64 / fade_len as f64
             } else {
                 1.0
             };
-            *x = frames[rt.pos] as f64 * rt.play_gain * edge_gain;
-            rt.pos += 1;
-            if rt.pos >= end {
-                rt.pos = start;
-            }
+            *x = frames[rt.pos] as f64 * rt.on_gain * edge_gain;
+            rt.pos = if rt.pos >= last { 0 } else { rt.pos + 1 };
         } else {
             *x = 0.0;
         }

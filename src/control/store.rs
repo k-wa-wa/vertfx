@@ -14,7 +14,7 @@ use vertfx_dsp::core::BASE_RATE;
 
 use super::compile::{compile, edges, reaches};
 use super::model::{
-    Cable, CableSpec, GraphFile, GraphView, INPUT, NodeDesc, NodeLink, OUTPUT, SWITCHER, Tap,
+    Cable, CableSpec, GraphFile, GraphView, INPUT, NodeDesc, NodeLink, OUTPUT, SWITCHER, Tap, WAV,
 };
 use super::normalize::{devices_in_use, fill_node, initial, normalize};
 use super::ports::{in_port, out_port, parse_channel, port_value};
@@ -440,13 +440,12 @@ impl GraphStore {
         Ok(v)
     }
 
+    /// OFF にする（on が true）・ON に戻す。エフェクトは素通し、入力は無音になる
     pub fn set_bypass(&self, id: &str, on: bool) -> Result<()> {
         let mut g = self.inner.lock().unwrap();
         let n = node_mut(&mut g, id)?;
-        if n.kind == INPUT || n.kind == OUTPUT || n.kind == SWITCHER {
-            bail!(
-                "入力・出力・スイッチャーは OFF にできない（スイッチャーはループごとに切り替える）"
-            );
+        if n.kind == OUTPUT || n.kind == SWITCHER {
+            bail!("出力・スイッチャーは OFF にできない（スイッチャーはループごとに切り替える）");
         }
         n.bypass = on;
         g.live[id].shared.bypass.store(on, Ordering::Relaxed);
@@ -455,6 +454,7 @@ impl GraphStore {
         Ok(())
     }
 
+    /// 入出力の port を変える。入力は、WAV へ替えると OFF、インターフェースへ替えると ON にする
     pub fn set_port(&self, id: &str, port: &str) -> Result<()> {
         let mut g = self.inner.lock().unwrap();
         let n = node_mut(&mut g, id)?;
@@ -470,14 +470,21 @@ impl GraphStore {
             bail!("同時に使えるインターフェースは 1 台である（今は {other} を使っている）");
         }
         let n = node_mut(&mut g, id)?;
+        let is_wav = port == WAV;
+        if n.kind == INPUT && is_wav != (n.port == WAV) {
+            n.bypass = is_wav;
+        }
         n.port = port.to_string();
-        g.live[id].shared.port.store(v, Ordering::Relaxed);
+        let bypass = n.bypass;
+        let shared = &g.live[id].shared;
+        shared.bypass.store(bypass, Ordering::Relaxed);
+        shared.port.store(v, Ordering::Relaxed);
         drop(g);
         self.save();
         Ok(())
     }
 
-    /// WAV の入力の音源を変える（ループ区間は全体に戻す）
+    /// WAV の入力の音源を変える
     pub fn set_sample(&self, id: &str, sample: usize) -> Result<()> {
         let name = self
             .samples
@@ -490,51 +497,17 @@ impl GraphStore {
             bail!("音源を持つのは入力だけ");
         }
         n.sample = name;
-        let w = &g.live[id].shared.wav;
-        w.loop_start.store(0, Ordering::Relaxed);
-        w.loop_end.store(0, Ordering::Relaxed);
-        w.sample.store(sample, Ordering::Relaxed);
+        g.live[id]
+            .shared
+            .wav
+            .sample
+            .store(sample, Ordering::Relaxed);
         drop(g);
         self.save();
         Ok(())
     }
 
-    /// WAV の入力を再生・停止する。id が None なら WAV の入力すべて
-    pub fn play(&self, id: Option<&str>, playing: bool) -> Result<()> {
-        let g = self.inner.lock().unwrap();
-        let mut found = false;
-        for n in g.file.nodes.iter().filter(|n| n.kind == INPUT) {
-            if id.is_none_or(|i| i == n.id) {
-                g.live[&n.id]
-                    .shared
-                    .wav
-                    .playing
-                    .store(playing, Ordering::Relaxed);
-                found = true;
-            }
-        }
-        if let Some(i) = id
-            && !found
-        {
-            bail!("入力ではない: {i}");
-        }
-        Ok(())
-    }
-
-    /// ループ区間（秒）。end が 0 なら最後まで
-    pub fn set_loop(&self, id: &str, start: f64, end: f64) -> Result<()> {
-        let rate = BASE_RATE as f64;
-        let s = (start.max(0.0) * rate) as u64;
-        let e = (end.max(0.0) * rate) as u64;
-        if e != 0 && e <= s {
-            bail!("ループの終わりが始まりより前にある");
-        }
-        let sh = self.input_shared(id)?;
-        sh.wav.loop_start.store(s, Ordering::Relaxed);
-        sh.wav.loop_end.store(e, Ordering::Relaxed);
-        Ok(())
-    }
-
+    /// WAV の入力の再生位置（秒）を変える
     pub fn seek(&self, id: &str, pos: f64) -> Result<()> {
         let sh = self.input_shared(id)?;
         sh.wav
@@ -572,7 +545,7 @@ impl GraphStore {
             .collect()
     }
 
-    /// 入出力の計測値（ピーク・リミッター・WAV の再生の状態）を読んで戻す
+    /// 入出力の計測値（ピーク・リミッター・WAV の再生位置）を読んで戻す
     pub fn take_meters(&self) -> BTreeMap<String, Value> {
         let g = self.inner.lock().unwrap();
         let rate = BASE_RATE as f64;
@@ -583,17 +556,8 @@ impl GraphStore {
             let v = match n.kind.as_str() {
                 INPUT => {
                     let mut v = json!({ "peak_db": db(s.peak.take(0.0)) });
-                    if n.port == "wav" {
-                        let w = &s.wav;
-                        let len = self
-                            .samples
-                            .get(w.sample.load(Ordering::Relaxed))
-                            .map_or(0, |x| x.frames.len());
-                        let (ls, le) = w.loop_range(len);
-                        v["playing"] = json!(w.playing.load(Ordering::Relaxed));
-                        v["position"] = json!(w.position.load(Ordering::Relaxed) as f64 / rate);
-                        v["loop_start"] = json!(ls as f64 / rate);
-                        v["loop_end"] = json!(le as f64 / rate);
+                    if n.port == WAV {
+                        v["position"] = json!(s.wav.position.load(Ordering::Relaxed) as f64 / rate);
                     }
                     v
                 }
