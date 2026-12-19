@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use super::compile::{edges, reaches};
-use super::model::{Cable, GraphFile, INPUT, NodeDesc, OUTPUT, SWITCHER};
+use super::model::{Cable, GraphFile, INPUT, NodeDesc, OUTPUT, SWITCHER, WAV};
 use super::ports::{in_port, out_port, parse_channel, port_value};
 use crate::assets::wav::Sample;
 use crate::nodes::Resources;
@@ -29,7 +29,7 @@ pub(super) fn initial(samples: &[Arc<Sample>]) -> GraphFile {
         y: 240.0,
         bypass: false,
         params: BTreeMap::new(),
-        port: "wav".into(),
+        port: WAV.into(),
         sample: samples.first().map(|s| s.name.clone()).unwrap_or_default(),
         missing: false,
     };
@@ -49,7 +49,7 @@ pub(super) fn initial(samples: &[Arc<Sample>]) -> GraphFile {
     }
 }
 
-/// つまみの値を範囲に収めて足りない分を既定値で埋め、入出力の port と音源を整える
+/// つまみの値を範囲に収めて足りない分を既定値で埋め、入出力の port と音源を整える。WAV の入力は OFF にする
 pub(super) fn fill_node(n: &mut NodeDesc, res: &Resources, samples: &[Arc<Sample>]) {
     let Some(specs) = res.params_of(&n.kind) else {
         tracing::warn!(
@@ -69,11 +69,15 @@ pub(super) fn fill_node(n: &mut NodeDesc, res: &Resources, samples: &[Arc<Sample
     match n.kind.as_str() {
         INPUT | OUTPUT => {
             if port_value(&n.kind, &n.port).is_err() {
-                n.port = if n.kind == INPUT { "wav" } else { "browser" }.into();
+                n.port = if n.kind == INPUT { WAV } else { "browser" }.into();
             }
             if n.kind == INPUT {
                 if !samples.iter().any(|s| s.name == n.sample) {
                     n.sample = samples.first().map(|s| s.name.clone()).unwrap_or_default();
+                }
+                // 置いただけ・起動しただけで WAV が鳴り出さないようにする
+                if n.port == WAV {
+                    n.bypass = true;
                 }
             } else {
                 n.sample.clear();

@@ -27,6 +27,7 @@ function WorkspaceHarness({
   connected = true,
   listeningOutId = null,
   onSend = noop,
+  onWavStart = noop,
   onDraggingParam = noop,
 }: {
   initialState: ServerState;
@@ -36,6 +37,7 @@ function WorkspaceHarness({
   connected?: boolean;
   listeningOutId?: string | null;
   onSend?: WorkspaceProps["onSend"];
+  onWavStart?: WorkspaceProps["onWavStart"];
   onDraggingParam?: WorkspaceProps["onDraggingParam"];
 }) {
   const [graph, setGraph] = useState(initialGraph);
@@ -90,7 +92,7 @@ function WorkspaceHarness({
               ? { ...node, params: { ...node.params, ...values } }
               : node),
           }))}
-          onPlayInput={noop}
+          onWavStart={onWavStart}
           onListenOutput={noop}
           onChangeBufferMs={noop}
         />
@@ -302,6 +304,31 @@ export const AmpPowerLamp: Story = {
     await expect(lamp).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(lamp);
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
+  },
+};
+
+export const InputPower: Story = {
+  name: "入力はランプと面板の電源で ON/OFF し、WAV を ON にすると聴き始める",
+  args: {
+    onSend: fn(),
+    onWavStart: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const lamp = await canvas.findByRole("button", { name: "入力 ON/OFF" });
+    await expect(lamp).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(lamp);
+    await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "in1", on: true });
+    await expect(lamp).toHaveAttribute("aria-pressed", "false");
+    await expect(args.onWavStart).not.toHaveBeenCalled();
+
+    const panel = await openPanel(canvasElement, '.react-flow__node[data-id="in1"]');
+    const power = within(panel).getByRole("button", { name: "入力 の電源" });
+    await expect(power).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(power);
+    await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "in1", on: false });
+    await expect(lamp).toHaveAttribute("aria-pressed", "true");
+    await expect(args.onWavStart).toHaveBeenCalledTimes(1);
   },
 };
 

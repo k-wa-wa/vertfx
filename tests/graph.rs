@@ -84,7 +84,7 @@ fn starts_with_unconnected_input_and_output_and_is_silent() {
     assert_eq!(nodes[1]["port"], "browser");
     assert_eq!(v["cables"].as_array().unwrap().len(), 0);
     let mut rig = g.build_rig(None);
-    g.play(None, true).unwrap();
+    g.set_bypass(IN, false).unwrap();
     assert!(rms(&run(&g, &mut rig, 0.3)[OUT]) < 1e-9);
     // つないでいなくても、入力のメーターと再生位置は動く
     let m = g.take_meters();
@@ -96,7 +96,7 @@ fn starts_with_unconnected_input_and_output_and_is_silent() {
 fn cables_route_the_signal() {
     let g = store(None);
     let mut rig = g.build_rig(None);
-    g.play(None, true).unwrap();
+    g.set_bypass(IN, false).unwrap();
     // 入力から出力へ直結すると、入力がそのまま出る
     let c = g.connect(IN, OUT).unwrap();
     let direct = rms(&run(&g, &mut rig, 0.3)[OUT]);
@@ -121,7 +121,7 @@ fn cables_route_the_signal() {
     let quiet = rms(&run(&g, &mut rig, 0.3)[OUT]);
     assert!((quiet / direct - 0.501).abs() < 0.01, "マスター {quiet}");
     // 止めると無音になる
-    g.play(Some(IN), false).unwrap();
+    g.set_bypass(IN, true).unwrap();
     assert!(rms(&run(&g, &mut rig, 0.3)[OUT]) < 1e-9);
 }
 
@@ -132,8 +132,9 @@ fn several_inputs_and_outputs() {
     // 2 つ目の WAV の入力（0.05V）と、2 つ目のブラウザ出力を置く
     let in2 = g.add_node("input", 0.0, 300.0).unwrap();
     g.set_sample(&in2, 1).unwrap();
+    g.set_bypass(&in2, false).unwrap();
     let out2 = g.add_node("output", 900.0, 300.0).unwrap();
-    g.play(None, true).unwrap();
+    g.set_bypass(IN, false).unwrap();
     // 1 つ目の出力には両方を足し、2 つ目の出力には 2 つ目の入力だけを送る
     g.connect(IN, OUT).unwrap();
     g.connect(&in2, OUT).unwrap();
@@ -144,7 +145,7 @@ fn several_inputs_and_outputs() {
     assert!((b - SINE_RMS * 0.5).abs() < 0.002, "2 つ目の出力 {b}");
     assert_eq!(g.browser_outputs(), vec![OUT.to_string(), out2.clone()]);
     // 片方だけ止められる
-    g.play(Some(IN), false).unwrap();
+    g.set_bypass(IN, true).unwrap();
     let a = rms(&run(&g, &mut rig, 0.3)[OUT]);
     assert!((a - SINE_RMS * 0.5).abs() < 0.002, "片方を止めた {a}");
     // 出力ノードを消すと、その受け口も無くなる
@@ -302,14 +303,13 @@ fn rejects_bad_operations() {
     assert!(g.add_node("nam:none", 0.0, 0.0).is_err());
     assert!(g.set_param(&a, "nope", 1.0).is_err());
     assert_eq!(g.set_param(&a, "gain", 5.0).unwrap(), 1.0, "範囲に丸める");
-    assert!(g.set_bypass(IN, true).is_err(), "入出力は OFF にできない");
+    assert!(g.set_bypass(OUT, true).is_err(), "出力は OFF にできない");
     assert!(
         g.set_port(&a, "ch:1@device:x").is_err(),
         "エフェクトは port を持たない"
     );
     assert!(g.set_sample(OUT, 0).is_err(), "出力は音源を持たない");
     assert!(g.set_sample(IN, 5).is_err(), "知らない音源");
-    assert!(g.play(Some(&a), true).is_err());
     // 入出力も消せる
     g.remove_node(IN).unwrap();
     g.remove_node(OUT).unwrap();
@@ -320,7 +320,7 @@ fn rejects_bad_operations() {
 fn switcher_routes_through_the_loops_that_are_on() {
     let g = store(None);
     let mut rig = g.build_rig(None);
-    g.play(None, true).unwrap();
+    g.set_bypass(IN, false).unwrap();
     let sw = g.add_node("switcher", 0.0, 0.0).unwrap();
     g.connect(IN, &sw).unwrap();
     g.connect(&sw, OUT).unwrap();
@@ -454,7 +454,7 @@ fn saves_and_loads() {
 fn rewire_atomically_updates_or_rolls_back() {
     let g = store(None);
     let mut rig = g.build_rig(None);
-    g.play(None, true).unwrap();
+    g.set_bypass(IN, false).unwrap();
 
     // 入力 → 出力 を直結してから、IR を間に割り込み挿入する
     let c_direct = g.connect(IN, OUT).unwrap();
@@ -537,7 +537,7 @@ fn rewire_atomically_updates_or_rolls_back() {
 fn add_node_with_link_places_and_connects_atomically() {
     let g = store(None);
     let mut rig = g.build_rig(None);
-    g.play(None, true).unwrap();
+    g.set_bypass(IN, false).unwrap();
 
     // 入力から直接つなぎながら置く
     let ir = g
@@ -621,4 +621,103 @@ fn add_node_with_link_places_and_connects_atomically() {
         .is_err()
     );
     assert_eq!(g.view(), before, "link が不正ならノードも増えない");
+}
+
+fn bypass_of(g: &GraphStore, id: &str) -> bool {
+    let v = g.view();
+    let n = v["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == id);
+    n.unwrap()["bypass"].as_bool().unwrap()
+}
+
+#[test]
+fn input_power_follows_the_kind_of_port() {
+    let dir = std::env::temp_dir().join(format!("vertfx-input-power-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("graph.json");
+    let _ = std::fs::remove_file(&path);
+
+    let g = store(Some(&path));
+    assert!(bypass_of(&g, IN), "最初は鳴り出さない");
+    g.set_bypass(IN, false).unwrap();
+    let g = store(Some(&path));
+    assert!(
+        bypass_of(&g, IN),
+        "ON のまま終えても、起動しただけで鳴り出さない"
+    );
+
+    // インターフェースへ替えると、すぐ弾けるように ON。チャンネルだけ替えるなら OFF のまま
+    g.set_port(IN, "ch:1@device:x").unwrap();
+    assert!(!bypass_of(&g, IN));
+    g.set_bypass(IN, true).unwrap();
+    g.set_port(IN, "ch:2@device:x").unwrap();
+    assert!(bypass_of(&g, IN));
+    let g = store(Some(&path));
+    assert!(
+        bypass_of(&g, IN),
+        "インターフェースの OFF は再起動しても残る"
+    );
+    g.set_bypass(IN, false).unwrap();
+    let g = store(Some(&path));
+    assert!(!bypass_of(&g, IN), "インターフェースの ON も残る");
+    g.set_port(IN, "wav").unwrap();
+    assert!(bypass_of(&g, IN), "WAV へ替えただけで鳴り出さない");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wav_input_resumes_where_it_was_turned_off() {
+    let g = store(None);
+    let mut rig = g.build_rig(None);
+    let pos = |g: &GraphStore| g.take_meters()[IN]["position"].as_f64().unwrap();
+    g.set_bypass(IN, false).unwrap();
+    run(&g, &mut rig, 0.3);
+    g.set_bypass(IN, true).unwrap();
+    run(&g, &mut rig, 0.3);
+    let stopped = pos(&g);
+    assert!(stopped > 0.25 && stopped < 0.35, "OFF で止まる {stopped}");
+    g.set_bypass(IN, false).unwrap();
+    run(&g, &mut rig, 0.3);
+    let resumed = pos(&g);
+    assert!((resumed - stopped - 0.3).abs() < 0.02, "続きから {resumed}");
+}
+
+#[test]
+fn live_input_turns_silent_without_a_jump() {
+    let g = store(None);
+    let (mut prod, cons) = rtrb::RingBuffer::new(48000);
+    let mut rig = g.build_rig(Some(Capture {
+        ring: cons,
+        channels: 1,
+    }));
+    g.set_port(IN, "ch:1@device:x").unwrap();
+    g.set_port(OUT, "ch:1@device:x").unwrap();
+    g.connect(IN, OUT).unwrap();
+    // 一定の値を入れ、出力の段差を見る
+    let mut play = |blocks: usize| {
+        let mut all = Vec::new();
+        for _ in 0..blocks {
+            for _ in 0..256 {
+                prod.push(0.1).unwrap();
+            }
+            let mut out = vec![0f32; 256];
+            rig.process(256, Some((&mut out, 1)));
+            all.extend(out);
+        }
+        all
+    };
+    let on = *play(40).last().unwrap();
+    assert!((on - 0.1).abs() < 0.001, "ON は通す {on}");
+    g.set_bypass(IN, true).unwrap();
+    let off = play(20);
+    assert!(off.last().unwrap().abs() < 1e-6, "OFF は無音");
+    let jump = std::iter::once(&on)
+        .chain(&off)
+        .zip(&off)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0f32, f32::max);
+    assert!(jump < 0.002, "プツッと鳴らない {jump}");
 }

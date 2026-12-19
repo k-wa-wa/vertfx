@@ -115,10 +115,7 @@ export interface ServerState {
 export interface NodeMeter {
   peak_db: number;
   limiter_db?: number;
-  playing?: boolean;
   position?: number;
-  loop_start?: number;
-  loop_end?: number;
 }
 
 export interface Status {
@@ -160,8 +157,6 @@ export type Command =
   | { t: "node_bypass"; id: string; on: boolean }
   | { t: "node_port"; id: string; port: string }
   | { t: "node_sample"; id: string; sample: number }
-  | { t: "play"; id?: string; playing: boolean }
-  | { t: "loop"; id: string; start: number; end: number }
   | { t: "seek"; id: string; pos: number }
   | { t: "listen"; on: boolean; out?: string }
   | { t: "set_buffer_size"; size: number }
