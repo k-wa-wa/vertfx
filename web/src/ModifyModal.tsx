@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Chip, Modal, type Tone } from "@nuage/ui";
+import { Alert, Button, Card, Chip, Modal, usePrefersReducedMotion, type Tone } from "@nuage/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { GraphNode, ParamSpec, Product } from "./api";
 import { ParamSlider } from "./ParamSlider";
@@ -45,6 +45,7 @@ export function ModifyModal({
   onDraggingParam,
   onApplyPreset,
 }: Props) {
+  const reducedMotion = usePrefersReducedMotion();
   const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
 
@@ -120,9 +121,9 @@ export function ModifyModal({
 
   useEffect(() => {
     if (selectedPartId && cardRef.current) {
-      cardRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      cardRef.current.scrollIntoView({ behavior: reducedMotion ? "instant" : "smooth", block: "nearest" });
     }
-  }, [selectedPartId]);
+  }, [selectedPartId, reducedMotion]);
 
   const resetAll = () => {
     const defaults: Record<string, number> = {};
