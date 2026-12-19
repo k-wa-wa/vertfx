@@ -3,6 +3,7 @@
 pub mod buffer;
 pub mod clock;
 pub mod devices;
+pub mod fake;
 pub mod input;
 pub mod output;
 

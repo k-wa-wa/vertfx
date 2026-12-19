@@ -677,5 +677,4 @@ export function BigMuffSchematic(props: SchematicProps) {
 export const BIGMUFF_SCHEMATIC: ProductSchematic = {
   parts: BIGMUFF_PARTS,
   Diagram: BigMuffSchematic,
-  hint: "光っている部品をタップすると、値を替えられる。上の「回路ごと替える」で年代違いの定数にまとめて替えられる。",
 };

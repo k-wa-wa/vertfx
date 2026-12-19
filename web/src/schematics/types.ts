@@ -40,6 +40,4 @@ export interface ProductSchematic {
   Diagram: ComponentType<SchematicProps>;
   /** 出どころ別の凡例（指定時は色分けの凡例を出す） */
   legend?: SchematicLegendItem[];
-  /** 未選択時の案内文（省略時は部品番号の一覧から作る） */
-  hint?: string;
 }

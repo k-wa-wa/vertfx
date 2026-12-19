@@ -16,11 +16,12 @@ cd "${SCRIPT_DIR}/.."
 
 usage() {
   cat <<'EOF'
-使い方: ./scripts/dev.sh [--wifi-fake ap|client] [--system-fake]
+使い方: ./scripts/dev.sh [--wifi-fake ap|client] [--system-fake] [--audio-fake hxstomp]
 
 オプション:
   --wifi-fake <ap|client>  Wi-Fi 設定画面の擬似モードを指定する（環境変数 VERTFX_WIFI_FAKE でも可）
   --system-fake            システム設定の擬似モードを有効にする（環境変数 VERTFX_SYSTEM_FAKE=1 でも可）
+  --audio-fake <hxstomp>   HX Stomp をつないだときの入出力の一覧をまねる（環境変数 VERTFX_AUDIO_FAKE でも可）
   -h, --help               このヘルプを表示する
 EOF
 }
@@ -41,6 +42,18 @@ while [ $# -gt 0 ]; do
       ;;
     --system-fake)
       export VERTFX_SYSTEM_FAKE=1
+      shift
+      ;;
+    --audio-fake)
+      if [ $# -lt 2 ]; then
+        echo "エラー: --audio-fake には hxstomp を指定する" >&2
+        exit 1
+      fi
+      export VERTFX_AUDIO_FAKE="$2"
+      shift 2
+      ;;
+    --audio-fake=*)
+      export VERTFX_AUDIO_FAKE="${1#*=}"
       shift
       ;;
     -h|--help)
@@ -64,6 +77,14 @@ if [ -n "${VERTFX_WIFI_FAKE:-}" ]; then
       ;;
   esac
 fi
+
+case "${VERTFX_AUDIO_FAKE:-}" in
+  ""|hxstomp) ;;
+  *)
+    echo "エラー: VERTFX_AUDIO_FAKE は hxstomp を指定する（現在: ${VERTFX_AUDIO_FAKE}）" >&2
+    exit 1
+    ;;
+esac
 
 # nix develop 外から実行された場合は自動で nix develop に入り直す
 if ! command -v faust >/dev/null 2>&1 || ! command -v cargo >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
@@ -225,6 +246,7 @@ echo "  配線ファイル:   $PWD/graph.json"
 echo "  サーバー:       http://$BACKEND_ADDR/"
 echo "  Wi-Fi 擬似:     ${VERTFX_WIFI_FAKE:-なし}"
 echo "  システム擬似:   ${VERTFX_SYSTEM_FAKE:-なし}"
+echo "  I/F 擬似:       ${VERTFX_AUDIO_FAKE:-なし}"
 echo "  開く URL:       http://${LAN_HOST}:${UI_PORT}/"
 echo "  終了:           Ctrl+C"
 echo "=========================================="

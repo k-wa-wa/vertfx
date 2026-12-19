@@ -12,7 +12,7 @@ use vertfx_dsp::core::BASE_RATE;
 use vertfx_dsp::core::convolver::Ir;
 
 use crate::assets::{ir::load_ir, load_irs, load_nams, wav};
-use crate::audio_io::{AudioManager, DEFAULT_BUFFER_SIZE, list_devices};
+use crate::audio_io::{AudioManager, DEFAULT_BUFFER_SIZE, fake, list_devices};
 use crate::control::{GraphStore, NO_INTERFACE, Shared};
 use crate::nodes::{GENRES, Resources};
 use crate::offline::chain::Chain;
@@ -91,6 +91,7 @@ pub fn serve(
     let samples = Arc::new(samples.into_iter().map(Arc::new).collect());
     let graph = GraphStore::load(Some(graph_path), res, samples, MAX_BLOCK)?;
     tracing::info!("配線: {}", graph_path.display());
+    let devices = list_devices(graph.required_device().as_deref());
     let interface = graph
         .required_device()
         .unwrap_or_else(|| NO_INTERFACE.to_string());
@@ -101,6 +102,9 @@ pub fn serve(
     let (audio_tx, _) = broadcast::channel(256);
     let (events_tx, _) = broadcast::channel(256);
     let (audio, fail_rx) = AudioManager::new(shared.clone(), audio_tx.clone(), initial_buffer_size);
+    if fake::enabled()? {
+        tracing::info!("オーディオインターフェースの擬似モード（VERTFX_AUDIO_FAKE）で起動する");
+    }
     let wifi = WifiConfig::from_env()?;
     let system = SystemManager::load(SystemConfig::from_env(Some(graph_path)));
     let app = Arc::new(App {
@@ -108,7 +112,7 @@ pub fn serve(
         audio,
         audio_tx,
         events_tx,
-        devices: std::sync::RwLock::new(list_devices()),
+        devices: std::sync::RwLock::new(devices),
         wifi,
         system,
         listen_port: AtomicU16::new(listen.port()),

@@ -455,7 +455,11 @@ where
 }
 
 async fn reconcile_devices(app: &App, force_broadcast: bool) {
-    reconcile_devices_with(app, force_broadcast, list_devices).await;
+    let in_use = app.shared.graph.required_device();
+    reconcile_devices_with(app, force_broadcast, move || {
+        list_devices(in_use.as_deref())
+    })
+    .await;
 }
 
 async fn reconcile_devices_with<F>(app: &App, force_broadcast: bool, list_fn: F)
@@ -783,6 +787,7 @@ mod tests {
                 label: "Other".into(),
                 inputs: 2,
                 outputs: 2,
+                aliases: vec![],
             }]
         })
         .await;
@@ -803,6 +808,7 @@ mod tests {
                 label: "HX Stomp".into(),
                 inputs: 2,
                 outputs: 2,
+                aliases: vec![],
             }]
         })
         .await;

@@ -24,6 +24,12 @@ export const MOCK_DEVICES: DeviceInfo[] = [
   { id: "usb-audio", label: "USB Audio Interface", inputs: 2, outputs: 2 },
 ];
 
+/** HX Stomp をつないだときの一覧（src/audio_io/fake.rs と揃える） */
+export const HX_STOMP_DEVICES: DeviceInfo[] = [
+  { id: "device:alsa:hw:CARD=Stomp,DEV=0", label: "HX Stomp", inputs: 8, outputs: 8 },
+  { id: "device:alsa:hdmi:CARD=vc4hdmi0,DEV=0", label: "vc4-hdmi-0", inputs: 0, outputs: 2 },
+];
+
 export function makeNode(
   id: string,
   kind: string,
