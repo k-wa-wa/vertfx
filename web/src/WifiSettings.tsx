@@ -382,15 +382,15 @@ export function WifiSettings({
           </Button>
         </>
       )}
-      {dialog && (
-        <Modal
-          open
-          elevated
-          size="sm"
-          title={<span className="wifi-name">{title}</span>}
-          closeDisabled={busy}
-          onClose={() => open(null)}
-        >
+      <Modal
+        open={dialog !== null}
+        elevated
+        size="sm"
+        title={<span className="wifi-name">{title}</span>}
+        closeDisabled={busy}
+        onClose={() => open(null)}
+      >
+        {dialog && (
           <div className="wifi-dialog">
             {error && <Alert tone="warn">{error}</Alert>}
             {dialog.kind === "ap" && (
@@ -576,8 +576,8 @@ export function WifiSettings({
               </>
             )}
           </div>
-        </Modal>
-      )}
+        )}
+      </Modal>
     </div>
   );
 }

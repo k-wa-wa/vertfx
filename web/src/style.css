@@ -275,7 +275,9 @@
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.16),
     0 8px 20px rgba(0, 0, 0, 0.45);
-  transition: filter 0.12s, box-shadow 0.12s, border-color 0.12s;
+  transition-property: filter, box-shadow, border-color;
+  transition-duration: var(--duration-press);
+  transition-timing-function: var(--ease-snappy);
   user-select: none;
   -webkit-user-select: none;
 }
@@ -570,6 +572,8 @@
 
 .pedal-footswitch:active .pedal-footswitch-cap {
   transform: translateY(2px);
+  transition-duration: var(--duration-press);
+  transition-timing-function: var(--ease-snappy);
 }
 
 .knob-zoom {
@@ -645,6 +649,7 @@
 }
 
 .pedal-footswitch-cap {
+  transition: transform var(--duration-release) var(--ease-spring);
   position: relative;
   width: 36px;
   height: 36px;
@@ -711,7 +716,7 @@
   transform: translate(0, -50%);
   background: radial-gradient(circle at 35% 30%, #ffffff, #aeb6bf 65%, #5f6770);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
-  transition: transform 0.12s ease;
+  transition: transform var(--duration-press) var(--ease-snappy);
 }
 
 .pedal-toggle.on .pedal-toggle-bat {
@@ -1457,7 +1462,9 @@
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
   pointer-events: all;
   touch-action: none;
-  transition: transform 0.1s, border-color 0.1s, background 0.1s;
+  transition-property: transform, border-color, background;
+  transition-duration: var(--duration-press);
+  transition-timing-function: var(--ease-snappy);
 }
 
 .react-flow .pedal-handle-in {
@@ -1724,6 +1731,24 @@
   transition-timing-function: var(--ease-snappy);
 }
 
+/* 面板と全画面設定は @nuage/ui のシートと同じ時間・曲線で出し入れする。 */
+[data-state="open"] > :is(.inspector, .settings-overlay) {
+  animation: nui-sheet-in var(--duration-nav) var(--ease-nav);
+}
+
+[data-state="exiting"] > :is(.inspector, .settings-overlay) {
+  animation: nui-sheet-out var(--duration-exit) var(--ease-snappy) forwards;
+  pointer-events: none;
+}
+
+@keyframes inspector-in {
+  from { transform: translateX(100%); }
+}
+
+@keyframes inspector-out {
+  to { transform: translateX(100%); }
+}
+
 /* ---------------------------------------------------------------- パラメータ面板 */
 .inspector {
   position: absolute;
@@ -1744,6 +1769,14 @@
     max-width: 44vw;
     border-left: 1px solid var(--line);
     padding-right: env(safe-area-inset-right);
+  }
+
+  [data-state="open"] > .inspector {
+    animation-name: inspector-in;
+  }
+
+  [data-state="exiting"] > .inspector {
+    animation-name: inspector-out;
   }
 
   .inspector-grabber {
@@ -2105,6 +2138,42 @@
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+/* 設定と機材棚で共通の一覧 ⇄ 詳細。スクロールは各画面の中で行う。 */
+.list-detail {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: clip;
+}
+
+.list-pane,
+.detail-pane {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  transition: transform var(--duration-nav) var(--ease-nav);
+}
+
+.list-detail[data-detail="true"] > .list-pane {
+  transform: translateX(-100%);
+}
+
+.list-detail[data-detail="false"] .detail-pane {
+  transform: translateX(100%);
+}
+
+@starting-style {
+  .detail-pane[data-from-list="true"] {
+    transform: translateX(100%);
+  }
+}
+
+/* 親を閉じるときに、その途中の横移動で終了を遅らせない。 */
+[data-state="exiting"] .list-detail .detail-pane {
+  transition: none;
 }
 
 /* ---------------------------------------------------------------- 設定画面 */
@@ -2988,7 +3057,7 @@
   stroke: #5cb8ff;
   stroke-linecap: round;
   filter: drop-shadow(0 0 5px rgba(63, 167, 255, 0.42));
-  transition: filter 0.14s ease;
+  transition: filter var(--duration-press) var(--ease-snappy);
 }
 
 .schem-part:focus-visible {

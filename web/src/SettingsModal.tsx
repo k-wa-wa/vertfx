@@ -9,6 +9,7 @@ import {
   Modal,
   Page,
   SplitView,
+  useIsExiting,
   useIsWide,
 } from "@nuage/ui";
 import { Check, X } from "lucide-react";
@@ -20,6 +21,7 @@ import {
   isSystemUpdateAvailable,
   shortCommit,
 } from "./UpdateSettings";
+import { ListDetail } from "./ListDetail";
 import { WifiSettings } from "./WifiSettings";
 
 const BUFFER_SIZES: { value: number; label: string }[] = [
@@ -88,6 +90,7 @@ export function SettingsModal({
   onSystemChange,
   onClose,
 }: Props) {
+  const exiting = useIsExiting();
   const isWide = useIsWide();
   const [category, setCategory] = useState<SettingsCategory>(initialCategory ?? "audio");
   const [mobileShowDetail, setMobileShowDetail] = useState<boolean>(
@@ -151,16 +154,16 @@ export function SettingsModal({
 
   // スマホ・キオスク全画面表示時の Escape キー処理（elevated な確認モーダルがあるときは閉じない）
   useEffect(() => {
-    if (isWide) return;
+    if (isWide || exiting) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (document.querySelector('[data-elevated="true"]')) return;
+      if (document.querySelector('[data-elevated="true"]:not([data-state="exiting"])')) return;
       e.preventDefault();
       onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [isWide, onClose]);
+  }, [isWide, exiting, onClose]);
 
   const audioSummary = summarizeAudio(bufferSize);
   const wifiSummary = summarizeWifi(wifi, wifiLoading, wifiError);
@@ -251,83 +254,86 @@ export function SettingsModal({
     return (
       <div
         className="settings-overlay"
-        role="dialog"
-        aria-modal="true"
+        role={exiting ? undefined : "dialog"}
+        aria-modal={exiting ? undefined : true}
         aria-label="設定"
       >
-        {!mobileShowDetail ? (
-          <Page
-            className="settings-page"
-            title="設定"
-            end={
-              <IconButton
-                label="閉じる"
-                icon={<X size={18} aria-hidden="true" />}
-                onClick={onClose}
-              />
-            }
-          >
-            <div className="settings-stack">
-              <ListSection title="オーディオ">
-                <ListItem
-                  title="I/F バッファサイズ"
-                  end={audioSummary}
-                  chevron
-                  onClick={() => {
-                    setCategory("audio");
-                    setMobileShowDetail(true);
-                  }}
+        <ListDetail
+          list={
+            <Page
+              className="settings-page"
+              title="設定"
+              end={
+                <IconButton
+                  label="閉じる"
+                  icon={<X size={18} aria-hidden="true" />}
+                  onClick={onClose}
                 />
-              </ListSection>
-              <ListSection title="ネットワーク">
-                <ListItem
-                  title="Wi-Fi"
-                  end={wifiSummary}
-                  chevron
-                  onClick={() => {
-                    setCategory("wifi");
-                    setMobileShowDetail(true);
-                  }}
+              }
+            >
+              <div className="settings-stack">
+                <ListSection title="オーディオ">
+                  <ListItem
+                    title="I/F バッファサイズ"
+                    end={audioSummary}
+                    chevron
+                    onClick={() => {
+                      setCategory("audio");
+                      setMobileShowDetail(true);
+                    }}
+                  />
+                </ListSection>
+                <ListSection title="ネットワーク">
+                  <ListItem
+                    title="Wi-Fi"
+                    end={wifiSummary}
+                    chevron
+                    onClick={() => {
+                      setCategory("wifi");
+                      setMobileShowDetail(true);
+                    }}
+                  />
+                </ListSection>
+                <ListSection title="本体">
+                  <ListItem
+                    title="ソフトウェア・アップデート"
+                    subtitle={commitSummary}
+                    end={updateChip}
+                    chevron
+                    onClick={() => {
+                      setCategory("update");
+                      setMobileShowDetail(true);
+                    }}
+                  />
+                  <ListItem
+                    title="開発者設定"
+                    chevron
+                    onClick={() => {
+                      setCategory("developer");
+                      setMobileShowDetail(true);
+                    }}
+                  />
+                </ListSection>
+              </div>
+            </Page>
+          }
+          detail={mobileShowDetail ? (
+            <Page
+              className="settings-page"
+              start={<BackButton onClick={() => setMobileShowDetail(false)} />}
+              title={CATEGORY_TITLES[category]}
+              end={
+                <IconButton
+                  label="閉じる"
+                  icon={<X size={18} aria-hidden="true" />}
+                  onClick={onClose}
                 />
-              </ListSection>
-              <ListSection title="本体">
-                <ListItem
-                  title="ソフトウェア・アップデート"
-                  subtitle={commitSummary}
-                  end={updateChip}
-                  chevron
-                  onClick={() => {
-                    setCategory("update");
-                    setMobileShowDetail(true);
-                  }}
-                />
-                <ListItem
-                  title="開発者設定"
-                  chevron
-                  onClick={() => {
-                    setCategory("developer");
-                    setMobileShowDetail(true);
-                  }}
-                />
-              </ListSection>
-            </div>
-          </Page>
-        ) : (
-          <Page
-            className="settings-page"
-            start={<BackButton onClick={() => setMobileShowDetail(false)} />}
-            title={CATEGORY_TITLES[category]}
-            end={
-              <IconButton
-                label="閉じる"
-                icon={<X size={18} aria-hidden="true" />}
-                onClick={onClose}
-              />
-            }
-          >
-            {renderCategoryContent(category)}
-          </Page>
-        )}
+              }
+            >
+              {renderCategoryContent(category)}
+            </Page>
+          ) : null}
+        />
       </div>
     );
   }
