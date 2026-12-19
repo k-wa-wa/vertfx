@@ -387,12 +387,19 @@ export const UpdateAvailable: Story = {
   },
 };
 
+/** 一覧のバージョンを開く。画面を開いた直後は最新版の確認が走り、終わるまで一覧を押せない */
+async function openVersion(name: RegExp) {
+  const version = await within(document.body).findByRole("button", { name });
+  await waitFor(() => expect(version).toBeEnabled());
+  await userEvent.click(version);
+}
+
 export const UpdatePreview: Story = {
   ...UpdateAvailable,
   name: "アップデート / PR の詳細",
   play: async () => {
     const body = within(document.body);
-    await userEvent.click(await body.findByRole("button", { name: /PR 24/ }));
+    await openVersion(/PR 24/);
     const dialog = within(await body.findByRole("dialog", { name: "バージョンの詳細" }));
     await dialog.findByText("UI 刷新");
   },
@@ -450,8 +457,7 @@ export const UpdateConfirmModal: Story = {
   },
   play: async () => {
     const body = within(document.body);
-    const updateBtn = await body.findByRole("button", { name: /master/ });
-    await userEvent.click(updateBtn);
+    await openVersion(/master/);
     await body.findByText("インストールして再起動");
   },
 };
