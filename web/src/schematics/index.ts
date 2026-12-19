@@ -47,26 +47,8 @@ export function countModifiedParts(
   product: Product | undefined,
   values: Record<string, number>,
 ): number {
-  if (!product) return 0;
-  const specMap: Record<string, ParamSpec> = {};
-  for (const p of product.params) specMap[p.id] = p;
-
-  const schematic = getSchematic(product.id);
-  const coveredIds = new Set<string>();
-  let count = 0;
-
-  if (schematic) {
-    const modMap = getModifiedPartMap(schematic, values, specMap);
-    for (const part of schematic.parts) {
-      if (modMap[part.id]) count += 1;
-      for (const id of part.paramIds) coveredIds.add(id);
-    }
-  }
-
-  for (const p of product.params) {
-    if (p.advanced && !coveredIds.has(p.id) && !isParamDefault(p, values[p.id])) {
-      count += 1;
-    }
-  }
-  return count;
+  const schematic = product && getSchematic(product.id);
+  if (!schematic) return 0;
+  const specMap = Object.fromEntries(product.params.map((p) => [p.id, p]));
+  return Object.values(getModifiedPartMap(schematic, values, specMap)).filter(Boolean).length;
 }

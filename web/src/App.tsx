@@ -1,4 +1,4 @@
-import { Hand } from "lucide-react";
+import { Hand, Trash2 } from "lucide-react";
 import { LoadingState, NuageUIProvider, Presence, ToastProvider, usePrefersReducedMotion, useToast } from "@nuage/ui";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -156,6 +156,7 @@ export function FlowWorkspace({
   const dragCableSamplesRef = useRef<CableSample[] | null>(null);
   const dragNodeSizeRef = useRef<{ width: number; height: number }>({ width: 160, height: 100 });
   const insertTargetRef = useRef<string | null>(null);
+  const trashZoneRef = useRef<HTMLDivElement | null>(null);
 
   const [rfNodes, setRfNodes] = useState<PedalFlowNode[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -164,6 +165,8 @@ export function FlowWorkspace({
   const [reconnectingEdgeId, setReconnectingEdgeId] = useState<string | null>(null);
   const [insertState, setInsertState] = useState<{ edgeId: string; nodeId: string } | null>(null);
   const [placing, setPlacing] = useState(false);
+  const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
+  const [trashHover, setTrashHover] = useState(false);
   const [pendingDropLink, setPendingDropLink] = useState<PendingDropLink | null>(null);
   const isCaptiveLaunch = useMemo(() => new URLSearchParams(window.location.search).has("wifi"), []);
   const [browserOpen, setBrowserOpen] = useState(false);
@@ -351,9 +354,12 @@ export function FlowWorkspace({
   }, [dragFrom, clickStartHandle]);
 
   const insertNodeId = insertState?.nodeId ?? null;
+  // 長押しで面板を開いたまま動かしたときは、面板から消せるのでゴミ箱を出さない
+  const trashEnabled = selectedNodeId === null;
+  const deleteNodeId = trashEnabled && trashHover ? draggingNodeId : null;
   const connectGuide = useMemo<ConnectGuide>(() => {
     if (!activeOrigin) {
-      return { origin: null, insertNodeId, handleClass: () => "" };
+      return { origin: null, insertNodeId, deleteNodeId, handleClass: () => "" };
     }
     const validTargets = new Set<string>();
     const originPort = portOf(activeOrigin.handleId);
@@ -408,6 +414,7 @@ export function FlowWorkspace({
     return {
       origin: activeOrigin,
       insertNodeId,
+      deleteNodeId,
       handleClass: (nodeId, handleId, handleType) => {
         const p = portOf(handleId);
         if (
@@ -422,7 +429,18 @@ export function FlowWorkspace({
           : "is-connect-invalid";
       },
     };
-  }, [activeOrigin, graph, insertNodeId, reconnectingEdgeId]);
+  }, [activeOrigin, deleteNodeId, graph, insertNodeId, reconnectingEdgeId]);
+
+  const isInTrash = useCallback(
+    (e: React.MouseEvent | MouseEvent | TouchEvent) => {
+      const rect = trashZoneRef.current?.getBoundingClientRect();
+      const pos = "touches" in e ? (e.touches[0] ?? e.changedTouches[0]) : e;
+      if (!trashEnabled || !rect || !pos) return false;
+      const { clientX: x, clientY: y } = pos;
+      return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+    },
+    [trashEnabled],
+  );
 
   const onNodesChange = useCallback<OnNodesChange<PedalFlowNode>>((changes) => {
     // 選択・削除は専用操作で扱うため、位置やサイズ変更だけを反映する
@@ -436,6 +454,7 @@ export function FlowWorkspace({
     (_e, node) => {
       draggingNodeIdsRef.current.add(node.id);
       dragStartPosRef.current.set(node.id, { x: node.position.x, y: node.position.y });
+      setDraggingNodeId(node.id);
 
       const gNode = graph.nodes.find((n) => n.id === node.id);
       const eligible =
@@ -461,7 +480,15 @@ export function FlowWorkspace({
   );
 
   const onNodeDrag: OnNodeDrag<PedalFlowNode> = useCallback(
-    (_e, node) => {
+    (e, node) => {
+      const overTrash = isInTrash(e);
+      setTrashHover(overTrash);
+      if (overTrash) {
+        insertTargetRef.current = null;
+        setInsertState(null);
+        return;
+      }
+
       const samples = dragCableSamplesRef.current;
       if (!samples || samples.length === 0) return;
       const hit = findInsertTargetEdge(
@@ -478,18 +505,25 @@ export function FlowWorkspace({
         setInsertState(hit ? { edgeId: hit, nodeId: node.id } : null);
       }
     },
-    [],
+    [isInTrash],
   );
 
   const onNodeDragStop: OnNodeDrag<PedalFlowNode> = useCallback(
-    (_e, node) => {
+    (e, node) => {
       draggingNodeIdsRef.current.delete(node.id);
+      setDraggingNodeId(null);
+      setTrashHover(false);
       const start = dragStartPosRef.current.get(node.id);
       dragStartPosRef.current.delete(node.id);
       const insertEdgeId = insertTargetRef.current;
       dragCableSamplesRef.current = null;
       insertTargetRef.current = null;
       setInsertState(null);
+
+      if (isInTrash(e)) {
+        onSend({ t: "remove_node", id: node.id });
+        return;
+      }
 
       if (insertEdgeId) {
         const targetCable = graph.cables.find((c) => c.id === insertEdgeId);
@@ -536,7 +570,7 @@ export function FlowWorkspace({
         y: Math.round(node.position.y),
       });
     },
-    [draggingNodeIdsRef, graph.cables, onSend],
+    [draggingNodeIdsRef, graph.cables, isInTrash, onSend],
   );
 
   const isValidConnection: IsValidConnection<CableFlowEdge> = useCallback(
@@ -718,27 +752,7 @@ export function FlowWorkspace({
     [graph.nodes, modNodeId],
   );
   const modProduct = modNode ? catalogMap.get(modNode.kind) : undefined;
-  const canOpenMod = Boolean(
-    modProduct && (getSchematic(modProduct.id) || modProduct.params.some((p) => p.advanced)),
-  );
-
-  // タップ: エフェクトは ON/OFF、WAV の入力は再生/停止、ブラウザ出力は「この端末で聴く」の切り替え
-  const handleNodeTap = useCallback(
-    (id: string) => {
-      const n = graph.nodes.find((x) => x.id === id);
-      if (!n) return;
-      if (n.kind === "input") {
-        if (n.port === "wav") onPlayInput(id, !status?.node_meters?.[id]?.playing);
-      } else if (n.kind === "output") {
-        if (n.port === "browser") onListenOutput(id);
-      } else if (n.kind === "switcher") {
-        // ループはフットスイッチで切り替える。箱のタップでは何もしない
-      } else {
-        onSend({ t: "node_bypass", id, on: !n.bypass });
-      }
-    },
-    [graph.nodes, onListenOutput, onPlayInput, onSend, status],
-  );
+  const modSchematic = modProduct ? getSchematic(modProduct.id) : undefined;
 
   return (
     <>
@@ -775,13 +789,10 @@ export function FlowWorkspace({
                   updateConnectionClickStart(null);
                   return;
                 }
-                if (placing) return;
-                const target = e.target as Element;
-                if (target.closest(".is-pedal") && !target.closest(".pedal-footswitch")) {
-                  openInspector(node.id);
-                  return;
+                // タップで動くのはスイッチ（ペダルの踏む部分・アンプとキャビのランプ）だけ。面板は長押しで開く
+                if ((e.target as Element).closest("[data-power]")) {
+                  onSend({ t: "node_bypass", id: node.id, on: !node.data.node.bypass });
                 }
-                handleNodeTap(node.id);
               }}
               onEdgeClick={(e, edge) => {
                 if (clickStartHandle) updateConnectionClickStart(null);
@@ -870,6 +881,17 @@ export function FlowWorkspace({
           </svg>
         </button>
 
+        {/* iOS Safari でタップが効かなくなるのを防ぐため、出し入れせずクラスで切り替える */}
+        <div
+          ref={trashZoneRef}
+          className={`trash-zone ${trashEnabled && draggingNodeId ? "is-visible" : ""} ${deleteNodeId ? "is-over" : ""}`}
+          aria-hidden="true"
+        >
+          <div className="trash-zone-inner">
+            <Trash2 size={28} />
+          </div>
+        </div>
+
         <button
           type="button"
           className="fab-add"
@@ -952,11 +974,12 @@ export function FlowWorkspace({
       </Presence>
 
       <Presence>
-        {modNode && !modNode.missing && modProduct && canOpenMod && (
+        {modNode && !modNode.missing && modProduct && modSchematic && (
           <ModifyModal
             key={modNode.id}
             node={modNode}
             product={modProduct}
+            schematic={modSchematic}
             paramValues={modNode.params}
             onClose={() => setModNodeId(null)}
             onChangeParam={onChangeParam}

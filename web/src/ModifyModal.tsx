@@ -3,11 +3,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { GraphNode, ParamSpec, Product } from "./api";
 import { ParamSlider } from "./ParamSlider";
 import { partitionPresets, presetMatches } from "./params";
-import { countModifiedParts, getModifiedPartMap, getSchematic, type PartProvenance } from "./schematics";
+import {
+  countModifiedParts,
+  getModifiedPartMap,
+  type PartProvenance,
+  type ProductSchematic,
+} from "./schematics";
 
 interface Props {
   node: GraphNode;
   product: Product;
+  schematic: ProductSchematic;
   paramValues: Record<string, number>;
   onClose: () => void;
   onChangeParam: (nodeId: string, paramId: string, v: number) => void;
@@ -28,10 +34,11 @@ function provenanceTone(p: PartProvenance | undefined): Tone {
   }
 }
 
-/** 回路図を見ながら、替えられるパーツだけを交換・調整するモーダル（回路図が無い製品は改造パラメータの一覧を出す） */
+/** 回路図を見ながら、替えられるパーツだけを交換・調整するモーダル */
 export function ModifyModal({
   node,
   product,
+  schematic,
   paramValues,
   onClose,
   onChangeParam,
@@ -65,10 +72,9 @@ export function ModifyModal({
     [product.presets, specMap],
   );
 
-  const schematic = getSchematic(product.id);
   const canModify = advancedParams.length > 0;
   const modifiedParts = useMemo(
-    () => (schematic ? getModifiedPartMap(schematic, currentValues, specMap) : {}),
+    () => getModifiedPartMap(schematic, currentValues, specMap),
     [schematic, currentValues, specMap],
   );
   const modCount = useMemo(
@@ -77,14 +83,13 @@ export function ModifyModal({
   );
 
   const selectedPart = useMemo(
-    () => schematic?.parts.find((p) => p.id === selectedPartId) ?? null,
+    () => schematic.parts.find((p) => p.id === selectedPartId) ?? null,
     [schematic, selectedPartId],
   );
 
   // 回路図の 2 つ以上のパーツにまたがるプリセット（年代違いの定数など）は、パーツごとの候補に混ぜず
   // 回路図の上に「回路ごと替える」として出す
   const groupPresets = useMemo(() => {
-    if (!schematic) return [];
     return modPresets.filter((preset) => {
       const keys = Object.keys(preset.values);
       const touched = schematic.parts.filter((part) =>
@@ -136,16 +141,16 @@ export function ModifyModal({
     onApplyPreset(node.id, defaults);
   };
 
-  const Diagram = schematic?.Diagram;
+  const Diagram = schematic.Diagram;
   const selectedProvenanceLabel =
-    selectedPart?.provenance && schematic?.legend
+    selectedPart?.provenance && schematic.legend
       ? schematic.legend.find((l) => l.provenance === selectedPart.provenance)?.label
       : undefined;
 
   const modalTitle = (
     <span className="mod-modal-title">
       <span>
-        {product.name} {schematic ? "回路図" : "モディファイ"}
+        {product.name} 回路図
       </span>
       {modCount > 0 && <Chip tone="blocked">MOD {modCount}</Chip>}
     </span>
@@ -163,199 +168,157 @@ export function ModifyModal({
       size="lg"
       onClose={onClose}
       title={modalTitle}
-      closeLabel={schematic ? "回路図を閉じる" : "モディファイを閉じる"}
+      closeLabel="回路図を閉じる"
       footer={modalFooter}
     >
-      {Diagram && schematic ? (
-        <div className="mod-schematic-layout">
-          <div className="mod-schematic-pane">
-            {schematic.legend && schematic.legend.length > 0 && (
-              <div className="mod-legend">
-                {schematic.legend.map((item) => (
-                  <span key={item.provenance} className="mod-legend-item">
-                    <span className={`mod-legend-dot prov-${item.provenance}`} />
-                    {item.label}
-                  </span>
-                ))}
-              </div>
-            )}
-            {canModify && (
-              <div className="mod-legend">
-                <span className="mod-legend-item">
-                  <span className="mod-legend-dot stock" />
-                  交換可（純正）
+      <div className="mod-schematic-layout">
+        <div className="mod-schematic-pane">
+          {schematic.legend && schematic.legend.length > 0 && (
+            <div className="mod-legend">
+              {schematic.legend.map((item) => (
+                <span key={item.provenance} className="mod-legend-item">
+                  <span className={`mod-legend-dot prov-${item.provenance}`} />
+                  {item.label}
                 </span>
-                <span className="mod-legend-item">
-                  <span className="mod-legend-dot changed" />
-                  改造済み
-                </span>
-              </div>
-            )}
-            {groupPresets.length > 0 && (
-              <div className="mod-part-section mod-group-presets">
-                <div className="section-caption">回路ごと替える</div>
-                <div className="mod-chips">
-                  {groupPresets.map((preset) => (
-                    <Button
-                      key={preset.label}
-                      size="sm"
-                      variant={
-                        presetMatches(preset, currentValues, specMap) ? "primary" : "secondary"
-                      }
-                      onClick={() => onApplyPreset(node.id, preset.values)}
-                    >
-                      {preset.label}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            )}
-            <Diagram
-              selectedPartId={selectedPartId}
-              onSelectPart={handleSelectPart}
-              modifiedParts={modifiedParts}
-              values={currentValues}
-              specMap={specMap}
-              presets={modPresets}
-            />
-          </div>
-
-          <div className="mod-detail-pane" ref={cardRef}>
-            {selectedPart ? (
-              <Card>
-                <div className="mod-part-body">
-                  <div className="mod-part-head">
-                    <Chip
-                      tone={
-                        selectedPart.provenance
-                          ? provenanceTone(selectedPart.provenance)
-                          : modifiedParts[selectedPart.id]
-                            ? "blocked"
-                            : "accent"
-                      }
-                    >
-                      {selectedPart.ref}
-                    </Chip>
-                    {selectedProvenanceLabel && (
-                      <Chip tone={provenanceTone(selectedPart.provenance)}>
-                        {selectedProvenanceLabel}
-                      </Chip>
-                    )}
-                    <div className="mod-part-title">{selectedPart.title}</div>
-                  </div>
-                  <p className="mod-part-desc">{selectedPart.description}</p>
-
-                  {selectedPart.basis && (
-                    <Alert tone="neutral" title="根拠">
-                      {selectedPart.basis}
-                    </Alert>
-                  )}
-
-                  {selectedPartPresets.length > 0 && (
-                    <div className="mod-part-section">
-                      <div className="section-caption">パーツの候補</div>
-                      <div className="mod-chips">
-                        {selectedPartPresets.map((preset) => (
-                          <Button
-                            key={preset.label}
-                            size="sm"
-                            variant={
-                              presetMatches(preset, currentValues, specMap)
-                                ? "primary"
-                                : "secondary"
-                            }
-                            onClick={() => onApplyPreset(node.id, preset.values)}
-                          >
-                            {preset.label}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {selectedPartSpecs.length > 0 && (
-                    <div className="mod-part-section">
-                      <div className="section-caption">細かい調整</div>
-                      <div className="mod-sliders">
-                        {selectedPartSpecs.map((p) => (
-                          <ParamSlider
-                            key={p.id}
-                            nodeId={node.id}
-                            spec={p}
-                            value={valOf(p)}
-                            onChangeParam={onChangeParam}
-                            onDraggingParam={onDraggingParam}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {selectedPartSpecs.length > 0 && (
-                    <div className="mod-part-footer">
-                      <Button
-                        block
-                        variant="secondary"
-                        disabled={!modifiedParts[selectedPart.id]}
-                        onClick={resetSelectedPart}
-                      >
-                        このパーツを純正に戻す
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              </Card>
-            ) : (
-              <Alert tone="accent">
-                {schematic.hint ??
-                  `光っている部品（${schematic.parts.map((p) => p.ref).join(" / ")}）をタップすると、${
-                    canModify ? "パーツの候補や細かい定数を調整できる。" : "働きと詳細を確認できる。"
-                  }`}
-              </Alert>
-            )}
-          </div>
-        </div>
-      ) : (
-        <Card>
-          <div className="mod-part-body">
-            {modPresets.length > 0 && (
-              <div className="mod-part-section">
-                <div className="section-caption">パーツの候補</div>
-                <div className="mod-chips">
-                  {modPresets.map((preset) => (
-                    <Button
-                      key={preset.label}
-                      size="sm"
-                      variant={
-                        presetMatches(preset, currentValues, specMap) ? "primary" : "secondary"
-                      }
-                      onClick={() => onApplyPreset(node.id, preset.values)}
-                    >
-                      {preset.label}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="mod-part-section">
-              <div className="section-caption">改造パラメータ</div>
-              <div className="mod-sliders">
-                {advancedParams.map((p) => (
-                  <ParamSlider
-                    key={p.id}
-                    nodeId={node.id}
-                    spec={p}
-                    value={valOf(p)}
-                    onChangeParam={onChangeParam}
-                    onDraggingParam={onDraggingParam}
-                  />
+              ))}
+            </div>
+          )}
+          {canModify && (
+            <div className="mod-legend">
+              <span className="mod-legend-item">
+                <span className="mod-legend-dot stock" />
+                交換可（純正）
+              </span>
+              <span className="mod-legend-item">
+                <span className="mod-legend-dot changed" />
+                改造済み
+              </span>
+            </div>
+          )}
+          {groupPresets.length > 0 && (
+            <div className="mod-part-section mod-group-presets">
+              <div className="section-caption">回路ごと替える</div>
+              <div className="mod-chips">
+                {groupPresets.map((preset) => (
+                  <Button
+                    key={preset.label}
+                    size="sm"
+                    variant={
+                      presetMatches(preset, currentValues, specMap) ? "primary" : "secondary"
+                    }
+                    onClick={() => onApplyPreset(node.id, preset.values)}
+                  >
+                    {preset.label}
+                  </Button>
                 ))}
               </div>
             </div>
-          </div>
-        </Card>
-      )}
+          )}
+          <Diagram
+            selectedPartId={selectedPartId}
+            onSelectPart={handleSelectPart}
+            modifiedParts={modifiedParts}
+            values={currentValues}
+            specMap={specMap}
+            presets={modPresets}
+          />
+        </div>
+
+        <div className="mod-detail-pane" ref={cardRef}>
+          {selectedPart ? (
+            <Card>
+              <div className="mod-part-body">
+                <div className="mod-part-head">
+                  <Chip
+                    tone={
+                      selectedPart.provenance
+                        ? provenanceTone(selectedPart.provenance)
+                        : modifiedParts[selectedPart.id]
+                          ? "blocked"
+                          : "accent"
+                    }
+                  >
+                    {selectedPart.ref}
+                  </Chip>
+                  {selectedProvenanceLabel && (
+                    <Chip tone={provenanceTone(selectedPart.provenance)}>
+                      {selectedProvenanceLabel}
+                    </Chip>
+                  )}
+                  <div className="mod-part-title">{selectedPart.title}</div>
+                </div>
+                <p className="mod-part-desc">{selectedPart.description}</p>
+
+                {selectedPart.basis && (
+                  <Alert tone="neutral" title="根拠">
+                    {selectedPart.basis}
+                  </Alert>
+                )}
+
+                {selectedPartPresets.length > 0 && (
+                  <div className="mod-part-section">
+                    <div className="section-caption">パーツの候補</div>
+                    <div className="mod-chips">
+                      {selectedPartPresets.map((preset) => (
+                        <Button
+                          key={preset.label}
+                          size="sm"
+                          variant={
+                            presetMatches(preset, currentValues, specMap)
+                              ? "primary"
+                              : "secondary"
+                          }
+                          onClick={() => onApplyPreset(node.id, preset.values)}
+                        >
+                          {preset.label}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {selectedPartSpecs.length > 0 && (
+                  <div className="mod-part-section">
+                    <div className="section-caption">細かい調整</div>
+                    <div className="mod-sliders">
+                      {selectedPartSpecs.map((p) => (
+                        <ParamSlider
+                          key={p.id}
+                          nodeId={node.id}
+                          spec={p}
+                          value={valOf(p)}
+                          onChangeParam={onChangeParam}
+                          onDraggingParam={onDraggingParam}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {selectedPartSpecs.length > 0 && (
+                  <div className="mod-part-footer">
+                    <Button
+                      block
+                      variant="secondary"
+                      disabled={!modifiedParts[selectedPart.id]}
+                      onClick={resetSelectedPart}
+                    >
+                      このパーツを純正に戻す
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </Card>
+          ) : (
+            <Alert tone="accent">
+              {schematic.hint ??
+                `光っている部品（${schematic.parts.map((p) => p.ref).join(" / ")}）をタップすると、${
+                  canModify ? "パーツの候補や細かい定数を調整できる。" : "働きと詳細を確認できる。"
+                }`}
+            </Alert>
+          )}
+        </div>
+      </div>
     </Modal>
   );
 }

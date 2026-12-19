@@ -105,6 +105,28 @@ function WorkspaceHarness({
   );
 }
 
+/** 長押しになる長さだけ押して離す */
+async function holdStill(target: HTMLElement) {
+  const user = userEvent.setup({ delay: null });
+  await user.pointer({ keys: "[MouseLeft>]", target });
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  await user.pointer({ keys: "[/MouseLeft]", target });
+}
+
+/** 機材の見出しを長押しして、開いた面板を返す */
+async function openPanel(canvasElement: HTMLElement, selector: string): Promise<HTMLElement> {
+  const user = userEvent.setup();
+  const head = await waitFor(() => {
+    const el = canvasElement.querySelector<HTMLElement>(`${selector} .pedal-node-head`);
+    if (!el) throw new Error(`機材が見つからない: ${selector}`);
+    return el;
+  });
+  await user.pointer({ keys: "[MouseLeft>]", target: head });
+  const panel = await within(canvasElement).findByRole("complementary", { name: /の操作パネル$/ });
+  await user.pointer({ keys: "[/MouseLeft]", target: head });
+  return panel;
+}
+
 const meta = {
   title: "配線キャンバス/見本配線 (FlowWorkspace)",
   component: WorkspaceHarness,
@@ -210,7 +232,8 @@ export const Placement: Story = {
         });
       }
     }
-    if (bodyHead instanceof HTMLElement) await userEvent.click(bodyHead);
+    // 配置中は、掴んだまま止まっても面板を開かない
+    if (bodyHead instanceof HTMLElement) await holdStill(bodyHead);
     await expect(canvas.queryByRole("complementary")).toBeNull();
     await expect(args.onSend).not.toHaveBeenCalled();
   },
@@ -237,11 +260,11 @@ export const PlacementBlocksSwitcher: Story = {
 
     const activeLoopsBefore = canvasElement.querySelectorAll(".switcher-loop.on").length;
     const loopFoot = canvasElement.querySelector(".switcher-foot");
-    const pedalHead = canvasElement.querySelector(".is-pedal .pedal-node-head");
     await expect(loopFoot).not.toBeNull();
-    await expect(pedalHead).not.toBeNull();
-    if (loopFoot instanceof HTMLElement) await userEvent.click(loopFoot);
-    if (pedalHead instanceof HTMLElement) await userEvent.click(pedalHead);
+    if (loopFoot instanceof HTMLElement) {
+      await userEvent.click(loopFoot);
+      await holdStill(loopFoot);
+    }
 
     await expect(canvasElement.querySelectorAll(".switcher-loop.on").length).toBe(activeLoopsBefore);
     await expect(canvas.queryByRole("complementary")).toBeNull();
@@ -250,7 +273,7 @@ export const PlacementBlocksSwitcher: Story = {
 };
 
 export const FootswitchAndInspector: Story = {
-  name: "フットスイッチでON/OFF・筐体で面板",
+  name: "フットスイッチのタップで ON/OFF",
   args: {
     onSend: fn(),
   },
@@ -267,17 +290,24 @@ export const FootswitchAndInspector: Story = {
     await userEvent.keyboard("{Enter}");
     await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "ts1", on: false });
     await expect(footswitch).toHaveAttribute("aria-pressed", "true");
+  },
+};
 
-    const sendCountAfterToggle = (args.onSend as ReturnType<typeof fn>).mock.calls.length;
-    const bodyHead = canvasElement.querySelector(".is-pedal.product-ts808 .pedal-node-head");
-    await expect(bodyHead).not.toBeNull();
-    if (bodyHead instanceof HTMLElement) await userEvent.click(bodyHead);
-
-    await expect(
-      await canvas.findByRole("complementary", { name: "TS808 の操作パネル" }),
-    ).toBeInTheDocument();
-    await expect(footswitch).toHaveAttribute("aria-pressed", "true");
-    await expect((args.onSend as ReturnType<typeof fn>).mock.calls.length).toBe(sendCountAfterToggle);
+export const AmpPowerLamp: Story = {
+  name: "アンプは電源ランプで ON/OFF し、本体に触れただけでは切れない",
+  args: {
+    onSend: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const lamp = await canvas.findByRole("button", { name: /^Deluxe Reverb.* ON\/OFF$/ });
+    await userEvent.click(canvasElement.querySelector(".is-amp .pedal-node-title")!);
+    await expect(lamp).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(lamp);
+    await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "amp1", on: true });
+    await expect(lamp).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(lamp);
+    await expect(lamp).toHaveAttribute("aria-pressed", "true");
   },
 };
 
@@ -343,8 +373,7 @@ export const SwapPartFromSchematic: Story = {
     const user = userEvent.setup();
     const canvas = within(canvasElement);
     const body = within(document.body);
-    await canvas.findByRole("button", { name: "BD-2 ON/OFF" });
-    await user.click(canvasElement.querySelector(".product-bd2 .pedal-node-head")!);
+    await openPanel(canvasElement, ".product-bd2");
     await user.click(await canvas.findByRole("button", { name: /^回路図\s*MOD 1$/ }));
 
     await user.click(await body.findByRole("button", { name: /^D1〜D4 / }));
@@ -369,8 +398,7 @@ export const SchematicWithoutMods: Story = {
     const user = userEvent.setup();
     const canvas = within(canvasElement);
     const body = within(document.body);
-    await canvas.findByRole("button", { name: /ON\/OFF$/ });
-    await user.click(canvasElement.querySelector(".product-stella .pedal-node-head")!);
+    await openPanel(canvasElement, ".product-stella");
     await user.click(await canvas.findByRole("button", { name: "回路図" }));
     await user.click(await body.findByRole("button", { name: /LED_1・LED_2/ }));
     await body.findByText("赤色 LED クリップ枝");
@@ -476,7 +504,7 @@ export const KnobDragEndsOnPlacement: Story = {
 };
 
 export const ReopenInspector: Story = {
-  name: "面板を閉じる途中で別の機材を選び、削除する",
+  name: "面板を閉じて別の機材の面板を開き、削除する",
   args: {
     initialGraph: {
       nodes: [makeNode("ts1", "ts808", 40, 100), makeNode("bd1", "bd2", 220, 100)],
@@ -486,13 +514,11 @@ export const ReopenInspector: Story = {
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    await canvas.findByRole("button", { name: "TS808 ON/OFF" });
-    await userEvent.click(canvasElement.querySelector(".product-ts808 .pedal-node-head")!);
-    const first = await canvas.findByRole("complementary", { name: "TS808 の操作パネル" });
+    const first = await openPanel(canvasElement, ".product-ts808");
+    await expect(first).toHaveAccessibleName("TS808 の操作パネル");
     const firstBody = first.querySelector(".inspector-body");
     await expect(firstBody).toBeInTheDocument();
     const close = within(first).getByRole("button", { name: "パネルを閉じる" });
-    const next = canvasElement.querySelector<HTMLElement>(".product-bd2 .pedal-node-head")!;
     flushSync(() => close.click());
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
       await expect(first).not.toBeInTheDocument();
@@ -500,8 +526,8 @@ export const ReopenInspector: Story = {
       await expect(first.parentElement).toHaveAttribute("data-state", "exiting");
       await expect(getComputedStyle(first).pointerEvents).toBe("none");
     }
-    await userEvent.click(next);
-    const second = await canvas.findByRole("complementary", { name: "BD-2 の操作パネル" });
+    const second = await openPanel(canvasElement, ".product-bd2");
+    await expect(second).toHaveAccessibleName("BD-2 の操作パネル");
     await expect(firstBody).not.toBeInTheDocument();
     await expect(canvas.queryByRole("complementary", { name: "TS808 の操作パネル" })).toBeNull();
     await userEvent.click(within(second).getByRole("button", { name: "エフェクトを削除" }));

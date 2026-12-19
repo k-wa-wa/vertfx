@@ -66,15 +66,17 @@ async function point(locator, x = 0.5, y = 0.5) {
 async function gestures(page, touch) {
   const cdp = await page.context().newCDPSession(page);
   const send = (type, ...touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
-  async function stroke({ x, y }, dx, dy, whileDown) {
+  async function stroke({ x, y }, dx, dy, whileDown, beforeMove) {
     if (touch) {
       await send("touchStart", { x, y });
+      await beforeMove?.();
       for (let i = 1; i <= 10 && (dx || dy); i++) {
         await send("touchMove", { x: x + dx * i / 10, y: y + dy * i / 10 });
       }
     } else {
       await page.mouse.move(x, y);
       await page.mouse.down();
+      await beforeMove?.();
       if (dx || dy) await page.mouse.move(x + dx, y + dy, { steps: 10 });
     }
     await whileDown?.();
@@ -157,9 +159,6 @@ for (const touch of [false, true]) {
     await tap(page.locator(".fit-view-button"));
     await page.waitForFunction(value => document.querySelector(".react-flow__viewport").style.transform === value, initial);
 
-    await stroke(await head(), 0, 0);
-    await tap(close);
-    await close.waitFor({ state: "hidden" });
     await stroke(await head(), 0, 0, () => close.waitFor());
     await tap(close);
     await close.waitFor({ state: "hidden" });
@@ -220,10 +219,32 @@ for (const touch of [false, true]) {
     await page.waitForFunction(w => document.querySelector(".product-ts808").getBoundingClientRect().width > w + 1, width);
 
     // 面板のゴミ箱のアイコンで機材を消すと、面板も閉じる。
-    await stroke(await head(), 0, 0);
+    await stroke(await head(), 0, 0, () => close.waitFor());
     await tap(page.getByRole("button", { name: "エフェクトを削除" }));
     await pedal.waitFor({ state: "detached" });
     await close.waitFor({ state: "hidden" });
+
+    // 長押しで面板を開いたまま右下へ動かしても、消さずに動かすだけにする。
+    const switcher = page.locator(".switcher-node");
+    const trash = page.locator(".trash-zone");
+    const toTrash = async (beforeMove) => {
+      const grip = await point(page.locator(".switcher-title"));
+      const goal = await point(trash);
+      await stroke(grip, goal.x - grip.x, goal.y - grip.y, undefined, beforeMove);
+    };
+    await tap(page.locator(".fit-view-button"));
+    await delay(400);
+    const placed = await point(switcher);
+    await toTrash(() => close.waitFor());
+    const carried = await point(switcher);
+    assert.ok(Math.hypot(carried.x - placed.x, carried.y - placed.y) > 20, "面板を開いたまま動かせない");
+    await tap(close);
+    await close.waitFor({ state: "hidden" });
+    // 面板を開いていなければ、右下のゴミ箱へ引いて消せる。
+    await tap(page.locator(".fit-view-button"));
+    await delay(400);
+    await toTrash();
+    await switcher.waitFor({ state: "detached" });
     assert.deepEqual(errors, []);
   });
 }
@@ -249,27 +270,38 @@ test("通常の動きで面板の切り替え・閉じる途中の再選択・�
   for (const closing of [false, true]) {
     await stroke(await point(loop), 0, 0, () => close.waitFor());
     await panel.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
-    // 160ms の間に通信を挟まず、各クリックの描画だけを待つ。
+    // 別の機材を長押しする。閉じる場合は、長押しが決まる前に閉じ始め、途中で開き直させる。
     const result = await panel.evaluate(async (el, closing) => {
+      const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       const body = el.querySelector(".inspector-body");
+      const head = document.querySelector(".product-ts808 .pedal-node-head");
+      const press = type => head.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true }));
+      press("pointerdown");
+      let state = el.parentElement.dataset.state;
+      let pointerEvents;
       if (closing) {
+        await wait(300);
         el.querySelector('[aria-label="パネルを閉じる"]').click();
         await Promise.resolve();
+        state = el.parentElement.dataset.state;
+        pointerEvents = getComputedStyle(el).pointerEvents;
+        // 閉じる動きは 160ms と短いので、長押しが決まるまで止めておく。
+        for (const animation of el.getAnimations()) animation.pause();
       }
-      const state = el.parentElement.dataset.state;
-      const pointerEvents = getComputedStyle(el).pointerEvents;
-      document.querySelector(".product-ts808 .pedal-node-head").click();
-      await Promise.resolve();
-      return {
+      const limit = performance.now() + 2000;
+      while (body.isConnected && performance.now() < limit) await wait(5);
+      const result = {
         state, pointerEvents, samePanel: el.isConnected, oldBody: body.isConnected,
         animations: el.getAnimations().length,
       };
+      press("pointerup");
+      return result;
     }, closing);
     assert.equal(result.state, closing ? "exiting" : "open");
+    assert.ok(result.samePanel, "面板の外枠が作り直された");
     if (closing) {
       assert.equal(result.pointerEvents, "none");
     } else {
-      assert.ok(result.samePanel, "機材の切り替えで面板の外枠が作り直された");
       assert.equal(result.animations, 0, "機材の切り替えで面板が入り直した");
     }
     assert.equal(result.oldBody, false);
