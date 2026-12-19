@@ -652,5 +652,4 @@ export const STELLA_SCHEMATIC: ProductSchematic = {
     { provenance: "inferred", label: "推定" },
     { provenance: "photo", label: "写真で確認" },
   ],
-  hint: "段や部品をタップすると、その働きと根拠（RAT 回路図・推定・実機基板写真）を表示する（表示専用）。",
 };

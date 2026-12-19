@@ -1813,10 +1813,6 @@
     border-left: 1px solid var(--line);
     padding-right: env(safe-area-inset-right);
   }
-
-  .inspector-grabber {
-    display: none;
-  }
 }
 
 /* iPhone など幅が狭い画面: 下からのシート */
@@ -1830,15 +1826,6 @@
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.6);
     padding-bottom: env(safe-area-inset-bottom);
-  }
-
-  .inspector-grabber {
-    width: 40px;
-    height: 4px;
-    border-radius: 99px;
-    background: var(--line);
-    margin: 8px auto 0;
-    flex-shrink: 0;
   }
 }
 
@@ -1905,8 +1892,11 @@
   margin-top: 2px;
 }
 
+/* 長いデバイス名や理由の文が入っても、面板は横に動かさない */
 .inspector-body {
   flex: 1;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
   padding: 14px 16px 20px;
   display: flex;
   flex-direction: column;
@@ -2860,9 +2850,13 @@
 
 .mod-schematic-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) 340px;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: start;
+}
+
+.mod-schematic-layout:has(.mod-detail-pane) {
+  grid-template-columns: minmax(0, 1.35fr) 340px;
 }
 
 .mod-schematic-pane {
@@ -3201,8 +3195,9 @@
 }
 
 @media (max-width: 767px) {
-  .mod-schematic-layout {
-    grid-template-columns: 1fr;
+  .mod-schematic-layout,
+  .mod-schematic-layout:has(.mod-detail-pane) {
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
   }
 

@@ -61,6 +61,7 @@ vertfx で作業するエージェント向けのルールである。
 ./scripts/dev.sh                    # 8787〜8797 の空きポートで起動する
 ./scripts/dev.sh --wifi-fake ap     # Wi-Fi 設定画面を擬似 AP モードで確認する（ap / client）
 ./scripts/dev.sh --system-fake      # システム設定画面を擬似モードで確認する（SSH・OS 更新を擬似実行）
+./scripts/dev.sh --audio-fake hxstomp # HX Stomp をつないだときの入出力の選択を擬似デバイスで確認する
 VERTFX_WIFI_FAKE=client VERTFX_SYSTEM_FAKE=1 ./scripts/dev.sh  # 環境変数でも指定できる
 ```
 
