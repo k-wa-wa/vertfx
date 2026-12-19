@@ -1,9 +1,10 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { userEvent, within } from "storybook/test";
+import { expect, userEvent, within } from "storybook/test";
 import type { GraphNode, Product } from "../api";
 import { ModifyModal } from "../ModifyModal";
-import { findProduct } from "../mocks/catalog";
+import { BUNDLED_CATALOG, findProduct } from "../mocks/catalog";
 import { makeNode } from "../mocks/fixtures";
+import { getSchematic } from "../schematics";
 
 const noop = () => {};
 
@@ -13,6 +14,7 @@ function ModifyHarness({ node }: { node: GraphNode }) {
     <ModifyModal
       node={node}
       product={product}
+      schematic={getSchematic(product.id)!}
       paramValues={node.params}
       onClose={noop}
       onChangeParam={noop}
@@ -88,6 +90,23 @@ export const MonicaSchematic: Story = {
     const vr4 = await body.findByRole("button", { name: /VR4 Low Boost/ });
     await userEvent.click(vr4);
     await body.findByText("Low Boost（ポストゲイン低域トリム）");
+  },
+};
+
+export const EveryModReachable: Story = {
+  name: "Big Muff（改造できる部品は、どの機材でも回路図から触れる）",
+  args: {
+    node: makeNode("bm1", "bigmuff", 0, 0),
+  },
+  play: async () => {
+    // 回路図に載せ忘れると、改造できるはずの部品に触る手段がなくなる
+    const unreachable = BUNDLED_CATALOG.products.flatMap((product) => {
+      const onSchematic = new Set(getSchematic(product.id)?.parts.flatMap((p) => p.paramIds));
+      return product.params
+        .filter((p) => p.advanced && !onSchematic.has(p.id))
+        .map((p) => `${product.id}: ${p.id}`);
+    });
+    await expect(unreachable).toEqual([]);
   },
 };
 
