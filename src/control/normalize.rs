@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use super::compile::{edges, reaches};
-use super::model::{Cable, GraphFile, INPUT, NodeDesc, OUTPUT, SWITCHER, WAV};
+use super::model::{BROWSER, Cable, GraphFile, INPUT, NodeDesc, OUTPUT, SWITCHER, WAV};
 use super::ports::{in_port, out_port, parse_channel, port_value};
 use crate::assets::wav::Sample;
 use crate::nodes::Resources;
@@ -81,6 +81,10 @@ pub(super) fn fill_node(n: &mut NodeDesc, res: &Resources, samples: &[Arc<Sample
                 }
             } else {
                 n.sample.clear();
+                // ブラウザ出力には OFF を戻す操作が無い
+                if n.port == BROWSER {
+                    n.bypass = false;
+                }
             }
         }
         _ => {

@@ -1,8 +1,8 @@
 import { Alert, Button, Chip, IconButton, SelectField } from "@nuage/ui";
-import { Headphones, Power, Trash2, Volume2, X } from "lucide-react";
+import { Power, Trash2, X } from "lucide-react";
 import { useMemo } from "react";
 import type { DeviceInfo, GraphNode, ParamSpec, Product, ServerState, Status } from "./api";
-import type { PcmPlayer, PlayerStats } from "./audio";
+import type { PlayerStats } from "./audio";
 import { getGearDisplayName } from "./gearLooks";
 import { Knob } from "./Knob";
 import {
@@ -28,7 +28,8 @@ interface Props {
   listeningOutId: string | null;
   bufferMs: number;
   stats: PlayerStats | null;
-  player: PcmPlayer;
+  /** 計測表示。真のときだけ再生バッファの計測値を出す */
+  debug: boolean;
   onClose: () => void;
   onChangeParam: (nodeId: string, paramId: string, v: number) => void;
   onDraggingParam: (nodeId: string, paramId: string, dragging: boolean) => void;
@@ -105,7 +106,7 @@ export function InspectorPanel({
   listeningOutId,
   bufferMs,
   stats,
-  player,
+  debug,
   onClose,
   onChangeParam,
   onDraggingParam,
@@ -136,8 +137,9 @@ export function InspectorPanel({
   );
   // ON / OFF の切り替え（スイッチャーのループ）は、つまみでなくボタンで出す
   const switchParams = (product?.params ?? []).filter((p) => p.display === "switch");
-  // 出力とスイッチャーは箱ごとの ON / OFF を持たない。入力の OFF は無音（WAV はその位置で止まる）
-  const hasBypass = !isOutput && node.kind !== "switcher" && !node.missing;
+  // スイッチャーは箱ごとの ON / OFF を持たない。入出力の OFF は無音（WAV はその位置で止まる）。
+  // ブラウザ出力の ON / OFF は、この端末で聴くかどうかである
+  const hasPower = node.kind !== "switcher" && !node.missing;
   const hasSchematic = !node.missing && Boolean(product && getSchematic(product.id));
   const { normalPresets } = useMemo(
     () => partitionPresets(product?.presets, specMap),
@@ -175,6 +177,8 @@ export function InspectorPanel({
   const isWav = node.port === "wav";
   const isBrowserOut = node.port === "browser";
   const listeningThis = listeningOutId === node.id;
+  const listenToggles = isOutput && isBrowserOut;
+  const powerOn = listenToggles ? listeningThis : !node.bypass;
 
   const sample = state.samples.find((s) => s.name === node.sample);
   const position = meter?.position ?? 0;
@@ -204,14 +208,26 @@ export function InspectorPanel({
       onClick={(e) => e.stopPropagation()}
     >
       <div className="inspector-head">
-        {hasBypass && (
+        {hasPower && (
           <button
             type="button"
-            className={`inspector-power nui-pressable ${node.bypass ? "" : "on"}`}
+            className={`inspector-power nui-pressable ${powerOn ? "on" : ""}`}
             aria-label={`${title} の電源`}
-            aria-pressed={!node.bypass}
-            title={node.bypass ? (isInput ? "OFF" : "OFF（バイパス）") : "ON"}
-            onClick={() => onToggleBypass(node.id, !node.bypass)}
+            aria-pressed={powerOn}
+            title={
+              listenToggles
+                ? powerOn
+                  ? "ON（この端末で聴いている）"
+                  : "OFF"
+                : node.bypass
+                  ? isEffect
+                    ? "OFF（バイパス）"
+                    : "OFF"
+                  : "ON"
+            }
+            onClick={() =>
+              listenToggles ? onListenOutput(node.id) : onToggleBypass(node.id, !node.bypass)
+            }
           >
             <span className="inspector-power-face">
               <Power size={20} strokeWidth={2.5} aria-hidden="true" />
@@ -318,10 +334,6 @@ export function InspectorPanel({
         {isOutput && (
           <>
             <section className="inspector-section">
-              {normalParams.length > 0 && (
-                <div className="knobs-grid">{normalParams.map(renderKnob)}</div>
-              )}
-
               <PortSelect
                 kind="output"
                 port={node.port}
@@ -331,49 +343,23 @@ export function InspectorPanel({
 
               {isBrowserOut ? (
                 <div className="browser-audio-box">
-                  <div className="row">
-                    <Button
-                      variant={listeningThis ? "primary" : "secondary"}
-                      className="inspector-listen-btn"
-                      icon={
-                        listeningThis ? (
-                          <Headphones size={16} aria-hidden="true" />
-                        ) : (
-                          <Volume2 size={16} aria-hidden="true" />
-                        )
-                      }
-                      onClick={() => onListenOutput(node.id)}
-                    >
-                      {listeningThis ? "聴いている（止める）" : "この端末で聴く"}
-                    </Button>
-                    <SelectField
-                      aria-label="再生バッファ"
-                      inline
-                      value={String(bufferMs)}
-                      onChange={(e) => onChangeBufferMs(Number(e.target.value))}
-                    >
-                      {BUFFERS.map((b) => (
-                        <option key={b} value={b}>
-                          バッファ {b}ms
-                        </option>
-                      ))}
-                    </SelectField>
-                  </div>
-                  {listeningThis && stats && (
+                  <SelectField
+                    aria-label="再生バッファ"
+                    value={String(bufferMs)}
+                    onChange={(e) => onChangeBufferMs(Number(e.target.value))}
+                  >
+                    {BUFFERS.map((b) => (
+                      <option key={b} value={b}>
+                        バッファ {b}ms
+                      </option>
+                    ))}
+                  </SelectField>
+                  {debug && listeningThis && stats && (
                     <div className="meters">
                       バッファ {stats.bufferMs.toFixed(0)}ms · 途切れ {stats.underruns}
                       {stats.buffering ? " · ため中" : ""}
                     </div>
                   )}
-                  <p className="note">
-                    スピーカー・イヤホン・AirPlay の切り替えは端末側（iPhone はコントロールセンター）で行う。
-                    {player.contextRate && player.contextRate !== 48000
-                      ? ` この端末は ${player.contextRate}Hz で再生している（補間して合わせている）。`
-                      : ""}
-                    {player.mode === "script"
-                      ? " http:// で開いているため AudioWorklet が使えず、互換の方式（ScriptProcessor）で再生している。"
-                      : ""}
-                  </p>
                 </div>
               ) : (
                 devUnavailable && (
@@ -382,6 +368,10 @@ export function InspectorPanel({
                     {state.interface_error ? ` 理由: ${state.interface_error}` : ""}
                   </p>
                 )
+              )}
+
+              {normalParams.length > 0 && (
+                <div className="knobs-grid">{normalParams.map(renderKnob)}</div>
               )}
 
               {outputWarnings.length > 0 && (

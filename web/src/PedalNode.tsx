@@ -86,13 +86,15 @@ function ioView(node: GraphNode, live: NodeLive) {
     };
   }
   const isBrowser = node.port === "browser";
+  const listening = isBrowser && live.listeningOutId === node.id;
   return {
     portLabel: formatOutputPort(node.port, live.devices),
-    subLabel: unavailable ? "未接続" : undefined,
-    ledActive: isBrowser || !unavailable,
+    subLabel: unavailable ? "未接続" : node.bypass && !isBrowser ? "OFF" : undefined,
+    // ブラウザ出力のランプは、この端末で聴いているかどうかを出す
+    ledActive: isBrowser ? listening : !node.bypass && !unavailable,
     peakDb: meter?.peak_db,
     limiterDb: meter?.limiter_db,
-    listening: isBrowser && live.listeningOutId === node.id,
+    listening,
   };
 }
 
@@ -420,17 +422,25 @@ function PedalBox({
   const limiterDb = ioData?.limiterDb ?? 0;
   const limiting = limiterDb < -0.1;
 
-  const ledTitle = isOutput ? (ledOn ? "有効" : "停止") : node.bypass ? "OFF" : "ON";
+  const isBrowserOut = isOutput && node.port === "browser";
+  const ledTitle = isBrowserOut
+    ? ledOn
+      ? "ON（この端末で聴いている）"
+      : "OFF"
+    : node.bypass
+      ? "OFF"
+      : "ON";
 
-  // ON/OFF のスイッチ。ペダルは踏む部分、アンプ・キャビ・入力は電源ランプに付ける（切り替えは App の onNodeClick）
+  // ON/OFF のスイッチ。ペダルは踏む部分、アンプ・キャビ・入出力は電源ランプに付ける（切り替えは App の onNodeClick）。
+  // ブラウザ出力の ON / OFF は、この端末で聴くかどうかである
   const powerProps: (React.HTMLAttributes<HTMLElement> & { "data-power": true }) | undefined =
-    onParam && !isOutput && !isMissing
+    onParam && !isMissing
       ? {
           "data-power": true,
           role: "button",
           tabIndex: 0,
           "aria-label": `${title} ON/OFF`,
-          "aria-pressed": !node.bypass,
+          "aria-pressed": isBrowserOut ? ledOn : !node.bypass,
           onKeyDown: (e) => {
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
@@ -455,7 +465,7 @@ function PedalBox({
         skinClass,
         productClass,
         debug ? "is-debug" : "",
-        node.bypass && !isOutput ? "is-bypass" : "",
+        node.bypass && !isBrowserOut ? "is-bypass" : "",
         isMissing ? "is-missing" : "",
         isInsertReady ? "is-insert-ready" : "",
         isDeleteTarget ? "is-delete-target" : "",

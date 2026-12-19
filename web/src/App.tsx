@@ -113,7 +113,6 @@ export interface WorkspaceProps {
   listeningOutId: string | null;
   bufferMs: number;
   stats: PlayerStats | null;
-  player: PcmPlayer;
   draggingNodeIdsRef: React.MutableRefObject<Set<string>>;
   onSend: (cmd: Parameters<Connection["send"]>[0]) => void;
   onSystemChange: (s: SystemState) => void;
@@ -136,7 +135,6 @@ export function FlowWorkspace({
   listeningOutId,
   bufferMs,
   stats,
-  player,
   draggingNodeIdsRef,
   onSend,
   onSystemChange,
@@ -796,9 +794,12 @@ export function FlowWorkspace({
                   updateConnectionClickStart(null);
                   return;
                 }
-                // タップで動くのはスイッチ（ペダルの踏む部分・アンプ・キャビ・入力のランプ）だけ。面板は長押しで開く
+                // タップで動くのはスイッチ（ペダルの踏む部分・アンプ・キャビ・入出力のランプ）だけ。面板は長押しで開く
                 if ((e.target as Element).closest("[data-power]")) {
-                  toggleBypass(node.id, !node.data.node.bypass);
+                  // ブラウザ出力の ON / OFF は、この端末で聴くかどうか
+                  const n = node.data.node;
+                  if (n.kind === "output" && n.port === "browser") onListenOutput(node.id);
+                  else toggleBypass(node.id, !n.bypass);
                 }
               }}
               onEdgeClick={(e, edge) => {
@@ -919,7 +920,7 @@ export function FlowWorkspace({
             listeningOutId={listeningOutId}
             bufferMs={bufferMs}
             stats={stats}
-            player={player}
+            debug={metricsDebug}
             onClose={() => setSelectedNodeId(null)}
             onChangeParam={onChangeParam}
             onDraggingParam={onDraggingParam}
@@ -1244,7 +1245,6 @@ function AppContent() {
           listeningOutId={listeningOutId}
           bufferMs={bufferMs}
           stats={stats}
-          player={player.current}
           draggingNodeIdsRef={draggingNodeIdsRef}
           onSend={send}
           onSystemChange={setSystemState}

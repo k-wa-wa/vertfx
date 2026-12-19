@@ -303,7 +303,10 @@ fn rejects_bad_operations() {
     assert!(g.add_node("nam:none", 0.0, 0.0).is_err());
     assert!(g.set_param(&a, "nope", 1.0).is_err());
     assert_eq!(g.set_param(&a, "gain", 5.0).unwrap(), 1.0, "範囲に丸める");
-    assert!(g.set_bypass(OUT, true).is_err(), "出力は OFF にできない");
+    assert!(
+        g.set_bypass(OUT, true).is_err(),
+        "ブラウザ出力は OFF にできない"
+    );
     assert!(
         g.set_port(&a, "ch:1@device:x").is_err(),
         "エフェクトは port を持たない"
@@ -720,4 +723,67 @@ fn live_input_turns_silent_without_a_jump() {
         .map(|(a, b)| (a - b).abs())
         .fold(0f32, f32::max);
     assert!(jump < 0.002, "プツッと鳴らない {jump}");
+}
+
+#[test]
+fn interface_output_turns_silent_without_a_jump() {
+    let g = store(None);
+    let (mut prod, cons) = rtrb::RingBuffer::new(48000);
+    let mut rig = g.build_rig(Some(Capture {
+        ring: cons,
+        channels: 1,
+    }));
+    g.set_port(IN, "ch:1@device:x").unwrap();
+    g.set_port(OUT, "ch:1@device:x").unwrap();
+    g.connect(IN, OUT).unwrap();
+    let mut play = |blocks: usize| {
+        let mut all = Vec::new();
+        for _ in 0..blocks {
+            for _ in 0..256 {
+                prod.push(0.1).unwrap();
+            }
+            let mut out = vec![0f32; 256];
+            rig.process(256, Some((&mut out, 1)));
+            all.extend(out);
+        }
+        all
+    };
+    let on = *play(40).last().unwrap();
+    assert!((on - 0.1).abs() < 0.001, "ON は通す {on}");
+    g.set_bypass(OUT, true).unwrap();
+    let off = play(20);
+    assert!(off.last().unwrap().abs() < 1e-6, "OFF は無音");
+    let jump = std::iter::once(&on)
+        .chain(&off)
+        .zip(&off)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0f32, f32::max);
+    assert!(jump < 0.002, "プツッと鳴らない {jump}");
+    g.set_bypass(OUT, false).unwrap();
+    let back = *play(20).last().unwrap();
+    assert!((back - 0.1).abs() < 0.001, "ON に戻すと通す {back}");
+}
+
+#[test]
+fn output_power_is_kept_but_cleared_for_the_browser() {
+    let dir = std::env::temp_dir().join(format!("vertfx-output-power-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("graph.json");
+    let _ = std::fs::remove_file(&path);
+
+    let g = store(Some(&path));
+    g.set_port(OUT, "ch:1@device:x").unwrap();
+    assert!(!bypass_of(&g, OUT), "インターフェースへ替えても ON のまま");
+    g.set_bypass(OUT, true).unwrap();
+    g.set_port(OUT, "ch:2@device:x").unwrap();
+    assert!(bypass_of(&g, OUT), "チャンネルだけ替えるなら OFF のまま");
+    let g = store(Some(&path));
+    assert!(
+        bypass_of(&g, OUT),
+        "インターフェース出力の OFF は再起動しても残る"
+    );
+    // ブラウザ出力には OFF を戻す操作が無いので、替えたら ON にする
+    g.set_port(OUT, "browser").unwrap();
+    assert!(!bypass_of(&g, OUT), "ブラウザへ替えると ON");
+    let _ = std::fs::remove_dir_all(&dir);
 }
