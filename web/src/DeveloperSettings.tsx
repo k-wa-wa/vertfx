@@ -1,6 +1,6 @@
 import { Alert, Button, ListItem, ListSection, LoadingState, NuageProvider, Toggle } from "@nuage/ui";
 import { ExternalLink } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { updateDeveloperSettings, type SystemState } from "./api";
 
 const SCREEN_EXAMPLES = [
@@ -23,6 +23,7 @@ export function DeveloperSettings({
   onRetrySystem,
   onSystemChange,
 }: Props) {
+  const saving = useRef(false);
   const [busyKey, setBusyKey] = useState<"metrics" | "ssh_enabled" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -50,7 +51,10 @@ export function DeveloperSettings({
     key: "metrics" | "ssh_enabled",
     patch: { metrics?: boolean; ssh_enabled?: boolean },
   ) => {
-    setBusyKey(key);
+    if (saving.current) return;
+    saving.current = true;
+    // 短い保存ではトグルが一瞬だけスピナーに変わるのを防ぐ。
+    const timer = window.setTimeout(() => setBusyKey(key), 250);
     setError(null);
     try {
       const next = await updateDeveloperSettings(patch);
@@ -58,6 +62,8 @@ export function DeveloperSettings({
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      window.clearTimeout(timer);
+      saving.current = false;
       setBusyKey(null);
     }
   };
@@ -88,10 +94,7 @@ export function DeveloperSettings({
         </Alert>
       )}
 
-      <ListSection
-        title="開発者設定"
-        footer="設定は本体に保存され、再起動しても残る。"
-      >
+      <ListSection title="開発者設定">
         <ListItem
           title="計測表示"
           subtitle="上部に負荷・リミッター・未収束を表示し、ノード負荷とタップ記録を有効化"
@@ -109,9 +112,7 @@ export function DeveloperSettings({
           title="SSH を許可"
           subtitle={
             system.ssh.available
-              ? `公開鍵認証のみで root への SSH を受け付ける（現在: ${
-                  system.ssh.active ? "起動中" : "停止中"
-                }）`
+              ? "公開鍵認証のみで root への SSH を受け付ける"
               : (system.ssh.unavailable_reason ?? "この環境では利用できない")
           }
           end={
@@ -127,10 +128,7 @@ export function DeveloperSettings({
       </ListSection>
 
       {!isKiosk && (
-        <ListSection
-          title="画面の見本"
-          footer="master の公開版を新しいタブで開く。AP モードなどでインターネットに接続できないときは開けない。"
-        >
+        <ListSection title="画面の見本">
           <NuageProvider
             renderLink={(props) => <a {...props} target="_blank" rel="noopener noreferrer" />}
           >
