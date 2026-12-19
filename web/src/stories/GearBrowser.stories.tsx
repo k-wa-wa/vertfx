@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { ComponentProps } from "react";
-import { userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { GearBrowser } from "../GearBrowser";
 import { BUNDLED_CATALOG } from "../mocks/catalog";
 import { PedalDefs } from "../PedalNode";
@@ -67,5 +67,24 @@ export const SearchEmpty: Story = {
     const search = await body.findByPlaceholderText("名前や種類で検索…");
     await userEvent.type(search, "存在しないエフェクター");
     await body.findByText("一致する機材がない。");
+  },
+};
+
+export const GroupBack: Story = {
+  name: "IR キャビから一覧の元の位置へ戻る",
+  play: async () => {
+    const body = within(document.body);
+    const tile = await body.findByRole("button", { name: /IR キャビ/ });
+    const shelf = tile.closest(".gear-browser-scroll")!;
+    await document.fonts.ready;
+    tile.scrollIntoView({ block: "center", inline: "nearest" });
+    const before = shelf.scrollTop;
+    await userEvent.click(tile);
+    const item = await body.findByText(/01-greenback-sm57-a/);
+    await expect(body.queryByRole("button", { name: /IR キャビ/ })).toBeNull();
+    await userEvent.click(body.getByRole("button", { name: "戻る" }));
+    await waitFor(() => expect(item).not.toBeInTheDocument());
+    await expect(body.getByRole("button", { name: /IR キャビ/ })).toBe(tile);
+    await expect(shelf.scrollTop).toBe(before);
   },
 };

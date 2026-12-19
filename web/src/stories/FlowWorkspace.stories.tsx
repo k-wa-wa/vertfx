@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ReactFlowProvider } from "@xyflow/react";
 import { useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import type { Connection, Graph, ServerState, Status, SystemState } from "../api";
 import { FlowWorkspace, type WorkspaceProps } from "../App";
@@ -51,6 +52,11 @@ function WorkspaceHarness({
       setGraph((prev) => ({
         ...prev,
         nodes: prev.nodes.map((node) => (node.id === cmd.id ? { ...node, bypass: cmd.on } : node)),
+      }));
+    } else if (cmd.t === "remove_node") {
+      setGraph((prev) => ({
+        nodes: prev.nodes.filter((node) => node.id !== cmd.id),
+        cables: prev.cables.filter((cable) => cable.from !== cmd.id && cable.to !== cmd.id),
       }));
     } else if (cmd.t === "add_node") {
       setGraph((prev) => ({
@@ -520,6 +526,87 @@ export const KnobDragEndsOnPlacement: Story = {
     // 拡大表示は切替の描画で消えるが、終了の通知はその後の effect で届く
     await waitFor(() => {
       expect(args.onDraggingParam).toHaveBeenCalledWith("ts1", "drive", false);
+    });
+  },
+};
+
+export const ReopenInspector: Story = {
+  name: "面板を閉じて別の機材の面板を開き、削除する",
+  args: {
+    initialGraph: {
+      nodes: [makeNode("ts1", "ts808", 40, 100), makeNode("bd1", "bd2", 220, 100)],
+      cables: [],
+    },
+    onSend: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const first = await openPanel(canvasElement, ".product-ts808");
+    await expect(first).toHaveAccessibleName("TS808 の操作パネル");
+    const firstBody = first.querySelector(".inspector-body");
+    await expect(firstBody).toBeInTheDocument();
+    const close = within(first).getByRole("button", { name: "パネルを閉じる" });
+    flushSync(() => close.click());
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      await expect(first).not.toBeInTheDocument();
+    } else {
+      await expect(first.parentElement).toHaveAttribute("data-state", "exiting");
+      await expect(getComputedStyle(first).pointerEvents).toBe("none");
+    }
+    const second = await openPanel(canvasElement, ".product-bd2");
+    await expect(second).toHaveAccessibleName("BD-2 の操作パネル");
+    await expect(firstBody).not.toBeInTheDocument();
+    await expect(canvas.queryByRole("complementary", { name: "TS808 の操作パネル" })).toBeNull();
+    await userEvent.click(within(second).getByRole("button", { name: "エフェクトを削除" }));
+    await expect(args.onSend).toHaveBeenCalledWith({ t: "remove_node", id: "bd1" });
+    await waitFor(() => expect(second).not.toBeInTheDocument());
+    await expect(canvas.queryByRole("button", { name: "BD-2 ON/OFF" })).toBeNull();
+  },
+};
+
+export const SettingsNavigation: Story = {
+  name: "設定の進む・戻ると Wi-Fi 確認からの連続 Esc",
+  play: async ({ canvasElement }) => {
+    const body = within(document.body);
+    await userEvent.click(await within(canvasElement).findByRole("button", { name: "設定" }));
+    const settings = await body.findByRole("dialog", { name: "設定" });
+    const panel = within(settings);
+    if (settings.classList.contains("settings-overlay")) {
+      await userEvent.click(panel.getByRole("button", { name: /I\/F バッファサイズ/ }));
+      const audio = await panel.findByRole("radiogroup", { name: "I/F バッファサイズ" });
+      await userEvent.click(panel.getByRole("button", { name: "戻る" }));
+      await waitFor(() => expect(audio).not.toBeInTheDocument());
+    }
+
+    await userEvent.click(panel.getByRole("button", { name: /^Wi-Fi/ }));
+    await userEvent.selectOptions(await panel.findByLabelText("Wi-Fi モード"), "client");
+    await userEvent.click(await panel.findByText("Atelier-Guest"));
+    const wifi = await body.findByRole("dialog", { name: "Atelier-Guest" });
+
+    // 描画の間に待ち時間を挟まず、各階層が Esc を 1 回だけ受け取ることを確かめる。
+    const escape = () => {
+      const event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+      flushSync(() => window.dispatchEvent(event));
+      return event.defaultPrevented;
+    };
+    const closedWifi = escape();
+    const settingsStillOpen = settings.getAttribute("role");
+    const wifiExiting = wifi.parentElement?.dataset.state;
+    const closedSettings = escape();
+    const handledAgain = escape();
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      await expect(wifiExiting).toBe("exiting");
+      await expect(settings).not.toHaveAttribute("role");
+      await expect(settings).not.toHaveAttribute("aria-modal");
+    }
+    await expect(closedWifi).toBe(true);
+    await expect(settingsStillOpen).toBe("dialog");
+    await expect(closedSettings).toBe(true);
+    await expect(handledAgain).toBe(false);
+    await expect(body.queryByRole("dialog")).toBeNull();
+    await waitFor(() => {
+      expect(wifi).not.toBeInTheDocument();
+      expect(settings).not.toBeInTheDocument();
     });
   },
 };

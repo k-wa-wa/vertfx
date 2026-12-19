@@ -194,7 +194,7 @@
   border-radius: 50%;
   background: radial-gradient(circle at 38% 32%, #ffffff, #c4cad0 45%, #7c848c 80%);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
-  transition: transform 0.08s;
+  transition: transform var(--duration-release) var(--ease-spring);
 }
 
 .switcher-foot:active {
@@ -203,6 +203,8 @@
 
 .switcher-foot:active .switcher-foot-cap {
   transform: scale(0.9);
+  transition-duration: var(--duration-press);
+  transition-timing-function: var(--ease-snappy);
 }
 
 /* 面板のループの切り替え（2 列） */

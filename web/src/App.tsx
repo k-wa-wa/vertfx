@@ -1,5 +1,5 @@
 import { Hand, Trash2 } from "lucide-react";
-import { LoadingState, NuageUIProvider, ToastProvider, useToast } from "@nuage/ui";
+import { LoadingState, NuageUIProvider, Presence, ToastProvider, usePrefersReducedMotion, useToast } from "@nuage/ui";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ReactFlow,
@@ -147,6 +147,7 @@ export function FlowWorkspace({
   onListenOutput,
   onChangeBufferMs,
 }: WorkspaceProps) {
+  const reducedMotion = usePrefersReducedMotion();
   const reactFlow = useReactFlow<PedalFlowNode, CableFlowEdge>();
 
   const toggleBypass = (id: string, bypass: boolean) => {
@@ -865,7 +866,9 @@ export function FlowWorkspace({
         <button
           type="button"
           className="fit-view-button"
-          onClick={() => void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: 250 })}
+          onClick={() =>
+            void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: reducedMotion ? 0 : 250 })
+          }
           aria-label="全体を表示"
           title="全体を表示"
         >
@@ -909,78 +912,88 @@ export function FlowWorkspace({
           ＋
         </button>
 
-        {selectedNode && (
-          <InspectorPanel
-            node={selectedNode}
-            product={selectedProduct}
-            state={state}
-            status={status}
-            paramValues={selectedNode.params}
-            listeningOutId={listeningOutId}
-            bufferMs={bufferMs}
-            stats={stats}
-            player={player}
-            onClose={() => setSelectedNodeId(null)}
+        <Presence>
+          {selectedNode && (
+            <InspectorPanel
+              node={selectedNode}
+              product={selectedProduct}
+              state={state}
+              status={status}
+              paramValues={selectedNode.params}
+              listeningOutId={listeningOutId}
+              bufferMs={bufferMs}
+              stats={stats}
+              player={player}
+              onClose={() => setSelectedNodeId(null)}
+              onChangeParam={onChangeParam}
+              onDraggingParam={onDraggingParam}
+              onApplyPreset={onApplyPreset}
+              onToggleBypass={toggleBypass}
+              onRemoveNode={(id) => {
+                onSend({ t: "remove_node", id });
+                setSelectedNodeId(null);
+              }}
+              onSelectPort={(id, port) => onSend({ t: "node_port", id, port })}
+              onSelectSample={(id, sample) => onSend({ t: "node_sample", id, sample })}
+              onSeek={(id, pos) => onSend({ t: "seek", id, pos })}
+              onListenOutput={onListenOutput}
+              onChangeBufferMs={onChangeBufferMs}
+              onOpenMod={setModNodeId}
+            />
+          )}
+        </Presence>
+      </div>
+
+      <Presence>
+        {browserOpen && (
+          <GearBrowser
+            catalog={state.catalog}
+            linkDirection={
+              pendingDropLink
+                ? pendingDropLink.fromHandleType === "source"
+                  ? "from_source"
+                  : "from_target"
+                : undefined
+            }
+            onSelect={handleAddNode}
+            onClose={() => {
+              setBrowserOpen(false);
+              setPendingDropLink(null);
+            }}
+          />
+        )}
+      </Presence>
+
+      <Presence>
+        {settingsOpen && (
+          <SettingsModal
+            key={settingsCategory ?? "top"}
+            bufferSize={state.buffer_size}
+            system={system}
+            initialCategory={settingsCategory}
+            isKiosk={isKiosk}
+            onChangeBufferSize={(size) => onSend({ t: "set_buffer_size", size })}
+            onSystemChange={onSystemChange}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
+      </Presence>
+
+      <Presence>
+        {modNode && !modNode.missing && modProduct && modSchematic && (
+          <ModifyModal
+            key={modNode.id}
+            node={modNode}
+            product={modProduct}
+            schematic={modSchematic}
+            paramValues={modNode.params}
+            onClose={() => setModNodeId(null)}
             onChangeParam={onChangeParam}
             onDraggingParam={onDraggingParam}
             onApplyPreset={onApplyPreset}
-            onToggleBypass={toggleBypass}
-            onRemoveNode={(id) => {
-              onSend({ t: "remove_node", id });
-              setSelectedNodeId(null);
-            }}
-            onSelectPort={(id, port) => onSend({ t: "node_port", id, port })}
-            onSelectSample={(id, sample) => onSend({ t: "node_sample", id, sample })}
-            onSeek={(id, pos) => onSend({ t: "seek", id, pos })}
-            onListenOutput={onListenOutput}
-            onChangeBufferMs={onChangeBufferMs}
-            onOpenMod={setModNodeId}
           />
         )}
-      </div>
-
-      {browserOpen && (
-        <GearBrowser
-          catalog={state.catalog}
-          linkDirection={
-            pendingDropLink
-              ? pendingDropLink.fromHandleType === "source"
-                ? "from_source"
-                : "from_target"
-              : undefined
-          }
-          onSelect={handleAddNode}
-          onClose={() => {
-            setBrowserOpen(false);
-            setPendingDropLink(null);
-          }}
-        />
-      )}
-
-      {settingsOpen && (
-        <SettingsModal
-          bufferSize={state.buffer_size}
-          system={system}
-          initialCategory={settingsCategory}
-          isKiosk={isKiosk}
-          onChangeBufferSize={(size) => onSend({ t: "set_buffer_size", size })}
-          onSystemChange={onSystemChange}
-          onClose={() => setSettingsOpen(false)}
-        />
-      )}
-
-      {modNode && !modNode.missing && modProduct && modSchematic && (
-        <ModifyModal
-          node={modNode}
-          product={modProduct}
-          schematic={modSchematic}
-          paramValues={modNode.params}
-          onClose={() => setModNodeId(null)}
-          onChangeParam={onChangeParam}
-          onDraggingParam={onDraggingParam}
-          onApplyPreset={onApplyPreset}
-        />
-      )}
+      </Presence>
     </>
   );
 }
