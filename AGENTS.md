@@ -97,6 +97,7 @@ sync.rs          AtomicF32（どの層からも使う下回り）
   配線の変更は `src/control/`（制御スレッド）で部品と順番を作り、命令の列で `src/realtime/rig.rs` へ渡す。要らなくなったものは、ごみの列で制御スレッドへ返して解放する。
 - 新しいエフェクトは、回路を `crates/vertfx-dsp/src/circuits/` に、製品情報（名前・副題・ジャンル・表示設定・DK 法かどうか等）を `resources/gear/<モデル>/gear.toml` に置き、`src/nodes/`（`params.rs`・`impls.rs`・`catalog.rs`）に部品（`NodeDsp`）と `params_of`・`create` を足す。UI は `Product` と `ParamSpec` から描画とつまみを作るので、通常は Web 側を変えなくてよい（独自の筐体外観や回路図を足すときは `resources/gear/<モデル>/face.css` や `schematic.tsx` を置く）。
 - サーバーと UI の取り決め（状態・操作・計測値）を変えたら、`docs/graph.md` と `web/src/api.ts` を合わせて直す。
+- UI を変える前は仕様・案を、実装後は実際に動く画面を、`~/ghq/github.com/k-wa-wa/nuage-workspace/.agents/skills/design-review/SKILL.md` に従ってレビューする。
 - UI では、1 秒に 10 回変わる計測値を React Flow のノード・ケーブルのデータに入れない（`NodeLiveContext` から読む）。
   入れると更新のたびにケーブルの要素が作り直され、iOS の Safari がタップを押したことにしなくなる。
   計測値で要素を出し入れするのも同じ理由で避ける。確かめるときは、URL に `?debug` を付けて開くと、
