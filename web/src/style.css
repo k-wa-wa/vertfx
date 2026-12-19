@@ -40,7 +40,7 @@
     transparent 100%
   );
 
-  /* ノードエディタ専用変数（欠損・削除対象・キャンバス補助用） */
+  /* ノードエディタ専用変数（欠損・キャンバス補助用） */
   --surface: #171d24;
   --danger: #ff453a;
 }
@@ -341,18 +341,6 @@
   box-shadow:
     0 0 0 4px rgba(52, 199, 89, 0.28),
     0 0 22px rgba(52, 199, 89, 0.55);
-}
-
-.pedal-node.is-delete-target,
-.pedal-node.is-pedal.is-delete-target,
-.pedal-node.is-amp.is-delete-target,
-.pedal-node.is-cab.is-delete-target {
-  opacity: 0.55;
-  outline: 3px solid var(--danger);
-  outline-offset: 3px;
-  box-shadow:
-    0 0 0 4px rgba(255, 69, 58, 0.3),
-    0 0 22px rgba(255, 69, 58, 0.65);
 }
 
 .pedal-node-head {
@@ -1697,57 +1685,7 @@
   transition: none;
 }
 
-/* ---------------------------------------------------------------- 追加ボタン（FAB）・ゴミ箱 */
-.trash-zone {
-  position: absolute;
-  right: calc(14px + env(safe-area-inset-right));
-  bottom: calc(92px + env(safe-area-inset-bottom));
-  z-index: 28;
-  width: 68px;
-  height: 68px;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.14s ease;
-}
-
-.trash-zone.is-visible {
-  opacity: 1;
-}
-
-.trash-zone-inner {
-  width: 100%;
-  height: 100%;
-  border-radius: 16px;
-  border: 2px dashed rgba(255, 130, 122, 0.65);
-  background: rgba(34, 20, 22, 0.92);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  color: #ffc5c1;
-  transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
-}
-
-.trash-zone.is-over .trash-zone-inner {
-  transform: scale(1.1);
-  border-style: solid;
-  border-color: #ff6961;
-  background: rgba(132, 24, 22, 0.96);
-  color: #fff;
-  box-shadow:
-    0 0 0 4px rgba(255, 69, 58, 0.28),
-    0 12px 30px rgba(255, 69, 58, 0.45);
-}
-
-.trash-zone-icon {
-  width: 28px;
-  height: 28px;
-  display: block;
-  flex-shrink: 0;
-}
-
+/* ---------------------------------------------------------------- 追加ボタン（FAB） */
 .fab-add {
   background: var(--accent);
   color: #001326;
@@ -1845,20 +1783,40 @@
   border-bottom: 1px solid var(--line);
 }
 
-.inspector.tone-drive .inspector-head {
-  border-top: 3px solid #3f7fe3;
+/* 押せる範囲は 44px、見える丸は 36px */
+.inspector-power {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  margin: -2px -4px -2px -4px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
 }
-.inspector.tone-amp .inspector-head {
-  border-top: 3px solid #8a92a0;
+
+.inspector-power-face {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.35);
 }
-.inspector.tone-cab .inspector-head {
-  border-top: 3px solid #9e6e44;
-}
-.inspector.tone-io .inspector-head {
-  border-top: 3px solid #2f8187;
+
+/* 赤は削除と紛れるので、つまみと同じ色にする。塗りつぶすと面板で一番強くなるので、地は薄くする */
+.inspector-power.on .inspector-power-face {
+  border-color: var(--accent-border);
+  background: var(--accent-emphasis);
+  color: var(--accent);
 }
 
 .inspector-title-group {
+  flex: 1;
   min-width: 0;
 }
 
@@ -1976,6 +1934,10 @@
   color: var(--muted);
 }
 
+.mod-open-btn {
+  flex: 1;
+}
+
 .mod-open-btn.has-mod {
   border-color: var(--blocked-border);
   background: var(--blocked-subtle);
@@ -2049,6 +2011,16 @@
   margin-top: auto;
   padding-top: 8px;
   border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inspector-remove {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  margin-left: auto;
 }
 
 /* 入力・出力固有の部品 */
@@ -2807,7 +2779,7 @@
   display: none;
 }
 
-/* ---------------------------------------------------------------- モディファイ画面 */
+/* ---------------------------------------------------------------- 回路図（改造）画面 */
 @media (min-width: 769px) {
   .nui-modal:has(.mod-schematic-pane) {
     width: min(980px, 95vw);

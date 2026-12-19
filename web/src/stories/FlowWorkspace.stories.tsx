@@ -84,7 +84,12 @@ function WorkspaceHarness({
               : node),
           }))}
           onDraggingParam={onDraggingParam}
-          onApplyPreset={noop}
+          onApplyPreset={(id, values) => setGraph((prev) => ({
+            ...prev,
+            nodes: prev.nodes.map((node) => node.id === id
+              ? { ...node, params: { ...node.params, ...values } }
+              : node),
+          }))}
           onPlayInput={noop}
           onListenOutput={noop}
           onChangeBufferMs={noop}
@@ -267,6 +272,102 @@ export const FootswitchAndInspector: Story = {
     ).toBeInTheDocument();
     await expect(footswitch).toHaveAttribute("aria-pressed", "true");
     await expect((args.onSend as ReturnType<typeof fn>).mock.calls.length).toBe(sendCountAfterToggle);
+  },
+};
+
+export const FootswitchLongPress: Story = {
+  name: "フットスイッチの長押しで面板（ON/OFF は変えない）",
+  args: {
+    onSend: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const user = userEvent.setup();
+    const canvas = within(canvasElement);
+    const footswitch = await canvas.findByRole("button", { name: "TS808 ON/OFF" });
+
+    await user.pointer({ keys: "[MouseLeft>]", target: footswitch });
+    await expect(
+      await canvas.findByRole("complementary", { name: "TS808 の操作パネル" }),
+    ).toBeInTheDocument();
+    await user.pointer({ keys: "[/MouseLeft]", target: footswitch });
+    await expect(footswitch).toHaveAttribute("aria-pressed", "true");
+    await expect(args.onSend).not.toHaveBeenCalled();
+
+    // 面板の電源アイコンで切り替える
+    const power = await canvas.findByRole("button", { name: "TS808 の電源" });
+    await expect(power).toHaveAttribute("aria-pressed", "true");
+    await user.click(power);
+    await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "ts1", on: true });
+    await expect(power).toHaveAttribute("aria-pressed", "false");
+  },
+};
+
+export const SwitcherFootLongPress: Story = {
+  name: "スイッチャーのフットスイッチの長押しで面板（ループは変えない）",
+  args: {
+    initialGraph: GRAPH_PARALLEL_SWITCHER,
+    onSend: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const user = userEvent.setup();
+    const canvas = within(canvasElement);
+    const foot = await canvas.findByRole("button", { name: /^ループ 1 を/ });
+    const before = foot.getAttribute("aria-pressed");
+
+    await user.pointer({ keys: "[MouseLeft>]", target: foot });
+    await expect(
+      await canvas.findByRole("complementary", { name: /の操作パネル$/ }),
+    ).toBeInTheDocument();
+    await user.pointer({ keys: "[/MouseLeft]", target: foot });
+    await expect(foot).toHaveAttribute("aria-pressed", before);
+    await expect(args.onSend).not.toHaveBeenCalled();
+  },
+};
+
+export const SwapPartFromSchematic: Story = {
+  name: "回路図で部品を替え、その部品だけ純正に戻す",
+  args: {
+    // C15 だけ改造済みの BD-2 から始める
+    initialGraph: {
+      nodes: [makeNode("bd1", "bd2", 240, 120, { params: { tone_cap_nf: 86 } })],
+      cables: [],
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const user = userEvent.setup();
+    const canvas = within(canvasElement);
+    const body = within(document.body);
+    await canvas.findByRole("button", { name: "BD-2 ON/OFF" });
+    await user.click(canvasElement.querySelector(".product-bd2 .pedal-node-head")!);
+    await user.click(await canvas.findByRole("button", { name: /^回路図\s*MOD 1$/ }));
+
+    await user.click(await body.findByRole("button", { name: /^D1〜D4 / }));
+    await user.click(await body.findByRole("button", { name: "ゲルマ 1N34A" }));
+    await body.findByRole("button", { name: /^回路図\s*MOD 2$/, hidden: true });
+
+    // 戻すのは選んだ部品だけで、先に替えてあった C15 は残る
+    await user.click(await body.findByRole("button", { name: "このパーツを純正に戻す" }));
+    await body.findByRole("button", { name: /^回路図\s*MOD 1$/, hidden: true });
+    await user.click(await body.findByRole("button", { name: /^C15 トーン回路コンデンサ/ }));
+    await user.click(await body.findByRole("button", { name: "このパーツを純正に戻す" }));
+    await body.findByRole("button", { name: "回路図", hidden: true });
+  },
+};
+
+export const SchematicWithoutMods: Story = {
+  name: "改造できない機材でも回路図を開き、部品の解説を読める",
+  args: {
+    initialGraph: { nodes: [makeNode("st1", "stella", 240, 120)], cables: [] },
+  },
+  play: async ({ canvasElement }) => {
+    const user = userEvent.setup();
+    const canvas = within(canvasElement);
+    const body = within(document.body);
+    await canvas.findByRole("button", { name: /ON\/OFF$/ });
+    await user.click(canvasElement.querySelector(".product-stella .pedal-node-head")!);
+    await user.click(await canvas.findByRole("button", { name: "回路図" }));
+    await user.click(await body.findByRole("button", { name: /LED_1・LED_2/ }));
+    await body.findByText("赤色 LED クリップ枝");
   },
 };
 

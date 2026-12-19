@@ -22,7 +22,7 @@ export interface ModPartSpec {
   basis?: string;
   /** 出どころ区分 */
   provenance?: PartProvenance;
-  /** このパーツが操作する ParamSpec.id の組 */
+  /** このパーツが操作する ParamSpec.id の組（空なら解説だけを出す） */
   paramIds: string[];
 }
 
@@ -38,9 +38,7 @@ export interface SchematicProps {
 export interface ProductSchematic {
   parts: ModPartSpec[];
   Diagram: ComponentType<SchematicProps>;
-  /** 表示専用（値の変更不可）の回路図か */
-  readOnly?: boolean;
-  /** 出どころ別の凡例（指定時は表示専用モードで色分け凡例を出す） */
+  /** 出どころ別の凡例（指定時は色分けの凡例を出す） */
   legend?: SchematicLegendItem[];
   /** 未選択時の案内文（省略時は部品番号の一覧から作る） */
   hint?: string;

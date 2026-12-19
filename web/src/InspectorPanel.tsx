@@ -1,5 +1,5 @@
 import { Alert, Button, Chip, IconButton, SelectField } from "@nuage/ui";
-import { Headphones, Play, Square, Volume2, X } from "lucide-react";
+import { Headphones, Play, Power, Square, Trash2, Volume2, X } from "lucide-react";
 import { useMemo } from "react";
 import type { DeviceInfo, GraphNode, ParamSpec, Product, ServerState, Status } from "./api";
 import type { PcmPlayer, PlayerStats } from "./audio";
@@ -11,7 +11,6 @@ import {
   formatInputPort,
   formatOutputPort,
   fromNorm,
-  genreToneClass,
   parsePort,
   partitionPresets,
   presetMatches,
@@ -45,7 +44,6 @@ interface Props {
   onListenOutput: (nodeId: string) => void;
   onChangeBufferMs: (ms: number) => void;
   onOpenMod: (nodeId: string) => void;
-  onOpenSchematic: (nodeId: string) => void;
 }
 
 /** 入出力のポートの選択欄。既定（WAV・ブラウザ）と、インターフェースごとのチャンネルを並べる */
@@ -130,7 +128,6 @@ export function InspectorPanel({
   onListenOutput,
   onChangeBufferMs,
   onOpenMod,
-  onOpenSchematic,
 }: Props) {
   const isInput = node.kind === "input";
   const isOutput = node.kind === "output";
@@ -147,12 +144,13 @@ export function InspectorPanel({
   const normalParams = (product?.params ?? []).filter(
     (p) => !p.advanced && p.display !== "switch",
   );
-  // ON / OFF の切り替え（スイッチャーのループ）は、つまみでなくフットスイッチで出す
+  // ON / OFF の切り替え（スイッチャーのループ）は、つまみでなくボタンで出す
   const switchParams = (product?.params ?? []).filter((p) => p.display === "switch");
-  // スイッチャーは箱ごとの ON / OFF（バイパス）を持たない
-  const hasBypass = node.kind !== "switcher";
+  // 入出力とスイッチャーは箱ごとの ON / OFF（バイパス）を持たない
+  const hasBypass = isEffect && node.kind !== "switcher" && !node.missing;
   const advancedParams = (product?.params ?? []).filter((p) => p.advanced);
   const hasSchematic = Boolean(product && getSchematic(product.id));
+  const canOpenMod = !node.missing && (hasSchematic || advancedParams.length > 0);
   const { normalPresets } = useMemo(
     () => partitionPresets(product?.presets, specMap),
     [product?.presets, specMap],
@@ -194,7 +192,6 @@ export function InspectorPanel({
   // 選んだインターフェースを開けていない（見つからない・開けない）
   const devUnavailable = devPort !== null && devPort.dev !== state.interface;
 
-  const genreClass = genreToneClass(isInput || isOutput ? "io" : product?.genre);
   const title = product
     ? getGearDisplayName(product)
     : isInput
@@ -211,12 +208,26 @@ export function InspectorPanel({
 
   return (
     <aside
-      className={`inspector ${genreClass}`}
+      className="inspector"
       aria-label={`${title} の操作パネル`}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="inspector-grabber" aria-hidden="true" />
       <div className="inspector-head">
+        {hasBypass && (
+          <button
+            type="button"
+            className={`inspector-power nui-pressable ${node.bypass ? "" : "on"}`}
+            aria-label={`${title} の電源`}
+            aria-pressed={!node.bypass}
+            title={node.bypass ? "OFF（バイパス）" : "ON"}
+            onClick={() => onToggleBypass(node.id, !node.bypass)}
+          >
+            <span className="inspector-power-face">
+              <Power size={20} strokeWidth={2.5} aria-hidden="true" />
+            </span>
+          </button>
+        )}
         <div className="inspector-title-group">
           <div className="inspector-title">
             {title} <span className="inspector-node-id">({node.id})</span>
@@ -375,12 +386,6 @@ export function InspectorPanel({
                 </div>
               )}
             </section>
-
-            <section className="inspector-footer">
-              <Button variant="danger" block onClick={() => onRemoveNode(node.id)}>
-                入力を削除
-              </Button>
-            </section>
           </>
         )}
 
@@ -465,16 +470,10 @@ export function InspectorPanel({
                 </div>
               )}
             </section>
-
-            <section className="inspector-footer">
-              <Button variant="danger" block onClick={() => onRemoveNode(node.id)}>
-                出力を削除
-              </Button>
-            </section>
           </>
         )}
 
-        {/* エフェクトノードのつまみ・通常プリセット・スイッチ・ON/OFF・モディファイ */}
+        {/* エフェクトノードのつまみ・通常プリセット・スイッチ */}
         {isEffect && (
           <>
             {!node.missing && (
@@ -525,57 +524,33 @@ export function InspectorPanel({
                     })}
                   </section>
                 )}
-
-                {hasBypass && (
-                  <section className="inspector-section">
-                    <button
-                      type="button"
-                      className={`footswitch nui-pressable ${node.bypass ? "off" : "on"}`}
-                      onClick={() => onToggleBypass(node.id, !node.bypass)}
-                    >
-                      <span className={`led ${node.bypass ? "" : "lit"}`} />
-                      {node.bypass ? "OFF（バイパス）" : "ON"}
-                    </button>
-                  </section>
-                )}
-
-                {(advancedParams.length > 0 || hasSchematic) && (
-                  <section className="inspector-section">
-                    {advancedParams.length > 0 && (
-                      <Button
-                        variant="secondary"
-                        block
-                        className={modCount > 0 ? "mod-open-btn has-mod" : "mod-open-btn"}
-                        onClick={() => onOpenMod(node.id)}
-                      >
-                        <span className="mod-open-label">
-                          <span>モディファイ</span>
-                          {modCount > 0 && <Chip tone="blocked">MOD {modCount}</Chip>}
-                        </span>
-                      </Button>
-                    )}
-                    {hasSchematic && (
-                      <Button
-                        variant="secondary"
-                        block
-                        className="mod-open-btn"
-                        onClick={() => onOpenSchematic(node.id)}
-                      >
-                        回路図
-                      </Button>
-                    )}
-                  </section>
-                )}
               </>
             )}
-
-            <section className="inspector-footer">
-              <Button variant="danger" block onClick={() => onRemoveNode(node.id)}>
-                エフェクトを削除
-              </Button>
-            </section>
           </>
         )}
+
+        {/* 削除は取り消せないので、閉じるボタンから離して下端の右に置く */}
+        <section className="inspector-footer">
+          {canOpenMod && (
+            <Button
+              variant="secondary"
+              className={modCount > 0 ? "mod-open-btn has-mod" : "mod-open-btn"}
+              onClick={() => onOpenMod(node.id)}
+            >
+              <span className="mod-open-label">
+                <span>{hasSchematic ? "回路図" : "モディファイ"}</span>
+                {modCount > 0 && <Chip tone="blocked">MOD {modCount}</Chip>}
+              </span>
+            </Button>
+          )}
+          <IconButton
+            label={isInput ? "入力を削除" : isOutput ? "出力を削除" : "エフェクトを削除"}
+            variant="danger"
+            className="inspector-remove"
+            icon={<Trash2 size={20} aria-hidden="true" />}
+            onClick={() => onRemoveNode(node.id)}
+          />
+        </section>
       </div>
     </aside>
   );

@@ -7,20 +7,13 @@ import { makeNode } from "../mocks/fixtures";
 
 const noop = () => {};
 
-function ModifyHarness({
-  node,
-  readOnly = false,
-}: {
-  node: GraphNode;
-  readOnly?: boolean;
-}) {
+function ModifyHarness({ node }: { node: GraphNode }) {
   const product: Product = findProduct(node.kind)!;
   return (
     <ModifyModal
       node={node}
       product={product}
       paramValues={node.params}
-      readOnly={readOnly}
       onClose={noop}
       onChangeParam={noop}
       onDraggingParam={noop}
@@ -30,7 +23,7 @@ function ModifyHarness({
 }
 
 const meta = {
-  title: "周辺画面/改造 (ModifyModal)",
+  title: "周辺画面/回路図・改造 (ModifyModal)",
   component: ModifyHarness,
 } satisfies Meta<typeof ModifyHarness>;
 
@@ -99,10 +92,9 @@ export const MonicaSchematic: Story = {
 };
 
 export const StellaReadOnly: Story = {
-  name: "Stella（読み取り専用回路図・LED 選択）",
+  name: "Stella（替えられる部品なし・LED 選択）",
   args: {
     node: makeNode("st1", "stella", 0, 0),
-    readOnly: true,
   },
   play: async () => {
     const body = within(document.body);

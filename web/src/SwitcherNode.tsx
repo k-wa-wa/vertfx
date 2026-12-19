@@ -30,7 +30,6 @@ interface SwitcherBoxProps {
   onParam?: (id: string, param: string, v: number) => void;
   onLongPress?: (id: string) => void;
   selected?: boolean;
-  isDeleteTarget?: boolean;
   handleClass?: (handleId: string, handleType: "source" | "target") => string;
   preview?: boolean;
 }
@@ -44,7 +43,6 @@ function SwitcherBox({
   onParam,
   onLongPress,
   selected = false,
-  isDeleteTarget = false,
   handleClass,
   preview = false,
 }: SwitcherBoxProps) {
@@ -60,7 +58,7 @@ function SwitcherBox({
     : {
         onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
           const t = e.target as Element;
-          if (!e.isPrimary || t.closest(".react-flow__handle, .switcher-foot")) return;
+          if (!e.isPrimary || t.closest(".react-flow__handle")) return;
           cancelPress();
           longPressed.current = false;
           press.current = {
@@ -82,7 +80,8 @@ function SwitcherBox({
         onPointerUp: cancelPress,
         onPointerCancel: cancelPress,
         onClickCapture: (e: React.MouseEvent<HTMLDivElement>) => {
-          if (longPressed.current) {
+          // キーボードからの操作（detail が 0）は、長押しの後でも通す
+          if (longPressed.current && e.detail !== 0) {
             longPressed.current = false;
             e.stopPropagation();
           }
@@ -93,7 +92,7 @@ function SwitcherBox({
   return (
     <div
       {...pointerHandlers}
-      className={`switcher-node ${isDeleteTarget ? "is-delete-target" : ""} ${selected ? "is-selected" : ""}`}
+      className={`switcher-node ${selected ? "is-selected" : ""}`}
     >
       {!preview && (
         <>
@@ -206,7 +205,7 @@ export const SwitcherPreview = memo(function SwitcherPreview({ product }: { prod
 /**
  * ループスイッチャー。小型の 4 ループのルーパー（黒いアルミの箱に、ループごとの LED とフットスイッチ）をデフォルメした形。
  * IN は左、OUT は右、ループごとの SEND と RETURN は上の辺に並ぶ。
- * 箱のタップでは何もしない（ループごとのフットスイッチで切り替える）。長押しで面板を開く
+ * 箱のタップでは何もしない（ループごとのフットスイッチで切り替える）。フットスイッチの上も含めて、長押しで面板を開く
  */
 export const SwitcherNode = memo(function SwitcherNode({ data, selected }: NodeProps<PedalFlowNode>) {
   const d = data as SwitcherData;
@@ -220,7 +219,6 @@ export const SwitcherNode = memo(function SwitcherNode({ data, selected }: NodeP
       onParam={d.onParam}
       onLongPress={d.onLongPress}
       selected={selected}
-      isDeleteTarget={guide.deleteNodeId === node.id}
       handleClass={(id, type) => guide.handleClass(node.id, id, type)}
     />
   );

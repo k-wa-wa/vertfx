@@ -78,16 +78,6 @@ interface PendingDropLink {
   fromHandleType: "source" | "target";
 }
 
-function pointerClientPos(
-  e: React.MouseEvent | MouseEvent | TouchEvent,
-): { x: number; y: number } | null {
-  if ("touches" in e) {
-    const t = e.touches[0] ?? e.changedTouches[0];
-    return t ? { x: t.clientX, y: t.clientY } : null;
-  }
-  return { x: e.clientX, y: e.clientY };
-}
-
 /** ドラッグ中のパラメータ更新とサーバー状態を統合してノード一覧を更新する。 */
 function mergeGraphWithDraggingParams(
   incoming: Graph,
@@ -165,8 +155,6 @@ export function FlowWorkspace({
   const dragCableSamplesRef = useRef<CableSample[] | null>(null);
   const dragNodeSizeRef = useRef<{ width: number; height: number }>({ width: 160, height: 100 });
   const insertTargetRef = useRef<string | null>(null);
-  const trashZoneRef = useRef<HTMLDivElement | null>(null);
-  const trashHoverRef = useRef(false);
 
   const [rfNodes, setRfNodes] = useState<PedalFlowNode[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -175,8 +163,6 @@ export function FlowWorkspace({
   const [reconnectingEdgeId, setReconnectingEdgeId] = useState<string | null>(null);
   const [insertState, setInsertState] = useState<{ edgeId: string; nodeId: string } | null>(null);
   const [placing, setPlacing] = useState(false);
-  const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
-  const [trashHover, setTrashHover] = useState(false);
   const [pendingDropLink, setPendingDropLink] = useState<PendingDropLink | null>(null);
   const isCaptiveLaunch = useMemo(() => new URLSearchParams(window.location.search).has("wifi"), []);
   const [browserOpen, setBrowserOpen] = useState(false);
@@ -184,7 +170,7 @@ export function FlowWorkspace({
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory | undefined>(
     isCaptiveLaunch ? "wifi" : undefined,
   );
-  const [modModal, setModModal] = useState<{ nodeId: string; readOnly: boolean } | null>(null);
+  const [modNodeId, setModNodeId] = useState<string | null>(null);
   const metricsDebug = useMemo(
     () => Boolean(system?.developer.metrics) || hasDebugQueryParam(),
     [system?.developer.metrics],
@@ -309,13 +295,13 @@ export function FlowWorkspace({
     if (selectedNodeId && !graph.nodes.some((n) => n.id === selectedNodeId)) {
       setSelectedNodeId(null);
     }
-    if (modModal && !graph.nodes.some((n) => n.id === modModal.nodeId)) {
-      setModModal(null);
+    if (modNodeId && !graph.nodes.some((n) => n.id === modNodeId)) {
+      setModNodeId(null);
     }
     if (selectedEdgeId && !graph.cables.some((c) => c.id === selectedEdgeId)) {
       setSelectedEdgeId(null);
     }
-  }, [graph, selectedNodeId, modModal, selectedEdgeId]);
+  }, [graph, selectedNodeId, modNodeId, selectedEdgeId]);
 
   const handleDisconnect = useCallback(
     (id: string) => {
@@ -364,10 +350,9 @@ export function FlowWorkspace({
   }, [dragFrom, clickStartHandle]);
 
   const insertNodeId = insertState?.nodeId ?? null;
-  const deleteNodeId = trashHover ? draggingNodeId : null;
   const connectGuide = useMemo<ConnectGuide>(() => {
     if (!activeOrigin) {
-      return { origin: null, insertNodeId, deleteNodeId, handleClass: () => "" };
+      return { origin: null, insertNodeId, handleClass: () => "" };
     }
     const validTargets = new Set<string>();
     const originPort = portOf(activeOrigin.handleId);
@@ -422,7 +407,6 @@ export function FlowWorkspace({
     return {
       origin: activeOrigin,
       insertNodeId,
-      deleteNodeId,
       handleClass: (nodeId, handleId, handleType) => {
         const p = portOf(handleId);
         if (
@@ -437,14 +421,7 @@ export function FlowWorkspace({
           : "is-connect-invalid";
       },
     };
-  }, [activeOrigin, deleteNodeId, graph, insertNodeId, reconnectingEdgeId]);
-
-  const isInTrash = useCallback((e: React.MouseEvent | MouseEvent | TouchEvent) => {
-    const rect = trashZoneRef.current?.getBoundingClientRect();
-    const pos = pointerClientPos(e);
-    if (!rect || !pos) return false;
-    return pos.x >= rect.left && pos.x <= rect.right && pos.y >= rect.top && pos.y <= rect.bottom;
-  }, []);
+  }, [activeOrigin, graph, insertNodeId, reconnectingEdgeId]);
 
   const onNodesChange = useCallback<OnNodesChange<PedalFlowNode>>((changes) => {
     // 選択・削除は専用操作で扱うため、位置やサイズ変更だけを反映する
@@ -458,9 +435,6 @@ export function FlowWorkspace({
     (_e, node) => {
       draggingNodeIdsRef.current.add(node.id);
       dragStartPosRef.current.set(node.id, { x: node.position.x, y: node.position.y });
-      setDraggingNodeId(node.id);
-      trashHoverRef.current = false;
-      setTrashHover(false);
 
       const gNode = graph.nodes.find((n) => n.id === node.id);
       const eligible =
@@ -486,20 +460,7 @@ export function FlowWorkspace({
   );
 
   const onNodeDrag: OnNodeDrag<PedalFlowNode> = useCallback(
-    (e, node) => {
-      const overTrash = isInTrash(e);
-      if (overTrash !== trashHoverRef.current) {
-        trashHoverRef.current = overTrash;
-        setTrashHover(overTrash);
-      }
-      if (overTrash) {
-        if (insertTargetRef.current !== null) {
-          insertTargetRef.current = null;
-          setInsertState(null);
-        }
-        return;
-      }
-
+    (_e, node) => {
       const samples = dragCableSamplesRef.current;
       if (!samples || samples.length === 0) return;
       const hit = findInsertTargetEdge(
@@ -516,28 +477,18 @@ export function FlowWorkspace({
         setInsertState(hit ? { edgeId: hit, nodeId: node.id } : null);
       }
     },
-    [isInTrash],
+    [],
   );
 
   const onNodeDragStop: OnNodeDrag<PedalFlowNode> = useCallback(
-    (e, node) => {
+    (_e, node) => {
       draggingNodeIdsRef.current.delete(node.id);
       const start = dragStartPosRef.current.get(node.id);
       dragStartPosRef.current.delete(node.id);
-      const droppedInTrash = trashHoverRef.current || isInTrash(e);
       const insertEdgeId = insertTargetRef.current;
-      setDraggingNodeId(null);
-      trashHoverRef.current = false;
-      setTrashHover(false);
       dragCableSamplesRef.current = null;
       insertTargetRef.current = null;
       setInsertState(null);
-
-      if (droppedInTrash) {
-        onSend({ t: "remove_node", id: node.id });
-        setSelectedNodeId((prev) => (prev === node.id ? null : prev));
-        return;
-      }
 
       if (insertEdgeId) {
         const targetCable = graph.cables.find((c) => c.id === insertEdgeId);
@@ -584,7 +535,7 @@ export function FlowWorkspace({
         y: Math.round(node.position.y),
       });
     },
-    [draggingNodeIdsRef, graph.cables, isInTrash, onSend],
+    [draggingNodeIdsRef, graph.cables, onSend],
   );
 
   const isValidConnection: IsValidConnection<CableFlowEdge> = useCallback(
@@ -762,12 +713,13 @@ export function FlowWorkspace({
   const selectedProduct = selectedNode ? catalogMap.get(selectedNode.kind) : undefined;
 
   const modNode = useMemo(
-    () => (modModal ? graph.nodes.find((n) => n.id === modModal.nodeId) ?? null : null),
-    [graph.nodes, modModal],
+    () => (modNodeId ? graph.nodes.find((n) => n.id === modNodeId) ?? null : null),
+    [graph.nodes, modNodeId],
   );
   const modProduct = modNode ? catalogMap.get(modNode.kind) : undefined;
-  const modHasAdvanced = Boolean(modProduct?.params.some((p) => p.advanced));
-  const modHasSchematic = Boolean(modProduct && getSchematic(modProduct.id));
+  const canOpenMod = Boolean(
+    modProduct && (getSchematic(modProduct.id) || modProduct.params.some((p) => p.advanced)),
+  );
 
   // タップ: エフェクトは ON/OFF、WAV の入力は再生/停止、ブラウザ出力は「この端末で聴く」の切り替え
   const handleNodeTap = useCallback(
@@ -915,33 +867,6 @@ export function FlowWorkspace({
           </svg>
         </button>
 
-        {/* iOS Safari でタップが効かなくなるのを防ぐため、出し入れせずクラスで切り替える */}
-        <div
-          ref={trashZoneRef}
-          className={`trash-zone ${draggingNodeId ? "is-visible" : ""} ${trashHover ? "is-over" : ""}`}
-          aria-label="離すと消す"
-          aria-hidden={!draggingNodeId}
-        >
-          <div className="trash-zone-inner">
-            <svg
-              viewBox="0 0 24 24"
-              className="trash-zone-icon"
-              aria-hidden="true"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M3 6h18" />
-              <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-              <path d="M5 6l1 14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-14" />
-              <line x1="10" y1="11" x2="10" y2="17" />
-              <line x1="14" y1="11" x2="14" y2="17" />
-            </svg>
-          </div>
-        </div>
-
         <button
           type="button"
           className="fab-add"
@@ -981,8 +906,7 @@ export function FlowWorkspace({
             onLoop={(id, start, end) => onSend({ t: "loop", id, start, end })}
             onListenOutput={onListenOutput}
             onChangeBufferMs={onChangeBufferMs}
-            onOpenMod={(id) => setModModal({ nodeId: id, readOnly: false })}
-            onOpenSchematic={(id) => setModModal({ nodeId: id, readOnly: true })}
+            onOpenMod={setModNodeId}
           />
         )}
       </div>
@@ -1017,22 +941,17 @@ export function FlowWorkspace({
         />
       )}
 
-      {modModal &&
-        modNode &&
-        !modNode.missing &&
-        modProduct &&
-        (modModal.readOnly ? modHasSchematic : modHasAdvanced) && (
-          <ModifyModal
-            node={modNode}
-            product={modProduct}
-            paramValues={modNode.params}
-            readOnly={modModal.readOnly}
-            onClose={() => setModModal(null)}
-            onChangeParam={onChangeParam}
-            onDraggingParam={onDraggingParam}
-            onApplyPreset={onApplyPreset}
-          />
-        )}
+      {modNode && !modNode.missing && modProduct && canOpenMod && (
+        <ModifyModal
+          node={modNode}
+          product={modProduct}
+          paramValues={modNode.params}
+          onClose={() => setModNodeId(null)}
+          onChangeParam={onChangeParam}
+          onDraggingParam={onDraggingParam}
+          onApplyPreset={onApplyPreset}
+        />
+      )}
     </>
   );
 }
