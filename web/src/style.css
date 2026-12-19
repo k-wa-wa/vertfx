@@ -343,11 +343,6 @@
     0 0 22px rgba(52, 199, 89, 0.55);
 }
 
-/* 動かしている間は、選んだ機材（React Flow が 1000 にする）よりも手前に出す */
-.react-flow__node.dragging {
-  z-index: 1001 !important;
-}
-
 .pedal-node-head {
   display: flex;
   align-items: center;

@@ -128,13 +128,12 @@ for (const touch of [false, true]) {
     const initial = await view();
     const origin = await head();
     const loop = page.locator(".switcher-foot").first();
-    const input = page.locator(".tone-io", { hasText: "INPUT" });
     // モードを切り替えずに、筐体・フットスイッチ・入出力・スイッチャーのどこからでも動かせる。
     // 動かした後のクリックで、面板・ON/OFF・再生・ループが切り替わってはいけない。
     for (const [name, grip, box] of [
       ["筐体", head, pedal],
       ["フットスイッチ", () => point(foot), pedal],
-      ["入力", () => point(input, 0.5, 0.15), input],
+      ["入力", () => point(page.locator(".tone-io").first(), 0.5, 0.15), page.locator(".tone-io").first()],
       ["スイッチャーの筐体", () => point(page.locator(".switcher-title")), page.locator(".switcher-node")],
       ["スイッチャーのフットスイッチ", () => point(loop), page.locator(".switcher-node")],
     ]) {
@@ -219,24 +218,6 @@ for (const touch of [false, true]) {
     const width = (await pedal.boundingBox()).width;
     await zoom(await head());
     await page.waitForFunction(w => document.querySelector(".product-ts808").getBoundingClientRect().width > w + 1, width);
-
-    // 重ねて置くと、動かした機材が手前に来る。奥に隠れて触れなくならない。
-    await tap(page.locator(".fit-view-button"));
-    await delay(400);
-    const covers = async () => {
-      const at = await head();
-      return page.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest(".product-ts808")), at);
-    };
-    const start = await head();
-    const onto = await point(page.locator(".switcher-title"));
-    await stroke(start, onto.x - start.x, onto.y - start.y, async () => {
-      assert.ok(await covers(), "動かしている間に奥へ隠れた");
-    });
-    await page.locator(".react-flow__node").last().and(page.locator(":has(.product-ts808)")).waitFor();
-    assert.ok(await covers(), "重ねて置くと奥へ隠れた");
-    await page.reload();
-    await knob.waitFor();
-    assert.ok(await covers(), "開き直すと奥へ隠れた");
 
     // 面板のゴミ箱のアイコンで機材を消すと、面板も閉じる。
     await stroke(await head(), 0, 0);

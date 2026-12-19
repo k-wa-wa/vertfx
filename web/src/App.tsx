@@ -1168,10 +1168,7 @@ function AppContent() {
     (id: string, playing: boolean) => {
       conn.current?.send({ t: "play", id, playing });
       if (!playing || listeningOutId || !graph) return;
-      // nodes の並びは重なりの順で、動かすと変わる。既定の出力は追加した順（id 順）で選ぶ
-      const outs = graph.nodes
-        .filter((n) => n.kind === "output" && n.port === "browser")
-        .sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+      const outs = graph.nodes.filter((n) => n.kind === "output" && n.port === "browser");
       const target = outs.find((n) => n.id === lastOutRef.current) ?? outs[0];
       // タップの中で呼ぶ（iOS は、画面に触れたときでないと音を鳴らし始められない）
       if (target) void startListen(target.id);

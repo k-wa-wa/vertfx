@@ -399,32 +399,6 @@ fn switcher_rejects_cycles_and_unknown_ports() {
 }
 
 #[test]
-fn moved_node_comes_to_front() {
-    let dir = std::env::temp_dir().join(format!("vertfx-graph-front-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("graph.json");
-    let _ = std::fs::remove_file(&path);
-    let ids = |g: &GraphStore| -> Vec<String> {
-        let v = g.view();
-        let nodes = v["nodes"].as_array().unwrap();
-        nodes
-            .iter()
-            .map(|n| n["id"].as_str().unwrap().to_owned())
-            .collect()
-    };
-    let (a, b) = {
-        let g = store(Some(&path));
-        let a = g.add_node("bd2", 0.0, 0.0).unwrap();
-        let b = g.add_node("switcher", 0.0, 0.0).unwrap();
-        assert_eq!(ids(&g), [IN, OUT, &a, &b]);
-        g.move_node(&a, 10.0, 10.0).unwrap();
-        (a, b)
-    };
-    // 動かしたものだけが一番手前（最後）に来て、開き直しても残る
-    assert_eq!(ids(&store(Some(&path))), [IN, OUT, &b, &a]);
-}
-
-#[test]
 fn saves_and_loads() {
     let dir = std::env::temp_dir().join(format!("vertfx-graph-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
