@@ -67,7 +67,6 @@ function PortSelect({
     });
   return (
     <SelectField
-      inline
       label={isIn ? "入力ポート" : "出力ポート"}
       value={port}
       onChange={(e) => onChange(e.target.value)}
