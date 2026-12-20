@@ -423,6 +423,8 @@ function PedalBox({
   const limiting = limiterDb < -0.1;
 
   const isBrowserOut = isOutput && node.port === "browser";
+  // ブラウザ出力は、この端末で聴いていなければ OFF として暗くする（見本は端末の状態を持たないので暗くしない）
+  const isOff = isBrowserOut && !preview ? !ledOn : node.bypass;
   const ledTitle = isBrowserOut
     ? ledOn
       ? "ON（この端末で聴いている）"
@@ -465,7 +467,7 @@ function PedalBox({
         skinClass,
         productClass,
         debug ? "is-debug" : "",
-        node.bypass && !isBrowserOut ? "is-bypass" : "",
+        isOff ? "is-bypass" : "",
         isMissing ? "is-missing" : "",
         isInsertReady ? "is-insert-ready" : "",
         isDeleteTarget ? "is-delete-target" : "",

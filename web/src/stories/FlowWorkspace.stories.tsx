@@ -341,7 +341,7 @@ export const InputPower: Story = {
 };
 
 export const OutputPower: Story = {
-  name: "ブラウザ出力はランプと面板の電源で、この端末で聴くかを切り替える",
+  name: "ブラウザ出力はランプと面板の電源で、この端末で聴くかを切り替え、OFF なら箱を暗くする",
   args: {
     onSend: fn(),
     onListenOutput: fn(),
@@ -350,9 +350,12 @@ export const OutputPower: Story = {
     const canvas = within(canvasElement);
     const lamp = await canvas.findByRole("button", { name: "出力 ON/OFF" });
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
+    const box = canvasElement.querySelector('.react-flow__node[data-id="out1"] .pedal-node');
+    await expect(box).not.toHaveClass("is-bypass");
     await userEvent.click(lamp);
     await expect(args.onListenOutput).toHaveBeenCalledWith("out1");
     await expect(lamp).toHaveAttribute("aria-pressed", "false");
+    await expect(box).toHaveClass("is-bypass");
     // ブラウザ出力の ON / OFF は端末ごとなので、サーバーの bypass は変えない
     await expect(args.onSend).not.toHaveBeenCalled();
 
@@ -364,6 +367,7 @@ export const OutputPower: Story = {
     await expect(args.onListenOutput).toHaveBeenCalledTimes(2);
     await expect(power).toHaveAttribute("aria-pressed", "true");
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
+    await expect(box).not.toHaveClass("is-bypass");
   },
 };
 
@@ -385,9 +389,12 @@ export const InterfaceOutputPower: Story = {
     const canvas = within(canvasElement);
     const lamp = await canvas.findByRole("button", { name: "出力 ON/OFF" });
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
+    const box = canvasElement.querySelector('.react-flow__node[data-id="out1"] .pedal-node');
+    await expect(box).not.toHaveClass("is-bypass");
     await userEvent.click(lamp);
     await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "out1", on: true });
     await expect(lamp).toHaveAttribute("aria-pressed", "false");
+    await expect(box).toHaveClass("is-bypass");
 
     const panel = await openPanel(canvasElement, '.react-flow__node[data-id="out1"]');
     const power = within(panel).getByRole("button", { name: "出力 の電源" });
@@ -395,6 +402,7 @@ export const InterfaceOutputPower: Story = {
     await userEvent.click(power);
     await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "out1", on: false });
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
+    await expect(box).not.toHaveClass("is-bypass");
     // インターフェース出力では、この端末で聴く操作にはならない
     await expect(args.onListenOutput).not.toHaveBeenCalled();
   },
