@@ -69,10 +69,7 @@ export function SeekBar({ position, duration, onSeek }: Props) {
         commit(clamp(pos + step));
       }}
     >
-      <div className="seek-bar-track">
-        <div className="seek-bar-fill" style={{ width: `${(pos / duration) * 100}%` }} />
-      </div>
-      <div className="seek-bar-thumb" style={{ left: `${(pos / duration) * 100}%` }} />
+      <div className="seek-bar-head" style={{ left: `${(pos / duration) * 100}%` }} />
     </div>
   );
 }

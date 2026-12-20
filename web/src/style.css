@@ -2129,36 +2129,23 @@
   gap: 10px;
 }
 
-/* 見た目は細い線でも、指で押しやすい高さにする。端でもつまみがはみ出さないよう、左右に余白を取る */
 .seek-bar {
   position: relative;
-  height: 32px;
-  margin-inline: 8px;
+  height: 28px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
   cursor: pointer;
   touch-action: none;
 }
 
-.seek-bar-track {
+.seek-bar-head {
   position: absolute;
-  inset: 14px 0;
-  border-radius: 2px;
-  background: var(--line);
-  overflow: hidden;
-}
-
-.seek-bar-fill {
-  height: 100%;
+  top: 0;
+  bottom: 0;
+  width: 2px;
   background: var(--accent);
-}
-
-.seek-bar-thumb {
-  position: absolute;
-  top: 50%;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--fg);
-  transform: translate(-50%, -50%);
 }
 
 .original {
