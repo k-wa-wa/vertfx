@@ -237,7 +237,7 @@ export function InspectorPanel({
         )}
         <div className="inspector-title-group">
           <div className="inspector-title">
-            {title} <span className="inspector-node-id">({node.id})</span>
+            {title}
           </div>
           {subtitle && <div className="inspector-subtitle">{subtitle}</div>}
         </div>

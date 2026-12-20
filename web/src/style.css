@@ -1915,12 +1915,6 @@
   font-weight: 700;
 }
 
-.inspector-node-id {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--muted);
-}
-
 .inspector-subtitle {
   font-size: 12px;
   color: var(--muted);
