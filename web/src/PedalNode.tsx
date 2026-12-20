@@ -399,9 +399,9 @@ function PedalBox({
     (product
       ? getGearDisplayName(product)
       : isInput
-        ? "入力"
+        ? "INPUT"
         : isOutput
-          ? "出力"
+          ? "OUTPUT"
           : node.kind);
   const hasTopHandle = isAmp || cabSkin === "marshall";
   const hasAmpBadge = ampSkin === "fender" || ampSkin === "marshall";
@@ -501,7 +501,7 @@ function PedalBox({
           title={ledTitle}
           {...(isPedal ? undefined : powerProps)}
         />
-        <span className="pedal-node-title">{isInput ? "INPUT" : isOutput ? "OUTPUT" : headLabel}</span>
+        <span className="pedal-node-title">{headLabel}</span>
         {/* 計測値で出し入れせず、いつも置いておく（iOS でタップが効かなくなるのを防ぐ） */}
         {!preview && isEffect && (
           <span className={`pedal-node-load ${ioData?.load !== undefined && ioData.load >= 0.3 ? "warn" : ""}`}>

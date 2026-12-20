@@ -322,21 +322,21 @@ export const InputPower: Story = {
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    const lamp = await canvas.findByRole("button", { name: "入力 ON/OFF" });
+    const lamp = await canvas.findByRole("button", { name: "INPUT ON/OFF" });
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
     await userEvent.click(lamp);
     await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "in1", on: true });
     await expect(lamp).toHaveAttribute("aria-pressed", "false");
 
     const panel = await openPanel(canvasElement, '.react-flow__node[data-id="in1"]');
-    const power = within(panel).getByRole("button", { name: "入力 の電源" });
+    const power = within(panel).getByRole("button", { name: "INPUT の電源" });
     await expect(power).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(power);
     await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "in1", on: false });
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
     // WAV を ON にしても、この端末で聴き始めない
     await expect(args.onListenOutput).not.toHaveBeenCalled();
-    await expect(canvas.getByRole("button", { name: "出力 ON/OFF" })).toHaveAttribute("aria-pressed", "false");
+    await expect(canvas.getByRole("button", { name: "OUTPUT ON/OFF" })).toHaveAttribute("aria-pressed", "false");
   },
 };
 
@@ -348,7 +348,7 @@ export const OutputPower: Story = {
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    const lamp = await canvas.findByRole("button", { name: "出力 ON/OFF" });
+    const lamp = await canvas.findByRole("button", { name: "OUTPUT ON/OFF" });
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
     const box = canvasElement.querySelector('.react-flow__node[data-id="out1"] .pedal-node');
     await expect(box).not.toHaveClass("is-bypass");
@@ -361,7 +361,7 @@ export const OutputPower: Story = {
 
     const panel = await openPanel(canvasElement, '.react-flow__node[data-id="out1"]');
     await expect(within(panel).queryByRole("button", { name: /この端末で聴く/ })).toBeNull();
-    const power = within(panel).getByRole("button", { name: "出力 の電源" });
+    const power = within(panel).getByRole("button", { name: "OUTPUT の電源" });
     await expect(power).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(power);
     await expect(args.onListenOutput).toHaveBeenCalledTimes(2);
@@ -387,7 +387,7 @@ export const InterfaceOutputPower: Story = {
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    const lamp = await canvas.findByRole("button", { name: "出力 ON/OFF" });
+    const lamp = await canvas.findByRole("button", { name: "OUTPUT ON/OFF" });
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
     const box = canvasElement.querySelector('.react-flow__node[data-id="out1"] .pedal-node');
     await expect(box).not.toHaveClass("is-bypass");
@@ -397,7 +397,7 @@ export const InterfaceOutputPower: Story = {
     await expect(box).toHaveClass("is-bypass");
 
     const panel = await openPanel(canvasElement, '.react-flow__node[data-id="out1"]');
-    const power = within(panel).getByRole("button", { name: "出力 の電源" });
+    const power = within(panel).getByRole("button", { name: "OUTPUT の電源" });
     await expect(power).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(power);
     await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "out1", on: false });

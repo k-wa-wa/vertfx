@@ -29,7 +29,7 @@
     {
       "genre": "io",
       "id": "input",
-      "name": "入力",
+      "name": "INPUT",
       "params": [
         {
           "advanced": false,
@@ -49,7 +49,7 @@
     {
       "genre": "io",
       "id": "output",
-      "name": "出力",
+      "name": "OUTPUT",
       "params": [
         {
           "advanced": false,

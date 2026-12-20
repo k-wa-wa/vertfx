@@ -85,7 +85,7 @@ impl Resources {
             Product {
                 id: "input".into(),
                 genre: "io",
-                name: "入力".into(),
+                name: "INPUT".into(),
                 subtitle: "WAV の音源か、オーディオインターフェースの入力チャンネル".into(),
                 params: INPUT_PARAMS,
                 presets: vec![],
@@ -99,7 +99,7 @@ impl Resources {
             Product {
                 id: "output".into(),
                 genre: "io",
-                name: "出力".into(),
+                name: "OUTPUT".into(),
                 subtitle:
                     "ブラウザか、オーディオインターフェースの出力チャンネル · マスター・リミッター"
                         .into(),

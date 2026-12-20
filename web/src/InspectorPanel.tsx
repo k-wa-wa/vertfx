@@ -190,9 +190,9 @@ export function InspectorPanel({
   const title = product
     ? getGearDisplayName(product)
     : isInput
-      ? "入力"
+      ? "INPUT"
       : isOutput
-        ? "出力"
+        ? "OUTPUT"
         : node.kind;
   const baseSubtitle = product?.subtitle ?? (isInput ? "音の入り口" : isOutput ? "音の出口" : "");
   const subtitle = node.missing
