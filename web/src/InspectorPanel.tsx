@@ -194,7 +194,8 @@ export function InspectorPanel({
       : isOutput
         ? "OUTPUT"
         : node.kind;
-  const baseSubtitle = product?.subtitle ?? (isInput ? "音の入り口" : isOutput ? "音の出口" : "");
+  // 入出力は、名前と下の項目で分かるので説明を出さない
+  const baseSubtitle = isEffect ? (product?.subtitle ?? "") : "";
   const subtitle = node.missing
     ? "見つからない製品"
     : product && title !== product.name
