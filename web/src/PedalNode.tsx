@@ -1,6 +1,6 @@
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Headphones, Play, Square } from "lucide-react";
+import { Headphones, Play } from "lucide-react";
 import { Knob } from "./Knob";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type { DeviceInfo, GraphNode, KnobTicks, ParamSpec, Product, Status } from "./api";
@@ -79,7 +79,7 @@ function ioView(node: GraphNode, live: NodeLive) {
     return {
       portLabel: formatInputPort(node.port, node.sample, live.devices),
       subLabel: isWav ? undefined : unavailable ? "未接続" : on ? "ライブ" : "OFF",
-      stateIcon: isWav ? (on ? ("playing" as const) : ("stopped" as const)) : undefined,
+      stateIcon: isWav && on ? ("playing" as const) : undefined,
       ledActive: on && !unavailable,
       peakDb: meter?.peak_db,
       limiterDb: undefined,
@@ -100,7 +100,6 @@ function ioView(node: GraphNode, live: NodeLive) {
 
 const IO_STATE_ICONS = {
   playing: { Icon: Play, label: "再生中" },
-  stopped: { Icon: Square, label: "停止" },
   listening: { Icon: Headphones, label: "この端末で聴いている" },
 };
 

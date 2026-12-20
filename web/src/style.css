@@ -1421,7 +1421,6 @@
 
 .io-state-icon {
   display: inline-flex;
-  color: #ccc;
   padding-block: 1px;
   flex-shrink: 0;
 }

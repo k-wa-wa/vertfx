@@ -330,7 +330,7 @@ export const InputPower: Story = {
     await userEvent.click(lamp);
     await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "in1", on: true });
     await expect(lamp).toHaveAttribute("aria-pressed", "false");
-    await expect(box.getByLabelText("停止")).toBeVisible();
+    await expect(box.queryByLabelText("再生中")).toBeNull();
 
     const panel = await openPanel(canvasElement, '.react-flow__node[data-id="in1"]');
     const power = within(panel).getByRole("button", { name: "INPUT の電源" });
