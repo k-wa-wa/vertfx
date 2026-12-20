@@ -249,6 +249,47 @@ for (const touch of [false, true]) {
   });
 }
 
+for (const touch of [false, true]) {
+  test(`WAV の再生位置（${touch ? "タッチ" : "マウス"}）`, { timeout: 60000 }, async t => {
+    const url = await startServer(t);
+    const { browser } = await launchResolvedChromium();
+    t.after(() => browser.close());
+    const page = await browser.newPage({
+      viewport: touch ? { width: 390, height: 844 } : { width: 1280, height: 760 },
+      hasTouch: touch, isMobile: touch,
+    });
+    page.setDefaultTimeout(5000);
+    await page.goto(url);
+    const { stroke, tap } = await gestures(page, touch);
+    const bar = page.getByRole("slider", { name: "再生位置" });
+    const head = page.locator(".tone-io .pedal-node-title").first();
+    await head.waitFor();
+    await stroke(await point(head), 0, 0, () => bar.waitFor());
+    const panel = page.locator(".inspector");
+    await panel.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    const ratio = () => bar.evaluate(el => Number(el.ariaValueNow) / Number(el.ariaValueMax));
+    const near = async (want, what) => {
+      const got = await ratio();
+      assert.ok(Math.abs(got - want) < 0.06, `${what}: ${got}（${want} のはず）`);
+    };
+
+    // サーバーは WAV を OFF で始める。誰も聴いていなくても、押した所・引いた所へ動き、そこに留まる。
+    await stroke(await point(bar, 0.6), 0, 0);
+    await delay(700);
+    await near(0.6, "押した位置に留まらない");
+    const width = (await bar.boundingBox()).width;
+    await stroke(await point(bar, 0.6), -width * 0.4, 0, () => near(0.2, "引いている間に付いてこない"));
+    await delay(700);
+    await near(0.2, "離した位置に留まらない");
+
+    // 出力が OFF のままでも、入力を ON にすれば進む。
+    const before = await ratio();
+    await tap(page.getByRole("button", { name: "INPUT の電源" }));
+    await delay(1200);
+    assert.ok(await ratio() > before + 0.05, "聴いていないと再生位置が進まない");
+  });
+}
+
 test("通常の動きで面板の切り替え・閉じる途中の再選択・連続 Esc を検査する", async t => {
   const url = await startServer(t);
   const { browser } = await launchResolvedChromium();

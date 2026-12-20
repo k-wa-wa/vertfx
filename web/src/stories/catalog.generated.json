@@ -29,7 +29,7 @@
     {
       "genre": "io",
       "id": "input",
-      "name": "入力",
+      "name": "INPUT",
       "params": [
         {
           "advanced": false,
@@ -44,12 +44,12 @@
         }
       ],
       "presets": [],
-      "subtitle": "WAV の音源か、オーディオインターフェースの入力チャンネル"
+      "subtitle": "音の入力 · WAV / インターフェース"
     },
     {
       "genre": "io",
       "id": "output",
-      "name": "出力",
+      "name": "OUTPUT",
       "params": [
         {
           "advanced": false,
@@ -64,7 +64,7 @@
         }
       ],
       "presets": [],
-      "subtitle": "ブラウザか、オーディオインターフェースの出力チャンネル · マスター・リミッター"
+      "subtitle": "音の出力 · ブラウザ / インターフェース"
     },
     {
       "genre": "drive",

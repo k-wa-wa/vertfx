@@ -16,6 +16,7 @@ import {
   toNorm,
 } from "./params";
 import { countModifiedParts, getSchematic } from "./schematics";
+import { SeekBar } from "./SeekBar";
 
 const BUFFERS = [80, 150, 300, 600];
 
@@ -190,16 +191,17 @@ export function InspectorPanel({
   const title = product
     ? getGearDisplayName(product)
     : isInput
-      ? "入力"
+      ? "INPUT"
       : isOutput
-        ? "出力"
+        ? "OUTPUT"
         : node.kind;
-  const baseSubtitle = product?.subtitle ?? (isInput ? "音の入り口" : isOutput ? "音の出口" : "");
-  const subtitle = node.missing
-    ? "見つからない製品"
-    : product && title !== product.name
-      ? `${baseSubtitle} · ${product.name}`
-      : baseSubtitle;
+  // 説明文はどの機材にも必ず出す（カタログの subtitle は空にできない）
+  const subtitle =
+    node.missing || !product
+      ? "見つからない製品"
+      : title !== product.name
+        ? `${product.subtitle} · ${product.name}`
+        : product.subtitle;
 
   return (
     <aside
@@ -236,9 +238,9 @@ export function InspectorPanel({
         )}
         <div className="inspector-title-group">
           <div className="inspector-title">
-            {title} <span className="inspector-node-id">({node.id})</span>
+            {title}
           </div>
-          {subtitle && <div className="inspector-subtitle">{subtitle}</div>}
+          <div className="inspector-subtitle">{subtitle}</div>
         </div>
         <IconButton
           label="パネルを閉じる"
@@ -265,10 +267,23 @@ export function InspectorPanel({
                 onChange={(port) => onSelectPort(node.id, port)}
               />
 
-              {isWav ? (
+              {devUnavailable && (
+                <p className="note">
+                  このインターフェースを開けていないため、無音になる（接続すると自動で開き直す）。
+                  {state.interface_error ? ` 理由: ${state.interface_error}` : ""}
+                </p>
+              )}
+              {!isWav && debug && !noInterface && underruns > 0 && (
+                <div className="meters">入力の途切れ {underruns} サンプル</div>
+              )}
+            </section>
+
+            <section className="inspector-section">
+              {isWav && (
                 <div className="wav-controls">
                   <SelectField
-                    aria-label="WAV 音源"
+                    inline
+                    label="音源"
                     value={sample ? String(sample.id) : ""}
                     onChange={(e) => onSelectSample(node.id, Number(e.target.value))}
                   >
@@ -285,35 +300,13 @@ export function InspectorPanel({
                   </SelectField>
 
                   {sample && sample.duration > 0 && (
-                    <div
-                      className="progress"
-                      onClick={(e) => {
-                        const r = e.currentTarget.getBoundingClientRect();
-                        const ratio = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-                        onSeek(node.id, ratio * sample.duration);
-                      }}
-                    >
-                      <div
-                        className="progress-head"
-                        style={{
-                          left: `${(Math.min(position, sample.duration) / sample.duration) * 100}%`,
-                        }}
-                      />
-                    </div>
+                    <SeekBar
+                      position={position}
+                      duration={sample.duration}
+                      onSeek={(pos) => onSeek(node.id, pos)}
+                    />
                   )}
                 </div>
-              ) : (
-                <>
-                  {devUnavailable && (
-                    <p className="note">
-                      このインターフェースを開けていないため、無音になる（接続すると自動で開き直す）。
-                      {state.interface_error ? ` 理由: ${state.interface_error}` : ""}
-                    </p>
-                  )}
-                  {debug && !noInterface && underruns > 0 && (
-                    <div className="meters">入力の途切れ {underruns} サンプル</div>
-                  )}
-                </>
               )}
 
               {normalParams.length > 0 && (
@@ -341,16 +334,26 @@ export function InspectorPanel({
                 onChange={(port) => onSelectPort(node.id, port)}
               />
 
-              {isBrowserOut ? (
+              {devUnavailable && (
+                <p className="note">
+                  このインターフェースを開けていないため、音は出ない（接続すると自動で開き直す）。
+                  {state.interface_error ? ` 理由: ${state.interface_error}` : ""}
+                </p>
+              )}
+            </section>
+
+            <section className="inspector-section">
+              {isBrowserOut && (
                 <div className="browser-audio-box">
                   <SelectField
-                    aria-label="再生バッファ"
+                    inline
+                    label="バッファ"
                     value={String(bufferMs)}
                     onChange={(e) => onChangeBufferMs(Number(e.target.value))}
                   >
                     {BUFFERS.map((b) => (
                       <option key={b} value={b}>
-                        バッファ {b}ms
+                        {b}ms
                       </option>
                     ))}
                   </SelectField>
@@ -361,13 +364,6 @@ export function InspectorPanel({
                     </div>
                   )}
                 </div>
-              ) : (
-                devUnavailable && (
-                  <p className="note">
-                    このインターフェースを開けていないため、音は出ない（接続すると自動で開き直す）。
-                    {state.interface_error ? ` 理由: ${state.interface_error}` : ""}
-                  </p>
-                )
               )}
 
               {normalParams.length > 0 && (

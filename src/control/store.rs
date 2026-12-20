@@ -492,6 +492,15 @@ impl GraphStore {
         Ok(())
     }
 
+    /// ON になっている WAV の入力があるか
+    pub fn wav_on(&self) -> bool {
+        let g = self.inner.lock().unwrap();
+        g.file
+            .nodes
+            .iter()
+            .any(|n| n.kind == INPUT && n.port == WAV && !n.bypass)
+    }
+
     /// WAV の入力の音源を変える
     pub fn set_sample(&self, id: &str, sample: usize) -> Result<()> {
         let name = self
@@ -505,11 +514,12 @@ impl GraphStore {
             bail!("音源を持つのは入力だけ");
         }
         n.sample = name;
-        g.live[id]
-            .shared
-            .wav
-            .sample
-            .store(sample, Ordering::Relaxed);
+        let wav = &g.live[id].shared.wav;
+        if wav.sample.swap(sample, Ordering::Relaxed) != sample {
+            // 新しい音源は頭から流す。前の音源で動かした位置は持ち越さない
+            wav.seek.store(-1, Ordering::Relaxed);
+            wav.position.store(0, Ordering::Relaxed);
+        }
         drop(g);
         self.save();
         Ok(())
@@ -518,9 +528,10 @@ impl GraphStore {
     /// WAV の入力の再生位置（秒）を変える
     pub fn seek(&self, id: &str, pos: f64) -> Result<()> {
         let sh = self.input_shared(id)?;
-        sh.wav
-            .seek
-            .store((pos.max(0.0) * BASE_RATE as f64) as i64, Ordering::Relaxed);
+        let pos = (pos.max(0.0) * BASE_RATE as f64) as i64;
+        // 計算を休んでいる間も、動かした位置が計測値に出るようにする
+        sh.wav.position.store(pos as u64, Ordering::Relaxed);
+        sh.wav.seek.store(pos, Ordering::Relaxed);
         Ok(())
     }
 

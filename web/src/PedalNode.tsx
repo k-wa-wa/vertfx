@@ -1,6 +1,6 @@
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Headphones } from "lucide-react";
+import { Headphones, Play } from "lucide-react";
 import { Knob } from "./Knob";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type { DeviceInfo, GraphNode, KnobTicks, ParamSpec, Product, Status } from "./api";
@@ -78,11 +78,11 @@ function ioView(node: GraphNode, live: NodeLive) {
     const on = !node.bypass;
     return {
       portLabel: formatInputPort(node.port, node.sample, live.devices),
-      subLabel: isWav ? (on ? "▶ 再生中" : "■ 停止") : unavailable ? "未接続" : on ? "ライブ" : "OFF",
+      subLabel: isWav ? undefined : unavailable ? "未接続" : on ? "ライブ" : "OFF",
+      stateIcon: isWav && on ? ("playing" as const) : undefined,
       ledActive: on && !unavailable,
       peakDb: meter?.peak_db,
       limiterDb: undefined,
-      listening: false,
     };
   }
   const isBrowser = node.port === "browser";
@@ -94,8 +94,27 @@ function ioView(node: GraphNode, live: NodeLive) {
     ledActive: isBrowser ? listening : !node.bypass && !unavailable,
     peakDb: meter?.peak_db,
     limiterDb: meter?.limiter_db,
-    listening,
+    stateIcon: listening ? ("listening" as const) : undefined,
   };
+}
+
+const IO_STATE_ICONS = {
+  playing: { Icon: Play, label: "再生中" },
+  listening: { Icon: Headphones, label: "この端末で聴いている" },
+};
+
+/** 入出力の箱の状態。アイコンで表せるものはアイコンだけ、それ以外は文字で出す */
+function IoState({ io, on }: { io?: PedalBoxIo; on: boolean }) {
+  if (io?.stateIcon) {
+    const { Icon, label } = IO_STATE_ICONS[io.stateIcon];
+    return (
+      <span className={`io-state-icon ${on ? "on" : ""}`} title={label}>
+        <Icon size={13} aria-label={label} />
+      </span>
+    );
+  }
+  if (!io?.subLabel) return null;
+  return <span className={`io-state-pill ${on ? "on" : ""}`}>{io.subLabel}</span>;
 }
 
 export type PedalFlowNode = Node<PedalNodeData, "pedal">;
@@ -318,7 +337,7 @@ interface PedalBoxIo {
   ledActive: boolean;
   peakDb?: number;
   limiterDb?: number;
-  listening: boolean;
+  stateIcon?: keyof typeof IO_STATE_ICONS;
   load?: number;
 }
 
@@ -399,9 +418,9 @@ function PedalBox({
     (product
       ? getGearDisplayName(product)
       : isInput
-        ? "入力"
+        ? "INPUT"
         : isOutput
-          ? "出力"
+          ? "OUTPUT"
           : node.kind);
   const hasTopHandle = isAmp || cabSkin === "marshall";
   const hasAmpBadge = ampSkin === "fender" || ampSkin === "marshall";
@@ -423,6 +442,8 @@ function PedalBox({
   const limiting = limiterDb < -0.1;
 
   const isBrowserOut = isOutput && node.port === "browser";
+  // ブラウザ出力は、この端末で聴いていなければ OFF として暗くする（見本は端末の状態を持たないので暗くしない）
+  const isOff = isBrowserOut && !preview ? !ledOn : node.bypass;
   const ledTitle = isBrowserOut
     ? ledOn
       ? "ON（この端末で聴いている）"
@@ -465,7 +486,7 @@ function PedalBox({
         skinClass,
         productClass,
         debug ? "is-debug" : "",
-        node.bypass && !isBrowserOut ? "is-bypass" : "",
+        isOff ? "is-bypass" : "",
         isMissing ? "is-missing" : "",
         isInsertReady ? "is-insert-ready" : "",
         isDeleteTarget ? "is-delete-target" : "",
@@ -499,7 +520,7 @@ function PedalBox({
           title={ledTitle}
           {...(isPedal ? undefined : powerProps)}
         />
-        <span className="pedal-node-title">{isInput ? "INPUT" : isOutput ? "OUTPUT" : headLabel}</span>
+        <span className="pedal-node-title">{headLabel}</span>
         {/* 計測値で出し入れせず、いつも置いておく（iOS でタップが効かなくなるのを防ぐ） */}
         {!preview && isEffect && (
           <span className={`pedal-node-load ${ioData?.load !== undefined && ioData.load >= 0.3 ? "warn" : ""}`}>
@@ -515,11 +536,7 @@ function PedalBox({
           <div className="pedal-io-info">
             <div className="pedal-io-value" title={ioData?.portLabel}>
               <span className="pedal-io-port">{ioData?.portLabel ?? "WAV"}</span>
-              {ioData?.subLabel && (
-                <span className={`io-state-pill ${ledOn ? "on" : ""}`}>
-                  {ioData.subLabel}
-                </span>
-              )}
+              <IoState io={ioData} on={ledOn} />
             </div>
             <div className="node-meter">
               <div className="node-meter-bar">
@@ -537,14 +554,7 @@ function PedalBox({
           <div className="pedal-io-info">
             <div className="pedal-io-value" title={ioData?.portLabel}>
               <span className="pedal-io-port">{ioData?.portLabel ?? "ブラウザ"}</span>
-              {ioData?.listening && (
-                <span className="listen-pill on" title="この端末で聴いている">
-                  <Headphones size={13} aria-label="この端末で聴いている" />
-                </span>
-              )}
-              {!ioData?.listening && ioData?.subLabel && (
-                <span className="io-state-pill">{ioData.subLabel}</span>
-              )}
+              <IoState io={ioData} on={ledOn} />
             </div>
             <div className="node-meter">
               <div className="node-meter-bar">
@@ -672,7 +682,6 @@ export const PedalPreview = memo(function PedalPreview({
           ledActive: false,
           peakDb: -120,
           limiterDb: undefined,
-          listening: false,
         }
       : product.id === "output"
         ? {
@@ -681,7 +690,6 @@ export const PedalPreview = memo(function PedalPreview({
             ledActive: false,
             peakDb: -120,
             limiterDb: 0,
-            listening: false,
           }
         : undefined;
   return <PedalBox node={node} product={product} ioData={ioData} preview />;
@@ -705,7 +713,7 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
       inHandleClass={guide.handleClass(node.id, null, "target")}
       outHandleClass={guide.handleClass(node.id, null, "source")}
       debug={live.debug}
-      ioData={io ? { ...io, load } : { portLabel: "", subLabel: undefined, ledActive: false, peakDb: undefined, limiterDb: undefined, listening: false, load }}
+      ioData={io ? { ...io, load } : { portLabel: "", subLabel: undefined, ledActive: false, peakDb: undefined, limiterDb: undefined, load }}
       onLongPress={d.onLongPress}
       onParam={d.onParam}
       onDraggingParam={d.onDraggingParam}

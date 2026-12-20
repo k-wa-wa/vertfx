@@ -56,8 +56,8 @@ pub(super) fn clock_loop(shared: &Arc<Shared>, tx: &AudioTx, stop: &AtomicBool) 
     let frame_dur = Duration::from_secs_f64(FRAME_SAMPLES as f64 / BASE_RATE as f64);
     let mut deadline = Instant::now();
     while !stop.load(Ordering::Relaxed) {
-        if tx.receiver_count() == 0 {
-            // 聴いている人がいなければ DSP を回さない（出せる先が無い）
+        if tx.receiver_count() == 0 && !shared.graph.wav_on() {
+            // 聴いている人がいなくても、ON の WAV は流し続ける。鳴らすものも無ければ DSP を回さない
             std::thread::sleep(Duration::from_millis(20));
             deadline = Instant::now();
             continue;
@@ -77,5 +77,49 @@ pub(super) fn clock_loop(shared: &Arc<Shared>, tx: &AudioTx, stop: &AtomicBool) 
             tracing::warn!("ブラウザ向けの音の生成が {:?} 遅れた", now - deadline);
             deadline = now;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assets::wav::Sample;
+    use crate::control::GraphStore;
+    use crate::nodes::Resources;
+
+    const IN: &str = "n1";
+
+    #[test]
+    fn wav_advances_without_listeners_only_while_on() {
+        let res = Arc::new(Resources {
+            nams: vec![],
+            irs: vec![],
+        });
+        let samples = Arc::new(vec![Arc::new(Sample {
+            name: "a".into(),
+            path: "a".into(),
+            frames: vec![0.1; BASE_RATE as usize * 60],
+            source_rate: 48000,
+            source_channels: 1,
+        })]);
+        let graph = GraphStore::load(None, res, samples, FRAME_SAMPLES).unwrap();
+        let shared = Arc::new(Shared::new(graph));
+        let (tx, _) = broadcast::channel(4);
+        let stop = AtomicBool::new(false);
+        let pos = || shared.graph.take_meters()[IN]["position"].as_f64().unwrap();
+        std::thread::scope(|s| {
+            s.spawn(|| clock_loop(&shared, &tx, &stop));
+            std::thread::sleep(Duration::from_millis(150));
+            let off = pos();
+            shared.graph.set_bypass(IN, false).unwrap();
+            let limit = Instant::now() + Duration::from_secs(5);
+            while pos() < 0.1 && Instant::now() < limit {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let on = pos();
+            stop.store(true, Ordering::Relaxed);
+            assert_eq!(off, 0.0, "OFF なのに進んだ");
+            assert!(on >= 0.1, "聴いている人がいないと進まない: {on}");
+        });
     }
 }

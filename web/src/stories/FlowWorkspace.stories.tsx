@@ -27,7 +27,6 @@ function WorkspaceHarness({
   connected = true,
   listeningOutId = null,
   onSend = noop,
-  onWavStart = noop,
   onListenOutput = noop,
   onDraggingParam = noop,
 }: {
@@ -38,7 +37,6 @@ function WorkspaceHarness({
   connected?: boolean;
   listeningOutId?: string | null;
   onSend?: WorkspaceProps["onSend"];
-  onWavStart?: WorkspaceProps["onWavStart"];
   onListenOutput?: WorkspaceProps["onListenOutput"];
   onDraggingParam?: WorkspaceProps["onDraggingParam"];
 }) {
@@ -98,7 +96,6 @@ function WorkspaceHarness({
               ? { ...node, params: { ...node.params, ...values } }
               : node),
           }))}
-          onWavStart={onWavStart}
           onListenOutput={(id) => {
             onListenOutput(id);
             setListening((prev) => (prev === id ? null : id));
@@ -317,54 +314,65 @@ export const AmpPowerLamp: Story = {
 };
 
 export const InputPower: Story = {
-  name: "入力はランプと面板の電源で ON/OFF し、WAV を ON にすると聴き始める",
+  name: "入力はランプと面板の電源で ON/OFF し、出力の ON/OFF は変えない",
   args: {
+    listeningOutId: null,
     onSend: fn(),
-    onWavStart: fn(),
+    onListenOutput: fn(),
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    const lamp = await canvas.findByRole("button", { name: "入力 ON/OFF" });
+    const lamp = await canvas.findByRole("button", { name: "INPUT ON/OFF" });
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
+    const box = within(canvasElement.querySelector<HTMLElement>('.react-flow__node[data-id="in1"]')!);
+    // React Flow は、大きさを測り終えるまで箱を隠している
+    await waitFor(() => expect(box.getByLabelText("再生中")).toBeVisible());
     await userEvent.click(lamp);
     await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "in1", on: true });
     await expect(lamp).toHaveAttribute("aria-pressed", "false");
-    await expect(args.onWavStart).not.toHaveBeenCalled();
+    await expect(box.queryByLabelText("再生中")).toBeNull();
 
     const panel = await openPanel(canvasElement, '.react-flow__node[data-id="in1"]');
-    const power = within(panel).getByRole("button", { name: "入力 の電源" });
+    const power = within(panel).getByRole("button", { name: "INPUT の電源" });
     await expect(power).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(power);
     await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "in1", on: false });
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
-    await expect(args.onWavStart).toHaveBeenCalledTimes(1);
+    await expect(box.getByLabelText("再生中")).toBeVisible();
+    // WAV を ON にしても、この端末で聴き始めない
+    await expect(args.onListenOutput).not.toHaveBeenCalled();
+    await expect(canvas.getByRole("button", { name: "OUTPUT ON/OFF" })).toHaveAttribute("aria-pressed", "false");
   },
 };
 
 export const OutputPower: Story = {
-  name: "ブラウザ出力はランプと面板の電源で、この端末で聴くかを切り替える",
+  name: "ブラウザ出力はランプと面板の電源で、この端末で聴くかを切り替え、OFF なら箱を暗くする",
   args: {
     onSend: fn(),
     onListenOutput: fn(),
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    const lamp = await canvas.findByRole("button", { name: "出力 ON/OFF" });
+    const lamp = await canvas.findByRole("button", { name: "OUTPUT ON/OFF" });
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
+    const box = canvasElement.querySelector('.react-flow__node[data-id="out1"] .pedal-node');
+    await expect(box).not.toHaveClass("is-bypass");
     await userEvent.click(lamp);
     await expect(args.onListenOutput).toHaveBeenCalledWith("out1");
     await expect(lamp).toHaveAttribute("aria-pressed", "false");
+    await expect(box).toHaveClass("is-bypass");
     // ブラウザ出力の ON / OFF は端末ごとなので、サーバーの bypass は変えない
     await expect(args.onSend).not.toHaveBeenCalled();
 
     const panel = await openPanel(canvasElement, '.react-flow__node[data-id="out1"]');
     await expect(within(panel).queryByRole("button", { name: /この端末で聴く/ })).toBeNull();
-    const power = within(panel).getByRole("button", { name: "出力 の電源" });
+    const power = within(panel).getByRole("button", { name: "OUTPUT の電源" });
     await expect(power).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(power);
     await expect(args.onListenOutput).toHaveBeenCalledTimes(2);
     await expect(power).toHaveAttribute("aria-pressed", "true");
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
+    await expect(box).not.toHaveClass("is-bypass");
   },
 };
 
@@ -384,18 +392,22 @@ export const InterfaceOutputPower: Story = {
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    const lamp = await canvas.findByRole("button", { name: "出力 ON/OFF" });
+    const lamp = await canvas.findByRole("button", { name: "OUTPUT ON/OFF" });
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
+    const box = canvasElement.querySelector('.react-flow__node[data-id="out1"] .pedal-node');
+    await expect(box).not.toHaveClass("is-bypass");
     await userEvent.click(lamp);
     await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "out1", on: true });
     await expect(lamp).toHaveAttribute("aria-pressed", "false");
+    await expect(box).toHaveClass("is-bypass");
 
     const panel = await openPanel(canvasElement, '.react-flow__node[data-id="out1"]');
-    const power = within(panel).getByRole("button", { name: "出力 の電源" });
+    const power = within(panel).getByRole("button", { name: "OUTPUT の電源" });
     await expect(power).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(power);
     await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "out1", on: false });
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
+    await expect(box).not.toHaveClass("is-bypass");
     // インターフェース出力では、この端末で聴く操作にはならない
     await expect(args.onListenOutput).not.toHaveBeenCalled();
   },

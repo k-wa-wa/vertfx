@@ -689,6 +689,23 @@ fn wav_input_resumes_where_it_was_turned_off() {
 }
 
 #[test]
+fn wav_position_moves_while_nothing_is_rendered() {
+    let g = store(None);
+    let pos = |g: &GraphStore| g.take_meters()[IN]["position"].as_f64().unwrap();
+    g.seek(IN, 4.0).unwrap();
+    assert_eq!(pos(&g), 4.0, "計算を休んでいても位置が動く");
+    let mut rig = g.build_rig(None);
+    g.set_bypass(IN, false).unwrap();
+    run(&g, &mut rig, 0.3);
+    assert!((pos(&g) - 4.3).abs() < 0.02, "動かした位置から流れる");
+    g.seek(IN, 8.0).unwrap();
+    g.set_sample(IN, 1).unwrap();
+    assert_eq!(pos(&g), 0.0, "音源を替えたら頭に戻る");
+    run(&g, &mut rig, 0.3);
+    assert!((pos(&g) - 0.3).abs() < 0.02, "前の音源の位置を持ち越さない");
+}
+
+#[test]
 fn live_input_turns_silent_without_a_jump() {
     let g = store(None);
     let (mut prod, cons) = rtrb::RingBuffer::new(48000);
