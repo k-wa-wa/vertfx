@@ -266,10 +266,22 @@ export function InspectorPanel({
                 onChange={(port) => onSelectPort(node.id, port)}
               />
 
-              {isWav ? (
+              {devUnavailable && (
+                <p className="note">
+                  このインターフェースを開けていないため、無音になる（接続すると自動で開き直す）。
+                  {state.interface_error ? ` 理由: ${state.interface_error}` : ""}
+                </p>
+              )}
+              {!isWav && debug && !noInterface && underruns > 0 && (
+                <div className="meters">入力の途切れ {underruns} サンプル</div>
+              )}
+            </section>
+
+            <section className="inspector-section">
+              {isWav && (
                 <div className="wav-controls">
                   <SelectField
-                    aria-label="WAV 音源"
+                    label="音源"
                     value={sample ? String(sample.id) : ""}
                     onChange={(e) => onSelectSample(node.id, Number(e.target.value))}
                   >
@@ -303,18 +315,6 @@ export function InspectorPanel({
                     </div>
                   )}
                 </div>
-              ) : (
-                <>
-                  {devUnavailable && (
-                    <p className="note">
-                      このインターフェースを開けていないため、無音になる（接続すると自動で開き直す）。
-                      {state.interface_error ? ` 理由: ${state.interface_error}` : ""}
-                    </p>
-                  )}
-                  {debug && !noInterface && underruns > 0 && (
-                    <div className="meters">入力の途切れ {underruns} サンプル</div>
-                  )}
-                </>
               )}
 
               {normalParams.length > 0 && (
@@ -342,16 +342,25 @@ export function InspectorPanel({
                 onChange={(port) => onSelectPort(node.id, port)}
               />
 
-              {isBrowserOut ? (
+              {devUnavailable && (
+                <p className="note">
+                  このインターフェースを開けていないため、音は出ない（接続すると自動で開き直す）。
+                  {state.interface_error ? ` 理由: ${state.interface_error}` : ""}
+                </p>
+              )}
+            </section>
+
+            <section className="inspector-section">
+              {isBrowserOut && (
                 <div className="browser-audio-box">
                   <SelectField
-                    aria-label="再生バッファ"
+                    label="バッファ"
                     value={String(bufferMs)}
                     onChange={(e) => onChangeBufferMs(Number(e.target.value))}
                   >
                     {BUFFERS.map((b) => (
                       <option key={b} value={b}>
-                        バッファ {b}ms
+                        {b}ms
                       </option>
                     ))}
                   </SelectField>
@@ -362,13 +371,6 @@ export function InspectorPanel({
                     </div>
                   )}
                 </div>
-              ) : (
-                devUnavailable && (
-                  <p className="note">
-                    このインターフェースを開けていないため、音は出ない（接続すると自動で開き直す）。
-                    {state.interface_error ? ` 理由: ${state.interface_error}` : ""}
-                  </p>
-                )
               )}
 
               {normalParams.length > 0 && (
