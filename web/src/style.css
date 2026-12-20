@@ -1938,6 +1938,17 @@
   gap: 10px;
 }
 
+/* 項目名の幅を揃え、選択ボックスの左端を並べる。長いデバイス名は省略する */
+.inspector-section .nui-field-inline .nui-field-label {
+  flex: 0 0 5.5em;
+}
+
+.inspector-section .nui-field.nui-field-inline .nui-select {
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
 .section-caption {
   font-size: 12px;
   font-weight: 600;

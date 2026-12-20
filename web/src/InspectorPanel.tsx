@@ -66,6 +66,7 @@ function PortSelect({
     });
   return (
     <SelectField
+      inline
       label={isIn ? "入力ポート" : "出力ポート"}
       value={port}
       onChange={(e) => onChange(e.target.value)}
@@ -281,6 +282,7 @@ export function InspectorPanel({
               {isWav && (
                 <div className="wav-controls">
                   <SelectField
+                    inline
                     label="音源"
                     value={sample ? String(sample.id) : ""}
                     onChange={(e) => onSelectSample(node.id, Number(e.target.value))}
@@ -354,6 +356,7 @@ export function InspectorPanel({
               {isBrowserOut && (
                 <div className="browser-audio-box">
                   <SelectField
+                    inline
                     label="バッファ"
                     value={String(bufferMs)}
                     onChange={(e) => onChangeBufferMs(Number(e.target.value))}
