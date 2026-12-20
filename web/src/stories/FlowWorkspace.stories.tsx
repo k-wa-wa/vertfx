@@ -27,7 +27,6 @@ function WorkspaceHarness({
   connected = true,
   listeningOutId = null,
   onSend = noop,
-  onWavStart = noop,
   onListenOutput = noop,
   onDraggingParam = noop,
 }: {
@@ -38,7 +37,6 @@ function WorkspaceHarness({
   connected?: boolean;
   listeningOutId?: string | null;
   onSend?: WorkspaceProps["onSend"];
-  onWavStart?: WorkspaceProps["onWavStart"];
   onListenOutput?: WorkspaceProps["onListenOutput"];
   onDraggingParam?: WorkspaceProps["onDraggingParam"];
 }) {
@@ -98,7 +96,6 @@ function WorkspaceHarness({
               ? { ...node, params: { ...node.params, ...values } }
               : node),
           }))}
-          onWavStart={onWavStart}
           onListenOutput={(id) => {
             onListenOutput(id);
             setListening((prev) => (prev === id ? null : id));
@@ -317,10 +314,11 @@ export const AmpPowerLamp: Story = {
 };
 
 export const InputPower: Story = {
-  name: "入力はランプと面板の電源で ON/OFF し、WAV を ON にすると聴き始める",
+  name: "入力はランプと面板の電源で ON/OFF し、出力の ON/OFF は変えない",
   args: {
+    listeningOutId: null,
     onSend: fn(),
-    onWavStart: fn(),
+    onListenOutput: fn(),
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
@@ -329,7 +327,6 @@ export const InputPower: Story = {
     await userEvent.click(lamp);
     await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "in1", on: true });
     await expect(lamp).toHaveAttribute("aria-pressed", "false");
-    await expect(args.onWavStart).not.toHaveBeenCalled();
 
     const panel = await openPanel(canvasElement, '.react-flow__node[data-id="in1"]');
     const power = within(panel).getByRole("button", { name: "入力 の電源" });
@@ -337,7 +334,9 @@ export const InputPower: Story = {
     await userEvent.click(power);
     await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "in1", on: false });
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
-    await expect(args.onWavStart).toHaveBeenCalledTimes(1);
+    // WAV を ON にしても、この端末で聴き始めない
+    await expect(args.onListenOutput).not.toHaveBeenCalled();
+    await expect(canvas.getByRole("button", { name: "出力 ON/OFF" })).toHaveAttribute("aria-pressed", "false");
   },
 };
 

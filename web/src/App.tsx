@@ -119,8 +119,6 @@ export interface WorkspaceProps {
   onChangeParam: (nodeId: string, paramId: string, v: number) => void;
   onDraggingParam: (nodeId: string, paramId: string, dragging: boolean) => void;
   onApplyPreset: (nodeId: string, values: Record<string, number>) => void;
-  /** WAV の入力を ON にしたとき。誰にも聞こえないままにしないよう、この端末で聴き始める */
-  onWavStart: () => void;
   onListenOutput: (nodeId: string) => void;
   onChangeBufferMs: (ms: number) => void;
 }
@@ -141,7 +139,6 @@ export function FlowWorkspace({
   onChangeParam,
   onDraggingParam,
   onApplyPreset,
-  onWavStart,
   onListenOutput,
   onChangeBufferMs,
 }: WorkspaceProps) {
@@ -150,8 +147,6 @@ export function FlowWorkspace({
 
   const toggleBypass = (id: string, bypass: boolean) => {
     onSend({ t: "node_bypass", id, on: bypass });
-    const node = graph.nodes.find((n) => n.id === id);
-    if (!bypass && node?.kind === "input" && node.port === "wav") onWavStart();
   };
 
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
@@ -1201,23 +1196,6 @@ function AppContent() {
     [listeningOutId, startListen, stopListen],
   );
 
-  // 最後に聴いた出力。WAV の入力を ON にしたときに、聴いていなければここ（無ければ最初のブラウザ出力）を聴き始める
-  const lastOutRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (listeningOutId) lastOutRef.current = listeningOutId;
-  }, [listeningOutId]);
-
-  const startWavListen = useCallback(
-    () => {
-      if (listeningOutId || !graph) return;
-      const outs = graph.nodes.filter((n) => n.kind === "output" && n.port === "browser");
-      const target = outs.find((n) => n.id === lastOutRef.current) ?? outs[0];
-      // タップの中で呼ぶ（iOS は、画面に触れたときでないと音を鳴らし始められない）
-      if (target) void startListen(target.id);
-    },
-    [graph, listeningOutId, startListen],
-  );
-
   // 聴いている出力ノードが消えたりブラウザ出力でなくなったりしたら聴取を止める
   useEffect(() => {
     if (!listeningOutId || !graph) return;
@@ -1264,7 +1242,6 @@ function AppContent() {
           onChangeParam={handleChangeParam}
           onDraggingParam={handleDraggingParam}
           onApplyPreset={handleApplyPreset}
-          onWavStart={startWavListen}
           onListenOutput={(id) => void toggleListenOutput(id)}
           onChangeBufferMs={handleChangeBufferMs}
         />
