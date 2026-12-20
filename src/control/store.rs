@@ -492,6 +492,15 @@ impl GraphStore {
         Ok(())
     }
 
+    /// ON になっている WAV の入力があるか
+    pub fn wav_on(&self) -> bool {
+        let g = self.inner.lock().unwrap();
+        g.file
+            .nodes
+            .iter()
+            .any(|n| n.kind == INPUT && n.port == WAV && !n.bypass)
+    }
+
     /// WAV の入力の音源を変える
     pub fn set_sample(&self, id: &str, sample: usize) -> Result<()> {
         let name = self
