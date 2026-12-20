@@ -194,13 +194,13 @@ export function InspectorPanel({
       : isOutput
         ? "OUTPUT"
         : node.kind;
-  // 入出力は、名前と下の項目で分かるので説明を出さない
-  const baseSubtitle = isEffect ? (product?.subtitle ?? "") : "";
-  const subtitle = node.missing
-    ? "見つからない製品"
-    : product && title !== product.name
-      ? `${baseSubtitle} · ${product.name}`
-      : baseSubtitle;
+  // 説明文はどの機材にも必ず出す（カタログの subtitle は空にできない）
+  const subtitle =
+    node.missing || !product
+      ? "見つからない製品"
+      : title !== product.name
+        ? `${product.subtitle} · ${product.name}`
+        : product.subtitle;
 
   return (
     <aside
@@ -239,7 +239,7 @@ export function InspectorPanel({
           <div className="inspector-title">
             {title}
           </div>
-          {subtitle && <div className="inspector-subtitle">{subtitle}</div>}
+          <div className="inspector-subtitle">{subtitle}</div>
         </div>
         <IconButton
           label="パネルを閉じる"
