@@ -2129,22 +2129,36 @@
   gap: 10px;
 }
 
-.progress {
+/* 見た目は細い線でも、指で押しやすい高さにする。端でもつまみがはみ出さないよう、左右に余白を取る */
+.seek-bar {
   position: relative;
-  height: 28px;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  overflow: hidden;
+  height: 32px;
+  margin-inline: 8px;
   cursor: pointer;
+  touch-action: none;
 }
 
-.progress-head {
+.seek-bar-track {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 2px;
+  inset: 14px 0;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.seek-bar-fill {
+  height: 100%;
   background: var(--accent);
+}
+
+.seek-bar-thumb {
+  position: absolute;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--fg);
+  transform: translate(-50%, -50%);
 }
 
 .original {

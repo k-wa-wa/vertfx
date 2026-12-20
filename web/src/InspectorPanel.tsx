@@ -16,6 +16,7 @@ import {
   toNorm,
 } from "./params";
 import { countModifiedParts, getSchematic } from "./schematics";
+import { SeekBar } from "./SeekBar";
 
 const BUFFERS = [80, 150, 300, 600];
 
@@ -300,21 +301,11 @@ export function InspectorPanel({
                   </SelectField>
 
                   {sample && sample.duration > 0 && (
-                    <div
-                      className="progress"
-                      onClick={(e) => {
-                        const r = e.currentTarget.getBoundingClientRect();
-                        const ratio = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-                        onSeek(node.id, ratio * sample.duration);
-                      }}
-                    >
-                      <div
-                        className="progress-head"
-                        style={{
-                          left: `${(Math.min(position, sample.duration) / sample.duration) * 100}%`,
-                        }}
-                      />
-                    </div>
+                    <SeekBar
+                      position={position}
+                      duration={sample.duration}
+                      onSeek={(pos) => onSeek(node.id, pos)}
+                    />
                   )}
                 </div>
               )}
