@@ -1410,7 +1410,7 @@
 }
 
 .io-state-pill.on,
-.listen-pill.on {
+.io-state-icon.on {
   color: #9fd4ac;
 }
 
@@ -1419,8 +1419,9 @@
   opacity: 0.85;
 }
 
-.listen-pill {
+.io-state-icon {
   display: inline-flex;
+  color: #ccc;
   padding-block: 1px;
   flex-shrink: 0;
 }

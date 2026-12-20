@@ -324,9 +324,13 @@ export const InputPower: Story = {
     const canvas = within(canvasElement);
     const lamp = await canvas.findByRole("button", { name: "INPUT ON/OFF" });
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
+    const box = within(canvasElement.querySelector<HTMLElement>('.react-flow__node[data-id="in1"]')!);
+    // React Flow は、大きさを測り終えるまで箱を隠している
+    await waitFor(() => expect(box.getByLabelText("再生中")).toBeVisible());
     await userEvent.click(lamp);
     await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "in1", on: true });
     await expect(lamp).toHaveAttribute("aria-pressed", "false");
+    await expect(box.getByLabelText("停止")).toBeVisible();
 
     const panel = await openPanel(canvasElement, '.react-flow__node[data-id="in1"]');
     const power = within(panel).getByRole("button", { name: "INPUT の電源" });
@@ -334,6 +338,7 @@ export const InputPower: Story = {
     await userEvent.click(power);
     await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "in1", on: false });
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
+    await expect(box.getByLabelText("再生中")).toBeVisible();
     // WAV を ON にしても、この端末で聴き始めない
     await expect(args.onListenOutput).not.toHaveBeenCalled();
     await expect(canvas.getByRole("button", { name: "OUTPUT ON/OFF" })).toHaveAttribute("aria-pressed", "false");
