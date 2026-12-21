@@ -33,6 +33,7 @@ export function createApiHandlers({
             ssid,
             reason: "認証に失敗しました",
             at: Math.floor(Date.now() / 1000),
+            kind: "client",
           },
         };
         return;

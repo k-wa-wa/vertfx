@@ -352,7 +352,14 @@ export function WifiSettings({
         <Alert tone={startingAp && remote && pollError === message ? "accent" : "warn"}>{message}</Alert>
       )}
       {wifi.last_error && !target && (
-        <Alert tone="warn" title={t("wifi.lastError.title", { ssid: wifi.last_error.ssid })}>
+        <Alert
+          tone="warn"
+          title={
+            wifi.last_error.kind === "ap"
+              ? t("wifi.lastError.apTitle")
+              : t("wifi.lastError.title", { ssid: wifi.last_error.ssid })
+          }
+        >
           <div className="settings-alert-row">
             <span>{wifi.last_error.reason}</span>
             <Button

@@ -227,17 +227,60 @@ export const WifiManualApFailed: Story = {
           ip: null,
           scan_from_cache: false,
           scan_note: null,
-          last_error: { ssid: "vertfx-ABCD", reason: "AP を起動できませんでした", at: 1 },
+          last_error: {
+            ssid: "vertfx-ABCD",
+            reason: "nmcli connection up を実行できませんでした",
+            at: 1,
+            kind: "ap",
+          },
         },
       }),
     },
   },
   play: async () => {
     const screen = within(document.body);
+    await expect(await screen.findByText("AP を起動できませんでした")).toBeVisible();
+    await expect(screen.queryByText(/に接続できませんでした/)).toBeNull();
+    await expect(screen.getByText("nmcli connection up を実行できませんでした")).toBeVisible();
     await userEvent.click(await screen.findByRole("button", { name: "AP モードを解除" }));
     await waitFor(() => expect(screen.queryByText("AP モードを解除")).toBeNull());
     await expect(screen.getByText("AP を起動できませんでした")).toBeVisible();
     await expect(screen.getByLabelText("Wi-Fi モード")).toBeEnabled();
+  },
+};
+
+export const WifiClientAndApFailed: Story = {
+  name: "Wi-Fi / 接続失敗と AP 起動失敗の連結",
+  args: { initialCategory: "wifi", isKiosk: true },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({
+        wifi: {
+          ...WIFI_AP,
+          mode: "disconnected",
+          manual_ap: true,
+          ap_ssid: null,
+          ap_passphrase: null,
+          ip: null,
+          scan_from_cache: false,
+          scan_note: null,
+          last_error: {
+            ssid: "HomeStudio-5G",
+            reason:
+              "パスワードが合っていない可能性があります（認証に失敗しました）。AP を起動できませんでした: Connection activation failed",
+            at: 1,
+            kind: "client",
+          },
+        },
+      }),
+    },
+  },
+  play: async () => {
+    const screen = within(document.body);
+    await expect(await screen.findByText("「HomeStudio-5G」に接続できませんでした")).toBeVisible();
+    await expect(
+      screen.getByText(/AP を起動できませんでした: Connection activation failed/),
+    ).toBeVisible();
   },
 };
 

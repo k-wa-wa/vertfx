@@ -102,19 +102,108 @@ pub fn check_nm_available(iface: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `nmcli` を実行し、失敗時は stderr を含めてエラーにする。
-pub fn run_nmcli(args: &[&str]) -> Result<String> {
-    let out = Command::new("nmcli")
-        .args(args)
-        .output()
-        .with_context(|| format!("nmcli {} を実行できませんでした", args.join(" ")))?;
+/// `nmcli` の引数から操作の種類（先頭のコマンド・サブコマンド 2 語）だけを抜き出す。
+fn nmcli_operation(args: &[&str]) -> String {
+    let mut words = Vec::with_capacity(2);
+    let mut skip_next = false;
+    for &arg in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if matches!(
+            arg,
+            "-f" | "--fields"
+                | "-g"
+                | "--get-values"
+                | "-m"
+                | "--mode"
+                | "-w"
+                | "--wait"
+                | "-e"
+                | "--escape"
+                | "-c"
+                | "--colors"
+        ) {
+            skip_next = true;
+            continue;
+        }
+        if arg.starts_with('-') {
+            continue;
+        }
+        if is_secret_key(arg) {
+            break;
+        }
+        words.push(arg);
+        if words.len() == 2 {
+            break;
+        }
+    }
+    words.join(" ")
+}
+
+fn is_secret_key(arg: &str) -> bool {
+    matches!(
+        arg,
+        "wifi-sec.psk" | "802-11-wireless-security.psk" | "psk" | "password"
+    )
+}
+
+fn secret_values<'a>(args: &'a [&'a str]) -> Vec<&'a str> {
+    let mut secrets = Vec::new();
+    let mut iter = args.iter().copied();
+    while let Some(arg) = iter.next() {
+        if is_secret_key(arg)
+            && let Some(val) = iter.next()
+            && !val.is_empty()
+        {
+            secrets.push(val);
+        }
+    }
+    secrets
+}
+
+fn mask_secrets(text: &str, secrets: &[&str]) -> String {
+    let mut masked = text.to_string();
+    for secret in secrets {
+        masked = masked.replace(secret, "***");
+    }
+    masked
+}
+
+fn interpret_nmcli_output(args: &[&str], out: &std::process::Output) -> Result<String> {
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        let detail = if !stderr.is_empty() { stderr } else { stdout };
+        let raw_detail = if !stderr.is_empty() {
+            stderr
+        } else if !stdout.is_empty() {
+            stdout
+        } else {
+            format!("終了コード {} で失敗しました", out.status)
+        };
+        let secrets = secret_values(args);
+        let detail = mask_secrets(&raw_detail, &secrets);
         bail!("{detail}");
     }
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+/// `nmcli` を実行し、失敗時は stderr を含めてエラーにする。
+pub fn run_nmcli(args: &[&str]) -> Result<String> {
+    run_nmcli_with("nmcli", args)
+}
+
+fn run_nmcli_with(program: &str, args: &[&str]) -> Result<String> {
+    let out = Command::new(program).args(args).output().with_context(|| {
+        let op = nmcli_operation(args);
+        if op.is_empty() {
+            "nmcli を実行できませんでした".to_string()
+        } else {
+            format!("nmcli {op} を実行できませんでした")
+        }
+    })?;
+    interpret_nmcli_output(args, &out)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -362,5 +451,97 @@ Station 11:22:33:44:55:66 (on wlan0)
 ";
         assert_eq!(parse_station_count(dump), 2);
         assert_eq!(parse_station_count(""), 0);
+    }
+
+    #[test]
+    fn run_nmcli_does_not_leak_psk_in_error() {
+        let secret = "SuperSecretPassphrase99";
+        let err = run_nmcli_with(
+            "/nonexistent/vertfx-nmcli-missing",
+            &[
+                "connection",
+                "add",
+                "type",
+                "wifi",
+                "ifname",
+                "wlan0",
+                "con-name",
+                "vertfx-Home",
+                "ssid",
+                "Home",
+                "wifi-sec.key-mgmt",
+                "wpa-psk",
+                "wifi-sec.psk",
+                secret,
+            ],
+        )
+        .unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(
+            !msg.contains(secret),
+            "エラー文にパスワードが含まれている: {msg}"
+        );
+        assert!(
+            msg.contains("nmcli connection add を実行できませんでした"),
+            "{msg}"
+        );
+
+        let ap_secret = "ApSecretPassphrase88";
+        let err2 = run_nmcli_with(
+            "/nonexistent/vertfx-nmcli-missing",
+            &[
+                "connection",
+                "modify",
+                "uuid",
+                "u1",
+                "802-11-wireless-security.key-mgmt",
+                "wpa-psk",
+                "802-11-wireless-security.psk",
+                ap_secret,
+            ],
+        )
+        .unwrap_err();
+        let msg2 = format!("{err2:#}");
+        assert!(
+            !msg2.contains(ap_secret),
+            "エラー文にパスワードが含まれている: {msg2}"
+        );
+        assert!(
+            msg2.contains("nmcli connection modify を実行できませんでした"),
+            "{msg2}"
+        );
+
+        assert_eq!(
+            nmcli_operation(&["--wait", "25", "connection", "up", "uuid", "abc"]),
+            "connection up"
+        );
+        assert_eq!(
+            nmcli_operation(&["-t", "-f", "DEVICE,STATE", "device", "status"]),
+            "device status"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn interpret_nmcli_output_masks_psk_in_stderr() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::{ExitStatus, Output};
+
+        let secret = "MyWifiSecret42";
+        let err = interpret_nmcli_output(
+            &["connection", "add", "wifi-sec.psk", secret],
+            &Output {
+                status: ExitStatus::from_raw(1 << 8),
+                stdout: Vec::new(),
+                stderr: format!("Error: invalid psk '{secret}'").into_bytes(),
+            },
+        )
+        .unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(
+            !msg.contains(secret),
+            "stderr 経由でパスワードが漏れている: {msg}"
+        );
+        assert!(msg.contains("***"), "{msg}");
     }
 }

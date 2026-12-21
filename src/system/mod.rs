@@ -1073,9 +1073,24 @@ fn curl_get_text(url: &str) -> Result<String> {
         ])
         .output()
         .context("curl を起動できませんでした")?;
+    interpret_curl_output(url, out)
+}
+
+fn interpret_curl_output(url: &str, out: std::process::Output) -> Result<String> {
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        bail!("サーバーに接続できませんでした ({url}): {}", stderr.trim());
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let detail = if !stderr.is_empty() {
+            stderr
+        } else if !stdout.is_empty() {
+            stdout
+        } else {
+            out.status.to_string()
+        };
+        if out.status.code() == Some(22) {
+            bail!("サーバーがエラーを返しました ({url}): {detail}");
+        }
+        bail!("サーバーに接続できませんでした ({url}): {detail}");
     }
     String::from_utf8(out.stdout).context("サーバーからの応答を解釈できませんでした")
 }
@@ -1679,5 +1694,47 @@ mod tests {
         assert_eq!(retried.poweroff.state, PoweroffPhaseState::ShuttingDown);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn curl_error_distinguishes_http_error_from_connection_failure() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::{ExitStatus, Output};
+
+        let url = "https://api.github.com/repos/example/releases/tags/cache";
+
+        let http_err = interpret_curl_output(
+            url,
+            Output {
+                status: ExitStatus::from_raw(22 << 8),
+                stdout: Vec::new(),
+                stderr: b"curl: (22) The requested URL returned error: 403\n".to_vec(),
+            },
+        )
+        .unwrap_err();
+        let http_msg = format!("{http_err:#}");
+        assert!(
+            http_msg.starts_with("サーバーがエラーを返しました"),
+            "{http_msg}"
+        );
+        assert!(!http_msg.contains("接続できませんでした"), "{http_msg}");
+        assert!(http_msg.contains("403"), "{http_msg}");
+
+        let conn_err = interpret_curl_output(
+            url,
+            Output {
+                status: ExitStatus::from_raw(6 << 8),
+                stdout: Vec::new(),
+                stderr: b"curl: (6) Could not resolve host: api.github.com\n".to_vec(),
+            },
+        )
+        .unwrap_err();
+        let conn_msg = format!("{conn_err:#}");
+        assert!(
+            conn_msg.starts_with("サーバーに接続できませんでした"),
+            "{conn_msg}"
+        );
+        assert!(conn_msg.contains("Could not resolve host"), "{conn_msg}");
     }
 }

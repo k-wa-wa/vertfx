@@ -207,6 +207,7 @@
   "wifi.join.savedHintText": "パスワードを入力し直すか、空欄のまま保存済みの設定で接続してください",
   "wifi.join.ssidLabel": "SSID",
   "wifi.join.submitLabel": "接続",
+  "wifi.lastError.apTitle": "AP を起動できませんでした",
   "wifi.lastError.title": "「{ssid}」に接続できませんでした",
   "wifi.loadingText": "Wi-Fi の状態を読み込んでいます…",
   "wifi.mode.apLabel": "アクセスポイント（AP）",

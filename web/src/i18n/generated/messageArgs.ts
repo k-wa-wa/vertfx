@@ -209,6 +209,7 @@ export type MessageArgs = {
 	'wifi.join.savedHintText': {}
 	'wifi.join.ssidLabel': {}
 	'wifi.join.submitLabel': {}
+	'wifi.lastError.apTitle': {}
 	'wifi.lastError.title': { ssid: string }
 	'wifi.loadingText': {}
 	'wifi.mode.apLabel': {}

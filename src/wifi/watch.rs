@@ -209,7 +209,7 @@ impl WatchBackend for NmWatchBackend {
     fn manual_ap_failed(&mut self, request: u128, ssid: &str, reason: &str) {
         let dir = &self.cfg.run_dir;
         if let Err(e) = super::update_manual_ap_if_current(dir, request, || {
-            super::save_error_file(dir, super::AP_ERROR_FILE, ssid, reason)?;
+            super::save_ap_error_info(dir, ssid, reason)?;
             Ok(())
         }) {
             tracing::error!("AP 起動失敗理由の保存に失敗: {e:#}");
@@ -451,11 +451,7 @@ impl WatchMachine {
                 if let Some(request) = request {
                     // 手動指定は残し、クライアント接続の失敗とは別に記録する。
                     backend.mark_ap_active(false);
-                    backend.manual_ap_failed(
-                        request,
-                        &ap_ssid,
-                        &format!("AP を起動できませんでした: {e:#}"),
-                    );
+                    backend.manual_ap_failed(request, &ap_ssid, &format!("{e:#}"));
                     self.phase = WatchPhase::ManualApFailed {
                         since: now,
                         request,
@@ -518,6 +514,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
+    use crate::wifi::WifiErrorKind;
 
     struct MockBackend {
         link: LinkState,
@@ -691,6 +688,7 @@ mod tests {
             ssid: "Home".into(),
             reason: "認証失敗".into(),
             at: 1,
+            kind: WifiErrorKind::Client,
         });
         m.step(&mut b, t);
         assert!(b.ap_error.as_ref().unwrap().contains("テスト用の起動失敗"));
@@ -774,6 +772,7 @@ mod tests {
             ssid: "Home".into(),
             reason: "認証失敗".into(),
             at: 1,
+            kind: WifiErrorKind::Client,
         });
         m.step(&mut b, t + Duration::from_secs(2));
         assert_eq!(b.activated, 2);
@@ -840,6 +839,7 @@ mod tests {
             ssid: "WrongNet".into(),
             reason: "パスワードが違う".into(),
             at: 100,
+            kind: WifiErrorKind::Client,
         });
         m.step(&mut b, t0 + Duration::from_secs(40));
         assert_eq!(b.activated, 2);

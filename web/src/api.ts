@@ -266,10 +266,13 @@ export interface SavedWifi {
   active: boolean;
 }
 
+export type WifiErrorKind = "client" | "ap";
+
 export interface WifiErrorInfo {
   ssid: string;
   reason: string;
   at: number;
+  kind?: WifiErrorKind;
 }
 
 export interface WifiState {

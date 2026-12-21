@@ -411,5 +411,6 @@ export const WIFI_LAST_ERROR: WifiState = {
     ssid: "StudioGuest",
     reason: "パスワードが合っていない可能性があります（認証に失敗しました）",
     at: FIXED_NOW_SEC - 120,
+    kind: "client",
   },
 };

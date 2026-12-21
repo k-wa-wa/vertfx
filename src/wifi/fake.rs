@@ -6,8 +6,8 @@
 use anyhow::{Context, Result, bail};
 
 use super::{
-    AP_IP, ConnectRequest, SavedWifi, WifiErrorInfo, WifiMode, WifiNetwork, WifiState, unix_now,
-    validate_password, validate_ssid,
+    AP_IP, ConnectRequest, SavedWifi, WifiErrorInfo, WifiErrorKind, WifiMode, WifiNetwork,
+    WifiState, unix_now, validate_password, validate_ssid,
 };
 
 const FAKE_AP_SSID: &str = "vertfx-FAKE";
@@ -227,6 +227,7 @@ impl FakeWifiState {
                 ssid: ssid.into(),
                 reason: "認証に失敗しました（擬似モード）".into(),
                 at: unix_now(),
+                kind: WifiErrorKind::Client,
             });
             return;
         }
