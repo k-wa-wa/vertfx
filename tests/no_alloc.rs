@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use vertfx::assets::nam::load_nam;
 use vertfx::assets::wav::Sample;
+use vertfx::control::live::{Edit, Event};
 use vertfx::control::{Engine, GraphStore, Shared};
 use vertfx::nodes::Resources;
 use vertfx::realtime::MAX_BLOCK;
@@ -278,6 +279,18 @@ fn render_does_not_allocate() {
         let _ = g.take_loads();
         let m = g.take_meters();
         browser_peak = browser_peak.max(m[out]["peak_db"].as_f64().unwrap());
+    }
+
+    // パッチの差し替えで古い部品や配線を音声スレッド上で解放しないことも確かめる。
+    for (patch, edit) in [
+        (1, Edit::NewScene),
+        (1, Edit::NewPatch),
+        (3, Edit::SelectPatch { id: 1 }),
+    ] {
+        g.perform(Event::Edit(patch, edit)).unwrap();
+        COUNTING.with(|c| c.set(true));
+        engine.render(1920, None);
+        COUNTING.with(|c| c.set(false));
     }
 
     assert_eq!(

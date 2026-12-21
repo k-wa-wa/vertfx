@@ -77,6 +77,86 @@ export type MessageArgs = {
 	'inspector.port.unavailableWithReasonNote': { reason: string }
 	'inspector.port.wavOptionLabel': {}
 	'inspector.powerAriaLabel': { title: string }
+	'live.addSongLabel': {}
+	'live.appendLabel': {}
+	'live.applyAllLabel': {}
+	'live.assignLabel': {}
+	'live.blueLabel': {}
+	'live.boostLabel': {}
+	'live.boostValueText': {}
+	'live.ccLabel': { number: string }
+	'live.changePatchText': {}
+	'live.closeHoldLabel': {}
+	'live.colorLabel': {}
+	'live.confirmAllText': { name: string }
+	'live.confirmPatchText': { name: string }
+	'live.confirmSceneText': { name: string }
+	'live.confirmSongText': { name: string }
+	'live.confirmTitle': {}
+	'live.confirmUsedText': { name: string; songs: string }
+	'live.copyPatchLabel': {}
+	'live.copySceneLabel': {}
+	'live.countText': { count: string }
+	'live.deletePatchLabel': {}
+	'live.deleteSceneLabel': {}
+	'live.deleteSongLabel': {}
+	'live.deleteSwitchLabel': {}
+	'live.downAriaLabel': {}
+	'live.editLabel': {}
+	'live.executeLabel': {}
+	'live.feetLabel': {}
+	'live.flowTitle': {}
+	'live.globalLabel': {}
+	'live.grayLabel': {}
+	'live.greenLabel': {}
+	'live.hideLabel': {}
+	'live.holdLabel': { action: string }
+	'live.inputHintNote': {}
+	'live.inputTitle': {}
+	'live.jumpLabel': { name: string }
+	'live.learnLabel': {}
+	'live.learningLabel': {}
+	'live.localLabel': { name: string }
+	'live.longLabel': {}
+	'live.midiSubtitle': {}
+	'live.midiTitle': {}
+	'live.newPatchLabel': {}
+	'live.nextSceneLabel': {}
+	'live.nextSongLabel': {}
+	'live.noneLabel': {}
+	'live.orangeLabel': {}
+	'live.orderTitle': {}
+	'live.overrideText': { name: string }
+	'live.patchDetailsTitle': {}
+	'live.patchLabel': { name: string }
+	'live.patchNameLabel': {}
+	'live.patchTitle': {}
+	'live.pickerTitle': {}
+	'live.prevSceneLabel': {}
+	'live.prevSongLabel': {}
+	'live.redLabel': {}
+	'live.removeStepAriaLabel': {}
+	'live.restoreLabel': {}
+	'live.sceneHintNote': {}
+	'live.sceneNameLabel': {}
+	'live.sceneTitle': {}
+	'live.scenesTitle': { name: string }
+	'live.selectSceneLabel': {}
+	'live.setlistTitle': {}
+	'live.shortLabel': {}
+	'live.shortOnlyLabel': {}
+	'live.songDetailsTitle': {}
+	'live.songNameLabel': {}
+	'live.songPatchLabel': {}
+	'live.songPositionText': { current: string; total: string }
+	'live.songTitle': {}
+	'live.stageLabel': {}
+	'live.switchAriaLabel': { number: string }
+	'live.tapLabel': {}
+	'live.toggleLabel': { id: string; name: string }
+	'live.unknownText': {}
+	'live.upAriaLabel': {}
+	'live.waitingText': {}
 	'modifyModal.closeAriaLabel': {}
 	'modifyModal.groupPresetsTitle': {}
 	'modifyModal.legend.changedLabel': {}

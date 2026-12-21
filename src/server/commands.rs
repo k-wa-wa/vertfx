@@ -5,6 +5,7 @@ use serde_json::json;
 
 use super::App;
 use super::protocol::{Command, state_json};
+use crate::control::live::{Event, Key, MidiKind};
 use crate::control::{INPUT, NO_INTERFACE, parse_channel};
 use crate::realtime::MAX_BUFFER_SIZE;
 
@@ -14,9 +15,46 @@ fn send_graph(app: &App) {
         .send(json!({"t": "graph", "graph": app.shared.graph.view()}).to_string());
 }
 
+pub(super) fn perform(app: &App, event: Event) -> Result<()> {
+    let _guard = app.commands.lock().unwrap();
+    let sync = matches!(
+        event,
+        Event::Edit(_, crate::control::live::Edit::DeletePatch { .. })
+    );
+    if app.shared.graph.perform(event)? {
+        send_graph(app);
+        if sync {
+            sync_interface(app)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn apply_command(app: &App, cmd: Command) -> Result<()> {
     let sh = &app.shared;
+    let cmd = match cmd {
+        Command::Live { patch, edit } => return perform(app, Event::Edit(patch, edit)),
+        Command::Foot { number, down } => {
+            anyhow::ensure!(
+                sh.graph.demo() && (20..24).contains(&number),
+                "デモスイッチを使用できません"
+            );
+            return perform(
+                app,
+                Event::Signal(
+                    Key {
+                        kind: MidiKind::Cc,
+                        number,
+                    },
+                    down,
+                ),
+            );
+        }
+        other => other,
+    };
+    let _guard = app.commands.lock().unwrap();
     match cmd {
+        Command::Live { .. } | Command::Foot { .. } => unreachable!(),
         Command::AddNode { kind, x, y, link } => {
             let r = sh.graph.add_node_with_link(&kind, x, y, link.as_ref());
             send_graph(app);

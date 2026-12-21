@@ -4,6 +4,7 @@ import type { Graph, ServerState, Status } from "./api";
 import { useT } from "./i18n/t";
 
 interface Props {
+  children?: React.ReactNode;
   state: ServerState;
   graph: Graph;
   status: Status | null;
@@ -16,6 +17,7 @@ interface Props {
 }
 
 export function TopBar({
+  children,
   state,
   graph,
   status,
@@ -69,6 +71,7 @@ export function TopBar({
           <strong className="topbar-brand">vertfx</strong>
         </div>
 
+        {children}
         <div className="topbar-right">
           <div className="topbar-settings-wrap">
             <IconButton

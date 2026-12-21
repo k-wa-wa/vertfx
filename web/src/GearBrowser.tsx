@@ -1,6 +1,6 @@
 import { BackButton, Card, Chip, EmptyState, Grid, ListItem, ListSection, Modal, SearchField } from "@nuage/ui";
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Catalog, Product } from "./api";
+import type { Catalog, Product, GraphNode } from "./api";
 import { formatIrName, getCabSkin, getGearDisplayName, getGearShelfSubtitle } from "./gearLooks";
 import { useT, type NoArgMessageId } from "./i18n/t";
 import { ListDetail } from "./ListDetail";
@@ -59,13 +59,15 @@ function previewRawSize(p: Product): { w: number; h: number } {
   return { w: 184, h: 94 };
 }
 
-const GearPreview = memo(function GearPreview({
+export const GearPreview = memo(function GearPreview({
+  node,
   product,
   stageW = 114,
   stageH = 104,
   align = "bottom",
 }: {
   product: Product;
+  node?: GraphNode;
   stageW?: number;
   stageH?: number;
   align?: "bottom" | "center";
@@ -87,9 +89,9 @@ const GearPreview = memo(function GearPreview({
     <div className="gear-preview-stage" aria-hidden="true">
       <div className="gear-preview-scaler" style={scalerStyle}>
         {product.id === "switcher" ? (
-          <SwitcherPreview product={product} />
+          <SwitcherPreview product={product} actual={node} />
         ) : (
-          <PedalPreview product={product} />
+          <PedalPreview product={product} actual={node} />
         )}
       </div>
     </div>

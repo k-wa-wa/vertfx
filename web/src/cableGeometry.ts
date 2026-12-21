@@ -109,6 +109,27 @@ export function canConnectInGraph(
   }
 
   // 段の単位で依存グラフを作り、to -> from へたどれるならループになる
+  const adj = signalEdges(graph, activeCables);
+  const start = `${toId}:${ts}`;
+  const goal = `${fromId}:${fs}`;
+  const stack = [start];
+  const seen = new Set<string>();
+  while (stack.length > 0) {
+    const u = stack.pop()!;
+    if (u === goal) return false;
+    if (seen.has(u)) continue;
+    seen.add(u);
+    const nexts = adj.get(u);
+    if (nexts) {
+      for (const v of nexts) stack.push(v);
+    }
+  }
+
+  return true;
+}
+
+/** 配線のループ判定とライブ表示が共有する、段ごとの信号の行き先。 */
+export function signalEdges(graph: Graph, activeCables = graph.cables) {
   const kindOf = new Map(graph.nodes.map((n) => [n.id, n.kind]));
   const adj = new Map<string, string[]>();
   const addEdge = (a: string, b: string) => {
@@ -138,22 +159,7 @@ export function canConnectInGraph(
     }
   }
 
-  const start = `${toId}:${ts}`;
-  const goal = `${fromId}:${fs}`;
-  const stack = [start];
-  const seen = new Set<string>();
-  while (stack.length > 0) {
-    const u = stack.pop()!;
-    if (u === goal) return false;
-    if (seen.has(u)) continue;
-    seen.add(u);
-    const nexts = adj.get(u);
-    if (nexts) {
-      for (const v of nexts) stack.push(v);
-    }
-  }
-
-  return true;
+  return adj;
 }
 
 function posDir(pos: Position): { x: number; y: number; angle: number } {

@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use vertfx_dsp::core::BASE_RATE;
 
 use super::compile::{compile, edges, reaches};
+use super::live::{Event, Library, Midi};
 use super::model::{
     BROWSER, Cable, CableSpec, GraphFile, GraphView, INPUT, NodeDesc, NodeLink, OUTPUT, SWITCHER,
     Tap, WAV,
@@ -32,6 +33,8 @@ struct Live {
 }
 
 struct Inner {
+    library: Library,
+    midi: Midi,
     file: GraphFile,
     live: HashMap<String, Live>,
     free: Vec<u16>,
@@ -39,6 +42,8 @@ struct Inner {
 }
 
 pub struct GraphStore {
+    demo: bool,
+    saving: Mutex<()>,
     inner: Mutex<Inner>,
     res: Arc<Resources>,
     samples: Arc<Vec<Arc<Sample>>>,
@@ -58,16 +63,31 @@ impl GraphStore {
         samples: Arc<Vec<Arc<Sample>>>,
         max_block: usize,
     ) -> Result<Self> {
-        let mut file = match path {
-            Some(p) if p.exists() => {
+        Self::load_live(path, res, samples, max_block, false)
+    }
+
+    pub fn load_live(
+        path: Option<&Path>,
+        res: Arc<Resources>,
+        samples: Arc<Vec<Arc<Sample>>>,
+        max_block: usize,
+        demo: bool,
+    ) -> Result<Self> {
+        let library = match path {
+            Some(p) if p.try_exists()? => {
                 let text = std::fs::read_to_string(p)
                     .with_context(|| format!("配線のファイルを読めない: {}", p.display()))?;
-                serde_json::from_str::<GraphFile>(&text)
+                Library::read(&text, &res, &samples, demo)
                     .with_context(|| format!("配線のファイルを解釈できない: {}", p.display()))?
             }
-            _ => initial(&samples),
+            _ if demo => Library::demo(&res, &samples)?,
+            _ => {
+                let mut file = initial(&samples);
+                normalize(&mut file, &res, &samples);
+                Library::new(file)
+            }
         };
-        normalize(&mut file, &res, &samples);
+        let file = library.materialize();
         let mut live = HashMap::new();
         let mut free: Vec<u16> = (0..MAX_NODES as u16).rev().collect();
         for n in &file.nodes {
@@ -81,7 +101,11 @@ impl GraphStore {
             );
         }
         Ok(Self {
+            demo,
+            saving: Mutex::new(()),
             inner: Mutex::new(Inner {
+                library,
+                midi: Midi::default(),
                 file,
                 live,
                 free,
@@ -164,11 +188,88 @@ impl GraphStore {
     /// UI へ送る配線（JSON）
     pub fn view(&self) -> Value {
         let g = self.inner.lock().unwrap();
-        serde_json::to_value(GraphView {
+        let mut view = serde_json::to_value(GraphView {
             nodes: &g.file.nodes,
             cables: &g.file.cables,
         })
-        .expect("配線は JSON にできる")
+        .expect("配線は JSON にできる");
+        view["live"] = g.library.view(&g.midi, self.demo);
+        view
+    }
+
+    pub fn demo(&self) -> bool {
+        self.demo
+    }
+
+    /// 演奏操作を検証してから反映する。同じパッチでは音声側の部品を作り直さない。
+    pub fn perform(&self, event: Event) -> Result<bool> {
+        let mut g = self.inner.lock().unwrap();
+        let now = std::time::Instant::now();
+        if matches!(event, Event::Tick) && !g.midi.due(now) {
+            return Ok(false);
+        }
+        if let Event::Devices(ref devices) = event
+            && g.midi.same_devices(devices)
+        {
+            return Ok(false);
+        }
+        let persist = !matches!(
+            event,
+            Event::Devices(_) | Event::Edit(_, super::live::Edit::Learn { .. })
+        );
+        let mut library = g.library.clone();
+        library.capture(&g.file);
+        let mut midi = g.midi.clone();
+        if !library.update(&mut midi, event, now, &self.samples, &self.res)? {
+            g.midi = midi;
+            return Ok(false);
+        }
+        let file = library.materialize();
+        if library.position.patch != g.library.position.patch {
+            let mut slots: Vec<_> = (0..MAX_NODES).map(|_| None).collect();
+            let mut free: Vec<_> = (0..MAX_NODES as u16).rev().collect();
+            let mut live = HashMap::new();
+            let mut taps = vec![];
+            for n in &file.nodes {
+                let slot = free.pop().ok_or_else(|| anyhow!("ノードが多すぎる"))?;
+                let shared = Arc::new(make_shared(&self.res, &self.samples, n));
+                shared.boost.store(library.boost, Ordering::Relaxed);
+                if g.link.is_some() {
+                    let (boxed, tap) = self.make_slot(&n.kind, &n.id, shared.clone());
+                    slots[slot as usize] = Some(boxed);
+                    taps.extend(tap);
+                }
+                live.insert(n.id.clone(), Live { slot, shared });
+            }
+            let topo = compile(&file.nodes, &file.cables, |id| live.get(id).map(|l| l.slot));
+            send(&mut g, Cmd::Patch(slots, Box::new(topo)))?;
+            g.live = live;
+            g.free = free;
+            *self.taps.lock().unwrap() = taps;
+        } else {
+            for n in &file.nodes {
+                let shared = &g.live[&n.id].shared;
+                for (i, s) in self
+                    .res
+                    .params_of(&n.kind)
+                    .unwrap_or_default()
+                    .iter()
+                    .enumerate()
+                {
+                    shared.set(i, n.params[s.id]);
+                }
+                shared.bypass.store(n.bypass, Ordering::Relaxed);
+                shared.boost.store(library.boost, Ordering::Relaxed);
+            }
+        }
+        g.file = file;
+        g.library = library;
+        g.midi = midi;
+        drop(g);
+        if persist {
+            self.save();
+        }
+        Ok(true)
     }
 
     /// ノードの種類（kind）
@@ -184,7 +285,10 @@ impl GraphStore {
     /// 入出力の箱が使っているデバイス（同時に使えるのは 1 台なので、多くても 1 つ）
     pub fn required_device(&self) -> Option<String> {
         let g = self.inner.lock().unwrap();
-        devices_in_use(&g.file.nodes, None).into_iter().next()
+        devices_in_use(&g.file.nodes, None)
+            .into_iter()
+            .next()
+            .or_else(|| other_device(&g))
     }
 
     /// 保存されているバッファサイズ（サンプル数）
@@ -288,7 +392,9 @@ impl GraphStore {
 
         let slot = g.free.pop().expect("空きスロットがある");
         g.file.next_id = next_id;
+        shared.boost.store(g.library.boost, Ordering::Relaxed);
         g.file.nodes.push(desc);
+        capture(&mut g);
         g.file.cables = cables;
         g.live.insert(id.clone(), Live { slot, shared });
         let running = g.link.is_some();
@@ -318,6 +424,7 @@ impl GraphStore {
             .position(|n| n.id == id)
             .ok_or_else(|| anyhow!("対象の機材が見つかりません: {id}"))?;
         g.file.nodes.remove(pos);
+        capture(&mut g);
         g.file.cables.retain(|c| c.from != id && c.to != id);
         let live = g.live.remove(id).expect("ノードがある");
         let topo = compile(&g.file.nodes, &g.file.cables, |id| {
@@ -470,6 +577,7 @@ impl GraphStore {
         if let Some((_, dev)) = parse_channel(port)
             && let Some(other) = devices_in_use(&g.file.nodes, Some(id))
                 .into_iter()
+                .chain(other_device(&g))
                 .find(|d| d != dev)
         {
             bail!("同時に使えるインターフェースは 1 台までです（現在は {other} を使用しています）");
@@ -600,14 +708,20 @@ impl GraphStore {
 
     fn save(&self) {
         let Some(path) = &self.path else { return };
+        let _saving = self.saving.lock().unwrap();
         let text = {
-            let g = self.inner.lock().unwrap();
-            serde_json::to_string_pretty(&g.file).expect("配線は JSON にできる")
+            let mut g = self.inner.lock().unwrap();
+            capture(&mut g);
+            serde_json::to_string_pretty(&g.library).expect("配線は JSON にできる")
         };
         if let Err(e) = write_atomic(path, &text) {
             tracing::warn!("配線を保存できない（{}）: {e}", path.display());
         }
     }
+}
+
+fn capture(g: &mut Inner) {
+    g.library.capture(&g.file);
 }
 
 fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
@@ -643,6 +757,14 @@ fn make_shared(res: &Resources, samples: &[Arc<Sample>], n: &NodeDesc) -> NodeSh
     };
     let sample = samples.iter().position(|s| s.name == n.sample).unwrap_or(0);
     NodeShared::new(&values, n.bypass, port, sample)
+}
+
+fn other_device(g: &Inner) -> Option<String> {
+    g.library
+        .patches
+        .iter()
+        .filter(|p| p.id != g.library.position.patch)
+        .find_map(|p| devices_in_use(&p.graph.nodes, None).into_iter().next())
 }
 
 fn node_mut<'a>(g: &'a mut Inner, id: &str) -> Result<&'a mut NodeDesc> {

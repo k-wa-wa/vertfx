@@ -44,16 +44,18 @@ const BUFFER_SIZES: { value: number; labelId: NoArgMessageId }[] = [
   { value: 0, labelId: "settings.audio.bufferDefaultLabel" },
 ];
 
-export type SettingsCategory = "audio" | "wifi" | "update" | "developer";
+export type SettingsCategory = "audio" | "midi" | "wifi" | "update" | "developer";
 
 const CATEGORY_TITLE_IDS = {
   audio: "settings.categories.audioTitle",
+  midi: "live.midiTitle",
   wifi: "settings.categories.wifiTitle",
   update: "settings.categories.updateTitle",
   developer: "settings.categories.developerTitle",
 } as const satisfies Record<SettingsCategory, NoArgMessageId>;
 
 interface Props {
+  midi?: React.ReactNode;
   bufferSize: number;
   system: SystemState | null;
   initialCategory?: SettingsCategory;
@@ -95,6 +97,7 @@ function summarizeWifi(
 
 /** 設定（オーディオ・Wi-Fi・ソフトウェア・アップデート・開発者設定） */
 export function SettingsModal({
+  midi,
   bufferSize,
   system,
   initialCategory,
@@ -252,6 +255,8 @@ export function SettingsModal({
 
   const renderCategoryContent = (cat: SettingsCategory) => {
     switch (cat) {
+      case "midi":
+        return midi;
       case "audio":
         return (
           <div className="settings-stack">
@@ -355,6 +360,17 @@ export function SettingsModal({
                     }}
                   />
                 </ListSection>
+                {midi && (
+                  <ListSection>
+                    <ListItem
+                      title={t("live.midiTitle")}
+                      subtitle={t("live.midiSubtitle")}
+                      chevron={!isWide}
+                      selected={isWide && category === "midi"}
+                      onClick={() => { setCategory("midi"); setMobileShowDetail(true); }}
+                    />
+                  </ListSection>
+                )}
                 <ListSection title={t("settings.sections.networkTitle")}>
                   <ListItem
                     title={t("settings.categories.wifiTitle")}
@@ -434,6 +450,17 @@ export function SettingsModal({
                   }}
                 />
               </ListSection>
+              {midi && (
+                <ListSection>
+                  <ListItem
+                    title={t("live.midiTitle")}
+                    subtitle={t("live.midiSubtitle")}
+                    chevron={!isWide}
+                    selected={isWide && category === "midi"}
+                    onClick={() => { setCategory("midi"); setMobileShowDetail(true); }}
+                  />
+                </ListSection>
+              )}
               <ListSection title={t("settings.sections.networkTitle")}>
                 <ListItem
                   title={t("settings.categories.wifiTitle")}

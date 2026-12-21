@@ -16,11 +16,12 @@ cd "${SCRIPT_DIR}/.."
 
 usage() {
   cat <<'EOF'
-使い方: ./scripts/dev.sh [--wifi-fake ap|client] [--system-fake] [--audio-fake hxstomp]
+使い方: ./scripts/dev.sh [--wifi-fake ap|client] [--system-fake] [--live-demo] [--audio-fake hxstomp]
 
 オプション:
   --wifi-fake <ap|client>  Wi-Fi 設定画面の擬似モードを指定する（環境変数 VERTFX_WIFI_FAKE でも可）
   --system-fake            システム設定の擬似モードを有効にする（環境変数 VERTFX_SYSTEM_FAKE=1 でも可）
+  --live-demo              ライブの見本と足元スイッチを有効にする（VERTFX_LIVE_DEMO=1）
   --audio-fake <hxstomp>   HX Stomp をつないだときの入出力の一覧をまねる（環境変数 VERTFX_AUDIO_FAKE でも可）
   -h, --help               このヘルプを表示する
 EOF
@@ -38,6 +39,10 @@ while [ $# -gt 0 ]; do
       ;;
     --wifi-fake=*)
       export VERTFX_WIFI_FAKE="${1#*=}"
+      shift
+      ;;
+    --live-demo)
+      export VERTFX_LIVE_DEMO=1
       shift
       ;;
     --system-fake)

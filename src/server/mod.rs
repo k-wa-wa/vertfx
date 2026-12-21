@@ -5,6 +5,7 @@
 //!   ブラウザからは操作（JSON テキスト）を受ける
 
 pub mod commands;
+mod midi;
 pub mod protocol;
 
 use std::net::SocketAddr;
@@ -38,6 +39,7 @@ use crate::wifi::{self, ConnectRequest, UseSavedRequest, WifiConfig};
 struct Assets;
 
 pub struct App {
+    pub commands: std::sync::Mutex<()>,
     pub shared: Arc<Shared>,
     pub audio: AudioManager,
     pub audio_tx: broadcast::Sender<Arc<AudioPacket>>,
@@ -67,6 +69,7 @@ pub fn register_system_listener(app: &Arc<App>) {
 
 pub async fn serve(app: Arc<App>, addr: SocketAddr, fail_rx: FailureRx) -> Result<()> {
     register_system_listener(&app);
+    midi::start(app.clone());
     tokio::spawn(status_loop(app.clone()));
     tokio::spawn(device_watch_loop(app.clone(), fail_rx));
     let router = build_router(app.clone());
@@ -592,6 +595,10 @@ async fn status_loop(app: Arc<App>) {
     let mut tick_count = 0u64;
     loop {
         tick.tick().await;
+        tick_count += 1;
+        if tick_count.is_multiple_of(10) {
+            app.shared.graph.save_if_dirty();
+        }
         if app.events_tx.receiver_count() == 0 {
             continue;
         }
@@ -606,10 +613,7 @@ async fn status_loop(app: Arc<App>) {
         last_underruns = underruns;
         let node_loads = sh.graph.take_loads();
         let node_meters = sh.graph.take_meters();
-        tick_count += 1;
-        if tick_count.is_multiple_of(10) {
-            sh.graph.save_if_dirty();
-        }
+
         let msg = json!({
             "t": "status",
             "dsp_load": m.dsp_load.take(0.0),
@@ -641,14 +645,16 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
     });
 
     reconcile_devices(&app, false).await;
+    let mut events_rx = app.events_tx.subscribe();
 
     let _ = out_tx
         .send(Message::Text(state_json(&app).to_string().into()))
         .await;
 
     // 状態の配信
-    let mut events_rx = app.events_tx.subscribe();
+
     let ev_tx = out_tx.clone();
+    let sync_app = app.clone();
     let events_task = tokio::spawn(async move {
         loop {
             match events_rx.recv().await {
@@ -657,7 +663,16 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
                         break;
                     }
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    events_rx = sync_app.events_tx.subscribe();
+                    if ev_tx
+                        .send(Message::Text(state_json(&sync_app).to_string().into()))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
                 Err(_) => break,
             }
         }
@@ -767,6 +782,7 @@ mod tests {
         let (audio, _fail_rx) = AudioManager::new(shared.clone(), audio_tx.clone(), 128);
         let test_dir = std::env::temp_dir().join(format!("vertfx-srv-test-{}", std::process::id()));
         App {
+            commands: Default::default(),
             shared,
             audio,
             audio_tx,

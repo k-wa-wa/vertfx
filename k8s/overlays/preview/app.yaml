@@ -40,6 +40,8 @@ spec:
               containerPort: 8787
               protocol: TCP
           env:
+            - name: VERTFX_LIVE_DEMO
+              value: "1"
             - name: VERTFX_LISTEN
               value: "0.0.0.0:8787"
             - name: VERTFX_GRAPH

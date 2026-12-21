@@ -64,6 +64,7 @@ vertfx で作業するエージェント向けのルールである。
 ```bash
 ./scripts/dev.sh                    # 8787〜8797 の空きポートで起動する
 ./scripts/dev.sh --wifi-fake ap     # Wi-Fi 設定画面を擬似 AP モードで確認する（ap / client）
+./scripts/dev.sh --live-demo        # 保存が無いときはライブ見本を開き、MIDI の足元スイッチを表示する
 ./scripts/dev.sh --system-fake      # システム設定画面を擬似モードで確認する（SSH・OS 更新を擬似実行）
 ./scripts/dev.sh --audio-fake hxstomp # HX Stomp をつないだときの入出力の選択を擬似デバイスで確認する
 VERTFX_WIFI_FAKE=client VERTFX_SYSTEM_FAKE=1 ./scripts/dev.sh  # 環境変数でも指定できる
@@ -76,9 +77,9 @@ VERTFX_WIFI_FAKE=client VERTFX_SYSTEM_FAKE=1 ./scripts/dev.sh  # 環境変数で
 ```text
 main.rs          CLI（clap）の定義と振り分けだけ
 app/             serve / render / bench の組み立て
-├ server/        HTTP・WebSocket と、UI との取り決め
+├ server/        HTTP・WebSocket と、UI との取り決め、ALSA MIDI 入力（専用スレッド）
 ├ audio_io/      cpal（デバイス一覧・録音・再生・時計・バッファサイズ）
-└ control/       配線の管理（制御スレッド）と Engine
+└ control/       配線・パッチ・演奏位置の管理（制御スレッド）と Engine
    └ realtime/   音声スレッドで回す部分（ヒープ確保禁止）
       └ nodes/   NodeDsp・ParamSpec・カタログ・製品ごとのつなぎ
          ├ assets/   WAV（Sample）・IR・NAM の読み込み
@@ -101,6 +102,7 @@ sync.rs          AtomicF32（どの層からも使う下回り）
 - 音声スレッドで呼ばれる処理（`Engine::render` から下）では、ヒープ確保・ロック・I/O をしない。`tests/no_alloc.rs` で確かめている。
   配線の変更は `src/control/`（制御スレッド）で部品と順番を作り、命令の列で `src/realtime/rig.rs` へ渡す。要らなくなったものは、ごみの列で制御スレッドへ返して解放する。
 - 新しいエフェクトは、回路を `crates/vertfx-dsp/src/circuits/` に、製品情報（名前・副題・ジャンル・表示設定・DK 法かどうか等）を `resources/gear/<モデル>/gear.toml` に置き、`src/nodes/`（`params.rs`・`impls.rs`・`catalog.rs`）に部品（`NodeDsp`）と `params_of`・`create` を足す。UI は `Product` と `ParamSpec` から描画とつまみを作るので、通常は Web 側を変えなくてよい（独自の筐体外観や回路図を足すときは `resources/gear/<モデル>/face.css` や `schematic.tsx` を置く）。
+- MIDI とデモスイッチの操作はともに `src/control/live.rs` で解決する。シーンは原子変数だけで反映し、パッチは制御側で部品を作ってから `Cmd::Patch` で差し替える。旧 `graph.json` の読み込みと長押しを `cargo test --release --lib control::live` で確認する。
 - サーバーと UI の取り決め（状態・操作・計測値）を変えたら、`docs/graph.md` と `web/src/api.ts` を合わせて直す。
 - 画面の文言は `web/src/i18n/locales/ja.json` に置き、コードへ直接書かない（追加・変更時は `npm --prefix web run i18n:types` と `npm --prefix web run i18n:verify` を通す）。
 - 画面の文言（サーバーから画面に出すエラーや状態文を含む）は、です・ます調にする（下の「文書とコメントは、である・する調」とは対象が異なる）。原則は [Apple HIG の Writing](https://developer.apple.com/design/human-interface-guidelines/writing) と [NN/g のエラー文ガイドライン](https://www.nngroup.com/articles/error-message-guidelines/) に従う。

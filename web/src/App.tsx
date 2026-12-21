@@ -1,5 +1,5 @@
 import { Hand, Trash2 } from "lucide-react";
-import { LoadingState, NuageUIProvider, Presence, ToastProvider, usePrefersReducedMotion, useToast } from "@nuage/ui";
+import { Button, LoadingState, NuageUIProvider, Presence, ToastProvider, usePrefersReducedMotion, useToast } from "@nuage/ui";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ReactFlow,
@@ -57,6 +57,9 @@ import {
   type PedalNodeData,
 } from "./PedalNode";
 import { LOOPS, SwitcherNode, type SwitcherData } from "./SwitcherNode";
+import { Footswitches, MidiSettings, type LiveProps } from "./MidiSettings";
+import { LiveStage, selection } from "./LiveStage";
+import { Setlist, SwitchList } from "./Setlist";
 import { TopBar } from "./TopBar";
 import { SettingsModal, type SettingsCategory } from "./SettingsModal";
 import { SystemOverlay, resolveSystemOverlayMode } from "./SystemOverlay";
@@ -88,6 +91,7 @@ function mergeGraphWithDraggingParams(
   prevGraph: Graph | null,
   draggingParams: Set<string>,
 ): Graph {
+  if (incoming.live?.position.patch !== prevGraph?.live?.position.patch || incoming.live?.position.scene !== prevGraph?.live?.position.scene) return incoming;
   if (!prevGraph || draggingParams.size === 0) return incoming;
   const prevMap = new Map(prevGraph.nodes.map((n) => [n.id, n]));
   return {
@@ -175,6 +179,13 @@ export function FlowWorkspace({
   const [trashHover, setTrashHover] = useState(false);
   const [pendingDropLink, setPendingDropLink] = useState<PendingDropLink | null>(null);
   const isCaptiveLaunch = useMemo(() => new URLSearchParams(window.location.search).has("wifi"), []);
+  const [screen, setScreen] = useState<"switch" | "edit" | "stage" | null>(null);
+  const live = graph.live;
+  const performanceProps: LiveProps | undefined = live && {
+    live, graph, catalog: state.catalog, send: onSend,
+    edit: (edit) => onSend({ t: "live", patch: live.position.patch, edit }),
+  };
+  const active = live && selection(live);
   const [browserOpen, setBrowserOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(isCaptiveLaunch);
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory | undefined>(
@@ -270,6 +281,12 @@ export function FlowWorkspace({
   // サーバーから新しい graph が届いたときは座標もサーバーを正として描き直す（ドラッグ中のみ手元を優先）
   useEffect(() => {
     const graphStructureOrServerChanged = lastServerGraphRef.current !== graph;
+    if (lastServerGraphRef.current?.live?.position.patch !== graph.live?.position.patch) {
+      didFitViewRef.current = false;
+      setSelectedNodeId(null);
+      setSelectedEdgeId(null);
+      setModNodeId(null);
+    }
     lastServerGraphRef.current = graph;
 
     setRfNodes((prev) => {
@@ -773,7 +790,33 @@ export function FlowWorkspace({
           setSettingsCategory(system?.update.rollback ? "update" : undefined);
           setSettingsOpen(true);
         }}
-      />
+      >
+        {active && (
+          <>
+            <button className="live-picker nui-pressable" onClick={() => setScreen("switch")}>
+              <span>{active.patch.name}</span><b>{active.scene.name}</b>
+            </button>
+            <Button variant="secondary" size="sm" onClick={() => {
+              const output = graph.nodes.find(n => n.kind === "output" && n.port === "browser");
+              if (live?.demo && !listeningOutId && output) onListenOutput(output.id);
+              setScreen("stage");
+            }}>{t("live.stageLabel")}</Button>
+          </>
+        )}
+      </TopBar>
+
+      <Presence>
+        {performanceProps && screen === "switch" && <SwitchList props={performanceProps} close={() => setScreen(null)} open={() => setScreen("edit")} />}
+      </Presence>
+      <Presence>
+        {performanceProps && screen === "edit" && <Setlist props={performanceProps} close={() => setScreen(null)} />}
+      </Presence>
+      <Presence>
+        {performanceProps && screen === "stage" && <LiveStage props={performanceProps} close={() => setScreen(null)} />}
+      </Presence>
+      {performanceProps && !screen && !settingsOpen && !browserOpen && !selectedNode && !modNode && live?.demo && (
+        <div className="board-feet"><Footswitches props={performanceProps} /></div>
+      )}
 
       <div className="canvas-wrap" ref={canvasWrapRef}>
         <NodeLiveContext.Provider value={nodeLive}>
@@ -969,6 +1012,7 @@ export function FlowWorkspace({
         {settingsOpen && (
           <SettingsModal
             key={settingsCategory ?? "top"}
+            midi={performanceProps && <MidiSettings {...performanceProps} />}
             bufferSize={state.buffer_size}
             system={system}
             initialCategory={settingsCategory}

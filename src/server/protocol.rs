@@ -12,6 +12,14 @@ use crate::nodes::GENRES;
 #[derive(Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub(super) enum Command {
+    Live {
+        patch: u64,
+        edit: crate::control::live::Edit,
+    },
+    Foot {
+        number: u8,
+        down: bool,
+    },
     AddNode {
         kind: String,
         x: f64,

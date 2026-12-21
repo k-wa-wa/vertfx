@@ -70,7 +70,41 @@ export interface Cable {
   to_port?: string;
 }
 
+export interface Scene {id:number; name:string; color:string}
+export interface Patch {id:number; name:string; scenes:Scene[]}
+export interface Song {id:number; name:string; patch:number; flow:number[]}
+export type MidiAction = "none"|"prev_scene"|"next_scene"|"prev_song"|"next_song"|"boost"|"tap"|{scene:number}|{toggle:string};
+export interface MidiKey {kind:"cc"|"pc"|"note";number:number}
+export interface Binding {key:MidiKey;short:MidiAction; long:MidiAction;short_only:boolean}
+export interface Live {
+  patches:Patch[];
+  songs:Song[];
+  position:{patch:number;scene:number;song:number|null;step:number};
+  demo:boolean;
+  learning:boolean;
+  devices:string[];
+  boost:boolean;
+  bindings:Binding[];
+  overrides:Binding[];
+}
+export type Edit =
+  | {op:"new_patch"|"copy_patch"|"new_scene"|"new_song"|"all_scenes"}
+  | {op:"select_patch"|"select_scene"|"select_song"|"delete_scene"|"delete_song";id:number}
+  | {op:"rename_patch";name:string}
+  | {op:"delete_patch";confirmed:boolean}
+  | {op:"rename_scene"|"rename_song";id:number;name:string}
+  | {op:"move_scene"|"move_song";id:number;down:boolean}
+  | {op:"color";id:number;color:string}
+  | {op:"song_patch";id:number;patch:number}
+  | {op:"step"|"delete_step";song:number;index:number}
+  | {op:"move_step";song:number;index:number;down:boolean}
+  | {op:"add_step";song:number;scene:number}
+  | {op:"learn";on:boolean}
+  | {op:"bind";local:boolean;binding:Binding}
+  | {op:"unbind";local:boolean;key:MidiKey};
+
 export interface Graph {
+  live?: Live;
   nodes: GraphNode[];
   cables: Cable[];
 }
@@ -148,6 +182,8 @@ export interface NodeLink {
 }
 
 export type Command =
+  | { t: "live"; patch: number; edit: Edit }
+  | { t: "foot"; number: number; down: boolean }
   | { t: "add_node"; kind: string; x: number; y: number; link?: NodeLink }
   | { t: "remove_node"; id: string }
   | { t: "move_node"; id: string; x: number; y: number }

@@ -72,6 +72,7 @@ pub struct NodeShared {
     values: Vec<AtomicU64>,
     /// OFF。エフェクトは素通し、入力は無音（WAV はその位置で止まる）
     pub bypass: AtomicBool,
+    pub boost: AtomicBool,
     /// 入出力の port（PORT_DEFAULT か、インターフェースのチャンネルの番号 0..）
     pub port: AtomicI32,
     pub wav: WavCtl,
@@ -88,6 +89,7 @@ impl NodeShared {
         Self {
             values: values.iter().map(|v| AtomicU64::new(v.to_bits())).collect(),
             bypass: AtomicBool::new(bypass),
+            boost: AtomicBool::new(false),
             port: AtomicI32::new(port),
             wav: WavCtl::new(sample),
             load: AtomicF32::new(0.0),
@@ -279,7 +281,11 @@ impl Topo {
     }
 }
 
+pub type Slots = Vec<Option<Box<Slot>>>;
+
 pub enum Cmd {
+    /// 出力を絞りきってからパッチの全部品をまとめて替える
+    Patch(Slots, Box<Topo>),
     /// 番号の場所にノードを置く（空いている場所に限る）
     Install(u16, Box<Slot>),
     /// 番号の場所のノードを外す
@@ -289,6 +295,7 @@ pub enum Cmd {
 }
 
 pub enum Trash {
+    Patch(Slots),
     Slot(Box<Slot>),
     Topo(Box<Topo>),
 }
@@ -323,6 +330,7 @@ pub struct Rig {
     slots: Vec<Option<Box<Slot>>>,
     topo: Box<Topo>,
     pending: Option<Box<Topo>>,
+    pending_slots: Option<Slots>,
     cmd: rtrb::Consumer<Cmd>,
     trash: rtrb::Producer<Trash>,
     samples: Arc<Vec<Arc<Sample>>>,
@@ -363,6 +371,7 @@ impl Rig {
             slots,
             topo,
             pending: None,
+            pending_slots: None,
             cmd: cmd_rx,
             trash: trash_tx,
             samples,
@@ -421,6 +430,10 @@ impl Rig {
                     if let Some(old) = self.slots[i as usize].take() {
                         self.throw(Trash::Slot(old));
                     }
+                }
+                Cmd::Patch(slots, t) => {
+                    self.pending_slots = Some(slots);
+                    self.pending = Some(t);
                 }
                 Cmd::Topo(t) => self.pending = Some(t),
             }
@@ -526,7 +539,12 @@ impl Rig {
                 }
                 Body::Output(rt) => {
                     let port = slot.shared.port.load(Ordering::Relaxed);
-                    let master_target = db_to_lin(slot.shared.get(0));
+                    let boost = if slot.shared.boost.load(Ordering::Relaxed) {
+                        3.0
+                    } else {
+                        0.0
+                    };
+                    let master_target = db_to_lin(slot.shared.get(0) + boost);
                     let on_target = power_target(&slot.shared);
                     let mut peak = 0f32;
                     let mut lim = 1f32;
@@ -579,6 +597,10 @@ impl Rig {
         if self.duck <= 0.0
             && let Some(t) = self.pending.take()
         {
+            if let Some(slots) = self.pending_slots.take() {
+                let old = std::mem::replace(&mut self.slots, slots);
+                self.throw(Trash::Patch(old));
+            }
             let old = std::mem::replace(&mut self.topo, t);
             self.throw(Trash::Topo(old));
         }

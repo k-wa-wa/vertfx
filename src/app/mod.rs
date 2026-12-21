@@ -89,7 +89,13 @@ pub fn serve(
         irs: irs.into_iter().map(Arc::new).collect(),
     });
     let samples = Arc::new(samples.into_iter().map(Arc::new).collect());
-    let graph = GraphStore::load(Some(graph_path), res, samples, MAX_BLOCK)?;
+    let graph = GraphStore::load_live(
+        Some(graph_path),
+        res,
+        samples,
+        MAX_BLOCK,
+        std::env::var("VERTFX_LIVE_DEMO").as_deref() == Ok("1"),
+    )?;
     tracing::info!("配線: {}", graph_path.display());
     let devices = list_devices(graph.required_device().as_deref());
     let interface = graph
@@ -108,6 +114,7 @@ pub fn serve(
     let wifi = WifiConfig::from_env()?;
     let system = SystemManager::load(SystemConfig::from_env(Some(graph_path)));
     let app = Arc::new(App {
+        commands: Default::default(),
         shared,
         audio,
         audio_tx,

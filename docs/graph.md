@@ -45,6 +45,45 @@
   起動時に読み込み、箱が使っているデバイスを開く。
 - 最初（ファイルが無いとき）は、WAV の入力 1 つとブラウザの出力 1 つが置かれ、つながっていない。
 
+## パッチ・セットリスト・ライブ
+
+上部のパッチ名とシーン名から切り替え一覧を開き、「セットリストを編集」で曲順とパッチを編集する。
+「ライブ」は演奏専用の全画面である。流れの中のシーンをタップして移り、右上のボタンを長押しして閉じる。
+`VERTFX_LIVE_DEMO=1`（`./scripts/dev.sh --live-demo`）では画面の足元スイッチを使える。
+保存ファイルが無いときだけ同梱 WAV とブラウザ出力をつないだ 2 パッチ・3 曲で始める。ライブを開く操作でブラウザの試聴も始める。
+
+### 保存と切り替え
+
+- `graph.json` のルートに `patches`、`setlists`（曲配列の配列。先頭を使用）、`position`、次の id `next`、共通の `bindings`、`buffer_size` を保存する。旧形式の `nodes` と `cables` は最初のパッチとシーンに取り込み、次の保存で新形式にする。読み取りや解釈に失敗したら起動を止める。
+- パッチごとに `graph`（位置・配線・端子・音源を含む）、`scenes` と MIDI の `overrides` を持つ。インターフェースは全パッチの端子が指定する 1 台を開き続ける。通常起動時には従来どおり WAV 入力を OFF にする。
+- シーンの `values` はノード id ごとの `bypass` と `params`（ループの ON/OFF を含む）である。追加した機材は全シーンで同じ初期値にし、削除時は全シーンから外す。シーン追加時は現在の値を複製する。全シーンへの反映は現在の値で他のシーンを上書きする。
+- 曲は `{id, name, patch, flow}` で、同じシーン id を何度でも `flow` に入れられる。位置は `{patch, scene, song, step}` で、`step` は 0 から始まる。曲を選んでいないときは `song: null` でパッチのシーン順に進む。流れの端では止まる。曲変更は先頭から開始し、シーンを動かす前に元の曲に戻ると変更前の位置に戻す。
+- 制御側がシーンの値を既存の原子変数に書き、音声側では通常のクロスフェードを使う。パッチ変更は新しい部品と処理順を用意し、`Cmd::Patch` を送る。出力を絞りきったときにまとめて差し替え、旧部品を制御側へ返す。
+
+### MIDI と WebSocket
+
+`graph.live` に `position`、`patches`（各シーンの id・名前・色）、`songs`、`bindings`、現在のパッチの `overrides`、`devices`（MIDI の接続状態）、`learning`、`boost`、`demo` を載せる。
+操作はサーバーで順に処理し、変更後の配線と演奏位置を同じ `graph` イベントで全端末へ送る。音の試聴だけは端末ごとに選ぶ。
+
+`{t:"live", patch:1, edit:{op:"step", song:1, index:2}}` で曲 1 の 3 番目に移る。`patch` は操作時に選んでいたパッチの id である。
+引数は `web/src/api.ts` の `Edit` に対応する。
+
+| 操作対象 | edit.op |
+| :-- | :-- |
+| パッチ | `select_patch`、`new_patch`、`copy_patch`、`rename_patch`、`delete_patch`（使用中は `confirmed: true` で曲も削除） |
+| シーン | `select_scene`、`new_scene`、`rename_scene`、`color`、`move_scene`、`delete_scene`、`all_scenes` |
+| 曲と流れ | `select_song`、`new_song`、`rename_song`、`move_song`、`delete_song`、`song_patch`、`step`、`add_step`、`move_step`、`delete_step` |
+| MIDI | `learn`（`on` で次の押下を登録）、`bind`、`unbind`（`local` が真ならパッチ専用） |
+
+Linux では専用スレッドで ALSA シーケンサーのハードウェア入力を 3 秒ごとに探索し、全チャンネルの CC・PC・ノートを受け取る。
+デモの `{t:"foot", number:21, down:true}` は同じ CC の処理を通り、離すときは `down:false` とする。
+割り当ては `{key:{kind:"cc",number:21},short:"next_scene",long:"next_song",short_only:false}` の形である。
+`kind` は `cc`、`pc`、`note` で、番号は 0〜127。CC の 0 とノートオフ（ベロシティ 0 を含む）は解放を表す。
+PC は短押し専用である。解放を送らない CC・ノートでは短押し専用を選ぶ。
+押した時点で短押しを適用し、長押しの割り当てがあり 500ms 続いたら短押しを取り消して長押しを適用する。
+CC 20・21 は前後のシーンと曲、22・23 は空である。見本では 22 が出力ブースト（リミッター前に +3 dB）、23 がタップテンポ（20〜2000ms の間隔を `delay.time` へ反映）である。
+パッチ専用の割り当てを優先し、特定シーンへの移動と機材の切り替えはパッチ専用に限る。
+
 ## 状態（サーバー → ブラウザ）
 
 接続したとき、と全体が変わったときに `t: "state"` を送る。
@@ -98,6 +137,7 @@ Graph:
 
 ```jsonc
 {
+  "live": { /* 演奏位置・曲・パッチ・MIDI。上記 */ },
   "nodes": [
     { "id": "n1", "kind": "input",  "x": 40,  "y": 240, "bypass": true, "params": { "input_db": 0 },
       "port": "wav", "sample": "riff1" },          // sample は WAV の音源名（port が wav のとき使う）。WAV の入力は、起動時と port を wav に替えたときに OFF になる

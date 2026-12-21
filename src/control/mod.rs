@@ -2,6 +2,7 @@
 
 pub mod compile;
 pub mod engine;
+pub mod live;
 pub mod model;
 pub mod normalize;
 pub mod ports;

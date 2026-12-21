@@ -154,7 +154,7 @@ function SwitcherBox({
 }
 
 /** 機材一覧で使う、端子と操作を持たないスイッチャーの見本表示 */
-export const SwitcherPreview = memo(function SwitcherPreview({ product }: { product: Product }) {
+export const SwitcherPreview = memo(function SwitcherPreview({ product, actual }: { product: Product; actual?: GraphNode }) {
   const params: Record<string, number> = {};
   for (const p of product.params) params[p.id] = p.default;
   const node: GraphNode = {
@@ -167,7 +167,7 @@ export const SwitcherPreview = memo(function SwitcherPreview({ product }: { prod
     port: "",
     sample: "",
   };
-  return <SwitcherBox node={node} preview />;
+  return <SwitcherBox node={actual ?? node} preview />;
 });
 
 /**

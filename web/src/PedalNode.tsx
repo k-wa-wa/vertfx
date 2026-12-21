@@ -693,12 +693,14 @@ function PedalBox({
 export const PedalPreview = memo(function PedalPreview({
   product,
   bypass = false,
+  actual,
 }: {
+  actual?: GraphNode;
   product: Product;
   bypass?: boolean;
 }) {
   const t = useT();
-  const node = { ...defaultNodeForProduct(product), bypass };
+  const node = actual ?? { ...defaultNodeForProduct(product), bypass };
   const ioData =
     product.id === "input"
       ? {
