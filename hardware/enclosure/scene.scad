@@ -13,7 +13,6 @@ show("metal") { metal(); nuts(); }
 show("cooler") cooler();
 show("knobs") knobs();
 show("button") button_cap();
-show("pwrpin") power_pin();
 show("clampa") clamp(0, 0);
 show("clampb") clamp(0, 1);
 show("clampc") clamp(1, 0);

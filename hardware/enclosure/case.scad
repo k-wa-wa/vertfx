@@ -89,11 +89,6 @@ module shell() difference() {
   u_back(usb_notch_x, wall + 2.5, 5);
   vents_front();
   vents_back();
-  // 電源ボタンの棒。底板に載せた棒へ上からかぶせられるよう、下へ開く
-  hull() {
-    translate([case_w - wall - 1, py(pwr_y), pi_top + pwr_z]) rotate([0, 90, 0]) cylinder(d = pwr_d + 0.8, h = wall + 2);
-    translate([case_w - wall - 1, py(pwr_y) - pwr_d / 2 - 0.4, wall - 1]) cube([wall + 2, pwr_d + 0.8, 1]);
-  }
 }
 
 // Pisound のボタンを押す部品。つばがあるので、内側から入れて上へは抜けない
@@ -102,24 +97,6 @@ module button_cap() translate([px(button_x), py(button_y), 0]) {
   translate([0, 0, z]) cylinder(d = button_d + 3, h = 1.6);
   translate([0, 0, z]) cylinder(d = button_d, h = case_h + 1 - z);
   translate([0, 0, case_h + 1]) cylinder(d1 = button_d, d2 = button_d - 1.4, h = 0.7);
-}
-
-// Pi の電源ボタンを右側面から押す棒。底板の 2 つの台に上から載せ、間のつばで前後の動きを止める。
-// 上には MIDI 端子が来るので外れない
-pin_tip = px(15 - pwr_out) + pwr_gap;
-pin_a = pin_tip + 1; pin_flange = pin_tip + 4.8; pin_b = pin_tip + 6.6;  // 手前の台・つば・奥の台の左端
-module power_pin() translate([0, py(pwr_y), pi_top + pwr_z]) rotate([0, 90, 0]) {
-  translate([0, 0, pin_tip]) cylinder(d = pwr_d, h = case_w + 1.2 - pin_tip);
-  translate([0, 0, pin_flange]) cylinder(d = 5, h = 1.2);
-}
-module pin_rests() {
-  z = pi_top + pwr_z;
-  for (x = [pin_a, pin_b]) translate([x, py(pwr_y) - 3.2, 0]) difference() {
-    cube([2, 6.4, z + 1]);
-    hull() for (h = [z, z + 5]) translate([-1, 3.2, h]) rotate([0, 90, 0]) cylinder(d = pwr_d + 0.4, h = 4);
-  }
-  // 本体の切り欠きを棒の下で塞ぐ突起
-  translate([case_w - wall, py(pwr_y) - pwr_d / 2 - 0.1, 0]) cube([wall, pwr_d + 0.2, z - pwr_d / 2 - 0.3]);
 }
 
 // 画面の四隅の柱を本体へ留める金具。i は左右、j は前後
@@ -162,7 +139,6 @@ module floor_plate() difference() {
     }
     // Pi を留める柱
     for (x = [3.5, 61.5], y = [3.5, 52.5]) translate([px(15 + x), py(y), 0]) cylinder(d = 6, h = pi_z);
-    pin_rests();
     // USB-C の穴で細くなるジャックの突起を、内側から補強する。左隣の micro HDMI 端子（右端は px(37.1)）から 1mm 離す
     translate([px(37.1) + 1, case_d - wall - 2.6, 0]) cube([px(26.35) - 6.5 - px(37.1) - 1, 3, 17]);
     // 右奥のネジを受ける台
