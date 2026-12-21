@@ -10,7 +10,7 @@ export function resolveSystemOverlayMode(
   system: SystemState | null,
   shuttingDown: boolean,
 ): OverlayMode | null {
-  if (shuttingDown || system?.poweroff.state === "shutting_down") {
+  if (shuttingDown || system?.poweroff?.state === "shutting_down") {
     return "shutting_down";
   }
   const updateState = system?.update.status.state;

@@ -20,6 +20,7 @@ import {
 import {
   Connection,
   fetchSystemState,
+  normalizeSystemState,
   type Graph,
   type GraphNode,
   type NodeLink,
@@ -1013,8 +1014,9 @@ function AppContent() {
   const [bufferMs, setBufferMs] = useState(150);
 
   const applySystemState = useCallback((next: SystemState) => {
-    setSystemState(next);
-    setShuttingDown(next.poweroff.state === "shutting_down");
+    const normalized = normalizeSystemState(next);
+    setSystemState(normalized);
+    setShuttingDown(normalized.poweroff.state === "shutting_down");
   }, []);
 
   const conn = useRef<Connection | null>(null);

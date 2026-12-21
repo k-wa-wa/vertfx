@@ -165,10 +165,10 @@ export function SettingsModal({
   const audioSummary = summarizeAudio(bufferSize);
   const wifiSummary = summarizeWifi(wifi, wifiLoading, wifiError);
   const commitSummary = system ? shortCommit(system.current_commit) : undefined;
-  const poweroffAvailable = Boolean(system?.poweroff.available);
+  const poweroffAvailable = Boolean(system?.poweroff?.available);
   const poweroffSubtitle =
-    system && !system.poweroff.available
-      ? (system.poweroff.unavailable_reason ?? "この環境では利用できない")
+    system && !system.poweroff?.available
+      ? (system.poweroff?.unavailable_reason ?? "この環境では利用できない")
       : undefined;
   const hasRollback = Boolean(system?.update.rollback);
   const hasUpdate = isSystemUpdateAvailable(system);
@@ -230,9 +230,9 @@ export function SettingsModal({
         <p className="settings-confirm-text">
           本体の電源を切る。再び使うときは電源を入れ直す必要がある。
         </p>
-        {system && !system.poweroff.available && (
+        {system && !system.poweroff?.available && (
           <Alert tone="warn">
-            {system.poweroff.unavailable_reason ?? "この環境では電源を切れない"}
+            {system.poweroff?.unavailable_reason ?? "この環境では電源を切れない"}
           </Alert>
         )}
         {poweroffError && <Alert tone="warn">{poweroffError}</Alert>}

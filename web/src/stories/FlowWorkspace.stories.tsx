@@ -4,7 +4,15 @@ import { http, HttpResponse } from "msw";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
-import { fetchSystemState, type Connection, type Graph, type ServerState, type Status, type SystemState } from "../api";
+import {
+  fetchSystemState,
+  normalizeSystemState,
+  type Connection,
+  type Graph,
+  type ServerState,
+  type Status,
+  type SystemState,
+} from "../api";
 import { FlowWorkspace, type WorkspaceProps } from "../App";
 import { resolveSystemOverlayMode, SystemOverlay } from "../SystemOverlay";
 import {
@@ -54,14 +62,17 @@ function WorkspaceHarness({
   const [graph, setGraph] = useState(initialGraph);
   const [listening, setListening] = useState(listeningOutId);
   const draggingNodeIdsRef = useRef<Set<string>>(new Set());
-  const [system, setSystem] = useState<SystemState | null>(initialSystem);
+  const [system, setSystem] = useState<SystemState | null>(() =>
+    normalizeSystemState(initialSystem),
+  );
   const [shuttingDown, setShuttingDown] = useState(
-    initialSystem.poweroff.state === "shutting_down",
+    () => normalizeSystemState(initialSystem).poweroff.state === "shutting_down",
   );
 
   const applySystem = useCallback((next: SystemState) => {
-    setSystem(next);
-    setShuttingDown(next.poweroff.state === "shutting_down");
+    const normalized = normalizeSystemState(next);
+    setSystem(normalized);
+    setShuttingDown(normalized.poweroff.state === "shutting_down");
   }, []);
 
   const updatePhase = system?.update.status.state ?? "idle";
@@ -939,5 +950,40 @@ export const UpdateLockWhileSettingsOpen: Story = {
     await expect(
       await within(settings).findByText("更新に失敗した（現在の環境のまま動作を続ける）"),
     ).toBeVisible();
+  },
+};
+
+export const LegacySystemResponseUnlocks: Story = {
+  name: "アップデート / poweroff 未対応版へ戻ってもロック解除",
+  args: {
+    initialSystem: SYSTEM_REBOOTING,
+    pollSystem: true,
+  },
+  parameters: {
+    msw: {
+      handlers: (() => {
+        const { poweroff: _omitted, ...legacySystem } = SYSTEM_LATEST;
+        return [
+          http.get("/api/system", () => HttpResponse.json(legacySystem)),
+          ...createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_AP }),
+        ];
+      })(),
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(document.body);
+    await waitFor(() => expect(body.queryByRole("dialog", { name: "再起動中…" })).toBeNull(), {
+      timeout: 4000,
+    });
+    await expect(canvasElement.querySelector(".app-shell")).not.toHaveAttribute("inert");
+
+    // そのまま設定画面を開いても例外にならず、非対応の理由が表示される
+    await userEvent.click(await within(canvasElement).findByRole("button", { name: "設定" }));
+    const settings = await body.findByRole("dialog", { name: "設定" });
+    await waitFor(() => {
+      expect(
+        within(settings).getByText(/このバージョンでは電源を切る機能に対応していない/),
+      ).toBeVisible();
+    });
   },
 };
