@@ -3,6 +3,7 @@ import { Power } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { SystemState } from "./api";
+import { useT } from "./i18n/t";
 
 type OverlayMode = "shutting_down" | "running" | "rebooting";
 
@@ -27,6 +28,7 @@ interface Props {
 
 /** 電源オフ中・ソフトウェアアップデート中の全画面ロックオーバーレイ */
 export function SystemOverlay({ system, shuttingDown }: Props) {
+  const t = useT();
   const mode = resolveSystemOverlayMode(system, shuttingDown);
   const message = system?.update.status.message ?? null;
   const reducedMotion = usePrefersReducedMotion();
@@ -96,10 +98,10 @@ export function SystemOverlay({ system, shuttingDown }: Props) {
 
   const title =
     rendered.mode === "shutting_down"
-      ? "終了中…"
+      ? t("systemOverlay.shuttingDown.title")
       : rendered.mode === "rebooting"
-        ? "再起動中…"
-        : "インストール中…";
+        ? t("update.status.rebootingTitle")
+        : t("update.status.installingTitle");
 
   return createPortal(
     <div
@@ -128,7 +130,7 @@ export function SystemOverlay({ system, shuttingDown }: Props) {
           {title}
         </h2>
         {rendered.mode === "shutting_down" ? (
-          <p className="system-overlay-message">電源を入れ直すと再び起動します</p>
+          <p className="system-overlay-message">{t("systemOverlay.shuttingDown.text")}</p>
         ) : (
           rendered.message && <p className="system-overlay-message">{rendered.message}</p>
         )}

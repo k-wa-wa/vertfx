@@ -84,7 +84,7 @@ pub fn start_capture(
             let _ = join.join();
             Err(e)
         }
-        Err(_) => Err(anyhow!("入力デバイスのスレッドが応答しない")),
+        Err(_) => Err(anyhow!("入力デバイスが応答していません")),
     }
 }
 
@@ -95,13 +95,13 @@ fn open_stream(
     fail_tx: FailureTx,
 ) -> Result<(cpal::Stream, Capture)> {
     let device =
-        find_input(dev_id).ok_or_else(|| anyhow!("入力デバイスが見つからない: {dev_id}"))?;
+        find_input(dev_id).ok_or_else(|| anyhow!("入力デバイスが見つかりません: {dev_id}"))?;
     let default = device
         .default_input_config()
-        .context("入力デバイスの既定設定を取れない")?;
+        .context("入力デバイスの既定設定を取得できません")?;
     let channels = default.channels() as usize;
     if channels == 0 || channels > MAX_CHANNELS {
-        bail!("入力のチャンネル数 {channels} は扱えない（1〜{MAX_CHANNELS}）");
+        bail!("入力のチャンネル数（{channels}）は 1〜{MAX_CHANNELS} までしか対応していません");
     }
     let resolved_buf = resolve_buffer_size(default.buffer_size(), buffer_size);
     let config = cpal::StreamConfig {
@@ -115,7 +115,7 @@ fn open_stream(
         cpal::SampleFormat::F32 => build::<f32>(&device, config, channels, prod, epoch, fail_tx)?,
         cpal::SampleFormat::I16 => build::<i16>(&device, config, channels, prod, epoch, fail_tx)?,
         cpal::SampleFormat::I32 => build::<i32>(&device, config, channels, prod, epoch, fail_tx)?,
-        other => bail!("この入力デバイスのサンプル形式 {other} には対応していない"),
+        other => bail!("この入力デバイスの音声形式（{other}）には対応していません"),
     };
     stream.play()?;
     tracing::info!(

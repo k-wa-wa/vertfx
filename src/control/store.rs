@@ -439,7 +439,7 @@ impl GraphStore {
         link: Option<&NodeLink>,
     ) -> Result<String> {
         if self.res.params_of(kind).is_none() {
-            bail!("知らない製品: {kind}");
+            bail!("対応していない機材です: {kind}");
         }
         let mut desc = NodeDesc {
             id: String::new(),
@@ -459,7 +459,7 @@ impl GraphStore {
         let _swap_guard = self.swap_lock.lock().unwrap();
         let mut g = self.inner.lock().unwrap();
         if g.free.is_empty() {
-            bail!("置けるのは {MAX_NODES} 個まで");
+            bail!("機材は {MAX_NODES} 個までしか置けません");
         }
         let p = g.active_patch_mut();
         let mut next_id = p.graph.next_id + 1;
@@ -547,7 +547,7 @@ impl GraphStore {
                 .nodes
                 .iter()
                 .position(|n| n.id == id)
-                .ok_or_else(|| anyhow!("知らないノード: {id}"))?;
+                .ok_or_else(|| anyhow!("対象の機材が見つかりません: {id}"))?;
             p.graph.nodes.remove(pos);
             p.graph.cables.retain(|c| c.from != id && c.to != id);
             for sc in &mut p.scenes {
@@ -651,7 +651,7 @@ impl GraphStore {
                 .cables
                 .iter()
                 .position(|c| c.id == id)
-                .ok_or_else(|| anyhow!("知らないケーブル: {id}"))?;
+                .ok_or_else(|| anyhow!("対象のケーブルが見つかりません: {id}"))?;
             p.graph.cables.remove(pos);
         }
         g.graph_rev += 1;
@@ -679,7 +679,7 @@ impl GraphStore {
                 let pos = cables
                     .iter()
                     .position(|c| &c.id == id)
-                    .ok_or_else(|| anyhow!("知らないケーブル: {id}"))?;
+                    .ok_or_else(|| anyhow!("対象のケーブルが見つかりません: {id}"))?;
                 cables.remove(pos);
             }
             let mut added = Vec::with_capacity(add.len());
@@ -711,7 +711,7 @@ impl GraphStore {
         let i = specs
             .iter()
             .position(|s| s.id == param)
-            .ok_or_else(|| anyhow!("{kind} に {param} は無い"))?;
+            .ok_or_else(|| anyhow!("{kind} にパラメータ {param} がありません"))?;
         let v = specs[i].clamp(v);
         node_mut(&mut g, id)?.params.insert(param.to_string(), v);
         if let Some(live) = g.live.get(id) {
@@ -732,10 +732,12 @@ impl GraphStore {
         {
             let n = node_mut(&mut g, id)?;
             if n.kind == SWITCHER {
-                bail!("スイッチャーは OFF にできない（ループごとに切り替える）");
+                bail!("スイッチャーは OFF にできません（ループごとに切り替えてください）");
             }
             if n.kind == OUTPUT && n.port == BROWSER {
-                bail!("ブラウザ出力は OFF にできない（聴くかどうかは端末ごとに切り替える）");
+                bail!(
+                    "ブラウザ出力は OFF にできません（聴くかどうかは端末ごとに切り替えてください）"
+                );
             }
             n.bypass = on;
         }
@@ -758,7 +760,7 @@ impl GraphStore {
         let mut g = self.inner.lock().unwrap();
         let kind = node_mut(&mut g, id)?.kind.clone();
         if kind != INPUT && kind != OUTPUT {
-            bail!("port を持つのは入力・出力だけ");
+            bail!("ポートを設定できるのは入力・出力だけです");
         }
         let v = port_value(&kind, port)?;
         if let Some((_, dev)) = parse_channel(port) {
@@ -769,7 +771,9 @@ impl GraphStore {
                     .into_iter()
                     .find(|d| d != dev)
                 {
-                    bail!("同時に使えるインターフェースは 1 台である（今は {other} を使っている）");
+                    bail!(
+                        "同時に使えるインターフェースは 1 台までです（現在は {other} を使用しています）"
+                    );
                 }
             }
         }
@@ -809,11 +813,11 @@ impl GraphStore {
             .samples
             .get(sample)
             .map(|s| s.name.clone())
-            .ok_or_else(|| anyhow!("知らない音源: {sample}"))?;
+            .ok_or_else(|| anyhow!("指定した音源が見つかりません: {sample}"))?;
         let mut g = self.inner.lock().unwrap();
         let n = node_mut(&mut g, id)?;
         if n.kind != INPUT {
-            bail!("音源を持つのは入力だけ");
+            bail!("音源を設定できるのは入力だけです");
         }
         n.sample = name;
         g.graph_rev += 1;
@@ -848,9 +852,9 @@ impl GraphStore {
             .nodes
             .iter()
             .find(|n| n.id == id)
-            .ok_or_else(|| anyhow!("知らないノード: {id}"))?;
+            .ok_or_else(|| anyhow!("対象の機材が見つかりません: {id}"))?;
         if n.kind != INPUT {
-            bail!("入力ではない: {id}");
+            bail!("入力機材ではありません: {id}");
         }
         g.live
             .get(id)
@@ -965,7 +969,7 @@ fn node_mut<'a>(g: &'a mut Inner, id: &str) -> Result<&'a mut NodeDesc> {
         .nodes
         .iter_mut()
         .find(|n| n.id == id)
-        .ok_or_else(|| anyhow!("知らないノード: {id}"))
+        .ok_or_else(|| anyhow!("対象の機材が見つかりません: {id}"))
 }
 
 /// ケーブルの接続を検証して写しへ追加する
@@ -977,15 +981,15 @@ fn push_cable(
 ) -> Result<String> {
     let kind = |id: &str| nodes.iter().find(|n| n.id == id).map(|n| n.kind.as_str());
     let (Some(fk), Some(tk)) = (kind(&spec.from), kind(&spec.to)) else {
-        bail!("知らないノードをつなごうとした");
+        bail!("接続先の機材が見つかりません");
     };
     if fk == OUTPUT || tk == INPUT {
-        bail!("出力ノードから出す・入力ノードへ入れることはできない");
+        bail!("出力から出す接続や、入力へ入れる接続はできません");
     }
     let (Some((fs, _)), Some(ts)) = (out_port(fk, &spec.from_port), in_port(tk, &spec.to_port))
     else {
         bail!(
-            "無い端子: {}.{} → {}.{}",
+            "存在しない端子です: {}.{} → {}.{}",
             spec.from,
             spec.from_port,
             spec.to,
@@ -993,7 +997,7 @@ fn push_cable(
         );
     };
     if spec.from == spec.to && fk != SWITCHER {
-        bail!("自分自身にはつなげない");
+        bail!("自分自身には接続できません");
     }
     if cables.iter().any(|c| {
         c.from == spec.from
@@ -1001,10 +1005,10 @@ fn push_cable(
             && c.from_port == spec.from_port
             && c.to_port == spec.to_port
     }) {
-        bail!("もうつながっている");
+        bail!("すでに接続されています");
     }
     if reaches(&edges(nodes, cables), (&spec.to, ts), (&spec.from, fs)) {
-        bail!("ループになるのでつなげない");
+        bail!("ループになるため接続できません");
     }
     *next_id += 1;
     let id = format!("c{}", *next_id);
@@ -1026,5 +1030,5 @@ fn send(g: &mut Inner, c: Cmd) -> Result<()> {
     link.drain();
     link.cmd
         .push(c)
-        .map_err(|_| anyhow!("音声スレッドが命令を受け取れない（詰まっている）"))
+        .map_err(|_| anyhow!("音声処理が混み合っているため操作を反映できません"))
 }

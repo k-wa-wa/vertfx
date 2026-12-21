@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import type { DeviceInfo, GraphNode, ParamSpec, Product, ServerState, Status } from "./api";
 import type { PlayerStats } from "./audio";
 import { getGearDisplayName } from "./gearLooks";
+import { useT } from "./i18n/t";
 import { Knob } from "./Knob";
 import {
   fmtParamValue,
@@ -57,6 +58,7 @@ function PortSelect({
   devices: DeviceInfo[];
   onChange: (port: string) => void;
 }) {
+  const t = useT();
   const isIn = kind === "input";
   const usable = devices.filter((d) => (isIn ? d.inputs : d.outputs) > 0);
   const known =
@@ -67,31 +69,39 @@ function PortSelect({
     });
   return (
     <SelectField
-      label={isIn ? "入力ポート" : "出力ポート"}
+      label={t(isIn ? "inspector.port.inputLabel" : "inspector.port.outputLabel")}
       value={port}
       onChange={(e) => onChange(e.target.value)}
     >
       <option value={isIn ? "wav" : "browser"}>
-        {isIn ? "WAV（サーバーの音源）" : "ブラウザ"}
+        {t(isIn ? "inspector.port.wavOptionLabel" : "common.browser")}
       </option>
       {usable.map((d) => (
         <optgroup key={d.id} label={d.label}>
           {Array.from({ length: isIn ? d.inputs : d.outputs }, (_, i) => i + 1).map((ch) => (
             <option key={ch} value={`ch:${ch}@${d.id}`}>
-              {d.label} {isIn ? "IN" : "OUT"} {ch}
+              {t(
+                isIn
+                  ? "common.port.interfaceInText"
+                  : "common.port.interfaceOutText",
+                { device: d.label, channel: String(ch) },
+              )}
             </option>
           ))}
         </optgroup>
       ))}
       {!known && (
         <option value={port} disabled>
-          {isIn ? formatInputPort(port, undefined, devices) : formatOutputPort(port, devices)}
-          （使えない）
+          {t("inspector.port.unavailableOptionLabel", {
+            portLabel: isIn
+              ? formatInputPort(port, undefined, devices)
+              : formatOutputPort(port, devices),
+          })}
         </option>
       )}
       {usable.length === 0 && (
         <option value="" disabled>
-          （サーバーにオーディオインターフェースが無い）
+          {t("inspector.port.noInterfaceOptionLabel")}
         </option>
       )}
     </SelectField>
@@ -121,6 +131,7 @@ export function InspectorPanel({
   onChangeBufferMs,
   onOpenMod,
 }: Props) {
+  const t = useT();
   const isInput = node.kind === "input";
   const isOutput = node.kind === "output";
   const isEffect = !isInput && !isOutput;
@@ -172,9 +183,15 @@ export function InspectorPanel({
   const ampFailures = status?.amp_failures ?? 0;
   const outputWarnings: string[] = [];
   if (meter?.limiter_db !== undefined && meter.limiter_db < -0.1) {
-    outputWarnings.push(`リミッター ${meter.limiter_db.toFixed(1)} dB`);
+    outputWarnings.push(
+      t("inspector.output.limiterWarningText", { db: meter.limiter_db.toFixed(1) }),
+    );
   }
-  if (ampFailures > 0) outputWarnings.push(`アンプ未収束 ${ampFailures}`);
+  if (ampFailures > 0) {
+    outputWarnings.push(
+      t("inspector.output.ampFailuresWarningText", { count: String(ampFailures) }),
+    );
+  }
   const isWav = node.port === "wav";
   const isBrowserOut = node.port === "browser";
   const listeningThis = listeningOutId === node.id;
@@ -191,14 +208,14 @@ export function InspectorPanel({
   const title = product
     ? getGearDisplayName(product)
     : isInput
-      ? "INPUT"
+      ? t("common.node.inputTitle")
       : isOutput
-        ? "OUTPUT"
+        ? t("common.node.outputTitle")
         : node.kind;
   // 説明文はどの機材にも必ず出す（カタログの subtitle は空にできない）
   const subtitle =
     node.missing || !product
-      ? "見つからない製品"
+      ? t("inspector.missingProductSubtitle")
       : title !== product.name
         ? `${product.subtitle} · ${product.name}`
         : product.subtitle;
@@ -206,7 +223,7 @@ export function InspectorPanel({
   return (
     <aside
       className="inspector"
-      aria-label={`${title} の操作パネル`}
+      aria-label={t("inspector.panelAriaLabel", { title })}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="inspector-head">
@@ -214,18 +231,18 @@ export function InspectorPanel({
           <button
             type="button"
             className={`inspector-power nui-pressable ${powerOn ? "on" : ""}`}
-            aria-label={`${title} の電源`}
+            aria-label={t("inspector.powerAriaLabel", { title })}
             aria-pressed={powerOn}
             title={
               listenToggles
                 ? powerOn
-                  ? "ON（この端末で聴いている）"
-                  : "OFF"
+                  ? t("common.powerState.listening")
+                  : t("common.powerState.off")
                 : node.bypass
                   ? isEffect
-                    ? "OFF（バイパス）"
-                    : "OFF"
-                  : "ON"
+                    ? t("common.powerState.bypass")
+                    : t("common.powerState.off")
+                  : t("common.powerState.on")
             }
             onClick={() =>
               listenToggles ? onListenOutput(node.id) : onToggleBypass(node.id, !node.bypass)
@@ -243,7 +260,7 @@ export function InspectorPanel({
           <div className="inspector-subtitle">{subtitle}</div>
         </div>
         <IconButton
-          label="パネルを閉じる"
+          label={t("inspector.closeAriaLabel")}
           icon={<X size={18} aria-hidden="true" />}
           onClick={onClose}
         />
@@ -251,9 +268,7 @@ export function InspectorPanel({
 
       <div key={node.id} className="inspector-body nui-scroll">
         {node.missing && (
-          <Alert tone="warn">
-            このエフェクトのモデルやファイルが見つからないため、無音を出力している。不要なら削除できる。
-          </Alert>
+          <Alert tone="warn">{t("inspector.missingEffectNote")}</Alert>
         )}
 
         {/* 入力ノード固有の操作 */}
@@ -269,12 +284,17 @@ export function InspectorPanel({
 
               {devUnavailable && (
                 <p className="note">
-                  このインターフェースを開けていないため、無音になる（接続すると自動で開き直す）。
-                  {state.interface_error ? ` 理由: ${state.interface_error}` : ""}
+                  {state.interface_error
+                    ? t("inspector.port.unavailableWithReasonNote", {
+                        reason: state.interface_error,
+                      })
+                    : t("inspector.port.unavailableNote")}
                 </p>
               )}
               {!isWav && debug && !noInterface && underruns > 0 && (
-                <div className="meters">入力の途切れ {underruns} サンプル</div>
+                <div className="meters">
+                  {t("inspector.input.underrunsText", { count: String(underruns) })}
+                </div>
               )}
             </section>
 
@@ -283,18 +303,21 @@ export function InspectorPanel({
                 <div className="wav-controls">
                   <SelectField
                     inline
-                    label="音源"
+                    label={t("inspector.input.sampleLabel")}
                     value={sample ? String(sample.id) : ""}
                     onChange={(e) => onSelectSample(node.id, Number(e.target.value))}
                   >
                     {!sample && (
                       <option value="" disabled>
-                        音源を選択…
+                        {t("inspector.input.samplePlaceholder")}
                       </option>
                     )}
                     {state.samples.map((s) => (
                       <option key={s.id} value={String(s.id)}>
-                        {s.name}（{s.duration.toFixed(1)} 秒）
+                        {t("inspector.input.sampleOptionLabel", {
+                          name: s.name,
+                          duration: s.duration.toFixed(1),
+                        })}
                       </option>
                     ))}
                   </SelectField>
@@ -315,7 +338,7 @@ export function InspectorPanel({
 
               {isWav && sample && sample.duration > 0 && (
                 <details className="original">
-                  <summary>元の WAV をそのまま聴く（比較用）</summary>
+                  <summary>{t("inspector.input.originalWavLabel")}</summary>
                   <audio controls preload="none" src={`/api/samples/${sample.id}/original`} />
                 </details>
               )}
@@ -336,8 +359,11 @@ export function InspectorPanel({
 
               {devUnavailable && (
                 <p className="note">
-                  このインターフェースを開けていないため、音は出ない（接続すると自動で開き直す）。
-                  {state.interface_error ? ` 理由: ${state.interface_error}` : ""}
+                  {state.interface_error
+                    ? t("inspector.port.unavailableWithReasonNote", {
+                        reason: state.interface_error,
+                      })
+                    : t("inspector.port.unavailableNote")}
                 </p>
               )}
             </section>
@@ -347,20 +373,27 @@ export function InspectorPanel({
                 <div className="browser-audio-box">
                   <SelectField
                     inline
-                    label="バッファ"
+                    label={t("inspector.output.bufferLabel")}
                     value={String(bufferMs)}
                     onChange={(e) => onChangeBufferMs(Number(e.target.value))}
                   >
                     {BUFFERS.map((b) => (
                       <option key={b} value={b}>
-                        {b}ms
+                        {t("common.unit.ms", { value: String(b) })}
                       </option>
                     ))}
                   </SelectField>
                   {debug && listeningThis && stats && (
                     <div className="meters">
-                      バッファ {stats.bufferMs.toFixed(0)}ms · 途切れ {stats.underruns}
-                      {stats.buffering ? " · ため中" : ""}
+                      {t(
+                        stats.buffering
+                          ? "inspector.output.bufferStatsBufferingText"
+                          : "inspector.output.bufferStatsText",
+                        {
+                          bufferMs: stats.bufferMs.toFixed(0),
+                          underruns: String(stats.underruns),
+                        },
+                      )}
                     </div>
                   )}
                 </div>
@@ -390,7 +423,7 @@ export function InspectorPanel({
 
                 {normalPresets.length > 0 && (
                   <section className="inspector-section">
-                    <div className="section-caption">プリセット</div>
+                    <div className="section-caption">{t("inspector.effect.presetsTitle")}</div>
                     <div className="inspector-chips">
                       {normalPresets.map((preset) => (
                         <Button
@@ -442,13 +475,21 @@ export function InspectorPanel({
               onClick={() => onOpenMod(node.id)}
             >
               <span className="mod-open-label">
-                <span>回路図</span>
-                {modCount > 0 && <Chip tone="blocked">MOD {modCount}</Chip>}
+                <span>{t("inspector.footer.schematicLabel")}</span>
+                {modCount > 0 && (
+                  <Chip tone="blocked">{t("common.modBadge", { count: String(modCount) })}</Chip>
+                )}
               </span>
             </Button>
           )}
           <IconButton
-            label={isInput ? "入力を削除" : isOutput ? "出力を削除" : "エフェクトを削除"}
+            label={t(
+              isInput
+                ? "inspector.footer.removeInputAriaLabel"
+                : isOutput
+                  ? "inspector.footer.removeOutputAriaLabel"
+                  : "inspector.footer.removeEffectAriaLabel",
+            )}
             variant="danger"
             className="inspector-remove"
             icon={<Trash2 size={20} aria-hidden="true" />}

@@ -60,12 +60,23 @@ pub struct SavedWifi {
     pub active: bool,
 }
 
-/// 直前の接続切り替えが失敗した理由。
+/// Wi-Fi エラーの種別（画面が見出しを切り替えるために使う）。
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WifiErrorKind {
+    #[default]
+    Client,
+    Ap,
+}
+
+/// 直前の接続切り替えや AP 起動が失敗した理由。
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct WifiErrorInfo {
     pub ssid: String,
     pub reason: String,
     pub at: u64,
+    #[serde(default)]
+    pub kind: WifiErrorKind,
 }
 
 /// サーバー → UI へ返す Wi-Fi 全体の状態。
@@ -190,13 +201,13 @@ pub fn escape_wifi_qr(value: &str) -> String {
 pub fn validate_ssid(ssid: &str) -> Result<String> {
     let trimmed = ssid.trim();
     if trimmed.is_empty() {
-        bail!("SSID を入力する");
+        bail!("SSID を入力してください");
     }
     if trimmed.len() > 32 {
-        bail!("SSID は 32 バイト以内にする");
+        bail!("SSID は 32 バイト以内で入力してください");
     }
     if trimmed.chars().any(char::is_control) {
-        bail!("SSID に制御文字は使えない");
+        bail!("SSID に制御文字は使えません");
     }
     Ok(trimmed.to_string())
 }
@@ -210,12 +221,12 @@ pub fn validate_password(password: &str) -> Result<()> {
         .chars()
         .any(|c| c == '\n' || c == '\r' || c == '\0')
     {
-        bail!("パスワードに改行や NULL 文字は使えない");
+        bail!("パスワードに改行や制御文字は使えません");
     }
     let len = password.len();
     let is_64_hex = len == 64 && password.chars().all(|c| c.is_ascii_hexdigit());
     if !(8..=63).contains(&len) && !is_64_hex {
-        bail!("パスワードは 8〜63 文字（空欄ならパスワード無し）で入力する");
+        bail!("パスワードは 8〜63 文字で入力してください（公開ネットワークの場合は空欄）");
     }
     Ok(())
 }
@@ -229,18 +240,19 @@ pub fn friendly_connect_error(raw: &str) -> String {
         || lower.contains("wrong password")
         || lower.contains("4-way handshake")
     {
-        return "パスワードが合っていない可能性がある（認証に失敗した）".into();
+        return "パスワードが合っていない可能性があります（認証に失敗しました）".into();
     }
     if lower.contains("no network with ssid") || lower.contains("ssid not found") {
-        return "指定した Wi-Fi（SSID）が見つからなかった".into();
+        return "指定した Wi-Fi（SSID）が見つかりませんでした".into();
     }
     if lower.contains("timeout") || lower.contains("expired") {
-        return "接続がタイムアウトした（電波が弱い、またはパスワードが違う可能性がある）".into();
+        return "接続がタイムアウトしました（電波が弱い、またはパスワードが違う可能性があります）"
+            .into();
     }
     if raw.trim().is_empty() {
-        return "接続に失敗した".into();
+        return "接続に失敗しました".into();
     }
-    format!("接続に失敗した: {}", raw.trim())
+    format!("接続に失敗しました: {}", raw.trim())
 }
 
 fn write_atomic_json<T: Serialize>(dir: &Path, file: &str, value: &T) -> Result<()> {
@@ -278,14 +290,25 @@ pub fn load_scan_cache(run_dir: &Path) -> Option<ScanCache> {
 }
 
 pub fn save_error_info(run_dir: &Path, ssid: &str, reason: &str) -> Result<WifiErrorInfo> {
-    save_error_file(run_dir, ERROR_FILE, ssid, reason)
+    save_error_file(run_dir, ERROR_FILE, ssid, reason, WifiErrorKind::Client)
 }
 
-fn save_error_file(run_dir: &Path, file: &str, ssid: &str, reason: &str) -> Result<WifiErrorInfo> {
+fn save_ap_error_info(run_dir: &Path, ssid: &str, reason: &str) -> Result<WifiErrorInfo> {
+    save_error_file(run_dir, AP_ERROR_FILE, ssid, reason, WifiErrorKind::Ap)
+}
+
+fn save_error_file(
+    run_dir: &Path,
+    file: &str,
+    ssid: &str,
+    reason: &str,
+    kind: WifiErrorKind,
+) -> Result<WifiErrorInfo> {
     let info = WifiErrorInfo {
         ssid: ssid.to_string(),
         reason: reason.to_string(),
         at: unix_now(),
+        kind,
     };
     write_atomic_json(run_dir, file, &info)?;
     Ok(info)
@@ -301,7 +324,13 @@ fn display_error(run_dir: &Path) -> Option<WifiErrorInfo> {
     let ap: Option<WifiErrorInfo> = read_json_opt(run_dir, AP_ERROR_FILE);
     match (client, ap) {
         (Some(mut client), Some(ap)) => {
-            client.reason.push_str(&format!("。{}", ap.reason));
+            if ap.reason.trim().is_empty() {
+                client.reason.push_str("。AP を起動できませんでした");
+            } else {
+                client
+                    .reason
+                    .push_str(&format!("。AP を起動できませんでした: {}", ap.reason));
+            }
             Some(client)
         }
         (client, ap) => client.or(ap),
@@ -337,7 +366,8 @@ pub fn begin_switch(cfg: &WifiConfig, ssid: &str) -> Result<()> {
         state.dismiss_error();
         return Ok(());
     }
-    write_atomic_json(&cfg.run_dir, SWITCHING_FILE, &(unix_now(), ssid))?;
+    write_atomic_json(&cfg.run_dir, SWITCHING_FILE, &(unix_now(), ssid))
+        .context("Wi-Fi の切り替えを開始できませんでした")?;
     clear_error_info(&cfg.run_dir);
     Ok(())
 }
@@ -352,9 +382,10 @@ fn switching_to_at(run_dir: &Path, now: u64) -> Option<String> {
 }
 
 fn ap_passphrase() -> Result<String> {
-    let value = std::env::var("VERTFX_AP_PASSPHRASE").context("AP のパスフレーズが未設定")?;
+    let value =
+        std::env::var("VERTFX_AP_PASSPHRASE").context("AP のパスワードが設定されていません")?;
     if !(8..=63).contains(&value.len()) {
-        bail!("AP のパスフレーズ長が不正");
+        bail!("AP のパスワードの長さが正しくありません");
     }
     Ok(value)
 }
@@ -364,13 +395,13 @@ pub fn request_manual_ap(cfg: &WifiConfig) -> Result<()> {
     if let Some(fake) = &cfg.fake {
         let mut state = fake.lock().unwrap();
         if state.switching_to.is_some() {
-            bail!("Wi-Fi の切り替え中");
+            bail!("Wi-Fi を切り替え中です");
         }
         state.activate_ap();
         return Ok(());
     }
     if switching_to(&cfg.run_dir).is_some() {
-        bail!("Wi-Fi の切り替え中");
+        bail!("Wi-Fi を切り替え中です");
     }
     ap_passphrase()?;
     mark_manual_ap(&cfg.run_dir)
@@ -379,25 +410,30 @@ pub fn request_manual_ap(cfg: &WifiConfig) -> Result<()> {
 // サーバーの再依頼と監視の照合・更新を直列化する。置き換わる指定ファイルではなく
 // 両プロセスで共有するディレクトリをロックする。
 fn lock_manual_ap(run_dir: &Path) -> Result<fs::File> {
-    let dir = fs::File::open(run_dir)?;
-    dir.lock().context("手動 AP の指定をロックできない")?;
+    let dir = fs::File::open(run_dir).context("AP モードの切り替え準備に失敗しました")?;
+    dir.lock()
+        .context("AP モードの切り替え準備に失敗しました")?;
     Ok(dir)
 }
 
 fn manual_ap_request(run_dir: &Path) -> Result<Option<u128>> {
     match fs::read(run_dir.join(MANUAL_AP_FILE)) {
         Ok(data) => Ok(Some(
-            serde_json::from_slice(&data).context("手動 AP の指定が不正")?,
+            serde_json::from_slice(&data).context("AP モード設定の形式が正しくありません")?,
         )),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e).context("手動 AP の指定を読み取れない"),
+        Err(e) => Err(e).context("AP モード設定を読み取れませんでした"),
     }
 }
 
 fn mark_manual_ap(run_dir: &Path) -> Result<()> {
     let _lock = lock_manual_ap(run_dir)?;
-    let request = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    write_atomic_json(run_dir, MANUAL_AP_FILE, &request).context("AP の起動を依頼できない")?;
+    let request = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .context("AP の起動を依頼できませんでした")?
+        .as_nanos();
+    write_atomic_json(run_dir, MANUAL_AP_FILE, &request)
+        .context("AP の起動を依頼できませんでした")?;
     clear_error_info(run_dir);
     Ok(())
 }
@@ -428,7 +464,7 @@ fn remove_manual_ap(run_dir: &Path) -> Result<()> {
     match fs::remove_file(run_dir.join(MANUAL_AP_FILE)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e).context("手動 AP の解除に失敗"),
+        Err(e) => Err(e).context("AP モードを解除できませんでした"),
     }
 }
 
@@ -480,7 +516,12 @@ fn unavailable_state(cfg: &WifiConfig, reason: String) -> WifiState {
 
 /// 保存済みの Wi-Fi プロファイル一覧を返す（AP 用プロファイルは除く）。
 pub fn list_saved_wifi() -> Result<Vec<SavedWifi>> {
-    let out = nmcli::run_nmcli(&["-t", "-f", "UUID,NAME,TYPE,DEVICE", "connection", "show"])?;
+    list_saved_wifi_with(nmcli::run_nmcli)
+}
+
+fn list_saved_wifi_with(run: impl Fn(&[&str]) -> Result<String>) -> Result<Vec<SavedWifi>> {
+    let out = run(&["-t", "-f", "UUID,NAME,TYPE,DEVICE", "connection", "show"])
+        .context("保存済みの Wi-Fi 一覧を取得できませんでした")?;
     let mut saved = Vec::new();
     for item in nmcli::parse_connection_list(&out) {
         if item.conn_type != "802-11-wireless" || item.name == AP_CON_NAME {
@@ -515,7 +556,7 @@ pub fn get_state(cfg: &WifiConfig, force_rescan: bool) -> WifiState {
     let switching_to = switching_to(&cfg.run_dir);
     let dev = match nmcli::device_status(&cfg.iface) {
         Ok(d) => d,
-        Err(e) => return unavailable_state(cfg, format!("Wi-Fi の状態を取得できない: {e}")),
+        Err(e) => return unavailable_state(cfg, format!("Wi-Fi の状態を取得できません: {e:#}")),
     };
 
     let (mode, active_ssid, ap_ssid) = match (dev.state.as_str(), dev.connection.as_deref()) {
@@ -595,7 +636,7 @@ fn resolve_scan_networks(
                 c.networks,
                 Some(c.scanned_at),
                 true,
-                Some("AP 動作中のため、AP 開始前に取得した一覧を表示している".into()),
+                Some("AP 動作中のため、AP 開始前に取得した一覧を表示しています".into()),
             );
         }
         if let Ok(list) = nmcli::scan_wifi_list(&cfg.iface, false)
@@ -608,7 +649,7 @@ fn resolve_scan_networks(
             Vec::new(),
             None,
             true,
-            Some("周辺の一覧を取得できなかった。SSID を手入力して接続できる".into()),
+            Some("周辺の一覧を取得できませんでした。SSID を手入力して接続できます。".into()),
         );
     }
 
@@ -627,9 +668,9 @@ fn resolve_scan_networks(
         Ok(_) | Err(_) if cached.is_some() => {
             let c = cached.unwrap();
             let note = if *mode == WifiMode::Ap {
-                "AP 動作中のため再スキャンできず、AP 開始前に取得した一覧を表示している"
+                "AP 動作中のため再スキャンできず、AP 開始前に取得した一覧を表示しています"
             } else {
-                "新しいスキャンが空だったため、直前に取得した一覧を表示している"
+                "周辺のネットワークが見つからなかったため、直前に取得した一覧を表示しています"
             };
             (c.networks, Some(c.scanned_at), true, Some(note.into()))
         }
@@ -640,7 +681,7 @@ fn resolve_scan_networks(
                 Vec::new(),
                 None,
                 false,
-                Some(format!("Wi-Fi のスキャンに失敗した: {e}")),
+                Some(format!("Wi-Fi のスキャンに失敗しました: {e:#}")),
             )
         }
     }
@@ -686,12 +727,12 @@ pub fn save_wifi_profile(cfg: &WifiConfig, req: &ConnectRequest) -> Result<(Stri
             &req.password,
         ]);
     }
-    nmcli::run_nmcli(&args).context("Wi-Fi 設定の保存に失敗")?;
+    nmcli::run_nmcli(&args).context("Wi-Fi 設定を保存できませんでした")?;
 
     let created = list_saved_wifi()?
         .into_iter()
         .find(|c| c.name == con_name || c.ssid == ssid)
-        .with_context(|| format!("保存した接続 '{ssid}' の UUID が見つからない"))?;
+        .with_context(|| format!("保存した接続「{ssid}」の情報を取得できませんでした"))?;
     Ok((created.uuid, ssid))
 }
 
@@ -715,7 +756,7 @@ fn reuse_wifi_profile(
             "802-11-wireless-security.psk",
             &req.password,
         ])
-        .context("保存済み Wi-Fi 設定の更新に失敗")?;
+        .context("保存済みの Wi-Fi 設定を更新できませんでした")?;
     }
     Ok((existing.uuid, existing.ssid))
 }
@@ -752,7 +793,7 @@ pub fn lookup_saved_wifi(cfg: &WifiConfig, uuid: &str) -> Result<(String, String
     let target = list_saved_wifi()?
         .into_iter()
         .find(|c| c.uuid == uuid)
-        .with_context(|| format!("保存済み Wi-Fi（{uuid}）が見つからない"))?;
+        .with_context(|| format!("保存済みの Wi-Fi 設定が見つかりません（{uuid}）"))?;
     Ok((target.uuid, target.ssid))
 }
 
@@ -764,9 +805,10 @@ pub fn delete_saved_wifi(cfg: &WifiConfig, uuid: &str) -> Result<()> {
     nmcli::check_nm_available(&cfg.iface).map_err(anyhow::Error::msg)?;
     let saved = list_saved_wifi()?;
     if !saved.iter().any(|c| c.uuid == uuid) {
-        bail!("指定した Wi-Fi 設定が見つからないか、削除できない項目である");
+        bail!("指定した Wi-Fi 設定が見つからないか、削除できません");
     }
-    nmcli::run_nmcli(&["connection", "delete", "uuid", uuid]).context("Wi-Fi 設定の削除に失敗")?;
+    nmcli::run_nmcli(&["connection", "delete", "uuid", uuid])
+        .context("Wi-Fi 設定を削除できませんでした")?;
     Ok(())
 }
 
@@ -804,7 +846,7 @@ pub async fn switch_to_profile_after_reply(
                 tracing::info!("Wi-Fi '{ssid}' に接続した");
             }
             Err(e) => {
-                let reason = friendly_connect_error(&e.to_string());
+                let reason = friendly_connect_error(&format!("{e:#}"));
                 tracing::warn!("Wi-Fi '{ssid}' に接続できなかった: {reason}");
                 if let Err(save_err) = save_error_info(&cfg.run_dir, &ssid, &reason) {
                     tracing::error!("接続失敗理由の保存に失敗: {save_err:#}");
@@ -837,7 +879,7 @@ mod tests {
         assert!(cfg.try_switch_lock().is_none());
         assert_eq!(
             request_manual_ap(&cfg).unwrap_err().to_string(),
-            "Wi-Fi の切り替え中"
+            "Wi-Fi を切り替え中です"
         );
         assert!(!dir.join(MANUAL_AP_FILE).exists());
         let (ts, _): (u64, String) = read_json_opt(&dir, SWITCHING_FILE).unwrap();
@@ -848,15 +890,71 @@ mod tests {
         mark_manual_ap(&dir).unwrap();
         assert!(dir.join(MANUAL_AP_FILE).exists());
         let client = save_error_info(&dir, "Home", "認証失敗").unwrap();
-        save_error_file(&dir, AP_ERROR_FILE, "AP", "AP 起動失敗").unwrap();
-        assert_eq!(display_error(&dir).unwrap().reason, "認証失敗。AP 起動失敗");
+        assert_eq!(client.kind, WifiErrorKind::Client);
+        save_ap_error_info(&dir, "vertfx-ABCD", "Connection activation failed").unwrap();
+        let combined = display_error(&dir).unwrap();
+        assert_eq!(combined.kind, WifiErrorKind::Client);
+        assert_eq!(
+            combined.reason,
+            "認証失敗。AP を起動できませんでした: Connection activation failed"
+        );
         assert_eq!(load_error_info(&dir), Some(client.clone()));
         clear_ap_error(&dir);
         assert_eq!(display_error(&dir), Some(client));
+        clear_error_info(&dir);
+        save_ap_error_info(&dir, "vertfx-ABCD", "Connection activation failed").unwrap();
+        let ap_only = display_error(&dir).unwrap();
+        assert_eq!(ap_only.kind, WifiErrorKind::Ap);
+        assert_eq!(ap_only.ssid, "vertfx-ABCD");
+        assert_eq!(ap_only.reason, "Connection activation failed");
         cancel_manual_ap(&cfg).unwrap();
         assert!(!dir.join(MANUAL_AP_FILE).exists());
         clear_error_info(&dir);
         fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn wifi_errors_wrap_os_and_nmcli_messages_in_japanese() {
+        let missing_dir =
+            std::env::temp_dir().join(format!("vertfx-wifi-missing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&missing_dir);
+        let lock_err = lock_manual_ap(&missing_dir).unwrap_err();
+        let lock_msg = format!("{lock_err:#}");
+        assert!(
+            lock_msg.starts_with("AP モードの切り替え準備に失敗しました:"),
+            "{lock_msg}"
+        );
+        assert!(
+            lock_msg.contains("os error") || lock_msg.contains("No such"),
+            "{lock_msg}"
+        );
+
+        let file_as_dir =
+            std::env::temp_dir().join(format!("vertfx-wifi-notdir-{}", std::process::id()));
+        fs::write(&file_as_dir, b"x").unwrap();
+        let cfg = WifiConfig {
+            run_dir: file_as_dir.clone(),
+            ..WifiConfig::default()
+        };
+        let switch_err = begin_switch(&cfg, "Home").unwrap_err();
+        let switch_msg = format!("{switch_err:#}");
+        assert!(
+            switch_msg.starts_with("Wi-Fi の切り替えを開始できませんでした:"),
+            "{switch_msg}"
+        );
+        let _ = fs::remove_file(&file_as_dir);
+
+        let list_err =
+            list_saved_wifi_with(|_| bail!("Error: NetworkManager is not running")).unwrap_err();
+        let list_msg = format!("{list_err:#}");
+        assert!(
+            list_msg.starts_with("保存済みの Wi-Fi 一覧を取得できませんでした:"),
+            "{list_msg}"
+        );
+        assert!(
+            list_msg.contains("NetworkManager is not running"),
+            "{list_msg}"
+        );
     }
 
     #[test]
@@ -953,7 +1051,7 @@ mod tests {
         );
         assert!(
             friendly_connect_error("Error: No network with SSID 'Foo' found.")
-                .contains("見つからなかった")
+                .contains("見つかりませんでした")
         );
         assert!(friendly_connect_error("Timeout 25 sec expired.").contains("タイムアウト"));
     }

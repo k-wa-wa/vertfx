@@ -16,6 +16,7 @@ import {
 import { ArrowDown, ArrowUp, Copy, Pencil, Plus, Sliders, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { Connection, LiveState, PatchSummary, Song } from "./api";
+import { useT } from "./i18n/t";
 import { ListDetail } from "./ListDetail";
 import { getSceneColor } from "./liveColors";
 
@@ -29,6 +30,7 @@ interface Props {
 }
 
 export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Props) {
+  const t = useT();
   const [tab, setTab] = useState<TabKind>(live.position.song_id ? "setlist" : "patches");
   const [editSongId, setEditSongId] = useState<string | null>(null);
   const [editPatchId, setEditPatchId] = useState<string | null>(null);
@@ -118,7 +120,7 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
       <Stack gap="md">
         <div className="live-edit-row">
           <TextField
-            label="曲名"
+            label={t("patchSetlist.song.nameLabel")}
             value={songNameDraft}
             onChange={(e) => setSongNameDraft(e.target.value)}
           />
@@ -133,12 +135,12 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
               })
             }
           >
-            保存
+            {t("patchSetlist.action.saveLabel")}
           </Button>
         </div>
 
         <SelectField
-          label="使うパッチ"
+          label={t("patchSetlist.song.patchLabel")}
           value={editingSong.patch_id}
           onChange={(e) =>
             onSend({
@@ -150,14 +152,17 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
         >
           {live.patches.map((p) => (
             <option key={p.id} value={p.id}>
-              {p.name}（{p.scenes.length} シーン）
+              {t("patchSetlist.song.patchOptionLabel", {
+                name: p.name,
+                count: String(p.scenes.length),
+              })}
             </option>
           ))}
         </SelectField>
 
         <ListSection
-          title="シーンの流れ"
-          footer="同じシーンを何度でも追加できる。演奏時は左（上）から順に進む。"
+          title={t("patchSetlist.song.flowTitle")}
+          footer={t("patchSetlist.song.flowNote")}
         >
           {editingSong.flow.map((sid, idx) => {
             const p = patchMap.get(editingSong.patch_id);
@@ -176,19 +181,19 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
                 end={
                   <div className="live-row-actions">
                     <IconButton
-                      label="上へ"
+                      label={t("patchSetlist.action.moveUpAriaLabel")}
                       icon={<ArrowUp size={15} aria-hidden="true" />}
                       disabled={idx === 0}
                       onClick={() => moveFlowStep(editingSong, idx, -1)}
                     />
                     <IconButton
-                      label="下へ"
+                      label={t("patchSetlist.action.moveDownAriaLabel")}
                       icon={<ArrowDown size={15} aria-hidden="true" />}
                       disabled={idx === editingSong.flow.length - 1}
                       onClick={() => moveFlowStep(editingSong, idx, 1)}
                     />
                     <IconButton
-                      label="流れから外す"
+                      label={t("patchSetlist.song.removeFlowStepAriaLabel")}
                       icon={<X size={15} aria-hidden="true" />}
                       disabled={editingSong.flow.length <= 1}
                       onClick={() => removeFlowStep(editingSong, idx)}
@@ -201,7 +206,7 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
         </ListSection>
 
         <div className="live-flow-add-box">
-          <div className="live-edit-caption">流れにシーンを追加</div>
+          <div className="live-edit-caption">{t("patchSetlist.song.addFlowStepTitle")}</div>
           <div className="live-flow-scene-buttons">
             {(patchMap.get(editingSong.patch_id)?.scenes ?? []).map((sc) => {
               const c = getSceneColor(sc.color);
@@ -213,7 +218,7 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
                   onClick={() => appendFlowStep(editingSong, sc.id)}
                 >
                   <span className="scene-chip-dot" style={{ backgroundColor: c.hex }} />
-                  <span>＋ {sc.name}</span>
+                  <span>{t("patchSetlist.song.addFlowStepButtonLabel", { name: sc.name })}</span>
                 </button>
               );
             })}
@@ -229,7 +234,7 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
             }}
           >
             <Trash2 size={15} aria-hidden="true" />
-            <span>この曲を削除</span>
+            <span>{t("patchSetlist.song.deleteLabel")}</span>
           </Button>
         </div>
       </Stack>
@@ -239,7 +244,7 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
       <Stack gap="md">
         <div className="live-edit-row">
           <TextField
-            label="パッチ名"
+            label={t("patchSetlist.patch.nameLabel")}
             value={patchNameDraft}
             onChange={(e) => setPatchNameDraft(e.target.value)}
           />
@@ -254,14 +259,14 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
               })
             }
           >
-            保存
+            {t("patchSetlist.action.saveLabel")}
           </Button>
         </div>
 
-        <ListSection title="操作">
+        <ListSection title={t("patchSetlist.patch.actionsTitle")}>
           <ListItem
-            title="複製して新しいパッチを作る"
-            subtitle="配線と全シーンをコピーして開く"
+            title={t("patchSetlist.patch.duplicateTitle")}
+            subtitle={t("patchSetlist.patch.duplicateSubtitle")}
             start={<Copy size={16} aria-hidden="true" />}
             chevron
             onClick={() => {
@@ -270,8 +275,8 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
             }}
           />
           <ListItem
-            title="このパッチの MIDI 上書き"
-            subtitle="決めたシーンへ移動や機材の ON/OFF を割り当てる"
+            title={t("patchSetlist.patch.midiOverrideTitle")}
+            subtitle={t("patchSetlist.patch.midiOverrideSubtitle")}
             start={<Sliders size={16} aria-hidden="true" />}
             chevron
             onClick={() => {
@@ -289,7 +294,9 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
             <Stack gap="sm">
               {confirming && (
                 <Alert tone="warn">
-                  このパッチは曲（{usedSongs.map((s) => s.name).join("・")}）で使われている。削除するとこれらの曲も一緒に消える。
+                  {t("patchSetlist.patch.deleteConfirmText", {
+                    songs: usedSongs.map((s) => s.name).join("・"),
+                  })}
                 </Alert>
               )}
               <div className="live-edit-danger">
@@ -299,7 +306,7 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
                       variant="secondary"
                       onClick={() => setConfirmDeletePatchId(null)}
                     >
-                      キャンセル
+                      {t("common.action.cancel")}
                     </Button>
                     <Button
                       variant="danger"
@@ -312,7 +319,7 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
                         setEditPatchId(null);
                       }}
                     >
-                      曲ごと削除する
+                      {t("patchSetlist.patch.deleteWithSongsLabel")}
                     </Button>
                   </div>
                 ) : (
@@ -335,8 +342,8 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
                     <Trash2 size={15} aria-hidden="true" />
                     <span>
                       {live.patches.length <= 1
-                        ? "最後のパッチは削除できない"
-                        : "このパッチを削除"}
+                        ? t("patchSetlist.patch.cannotDeleteLastLabel")
+                        : t("patchSetlist.patch.deleteLabel")}
                     </span>
                   </Button>
                 )}
@@ -351,15 +358,15 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
   const modalTitle = editingSong ? (
     <span className="gear-modal-title">
       <BackButton onClick={() => setEditSongId(null)} />
-      <span>曲の編集: {editingSong.name}</span>
+      <span>{t("patchSetlist.song.editTitle", { name: editingSong.name })}</span>
     </span>
   ) : editingPatch ? (
     <span className="gear-modal-title">
       <BackButton onClick={() => setEditPatchId(null)} />
-      <span>パッチの編集: {editingPatch.name}</span>
+      <span>{t("patchSetlist.patch.editTitle", { name: editingPatch.name })}</span>
     </span>
   ) : (
-    "パッチとセットリスト"
+    t("patchSetlist.title")
   );
 
   return (
@@ -368,12 +375,22 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
         {!editingSong && !editingPatch && (
           <div className="live-modal-tabs">
             <Segmented
-              label="切り替え"
+              label={t("patchSetlist.tabs.ariaLabel")}
               value={tab}
               onChange={(v) => setTab(v)}
               options={[
-                { value: "setlist", label: `セットリスト (${orderedSongs.length})` },
-                { value: "patches", label: `パッチ (${live.patches.length})` },
+                {
+                  value: "setlist",
+                  label: t("patchSetlist.tabs.setlistLabel", {
+                    count: String(orderedSongs.length),
+                  }),
+                },
+                {
+                  value: "patches",
+                  label: t("patchSetlist.tabs.patchesLabel", {
+                    count: String(live.patches.length),
+                  }),
+                },
               ]}
             />
           </div>
@@ -385,9 +402,9 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
               {tab === "setlist" ? (
                 <Stack gap="md">
                   {orderedSongs.length === 0 ? (
-                    <EmptyState>セットリストに曲が無い。</EmptyState>
+                    <EmptyState>{t("patchSetlist.setlist.emptyText")}</EmptyState>
                   ) : (
-                    <ListSection title={activeSetlist?.name ?? "セットリスト"}>
+                    <ListSection title={activeSetlist?.name ?? t("patchSetlist.setlist.defaultTitle")}>
                       {orderedSongs.map((s, idx) => {
                         const p = patchMap.get(s.patch_id);
                         const isActive = live.position.song_id === s.id;
@@ -407,27 +424,36 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
                               >
                                 <span className="live-row-select-title">{s.name}</span>
                                 <span className="live-row-select-sub">
-                                  {p?.name ?? s.patch_id} · {s.flow.length} 場面
+                                  {t("patchSetlist.setlist.songSubtitle", {
+                                    patch: p?.name ?? s.patch_id,
+                                    count: String(s.flow.length),
+                                  })}
                                 </span>
                               </button>
                             }
                             end={
                               <div className="live-row-actions">
-                                {isActive && <Chip tone="accent">選択中</Chip>}
+                                {isActive && (
+                                  <Chip tone="accent">
+                                    {t("patchSetlist.setlist.activeChipLabel")}
+                                  </Chip>
+                                )}
                                 <IconButton
-                                  label="上へ"
+                                  label={t("patchSetlist.action.moveUpAriaLabel")}
                                   icon={<ArrowUp size={15} aria-hidden="true" />}
                                   disabled={idx === 0}
                                   onClick={() => moveSongInSetlist(idx, -1)}
                                 />
                                 <IconButton
-                                  label="下へ"
+                                  label={t("patchSetlist.action.moveDownAriaLabel")}
                                   icon={<ArrowDown size={15} aria-hidden="true" />}
                                   disabled={idx === orderedSongs.length - 1}
                                   onClick={() => moveSongInSetlist(idx, 1)}
                                 />
                                 <IconButton
-                                  label={`${s.name} を編集`}
+                                  label={t("patchSetlist.action.editItemAriaLabel", {
+                                    name: s.name,
+                                  })}
                                   icon={<Pencil size={15} aria-hidden="true" />}
                                   onClick={() => openSongEditor(s)}
                                 />
@@ -442,13 +468,13 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
                   {creatingSong ? (
                     <div className="live-create-box">
                       <TextField
-                        label="新しい曲名"
-                        placeholder="例: Encore"
+                        label={t("patchSetlist.song.createNameLabel")}
+                        placeholder={t("patchSetlist.song.createNamePlaceholder")}
                         value={newSongName}
                         onChange={(e) => setNewSongName(e.target.value)}
                       />
                       <SelectField
-                        label="使うパッチ"
+                        label={t("patchSetlist.song.patchLabel")}
                         value={newSongPatchId}
                         onChange={(e) => setNewSongPatchId(e.target.value)}
                       >
@@ -460,7 +486,7 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
                       </SelectField>
                       <div className="live-row-actions">
                         <Button variant="secondary" onClick={() => setCreatingSong(false)}>
-                          キャンセル
+                          {t("common.action.cancel")}
                         </Button>
                         <Button
                           disabled={!newSongName.trim()}
@@ -474,7 +500,7 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
                             setCreatingSong(false);
                           }}
                         >
-                          曲を追加
+                          {t("patchSetlist.song.addLabel")}
                         </Button>
                       </div>
                     </div>
@@ -487,13 +513,13 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
                       }}
                     >
                       <Plus size={16} aria-hidden="true" />
-                      <span>曲を追加</span>
+                      <span>{t("patchSetlist.song.addLabel")}</span>
                     </Button>
                   )}
                 </Stack>
               ) : (
                 <Stack gap="md">
-                  <ListSection title="ボード（パッチ）一覧">
+                  <ListSection title={t("patchSetlist.patches.listTitle")}>
                     {live.patches.map((p) => {
                       const isActive =
                         live.position.patch_id === p.id && !live.position.song_id;
@@ -515,16 +541,29 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
                             >
                               <span className="live-row-select-title">{p.name}</span>
                               <span className="live-row-select-sub">
-                                {p.scenes.length} シーン · {p.nodes.length} 機材
+                                {t("patchSetlist.patches.patchSubtitle", {
+                                  scenes: String(p.scenes.length),
+                                  nodes: String(p.nodes.length),
+                                })}
                               </span>
                             </button>
                           }
                           end={
                             <div className="live-row-actions">
-                              {isActive && <Chip tone="accent">開いている</Chip>}
-                              {isSongUsing && <Chip tone="neutral">曲で使用中</Chip>}
+                              {isActive && (
+                                <Chip tone="accent">
+                                  {t("patchSetlist.patches.activeChipLabel")}
+                                </Chip>
+                              )}
+                              {isSongUsing && (
+                                <Chip tone="neutral">
+                                  {t("patchSetlist.patches.songUsingChipLabel")}
+                                </Chip>
+                              )}
                               <IconButton
-                                label={`${p.name} を編集`}
+                                label={t("patchSetlist.action.editItemAriaLabel", {
+                                  name: p.name,
+                                })}
                                 icon={<Pencil size={15} aria-hidden="true" />}
                                 onClick={() => openPatchEditor(p)}
                               />
@@ -538,14 +577,14 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
                   {creatingPatch ? (
                     <div className="live-create-box">
                       <TextField
-                        label="新しいパッチ名"
-                        placeholder="例: Acoustic Board"
+                        label={t("patchSetlist.patch.createNameLabel")}
+                        placeholder={t("patchSetlist.patch.createNamePlaceholder")}
                         value={newPatchName}
                         onChange={(e) => setNewPatchName(e.target.value)}
                       />
                       <div className="live-row-actions">
                         <Button variant="secondary" onClick={() => setCreatingPatch(false)}>
-                          キャンセル
+                          {t("common.action.cancel")}
                         </Button>
                         <Button
                           disabled={!newPatchName.trim()}
@@ -556,14 +595,14 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
                             onClose();
                           }}
                         >
-                          作成して開く
+                          {t("patchSetlist.patch.createSubmitLabel")}
                         </Button>
                       </div>
                     </div>
                   ) : (
                     <Button variant="secondary" onClick={() => setCreatingPatch(true)}>
                       <Plus size={16} aria-hidden="true" />
-                      <span>新しいパッチを作る</span>
+                      <span>{t("patchSetlist.patch.createButtonLabel")}</span>
                     </Button>
                   )}
                 </Stack>

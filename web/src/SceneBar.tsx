@@ -2,6 +2,7 @@ import { usePrefersReducedMotion } from "@nuage/ui";
 import { ChevronLeft, Plus, Zap } from "lucide-react";
 import { useEffect, useRef, type Ref } from "react";
 import type { LiveState, PatchSummary, SceneSummary, Song } from "./api";
+import { useT } from "./i18n/t";
 import { getSceneColor } from "./liveColors";
 import { useLongPress } from "./useLongPress";
 
@@ -81,6 +82,7 @@ export function SceneBar({
   onEditScene,
   onToggleBoost,
 }: Props) {
+  const t = useT();
   const reducedMotion = usePrefersReducedMotion();
   const activeChipRef = useRef<HTMLButtonElement | null>(null);
   const patch: PatchSummary | undefined = live.patches.find(
@@ -142,14 +144,14 @@ export function SceneBar({
     const canNext = Boolean(nextEntry);
 
     return (
-      <div className="scene-bar is-live" role="region" aria-label="ライブ操作帯">
+      <div className="scene-bar is-live" role="region" aria-label={t("sceneBar.liveRegionAriaLabel")}>
         <div className="live-band-main">
           <button
             type="button"
             className="live-band-nav nui-pressable"
             disabled={!canPrev}
             onClick={() => onStepScene(-1)}
-            aria-label="前のシーン"
+            aria-label={t("sceneBar.prevSceneAriaLabel")}
           >
             <ChevronLeft size={20} aria-hidden="true" />
           </button>
@@ -160,17 +162,26 @@ export function SceneBar({
           >
             <div className="live-band-meta">
               <span className="live-band-kicker">
-                {song ? `${song.name} (${currentIdx + 1}/${entries.length})` : `SCENE ${currentIdx + 1}/${entries.length}`}
+                {song
+                  ? t("sceneBar.songPositionText", {
+                      song: song.name,
+                      current: String(currentIdx + 1),
+                      total: String(entries.length),
+                    })
+                  : t("sceneBar.scenePositionText", {
+                      current: String(currentIdx + 1),
+                      total: String(entries.length),
+                    })}
               </span>
               {live.boost && (
                 <button
                   type="button"
                   className="live-band-boost is-on"
                   onClick={onToggleBoost}
-                  title="ブースト +3 dB を戻す"
+                  title={t("sceneBar.boostResetTitle")}
                 >
                   <Zap size={11} aria-hidden="true" />
-                  <span>+3dB</span>
+                  <span>{t("sceneBar.boostBadgeLabel")}</span>
                 </button>
               )}
             </div>
@@ -180,7 +191,9 @@ export function SceneBar({
                 style={{ backgroundColor: curColor.hex }}
                 aria-hidden="true"
               />
-              <span className="live-band-title">{currentEntry?.scene.name ?? "—"}</span>
+              <span className="live-band-title">
+                {currentEntry?.scene.name ?? t("sceneBar.emptySceneText")}
+              </span>
             </div>
           </div>
 
@@ -191,7 +204,7 @@ export function SceneBar({
             style={nextEntry ? { borderColor: `${nextColor.hex}66` } : undefined}
             onClick={() => onStepScene(1)}
           >
-            <span className="live-band-next-kicker">次のシーン</span>
+            <span className="live-band-next-kicker">{t("sceneBar.nextSceneLabel")}</span>
             <span className="live-band-next-name">
               {nextEntry ? (
                 <>
@@ -203,7 +216,7 @@ export function SceneBar({
                   <span>{nextEntry.scene.name}</span>
                 </>
               ) : (
-                "終端"
+                t("sceneBar.endOfFlowText")
               )}
             </span>
           </button>
@@ -215,15 +228,15 @@ export function SceneBar({
               disabled={!nextSong}
               onClick={() => onStepSong(1)}
             >
-              <span className="live-band-next-kicker">次の曲</span>
+              <span className="live-band-next-kicker">{t("sceneBar.nextSongLabel")}</span>
               <span className="live-band-next-name">
-                {nextSong ? nextSong.name : "最終曲"}
+                {nextSong ? nextSong.name : t("sceneBar.lastSongText")}
               </span>
             </button>
           )}
         </div>
 
-        <div className="live-band-dots" aria-label="シーンの流れ">
+        <div className="live-band-dots" aria-label={t("sceneBar.flowRegionAriaLabel")}>
           {entries.map((e, i) => {
             const c = getSceneColor(e.scene.color);
             const isCur = i === currentIdx;
@@ -252,16 +265,16 @@ export function SceneBar({
   }
 
   return (
-    <div className="scene-bar" role="region" aria-label="シーン切り替え帯">
+    <div className="scene-bar" role="region" aria-label={t("sceneBar.bandRegionAriaLabel")}>
       {live.boost && (
         <button
           type="button"
           className="scene-boost-pill nui-pressable"
           onClick={onToggleBoost}
-          title="音量ブースト +3 dB 中（タップで戻す）"
+          title={t("sceneBar.boostActiveTitle")}
         >
           <Zap size={12} aria-hidden="true" />
-          <span>+3dB</span>
+          <span>{t("sceneBar.boostBadgeLabel")}</span>
         </button>
       )}
       <div className="scene-bar-scroll nui-scroll">
@@ -287,8 +300,8 @@ export function SceneBar({
         type="button"
         className="scene-bar-add nui-pressable"
         onClick={onAddScene}
-        aria-label="今のシーンを複製して追加"
-        title="今のシーンを複製して追加（シーンを長押しで編集）"
+        aria-label={t("sceneBar.addSceneAriaLabel")}
+        title={t("sceneBar.addSceneTitle")}
       >
         <Plus size={16} aria-hidden="true" />
       </button>

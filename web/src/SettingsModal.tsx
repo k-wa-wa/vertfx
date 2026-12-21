@@ -20,6 +20,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   fetchSystemState,
   fetchWifiState,
+  formatApiError,
   requestPoweroff,
   type Catalog,
   type Connection,
@@ -30,6 +31,7 @@ import {
 } from "./api";
 import { DeveloperSettings } from "./DeveloperSettings";
 import { MidiSettings } from "./MidiSettings";
+import { useT, type NoArgMessageId, type TFunction } from "./i18n/t";
 import {
   UpdateSettings,
   formatCurrentVersion,
@@ -38,24 +40,24 @@ import {
 import { ListDetail } from "./ListDetail";
 import { WifiSettings } from "./WifiSettings";
 
-const BUFFER_SIZES: { value: number; label: string }[] = [
-  { value: 32, label: "32（約 0.7ms）" },
-  { value: 64, label: "64（約 1.3ms）" },
-  { value: 128, label: "128（約 2.7ms・既定）" },
-  { value: 256, label: "256（約 5.3ms）" },
-  { value: 512, label: "512（約 10.7ms）" },
-  { value: 0, label: "デバイスの既定" },
+const BUFFER_SIZES: { value: number; labelId: NoArgMessageId }[] = [
+  { value: 32, labelId: "settings.audio.bufferPreset32Label" },
+  { value: 64, labelId: "settings.audio.bufferPreset64Label" },
+  { value: 128, labelId: "settings.audio.bufferPreset128Label" },
+  { value: 256, labelId: "settings.audio.bufferPreset256Label" },
+  { value: 512, labelId: "settings.audio.bufferPreset512Label" },
+  { value: 0, labelId: "settings.audio.bufferDefaultLabel" },
 ];
 
 export type SettingsCategory = "audio" | "midi" | "wifi" | "update" | "developer";
 
-const CATEGORY_TITLES: Record<SettingsCategory, string> = {
-  audio: "オーディオ",
-  midi: "MIDI",
-  wifi: "Wi-Fi",
-  update: "ソフトウェア・アップデート",
-  developer: "開発者設定",
-};
+const CATEGORY_TITLE_IDS = {
+  audio: "settings.categories.audioTitle",
+  midi: "settings.categories.midiTitle",
+  wifi: "settings.categories.wifiTitle",
+  update: "settings.categories.updateTitle",
+  developer: "settings.categories.developerTitle",
+} as const satisfies Record<SettingsCategory, NoArgMessageId>;
 
 interface Props {
   bufferSize: number;
@@ -73,36 +75,49 @@ interface Props {
   onClose: () => void;
 }
 
-function summarizeAudio(bufferSize: number): string {
-  return bufferSize === 0 ? "デバイスの既定" : `${bufferSize} サンプル`;
+function summarizeAudio(bufferSize: number, t: TFunction): string {
+  return bufferSize === 0
+    ? t("settings.audio.bufferDefaultLabel")
+    : t("settings.audio.bufferSamplesText", { samples: String(bufferSize) });
 }
 
-function summarizeMidi(midi: MidiStatus | null | undefined, live: LiveState | null | undefined): string {
-  if (!midi) return "未接続";
-  if (!midi.available) return live?.demo_mode ? "デモ" : "利用不可";
+function summarizeMidi(
+  midi: MidiStatus | null | undefined,
+  live: LiveState | null | undefined,
+  t: TFunction,
+): string {
+  if (!midi) return t("settings.midi.summary.disconnectedText");
+  if (!midi.available) {
+    return live?.demo_mode
+      ? t("settings.midi.summary.demoText")
+      : t("settings.midi.summary.unavailableText");
+  }
   const count = midi.devices.filter((d) => d.connected).length;
-  return count > 0 ? `${count} 台接続中` : "未接続";
+  return count > 0
+    ? t("settings.midi.summary.connectedCountText", { count: String(count) })
+    : t("settings.midi.summary.disconnectedText");
 }
 
 function summarizeWifi(
   wifi: WifiState | null,
   loading: boolean,
   error: string | null,
+  t: TFunction,
 ): string {
   if (!wifi) {
-    if (error) return "取得失敗";
-    return loading ? "読み込み中…" : "未取得";
+    if (error) return t("settings.wifi.summary.fetchFailedText");
+    return t(loading ? "settings.wifi.summary.loadingText" : "settings.wifi.summary.unfetchedText");
   }
-  if (!wifi.available) return "利用不可";
+  if (!wifi.available) return t("settings.wifi.summary.unavailableText");
   switch (wifi.mode) {
     case "ap":
-      return "AP モード";
+      return t("settings.wifi.summary.apModeText");
     case "client":
-      return `接続中（${wifi.active_ssid ?? ""}）`;
+      return t("settings.wifi.summary.connectedText", { ssid: wifi.active_ssid ?? "" });
     case "disconnected":
-      return "未接続";
+      return t("settings.wifi.summary.disconnectedText");
     case "unavailable":
-      return "利用不可";
+      return t("settings.wifi.summary.unavailableText");
   }
 }
 
@@ -122,6 +137,7 @@ export function SettingsModal({
   onSend = () => {},
   onClose,
 }: Props) {
+  const t = useT();
   const exiting = useIsExiting();
   const isWide = useIsWide();
   const [category, setCategory] = useState<SettingsCategory>(initialCategory ?? "audio");
@@ -146,10 +162,12 @@ export function SettingsModal({
       })
       .catch((e) => {
         setSystemError(
-          `システム状態を取得できない: ${e instanceof Error ? e.message : String(e)}`,
+          t("common.systemState.fetchFailed", {
+            detail: formatApiError(e),
+          }),
         );
       });
-  }, [onSystemChange]);
+  }, [onSystemChange, t]);
 
   const reloadWifi = useCallback(async () => {
     setWifiLoading(true);
@@ -159,12 +177,14 @@ export function SettingsModal({
       setWifi(data);
     } catch (e) {
       setWifiError(
-        `Wi-Fi 状態を取得できない: ${e instanceof Error ? e.message : String(e)}`,
+        t("settings.wifi.fetchErrorText", {
+          detail: formatApiError(e),
+        }),
       );
     } finally {
       setWifiLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     loadSystem();
@@ -185,21 +205,21 @@ export function SettingsModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [isWide, exiting, onClose]);
 
-  const audioSummary = summarizeAudio(bufferSize);
-  const midiSummary = summarizeMidi(midi, live);
-  const wifiSummary = summarizeWifi(wifi, wifiLoading, wifiError);
+  const audioSummary = summarizeAudio(bufferSize, t);
+  const midiSummary = summarizeMidi(midi, live, t);
+  const wifiSummary = summarizeWifi(wifi, wifiLoading, wifiError, t);
   const commitSummary = system ? formatCurrentVersion(system) : undefined;
   const poweroffAvailable = Boolean(system?.poweroff?.available);
   const poweroffSubtitle =
     system && !system.poweroff?.available
-      ? (system.poweroff?.unavailable_reason ?? "この環境では利用できない")
+      ? (system.poweroff?.unavailable_reason ?? t("common.unavailable"))
       : undefined;
   const hasRollback = Boolean(system?.update.rollback);
   const hasUpdate = isSystemUpdateAvailable(system);
   const updateChip = hasRollback ? (
-    <Chip tone="warn">要確認</Chip>
+    <Chip tone="warn">{t("settings.update.rollbackChipLabel")}</Chip>
   ) : hasUpdate ? (
-    <Chip tone="accent">更新あり</Chip>
+    <Chip tone="accent">{t("settings.update.availableChipLabel")}</Chip>
   ) : undefined;
 
   const handlePoweroff = async () => {
@@ -211,7 +231,7 @@ export function SettingsModal({
       onSystemChange(res.system);
       setPoweroffOpen(false);
     } catch (e) {
-      setPoweroffError(e instanceof Error ? e.message : String(e));
+      setPoweroffError(formatApiError(e));
     } finally {
       setPoweroffBusy(false);
     }
@@ -226,7 +246,7 @@ export function SettingsModal({
     <Modal
       open={poweroffOpen && !exiting}
       onClose={() => setPoweroffOpen(false)}
-      title="電源を切る？"
+      title={t("settings.poweroff.confirm.title")}
       size="sm"
       elevated
       closeDisabled={poweroffBusy}
@@ -237,7 +257,7 @@ export function SettingsModal({
             disabled={poweroffBusy}
             onClick={() => setPoweroffOpen(false)}
           >
-            キャンセル
+            {t("common.action.cancel")}
           </Button>
           <Button
             variant="danger"
@@ -245,18 +265,16 @@ export function SettingsModal({
             disabled={!poweroffAvailable}
             onClick={() => void handlePoweroff()}
           >
-            電源を切る
+            {t("settings.poweroff.confirm.submitLabel")}
           </Button>
         </>
       }
     >
       <Stack gap="sm">
-        <p className="settings-confirm-text">
-          本体の電源を切る。再び使うときは電源を入れ直す必要がある。
-        </p>
+        <p className="settings-confirm-text">{t("settings.poweroff.confirm.text")}</p>
         {system && !system.poweroff?.available && (
           <Alert tone="warn">
-            {system.poweroff?.unavailable_reason ?? "この環境では電源を切れない"}
+            {system.poweroff?.unavailable_reason ?? t("settings.poweroff.unavailableText")}
           </Alert>
         )}
         {poweroffError && <Alert tone="warn">{poweroffError}</Alert>}
@@ -272,12 +290,12 @@ export function SettingsModal({
         return (
           <div className="settings-stack">
             <ListRadioGroup
-              title="I/F バッファサイズ"
-              footer="小さいほど低遅延、大きいほど安定する。変更時は音声が一瞬途切れ、サーバー全体に反映される。"
+              title={t("settings.audio.bufferSizeTitle")}
+              footer={t("settings.audio.bufferSizeNote")}
             >
               {!hasPreset && (
                 <ListRadioItem
-                  title={`${bufferSize} サンプル`}
+                  title={t("settings.audio.bufferSamplesText", { samples: String(bufferSize) })}
                   value={String(bufferSize)}
                   checked
                   end={<Check size={16} className="settings-check-icon" aria-hidden="true" />}
@@ -289,7 +307,7 @@ export function SettingsModal({
                 return (
                   <ListRadioItem
                     key={o.value}
-                    title={o.label}
+                    title={t(o.labelId)}
                     value={String(o.value)}
                     checked={checked}
                     end={
@@ -354,25 +372,25 @@ export function SettingsModal({
         className="settings-overlay"
         role={exiting ? undefined : "dialog"}
         aria-modal={exiting ? undefined : true}
-        aria-label="設定"
+        aria-label={t("settings.title")}
       >
         <ListDetail
           list={
             <Page
               className="settings-page"
-              title="設定"
+              title={t("settings.title")}
               end={
                 <IconButton
-                  label="閉じる"
+                  label={t("settings.closeAriaLabel")}
                   icon={<X size={18} aria-hidden="true" />}
                   onClick={onClose}
                 />
               }
             >
               <div className="settings-stack">
-                <ListSection title="オーディオ">
+                <ListSection title={t("settings.sections.audioTitle")}>
                   <ListItem
-                    title="I/F バッファサイズ"
+                    title={t("settings.audio.bufferSizeTitle")}
                     end={audioSummary}
                     chevron
                     onClick={() => {
@@ -381,7 +399,7 @@ export function SettingsModal({
                     }}
                   />
                   <ListItem
-                    title="MIDI"
+                    title={t("settings.categories.midiTitle")}
                     end={midiSummary}
                     chevron
                     onClick={() => {
@@ -390,9 +408,9 @@ export function SettingsModal({
                     }}
                   />
                 </ListSection>
-                <ListSection title="ネットワーク">
+                <ListSection title={t("settings.sections.networkTitle")}>
                   <ListItem
-                    title="Wi-Fi"
+                    title={t("settings.categories.wifiTitle")}
                     end={wifiSummary}
                     chevron
                     onClick={() => {
@@ -401,9 +419,9 @@ export function SettingsModal({
                     }}
                   />
                 </ListSection>
-                <ListSection title="本体">
+                <ListSection title={t("settings.sections.systemTitle")}>
                   <ListItem
-                    title="ソフトウェア・アップデート"
+                    title={t("settings.categories.updateTitle")}
                     subtitle={commitSummary}
                     end={updateChip}
                     chevron
@@ -413,7 +431,7 @@ export function SettingsModal({
                     }}
                   />
                   <ListItem
-                    title="開発者設定"
+                    title={t("settings.categories.developerTitle")}
                     chevron
                     onClick={() => {
                       setCategory("developer");
@@ -421,7 +439,7 @@ export function SettingsModal({
                     }}
                   />
                   <ListItem
-                    title="電源を切る"
+                    title={t("settings.poweroff.label")}
                     subtitle={poweroffSubtitle}
                     disabled={!system}
                     onClick={openPoweroffConfirm}
@@ -434,10 +452,10 @@ export function SettingsModal({
             <Page
               className="settings-page"
               start={<BackButton onClick={() => setMobileShowDetail(false)} />}
-              title={CATEGORY_TITLES[category]}
+              title={t(CATEGORY_TITLE_IDS[category])}
               end={
                 <IconButton
-                  label="閉じる"
+                  label={t("settings.closeAriaLabel")}
                   icon={<X size={18} aria-hidden="true" />}
                   onClick={onClose}
                 />
@@ -453,14 +471,14 @@ export function SettingsModal({
   }
 
   return (
-    <Modal open size="lg" onClose={onClose} title="設定">
+    <Modal open size="lg" onClose={onClose} title={t("settings.title")}>
       <div className="settings-split">
         <SplitView
           sidebar={
             <div className="settings-sidebar nui-scroll">
-              <ListSection title="オーディオ">
+              <ListSection title={t("settings.sections.audioTitle")}>
                 <ListItem
-                  title="I/F バッファサイズ"
+                  title={t("settings.audio.bufferSizeTitle")}
                   subtitle={audioSummary}
                   selected={category === "audio"}
                   onClick={() => {
@@ -469,7 +487,7 @@ export function SettingsModal({
                   }}
                 />
                 <ListItem
-                  title="MIDI"
+                  title={t("settings.categories.midiTitle")}
                   subtitle={midiSummary}
                   selected={category === "midi"}
                   onClick={() => {
@@ -478,9 +496,9 @@ export function SettingsModal({
                   }}
                 />
               </ListSection>
-              <ListSection title="ネットワーク">
+              <ListSection title={t("settings.sections.networkTitle")}>
                 <ListItem
-                  title="Wi-Fi"
+                  title={t("settings.categories.wifiTitle")}
                   subtitle={wifiSummary}
                   selected={category === "wifi"}
                   onClick={() => {
@@ -489,9 +507,9 @@ export function SettingsModal({
                   }}
                 />
               </ListSection>
-              <ListSection title="本体">
+              <ListSection title={t("settings.sections.systemTitle")}>
                 <ListItem
-                  title="ソフトウェア・アップデート"
+                  title={t("settings.categories.updateTitle")}
                   subtitle={commitSummary}
                   end={updateChip}
                   selected={category === "update"}
@@ -501,7 +519,7 @@ export function SettingsModal({
                   }}
                 />
                 <ListItem
-                  title="開発者設定"
+                  title={t("settings.categories.developerTitle")}
                   selected={category === "developer"}
                   onClick={() => {
                     setCategory("developer");
@@ -509,7 +527,7 @@ export function SettingsModal({
                   }}
                 />
                 <ListItem
-                  title="電源を切る"
+                  title={t("settings.poweroff.label")}
                   subtitle={poweroffSubtitle}
                   disabled={!system}
                   onClick={openPoweroffConfirm}
@@ -518,7 +536,7 @@ export function SettingsModal({
             </div>
           }
           main={
-            <Page className="settings-page" title={CATEGORY_TITLES[category]}>
+            <Page className="settings-page" title={t(CATEGORY_TITLE_IDS[category])}>
               {renderCategoryContent(category)}
             </Page>
           }

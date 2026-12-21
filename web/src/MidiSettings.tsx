@@ -21,6 +21,7 @@ import type {
   PatchSummary,
 } from "./api";
 import { getGearDisplayName } from "./gearLooks";
+import { useT } from "./i18n/t";
 import { formatMidiAction, formatMidiTrigger } from "./liveColors";
 
 interface Props {
@@ -65,6 +66,7 @@ function decodeAction(val: string): MidiAction | null {
 }
 
 export function MidiSettings({ live, midi, catalog, initialPatchId, onSend }: Props) {
+  const t = useT();
   const [scope, setScope] = useState<"global" | "patch">(initialPatchId ? "patch" : "global");
   const [patchId, setPatchId] = useState<string>(
     initialPatchId ?? live?.position.patch_id ?? live?.patches[0]?.id ?? "",
@@ -100,31 +102,36 @@ export function MidiSettings({ live, midi, catalog, initialPatchId, onSend }: Pr
     <>
       {isPatchScope && (
         <option value="inherit">
-          共通のまま（{formatMidiAction(globalAction, targetPatch)}）
+          {t("midiSettings.action.inheritOptionLabel", {
+            action: formatMidiAction(globalAction, t, targetPatch),
+          })}
         </option>
       )}
-      <option value="none">なし</option>
-      <option value="prev_scene">前のシーン</option>
-      <option value="next_scene">次のシーン</option>
-      <option value="prev_song">前の曲</option>
-      <option value="next_song">次の曲</option>
-      <option value="boost_toggle">音量ブースト (+3 dB)</option>
-      <option value="tap_tempo">タップテンポ</option>
+      <option value="none">{t("midi.action.noneLabel")}</option>
+      <option value="prev_scene">{t("midi.action.prevSceneLabel")}</option>
+      <option value="next_scene">{t("midi.action.nextSceneLabel")}</option>
+      <option value="prev_song">{t("midi.action.prevSongLabel")}</option>
+      <option value="next_song">{t("midi.action.nextSongLabel")}</option>
+      <option value="boost_toggle">{t("midiSettings.action.boostOptionLabel")}</option>
+      <option value="tap_tempo">{t("midi.action.tapTempoLabel")}</option>
       {isPatchScope && targetPatch && (
         <>
-          <optgroup label="決めたシーンへ">
+          <optgroup label={t("midiSettings.action.sceneGroupLabel")}>
             {targetPatch.scenes.map((sc) => (
               <option key={sc.id} value={`select_scene:${sc.id}`}>
-                シーン: {sc.name}
+                {t("midi.action.selectSceneLabel", { name: sc.name })}
               </option>
             ))}
           </optgroup>
-          <optgroup label="機材の ON/OFF 切り替え">
+          <optgroup label={t("midiSettings.action.bypassGroupLabel")}>
             {targetPatch.nodes
               .filter((n) => n.kind !== "switcher" && n.kind !== "output")
               .map((n) => (
                 <option key={n.id} value={`toggle_bypass:${n.id}`}>
-                  ON/OFF: {productName(n.kind)} ({n.id})
+                  {t("midiSettings.action.toggleBypassOptionLabel", {
+                    name: productName(n.kind),
+                    id: n.id,
+                  })}
                 </option>
               ))}
           </optgroup>
@@ -140,21 +147,17 @@ export function MidiSettings({ live, midi, catalog, initialPatchId, onSend }: Pr
       )}
 
       <ListSection
-        title="接続中の MIDI 機器"
+        title={t("midiSettings.devices.title")}
         footer={
           midi?.last_event
-            ? `直近の受信: ${midi.last_event.summary}`
-            : "USB MIDI や Pisound の MIDI 端子をつなぐと自動で接続する（抜けても挿し直すと復帰する）。"
+            ? t("midiSettings.devices.lastEventNote", { summary: midi.last_event.summary })
+            : t("midiSettings.devices.note")
         }
       >
         {!midi || midi.devices.length === 0 ? (
           <ListItem
-            title="つながっている MIDI 機器は無い"
-            subtitle={
-              live?.demo_mode
-                ? "デモモード中のため、画面右上のテストスイッチからも操作できる"
-                : undefined
-            }
+            title={t("midiSettings.devices.emptyTitle")}
+            subtitle={live?.demo_mode ? t("midiSettings.devices.demoSubtitle") : undefined}
           />
         ) : (
           midi.devices.map((d) => (
@@ -163,7 +166,9 @@ export function MidiSettings({ live, midi, catalog, initialPatchId, onSend }: Pr
               title={d.name}
               end={
                 <Chip tone={d.connected ? "success" : "neutral"}>
-                  {d.connected ? "接続中" : "待機中"}
+                  {d.connected
+                    ? t("midiSettings.devices.connectedChipLabel")
+                    : t("midiSettings.devices.standbyChipLabel")}
                 </Chip>
               }
             />
@@ -175,18 +180,18 @@ export function MidiSettings({ live, midi, catalog, initialPatchId, onSend }: Pr
         <Stack gap="md">
           <div className="midi-scope-bar">
             <Segmented
-              label="割り当て範囲"
+              label={t("midiSettings.scope.label")}
               value={scope}
               onChange={(v) => setScope(v)}
               options={[
-                { value: "global", label: "全パッチ共通" },
-                { value: "patch", label: "パッチごと上書き" },
+                { value: "global", label: t("midiSettings.scope.globalLabel") },
+                { value: "patch", label: t("midiSettings.scope.patchLabel") },
               ]}
             />
             {scope === "patch" && live.patches.length > 0 && (
               <SelectField
                 inline
-                label="対象パッチ"
+                label={t("midiSettings.scope.targetPatchLabel")}
                 value={targetPatch?.id ?? ""}
                 onChange={(e) => setPatchId(e.target.value)}
               >
@@ -204,14 +209,14 @@ export function MidiSettings({ live, midi, catalog, initialPatchId, onSend }: Pr
               <div className="midi-learn-banner">
                 <span>
                   {midi.learning_target
-                    ? "再学習中… 割り当てたいスイッチを踏むこと"
-                    : "MIDI ラーン中… 追加したいスイッチを踏むこと"}
+                    ? t("midiSettings.learn.relearnHintText")
+                    : t("midiSettings.learn.addHintText")}
                 </span>
                 <Button
                   variant="secondary"
                   onClick={() => onSend({ t: "midi_learn", on: false })}
                 >
-                  取消
+                  {t("common.action.cancel")}
                 </Button>
               </div>
             </Alert>
@@ -230,7 +235,7 @@ export function MidiSettings({ live, midi, catalog, initialPatchId, onSend }: Pr
                 title={
                   <div className="midi-switch-head">
                     <span>{sw.label}</span>
-                    <Chip tone="neutral">{formatMidiTrigger(sw.trigger)}</Chip>
+                    <Chip tone="neutral">{formatMidiTrigger(sw.trigger, t)}</Chip>
                     <div className="midi-switch-head-actions">
                       <Button
                         variant="secondary"
@@ -243,10 +248,14 @@ export function MidiSettings({ live, midi, catalog, initialPatchId, onSend }: Pr
                         }
                       >
                         <Radio size={13} aria-hidden="true" />
-                        <span>{isLearningThis ? "学習中…" : "番号を学習"}</span>
+                        <span>
+                          {isLearningThis
+                            ? t("midiSettings.switch.learningLabel")
+                            : t("midiSettings.switch.learnLabel")}
+                        </span>
                       </Button>
                       <IconButton
-                        label={`${sw.label} を削除`}
+                        label={t("midiSettings.switch.deleteAriaLabel", { label: sw.label })}
                         icon={<Trash2 size={15} aria-hidden="true" />}
                         onClick={() => onSend({ t: "remove_midi_switch", id: sw.id })}
                       />
@@ -257,7 +266,7 @@ export function MidiSettings({ live, midi, catalog, initialPatchId, onSend }: Pr
                 <div className="midi-switch-fields">
                   <SelectField
                     inline
-                    label="短押し"
+                    label={t("midiSettings.switch.shortLabel")}
                     value={shortVal}
                     onChange={(e) => {
                       const act = decodeAction(e.target.value);
@@ -278,12 +287,12 @@ export function MidiSettings({ live, midi, catalog, initialPatchId, onSend }: Pr
                   </SelectField>
                   {sw.momentary === false ? (
                     <div className="midi-momentary-note">
-                      離した信号を送らない設定のため、長押し (0.5s) は使わない（短押しのみ）
+                      {t("midiSettings.switch.momentaryDisabledNote")}
                     </div>
                   ) : (
                     <SelectField
                       inline
-                      label="長押し (0.5s)"
+                      label={t("midiSettings.switch.longLabel")}
                       value={longVal}
                       onChange={(e) => {
                         const act = decodeAction(e.target.value);
@@ -306,7 +315,7 @@ export function MidiSettings({ live, midi, catalog, initialPatchId, onSend }: Pr
                   {!isPatchScope && (
                     <div className="midi-momentary-row">
                       <Toggle
-                        label="離した信号を送る（長押し 0.5s を使う）"
+                        label={t("midiSettings.switch.momentaryToggleLabel")}
                         checked={sw.momentary !== false}
                         onChange={(checked) =>
                           onSend({ t: "update_midi_switch", id: sw.id, momentary: checked })
@@ -325,7 +334,7 @@ export function MidiSettings({ live, midi, catalog, initialPatchId, onSend }: Pr
               onClick={() => onSend({ t: "midi_learn", on: true, target_switch_id: null })}
             >
               <Plus size={16} aria-hidden="true" />
-              <span>スイッチを追加（踏んで覚える）</span>
+              <span>{t("midiSettings.addSwitchLabel")}</span>
             </Button>
           </div>
         </Stack>

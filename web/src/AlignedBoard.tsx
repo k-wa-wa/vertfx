@@ -3,6 +3,7 @@ import { useContext, useMemo } from "react";
 import type { Cable, Graph, GraphNode, Product } from "./api";
 import { previewRawSize } from "./GearBrowser";
 import { getGearDisplayName } from "./gearLooks";
+import { useT, type TFunction } from "./i18n/t";
 import { NodeLiveContext, PedalBox, ioView } from "./PedalNode";
 import { SwitcherBox } from "./SwitcherNode";
 
@@ -29,7 +30,10 @@ function isSendCable(c: Cable, nodeMap: Map<string, GraphNode>): boolean {
 }
 
 /** 信号の流れ（直列は横、並列やスイッチャーのループは上下の行）に並べる計算 */
-function layoutAligned(graph: Graph): {
+function layoutAligned(
+  graph: Graph,
+  t: TFunction,
+): {
   placed: PlacedNode[];
   maxCol: number;
   unconnected: GraphNode[];
@@ -165,9 +169,9 @@ function layoutAligned(graph: Graph): {
     let tag: string | undefined;
     if (parentNode?.kind === "switcher" && isSendCable(firstParent, nodeMap)) {
       const loopNum = firstParent.from_port?.replace("send", "") ?? "";
-      tag = `LOOP ${loopNum}`;
+      tag = t("switcher.loop.nameText", { index: loopNum });
     } else if (branchIdx > 0) {
-      tag = "並列";
+      tag = t("alignedBoard.lane.parallelLabel");
     } else {
       tag = laneTags.get(pRow);
     }
@@ -200,18 +204,19 @@ function AlignedItem({
   cables: Cable[];
   tag?: string;
 }) {
+  const t = useT();
   const live = useContext(NodeLiveContext);
   const { w, h } = previewRawSize(product);
   const boxSize = 92;
   const scale = Math.min(boxSize / w, boxSize / h);
   const isEffect = node.kind !== "input" && node.kind !== "output";
-  const io = isEffect ? undefined : ioView(node, live);
+  const io = isEffect ? undefined : ioView(node, live, t);
   const label = product
     ? getGearDisplayName(product)
     : node.kind === "input"
-      ? "INPUT"
+      ? t("common.node.inputTitle")
       : node.kind === "output"
-        ? "OUTPUT"
+        ? t("common.node.outputTitle")
         : node.kind;
   const isOff =
     node.kind === "output" && node.port === "browser"
@@ -254,10 +259,15 @@ function AlignedItem({
 }
 
 export function AlignedBoard({ graph, catalogMap }: Props) {
-  const { placed, maxCol, unconnected } = useMemo(() => layoutAligned(graph), [graph]);
+  const t = useT();
+  const { placed, maxCol, unconnected } = useMemo(() => layoutAligned(graph, t), [graph, t]);
 
   return (
-    <div className="aligned-board nui-scroll" role="region" aria-label="整列表示（見る専用）">
+    <div
+      className="aligned-board nui-scroll"
+      role="region"
+      aria-label={t("alignedBoard.regionAriaLabel")}
+    >
       <div className="aligned-inner">
         <div
           className="aligned-grid"
@@ -289,7 +299,7 @@ export function AlignedBoard({ graph, catalogMap }: Props) {
 
         {unconnected.length > 0 && (
           <div className="aligned-lane is-unconnected">
-            <span className="aligned-lane-tag">未接続</span>
+            <span className="aligned-lane-tag">{t("alignedBoard.lane.unconnectedLabel")}</span>
             <div className="aligned-lane-row">
               {unconnected.map((n) => (
                 <AlignedItem

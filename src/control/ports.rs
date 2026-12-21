@@ -21,9 +21,9 @@ pub(super) fn port_value(kind: &str, port: &str) -> Result<i32> {
         return Ok(PORT_DEFAULT);
     }
     let (n, _) = parse_channel(port)
-        .ok_or_else(|| anyhow!("{kind} の port は {default} か ch:<番号>@<デバイス>: {port}"))?;
+        .ok_or_else(|| anyhow!("{kind} のポート指定が正しくありません: {port}"))?;
     if n == 0 || n > MAX_CHANNELS {
-        bail!("チャンネルは 1〜{MAX_CHANNELS}: {port}");
+        bail!("チャンネルは 1〜{MAX_CHANNELS} の範囲で指定してください: {port}");
     }
     Ok(n as i32 - 1)
 }

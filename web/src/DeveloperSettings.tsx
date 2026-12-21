@@ -1,11 +1,15 @@
 import { Alert, Button, ListItem, ListSection, LoadingState, NuageProvider, Toggle } from "@nuage/ui";
 import { ExternalLink } from "lucide-react";
 import { useRef, useState } from "react";
-import { updateDeveloperSettings, type SystemState } from "./api";
+import { formatApiError, updateDeveloperSettings, type SystemState } from "./api";
+import { useT, type NoArgMessageId } from "./i18n/t";
 
-const SCREEN_EXAMPLES = [
+const SCREEN_EXAMPLES: Array<
+  | { title: string; titleId?: undefined; href: string }
+  | { title?: undefined; titleId: NoArgMessageId; href: string }
+> = [
   { title: "Storybook", href: "https://vertfx-demo.wpcapp.net/storybook/" },
-  { title: "画面ギャラリー", href: "https://vertfx-demo.wpcapp.net/gallery/" },
+  { titleId: "developer.examples.galleryTitle", href: "https://vertfx-demo.wpcapp.net/gallery/" },
 ];
 
 interface Props {
@@ -23,6 +27,7 @@ export function DeveloperSettings({
   onRetrySystem,
   onSystemChange,
 }: Props) {
+  const t = useT();
   const saving = useRef(false);
   const [busyKey, setBusyKey] = useState<"metrics" | "ssh_enabled" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -31,12 +36,12 @@ export function DeveloperSettings({
     if (systemError) {
       return (
         <div className="settings-stack">
-          <Alert tone="warn" title="システム状態を取得できない">
+          <Alert tone="warn" title={t("common.systemState.loadErrorTitle")}>
             <div className="settings-alert-stack">
               <p>{systemError}</p>
               <div>
                 <Button size="sm" variant="secondary" onClick={onRetrySystem}>
-                  再試行
+                  {t("common.action.retry")}
                 </Button>
               </div>
             </div>
@@ -44,7 +49,7 @@ export function DeveloperSettings({
         </div>
       );
     }
-    return <LoadingState fill message="システムの状態を読み込んでいる…" />;
+    return <LoadingState fill message={t("common.systemState.loading")} />;
   }
 
   const handlePatch = async (
@@ -60,7 +65,7 @@ export function DeveloperSettings({
       const next = await updateDeveloperSettings(patch);
       onSystemChange(next);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(formatApiError(e));
     } finally {
       window.clearTimeout(timer);
       saving.current = false;
@@ -71,12 +76,12 @@ export function DeveloperSettings({
   return (
     <div className="settings-stack">
       {systemError && (
-        <Alert tone="warn" title="システム状態を取得できない">
+        <Alert tone="warn" title={t("common.systemState.loadErrorTitle")}>
           <div className="settings-alert-stack">
             <p>{systemError}</p>
             <div>
               <Button size="sm" variant="secondary" onClick={onRetrySystem}>
-                再試行
+                {t("common.action.retry")}
               </Button>
             </div>
           </div>
@@ -88,19 +93,19 @@ export function DeveloperSettings({
           <div className="settings-alert-row">
             <span>{error}</span>
             <Button size="sm" variant="ghost" onClick={() => setError(null)}>
-              閉じる
+              {t("common.action.dismiss")}
             </Button>
           </div>
         </Alert>
       )}
 
-      <ListSection title="開発者設定">
+      <ListSection title={t("settings.categories.developerTitle")}>
         <ListItem
-          title="計測表示"
-          subtitle="上部に負荷・リミッター・未収束を表示し、ノード負荷とタップ記録を有効化"
+          title={t("developer.metrics.title")}
+          subtitle={t("developer.metrics.subtitle")}
           end={
             <Toggle
-              label="計測表示"
+              label={t("developer.metrics.title")}
               checked={system.developer.metrics}
               loading={busyKey === "metrics"}
               disabled={busyKey !== null}
@@ -109,15 +114,15 @@ export function DeveloperSettings({
           }
         />
         <ListItem
-          title="SSH を許可"
+          title={t("developer.ssh.title")}
           subtitle={
             system.ssh.available
-              ? "公開鍵認証のみで root への SSH を受け付ける"
-              : (system.ssh.unavailable_reason ?? "この環境では利用できない")
+              ? t("developer.ssh.subtitle")
+              : (system.ssh.unavailable_reason ?? t("common.unavailable"))
           }
           end={
             <Toggle
-              label="SSH を許可"
+              label={t("developer.ssh.title")}
               checked={system.developer.ssh_enabled}
               loading={busyKey === "ssh_enabled"}
               disabled={busyKey !== null || !system.ssh.available}
@@ -128,14 +133,14 @@ export function DeveloperSettings({
       </ListSection>
 
       {!isKiosk && (
-        <ListSection title="画面の見本">
+        <ListSection title={t("developer.examples.title")}>
           <NuageProvider
             renderLink={(props) => <a {...props} target="_blank" rel="noopener noreferrer" />}
           >
-            {SCREEN_EXAMPLES.map(({ title, href }) => (
+            {SCREEN_EXAMPLES.map(({ title, titleId, href }) => (
               <ListItem
                 key={href}
-                title={title}
+                title={titleId ? t(titleId) : title!}
                 href={href}
                 end={<ExternalLink size={16} aria-hidden="true" />}
               />

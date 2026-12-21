@@ -14,7 +14,7 @@ export function createApiHandlers({
   let disconnectedBeforeAp = false;
 
   function busyResponse() {
-    return HttpResponse.json({ error: "Wi-Fi の切り替え中" }, { status: 409 });
+    return HttpResponse.json({ error: "Wi-Fi を切り替え中です" }, { status: 409 });
   }
 
   function switchTo(ssid: string) {
@@ -31,8 +31,9 @@ export function createApiHandlers({
           switching_to: null,
           last_error: {
             ssid,
-            reason: "認証に失敗した",
+            reason: "認証に失敗しました",
             at: Math.floor(Date.now() / 1000),
+            kind: "client",
           },
         };
         return;
@@ -80,13 +81,13 @@ export function createApiHandlers({
     http.post("/api/system/poweroff", () => {
       if (!system.poweroff.available) {
         return HttpResponse.json(
-          { error: system.poweroff.unavailable_reason ?? "この環境では電源を切れない" },
+          { error: system.poweroff.unavailable_reason ?? "この環境では電源を切れません" },
           { status: 501 },
         );
       }
       if (system.poweroff.state === "shutting_down") {
         return HttpResponse.json(
-          { error: "すでに終了処理を実行中である" },
+          { error: "すでに電源を切っています" },
           { status: 409 },
         );
       }
@@ -99,7 +100,7 @@ export function createApiHandlers({
     http.get("/api/wifi", () => {
       if (wifiErrorStatus) {
         return HttpResponse.json(
-          { error: "NetworkManager D-Bus への接続に失敗した" },
+          { error: "NetworkManager D-Bus への接続に失敗しました" },
           { status: wifiErrorStatus },
         );
       }
@@ -155,7 +156,7 @@ export function createApiHandlers({
     http.post("/api/wifi/use", async ({ request }) => {
       const { uuid } = (await request.json()) as { uuid: string };
       const saved = wifi.saved.find((s) => s.uuid === uuid);
-      return saved ? switchTo(saved.ssid) : HttpResponse.json({ error: "設定がない" }, { status: 400 });
+      return saved ? switchTo(saved.ssid) : HttpResponse.json({ error: "設定が見つかりません" }, { status: 400 });
     }),
     http.delete("/api/wifi/connections/:uuid", ({ params }) => {
       const removed = wifi.saved.find((s) => s.uuid === params.uuid);

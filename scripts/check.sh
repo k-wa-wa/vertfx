@@ -17,7 +17,8 @@ cargo clippy --release --workspace --all-targets -- -D warnings
 echo "Rust のテスト（release）を実行する..."
 cargo test --release --workspace
 
-echo "Web UI の型検査を実行する..."
+echo "Web UI の i18n 検査と型検査を実行する..."
+npm --prefix web run i18n:verify
 npm --prefix web run typecheck
 
 echo "Storybook ギャラリーツールのテストを実行する..."

@@ -2,6 +2,7 @@ import { Button, Modal, Stack, TextField } from "@nuage/ui";
 import { ArrowLeft, ArrowRight, Copy, Layers, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { SceneSummary } from "./api";
+import { useT } from "./i18n/t";
 import { SCENE_COLORS } from "./liveColors";
 
 interface Props {
@@ -31,6 +32,7 @@ export function SceneEditModal({
   onDelete,
   onClose,
 }: Props) {
+  const t = useT();
   const [name, setName] = useState(scene.name);
   const [appliedMsg, setAppliedMsg] = useState(false);
 
@@ -42,11 +44,11 @@ export function SceneEditModal({
   };
 
   return (
-    <Modal open size="sm" title={`シーン編集: ${scene.name}`} onClose={onClose}>
+    <Modal open size="sm" title={t("sceneEdit.title", { name: scene.name })} onClose={onClose}>
       <Stack gap="md">
         <div className="scene-edit-name-row">
           <TextField
-            label="シーン名"
+            label={t("sceneEdit.nameLabel")}
             value={name}
             onChange={(e) => setName(e.target.value)}
             onBlur={commitName}
@@ -61,12 +63,12 @@ export function SceneEditModal({
             disabled={!name.trim() || name.trim() === scene.name}
             onClick={commitName}
           >
-            変更
+            {t("sceneEdit.renameLabel")}
           </Button>
         </div>
 
         <div className="scene-edit-group">
-          <div className="scene-edit-label">色</div>
+          <div className="scene-edit-label">{t("sceneEdit.colorLabel")}</div>
           <div className="scene-color-row">
             {SCENE_COLORS.map((c) => (
               <button
@@ -74,7 +76,7 @@ export function SceneEditModal({
                 type="button"
                 className={`scene-color-swatch nui-pressable ${scene.color === c.id ? "is-selected" : ""}`}
                 style={{ backgroundColor: c.hex }}
-                aria-label={c.label}
+                aria-label={t(c.labelId)}
                 aria-pressed={scene.color === c.id}
                 onClick={() => onSetColor(c.id)}
               />
@@ -83,7 +85,9 @@ export function SceneEditModal({
         </div>
 
         <div className="scene-edit-group">
-          <div className="scene-edit-label">{isCurrent ? "順番・コピー" : "順番"}</div>
+          <div className="scene-edit-label">
+            {isCurrent ? t("sceneEdit.orderAndCopyLabel") : t("sceneEdit.orderLabel")}
+          </div>
           <div className="scene-edit-actions">
             <Button
               variant="secondary"
@@ -91,14 +95,14 @@ export function SceneEditModal({
               onClick={() => onMove(-1)}
             >
               <ArrowLeft size={15} aria-hidden="true" />
-              <span>左へ</span>
+              <span>{t("sceneEdit.moveLeftLabel")}</span>
             </Button>
             <Button
               variant="secondary"
               disabled={sceneIndex >= sceneCount - 1}
               onClick={() => onMove(1)}
             >
-              <span>右へ</span>
+              <span>{t("sceneEdit.moveRightLabel")}</span>
               <ArrowRight size={15} aria-hidden="true" />
             </Button>
             {isCurrent && (
@@ -110,7 +114,7 @@ export function SceneEditModal({
                 }}
               >
                 <Copy size={15} aria-hidden="true" />
-                <span>複製して追加</span>
+                <span>{t("sceneEdit.duplicateLabel")}</span>
               </Button>
             )}
           </div>
@@ -126,7 +130,9 @@ export function SceneEditModal({
               }}
             >
               <Layers size={15} aria-hidden="true" />
-              <span>{appliedMsg ? "全シーンに反映した" : "今のつまみ・ON/OFF を全シーンに反映"}</span>
+              <span>
+                {appliedMsg ? t("sceneEdit.appliedAllLabel") : t("sceneEdit.applyAllLabel")}
+              </span>
             </Button>
           </div>
         )}
@@ -141,7 +147,7 @@ export function SceneEditModal({
               }}
             >
               <Trash2 size={15} aria-hidden="true" />
-              <span>このシーンを削除</span>
+              <span>{t("sceneEdit.deleteLabel")}</span>
             </Button>
           </div>
         )}

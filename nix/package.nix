@@ -17,6 +17,7 @@ let
     root = ../.;
     fileset = fs.unions [
       ../web/index.html
+      ../web/nuage-i18n.config.mjs
       ../web/package.json
       ../web/package-lock.json
       ../web/tsconfig.json
@@ -33,7 +34,7 @@ let
     version = "0.1.0";
     src = webSrc;
     sourceRoot = "${webSrc.name}/web";
-    npmDepsHash = "sha256-BpqvY+v6PJQkpzRm6R3fyiMONWTBxtafm2pBe16aDdk=";
+    npmDepsHash = "sha256-1JQ8BAWcdbiXdcRUrmFQ7xvMUIBkcr0/cFdYDEybA+w=";
     npmBuildScript = "build";
 
     installPhase = ''

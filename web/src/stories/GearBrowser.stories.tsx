@@ -66,7 +66,7 @@ export const SearchEmpty: Story = {
     const body = within(document.body);
     const search = await body.findByPlaceholderText("名前や種類で検索…");
     await userEvent.type(search, "存在しないエフェクター");
-    await body.findByText("一致する機材がない。");
+    await body.findByText("一致する機材がありません");
   },
 };
 

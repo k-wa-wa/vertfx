@@ -29,9 +29,8 @@ pub(super) fn report_stream_error(e: &cpal::Error, side: &str, epoch: u64, fail_
             tracing::info!("{side}デバイスの経路が変わった: {e}");
         }
         _ => {
-            let msg = format!("{side}ストリームのエラー: {e}");
-            tracing::warn!("{msg}");
-            let _ = fail_tx.try_send((epoch, msg));
+            tracing::warn!("{side}ストリームのエラー: {e}");
+            let _ = fail_tx.try_send((epoch, format!("{side}デバイスでエラーが発生しました: {e}")));
         }
     }
 }

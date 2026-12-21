@@ -315,7 +315,7 @@ export const MissingAndSelectedCable: Story = {
     initialState: makeServerState({
       graph: GRAPH_WITH_MISSING,
       interface: "none",
-      interface_error: "デバイスが見つからない",
+      interface_error: "デバイスが見つかりません",
       devices: MOCK_DEVICES,
     }),
     initialGraph: GRAPH_WITH_MISSING,
@@ -327,7 +327,7 @@ export const MissingAndSelectedCable: Story = {
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await canvas.findByText("見つからない");
+    await canvas.findByText("見つかりません");
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const edge = canvasElement.querySelector(".react-flow__edge-interaction");
     if (edge instanceof SVGElement || edge instanceof HTMLElement) {
@@ -832,7 +832,7 @@ export const UpdateRunningLock: Story = {
     await waitFor(() => {
       expect(lock).toBeVisible();
       expect(
-        within(lock).getByText("新しい世代を取得して切り替えている…"),
+        within(lock).getByText("新しいバージョンを適用しています…"),
       ).toBeVisible();
     });
     await expect(canvasElement.querySelector(".app-shell")).toHaveAttribute("inert");
@@ -855,7 +855,7 @@ export const UpdateRebootingLock: Story = {
     await waitFor(() => {
       expect(lock).toBeVisible();
       expect(
-        within(lock).getByText("再起動を実行した。新しい世代の応答を待っている…"),
+        within(lock).getByText("更新を反映するため再起動しています…"),
       ).toBeVisible();
     });
   },
@@ -923,14 +923,14 @@ export const PoweroffUserFlow: Story = {
 
     // 1. キャンセルでは終了要求を送らず、ロックも出ない
     await userEvent.click(await within(settings).findByRole("button", { name: "電源を切る" }));
-    const confirmCancel = within(await body.findByRole("dialog", { name: "電源を切る？" }));
+    const confirmCancel = within(await body.findByRole("dialog", { name: "電源を切りますか？" }));
     await userEvent.click(confirmCancel.getByRole("button", { name: "キャンセル" }));
-    await waitFor(() => expect(body.queryByRole("dialog", { name: "電源を切る？" })).toBeNull());
+    await waitFor(() => expect(body.queryByRole("dialog", { name: "電源を切りますか？" })).toBeNull());
     await expect(body.queryByRole("dialog", { name: "終了中…" })).toBeNull();
 
     // 2. もう一度開いて「電源を切る」を実行すると終了中オーバーレイへ移り、フォーカスと Escape を捕捉する
     await userEvent.click(await within(settings).findByRole("button", { name: "電源を切る" }));
-    const confirmRun = within(await body.findByRole("dialog", { name: "電源を切る？" }));
+    const confirmRun = within(await body.findByRole("dialog", { name: "電源を切りますか？" }));
     await userEvent.click(confirmRun.getByRole("button", { name: "電源を切る" }));
 
     const overlay = await body.findByRole("dialog", { name: "終了中…" });
@@ -993,7 +993,7 @@ export const UpdateLockWhileSettingsOpen: Story = {
     const settings = await body.findByRole("dialog", { name: "設定" });
 
     await userEvent.click(
-      await within(settings).findByRole("button", { name: /ソフトウェア・アップデート/ }),
+      await within(settings).findByRole("button", { name: /ソフトウェア更新/ }),
     );
     const version = await within(settings).findByRole("button", { name: /master/ });
     await waitFor(() => expect(version).toBeEnabled());
@@ -1018,7 +1018,7 @@ export const UpdateLockWhileSettingsOpen: Story = {
       timeout: 4000,
     });
     await expect(
-      await within(settings).findByText("更新に失敗した（現在の環境のまま動作を続ける）"),
+      await within(settings).findByText("更新に失敗しました（現在の状態のまま動作します）"),
     ).toBeVisible();
   },
 };
@@ -1052,7 +1052,7 @@ export const LegacySystemResponseUnlocks: Story = {
     const settings = await body.findByRole("dialog", { name: "設定" });
     await waitFor(() => {
       expect(
-        within(settings).getByText(/このバージョンでは電源を切る機能に対応していない/),
+        within(settings).getByText(/このバージョンでは電源を切る機能に対応していません/),
       ).toBeVisible();
     });
   },

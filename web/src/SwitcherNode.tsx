@@ -2,6 +2,7 @@ import { memo, useContext } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import type { GraphNode, Product } from "./api";
 import { ConnectGuideContext, type PedalFlowNode, type PedalNodeData } from "./PedalNode";
+import { useT } from "./i18n/t";
 import { useLongPress } from "./useLongPress";
 import "./switcher.css";
 
@@ -48,6 +49,7 @@ export function SwitcherBox({
   preview = false,
   isConnectable = true,
 }: SwitcherBoxProps) {
+  const t = useT();
   const pointerHandlers = useLongPress(onLongPress && (() => onLongPress(node.id)));
 
   return (
@@ -63,7 +65,7 @@ export function SwitcherBox({
             position={Position.Left}
             isConnectable={isConnectable}
             className={`pedal-handle pedal-handle-in ${handleClass?.("in", "target") ?? ""}`}
-            aria-label="IN"
+            aria-label={t("switcher.handle.inAriaLabel")}
           />
           <Handle
             id="out"
@@ -71,7 +73,7 @@ export function SwitcherBox({
             position={Position.Right}
             isConnectable={isConnectable}
             className={`pedal-handle pedal-handle-out ${handleClass?.("out", "source") ?? ""}`}
-            aria-label="OUT"
+            aria-label={t("switcher.handle.outAriaLabel")}
           />
           {Array.from({ length: LOOPS }, (_, l) => (
             <span key={l}>
@@ -82,7 +84,7 @@ export function SwitcherBox({
                 isConnectable={isConnectable}
                 className={`pedal-handle switcher-jack ${handleClass?.(`send${l + 1}`, "source") ?? ""}`}
                 style={{ left: jackLeft(l, false) }}
-                aria-label={`ループ ${l + 1} の SEND`}
+                aria-label={t("switcher.handle.sendAriaLabel", { index: String(l + 1) })}
               />
               <Handle
                 id={`ret${l + 1}`}
@@ -91,7 +93,7 @@ export function SwitcherBox({
                 isConnectable={isConnectable}
                 className={`pedal-handle switcher-jack ${handleClass?.(`ret${l + 1}`, "target") ?? ""}`}
                 style={{ left: jackLeft(l, true) }}
-                aria-label={`ループ ${l + 1} の RETURN`}
+                aria-label={t("switcher.handle.returnAriaLabel", { index: String(l + 1) })}
               />
             </span>
           ))}
@@ -121,9 +123,13 @@ export function SwitcherBox({
           return (
             <div key={l} className={`switcher-loop ${on ? "on" : ""}`}>
               <span className="switcher-led" />
-              <span className="switcher-loop-name">LOOP {l + 1}</span>
+              <span className="switcher-loop-name">
+                {t("switcher.loop.nameText", { index: String(l + 1) })}
+              </span>
               {/* 出し入れせず、いつも置いておく（iOS でタップが効かなくなるのを防ぐ） */}
-              <span className={`switcher-open ${open ? "show" : ""}`}>RETURN 未接続</span>
+              <span className={`switcher-open ${open ? "show" : ""}`}>
+                {t("switcher.loop.returnOpenText")}
+              </span>
               {!onParam ? (
                 <div className="switcher-foot" aria-hidden="true">
                   <span className="switcher-foot-cap" />
@@ -132,7 +138,10 @@ export function SwitcherBox({
                 <button
                   type="button"
                   className="switcher-foot"
-                  aria-label={`ループ ${l + 1} を${on ? "切る" : "入れる"}`}
+                  aria-label={t(
+                    on ? "switcher.loop.turnOffAriaLabel" : "switcher.loop.turnOnAriaLabel",
+                    { index: String(l + 1) },
+                  )}
                   aria-pressed={on}
                   onClick={(e) => {
                     e.stopPropagation();

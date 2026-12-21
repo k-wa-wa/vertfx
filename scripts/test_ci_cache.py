@@ -344,14 +344,16 @@ class CleanupCacheTest(unittest.TestCase):
 
         assets = [
             make_asset(1, "nix-cache-info", timedelta(days=10)),
-            # master: 最新 3 件は 2 日前でも保持、4 件目は 2 日前なので削除
+            # master: 最新 3 件は古くても保持、4 件目は 1 日以上前なので削除
             make_asset(2, "channel-master-4444444.json", timedelta(hours=1)),
             make_asset(3, "channel-master-3333333.json", timedelta(days=2)),
             make_asset(4, "channel-master-2222222.json", timedelta(days=3)),
             make_asset(5, "channel-master-1111111.json", timedelta(days=4)),
-            # 開いている PR #43: 最新 1 件は保持、2 日前の古い方は削除
+            # 開いている PR #43: 最新 1 件は 2 日前でも保持
             make_asset(6, "channel-pr-43-bbbbbbb.json", timedelta(days=2)),
-            make_asset(7, "channel-pr-43-aaaaaaa.json", timedelta(days=3)),
+            # 開いている PR #44: 最新 1 件だけ保持し、古い方は直近でも削除
+            make_asset(7, "channel-pr-44-bbbbbbb.json", timedelta(minutes=5)),
+            make_asset(17, "channel-pr-44-aaaaaaa.json", timedelta(minutes=20)),
             # 閉じた PR #42: 1 時間前でも即削除
             make_asset(8, "channel-pr-42-ccccccc.json", timedelta(hours=1)),
             # 到達可能なストアパス（2 日前でも保持）
@@ -359,12 +361,12 @@ class CleanupCacheTest(unittest.TestCase):
             make_asset(10, "top4.nar.zst", timedelta(days=2)),
             make_asset(11, "pr43.narinfo", timedelta(days=2)),
             make_asset(12, "pr43.nar.zst", timedelta(days=2)),
-            # 未参照だが 1 日以内（保持）
-            make_asset(13, "recent-unref.narinfo", timedelta(hours=2)),
-            make_asset(14, "recent-unref.nar.zst", timedelta(hours=2)),
-            # 未参照かつ 1 日以上前（削除）
-            make_asset(15, "old-unref.narinfo", timedelta(days=2)),
-            make_asset(16, "old-unref.nar.zst", timedelta(days=2)),
+            # 未参照だが 1 時間以内（別のブランチがアップロード中かもしれないので保持）
+            make_asset(13, "recent-unref.narinfo", timedelta(minutes=50)),
+            make_asset(14, "recent-unref.nar.zst", timedelta(minutes=50)),
+            # 未参照かつ 1 時間以上前（削除）
+            make_asset(15, "old-unref.narinfo", timedelta(minutes=70)),
+            make_asset(16, "old-unref.nar.zst", timedelta(minutes=70)),
         ]
 
         downloads = {
@@ -380,6 +382,9 @@ class CleanupCacheTest(unittest.TestCase):
             "https://example.test/channel-pr-43-bbbbbbb.json": json.dumps(
                 {"toplevel": "/nix/store/pr43-x"}
             ),
+            "https://example.test/channel-pr-44-bbbbbbb.json": json.dumps(
+                {"toplevel": "/nix/store/pr43-x"}
+            ),
             "https://example.test/top4.narinfo": "URL: top4.nar.zst\nReferences:\n",
             "https://example.test/pr43.narinfo": "URL: pr43.nar.zst\nReferences:\n",
             "https://example.test/recent-unref.narinfo": "URL: recent-unref.nar.zst\nReferences:\n",
@@ -392,7 +397,7 @@ class CleanupCacheTest(unittest.TestCase):
             if "/assets" in path:
                 return assets
             if "/pulls" in path:
-                return [{"number": 43}]
+                return [{"number": 43}, {"number": 44}]
             raise AssertionError(f"unexpected path: {path}")
 
         rel_ok = subprocess.CompletedProcess(["gh"], 0, stdout=json.dumps({"id": 999}), stderr="")
@@ -414,7 +419,7 @@ class CleanupCacheTest(unittest.TestCase):
             set(deleted),
             {
                 "channel-master-1111111.json",
-                "channel-pr-43-aaaaaaa.json",
+                "channel-pr-44-aaaaaaa.json",
                 "channel-pr-42-ccccccc.json",
                 "old-unref.narinfo",
                 "old-unref.nar.zst",

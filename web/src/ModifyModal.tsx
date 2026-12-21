@@ -1,6 +1,7 @@
 import { Alert, Button, Card, Chip, Modal, usePrefersReducedMotion, type Tone } from "@nuage/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { GraphNode, ParamSpec, Product } from "./api";
+import { useT } from "./i18n/t";
 import { ParamSlider } from "./ParamSlider";
 import { partitionPresets, presetMatches } from "./params";
 import {
@@ -45,6 +46,7 @@ export function ModifyModal({
   onDraggingParam,
   onApplyPreset,
 }: Props) {
+  const t = useT();
   const reducedMotion = usePrefersReducedMotion();
   const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -149,16 +151,16 @@ export function ModifyModal({
 
   const modalTitle = (
     <span className="mod-modal-title">
-      <span>
-        {product.name} 回路図
-      </span>
-      {modCount > 0 && <Chip tone="blocked">MOD {modCount}</Chip>}
+      <span>{t("modifyModal.title", { name: product.name })}</span>
+      {modCount > 0 && (
+        <Chip tone="blocked">{t("common.modBadge", { count: String(modCount) })}</Chip>
+      )}
     </span>
   );
 
   const modalFooter = canModify ? (
     <Button variant="secondary" disabled={modCount === 0} onClick={resetAll}>
-      すべて純正に戻す
+      {t("modifyModal.resetAllLabel")}
     </Button>
   ) : undefined;
 
@@ -168,7 +170,7 @@ export function ModifyModal({
       size="lg"
       onClose={onClose}
       title={modalTitle}
-      closeLabel="回路図を閉じる"
+      closeLabel={t("modifyModal.closeAriaLabel")}
       footer={modalFooter}
     >
       <div className="mod-schematic-layout">
@@ -187,17 +189,17 @@ export function ModifyModal({
             <div className="mod-legend">
               <span className="mod-legend-item">
                 <span className="mod-legend-dot stock" />
-                交換可（純正）
+                {t("modifyModal.legend.stockLabel")}
               </span>
               <span className="mod-legend-item">
                 <span className="mod-legend-dot changed" />
-                改造済み
+                {t("modifyModal.legend.changedLabel")}
               </span>
             </div>
           )}
           {groupPresets.length > 0 && (
             <div className="mod-part-section mod-group-presets">
-              <div className="section-caption">回路ごと替える</div>
+              <div className="section-caption">{t("modifyModal.groupPresetsTitle")}</div>
               <div className="mod-chips">
                 {groupPresets.map((preset) => (
                   <Button
@@ -250,14 +252,14 @@ export function ModifyModal({
                 <p className="mod-part-desc">{selectedPart.description}</p>
 
                 {selectedPart.basis && (
-                  <Alert tone="neutral" title="根拠">
+                  <Alert tone="neutral" title={t("modifyModal.part.basisTitle")}>
                     {selectedPart.basis}
                   </Alert>
                 )}
 
                 {selectedPartPresets.length > 0 && (
                   <div className="mod-part-section">
-                    <div className="section-caption">パーツの候補</div>
+                    <div className="section-caption">{t("modifyModal.part.presetsTitle")}</div>
                     <div className="mod-chips">
                       {selectedPartPresets.map((preset) => (
                         <Button
@@ -279,7 +281,7 @@ export function ModifyModal({
 
                 {selectedPartSpecs.length > 0 && (
                   <div className="mod-part-section">
-                    <div className="section-caption">細かい調整</div>
+                    <div className="section-caption">{t("modifyModal.part.slidersTitle")}</div>
                     <div className="mod-sliders">
                       {selectedPartSpecs.map((p) => (
                         <ParamSlider
@@ -303,7 +305,7 @@ export function ModifyModal({
                       disabled={!modifiedParts[selectedPart.id]}
                       onClick={resetSelectedPart}
                     >
-                      このパーツを純正に戻す
+                      {t("modifyModal.part.resetLabel")}
                     </Button>
                   </div>
                 )}

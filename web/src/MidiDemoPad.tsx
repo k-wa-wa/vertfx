@@ -1,6 +1,7 @@
 import { Footprints, X } from "lucide-react";
 import { useState } from "react";
 import type { Connection, LiveState, MidiSwitch } from "./api";
+import { useT } from "./i18n/t";
 import { formatMidiAction, formatMidiTrigger } from "./liveColors";
 
 interface Props {
@@ -10,6 +11,7 @@ interface Props {
 
 /** `VERTFX_LIVE_DEMO=1` 時に画面隅から開閉できる 4 つの擬似 MIDI スイッチ */
 export function MidiDemoPad({ live, onSend }: Props) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [pressed, setPressed] = useState<Set<number>>(() => new Set());
   const activePatch = live.patches.find((p) => p.id === live.position.patch_id);
@@ -24,9 +26,9 @@ export function MidiDemoPad({ live, onSend }: Props) {
     return {
       index: i,
       cc,
-      triggerLabel: sw ? formatMidiTrigger(sw.trigger) : `CC ${cc}`,
-      shortLabel: formatMidiAction(shortAct, activePatch),
-      longLabel: longAct && longAct.t !== "none" ? formatMidiAction(longAct, activePatch) : null,
+      triggerLabel: sw ? formatMidiTrigger(sw.trigger, t) : t("midi.trigger.ccText", { number: String(cc) }),
+      shortLabel: formatMidiAction(shortAct, t, activePatch),
+      longLabel: longAct && longAct.t !== "none" ? formatMidiAction(longAct, t, activePatch) : null,
       trigger: sw?.trigger ?? { t: "cc" as const, number: cc },
     };
   });
@@ -65,26 +67,26 @@ export function MidiDemoPad({ live, onSend }: Props) {
         type="button"
         className="midi-demo-toggle nui-pressable"
         onClick={() => setOpen(true)}
-        aria-label="擬似 MIDI スイッチを開く"
+        aria-label={t("midiDemo.openAriaLabel")}
       >
         <Footprints size={15} aria-hidden="true" />
-        <span>MIDI 1–4</span>
+        <span>{t("midiDemo.toggleLabel")}</span>
       </button>
     );
   }
 
   return (
-    <div className="midi-demo-pad" role="region" aria-label="擬似 MIDI フットスイッチ">
+    <div className="midi-demo-pad" role="region" aria-label={t("midiDemo.regionAriaLabel")}>
       <div className="midi-demo-head">
         <span className="midi-demo-title">
           <Footprints size={14} aria-hidden="true" />
-          <span>擬似 MIDI (短押し / 長押し 0.5s)</span>
+          <span>{t("midiDemo.title")}</span>
         </span>
         <button
           type="button"
           className="midi-demo-close"
           onClick={() => setOpen(false)}
-          aria-label="擬似 MIDI スイッチを閉じる"
+          aria-label={t("midiDemo.closeAriaLabel")}
         >
           <X size={15} aria-hidden="true" />
         </button>
@@ -108,9 +110,15 @@ export function MidiDemoPad({ live, onSend }: Props) {
               }}
               onContextMenu={(e) => e.preventDefault()}
             >
-              <span className="midi-demo-num">SW {slot.index + 1}</span>
+              <span className="midi-demo-num">
+                {t("midiDemo.switchLabel", { index: String(slot.index + 1) })}
+              </span>
               <span className="midi-demo-short">{slot.shortLabel}</span>
-              {slot.longLabel && <span className="midi-demo-long">長: {slot.longLabel}</span>}
+              {slot.longLabel && (
+                <span className="midi-demo-long">
+                  {t("midiDemo.longActionLabel", { label: slot.longLabel })}
+                </span>
+              )}
             </button>
           );
         })}

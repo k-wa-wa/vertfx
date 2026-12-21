@@ -503,7 +503,7 @@ impl SystemManager {
         } else {
             (
                 false,
-                Some("Raspberry Pi 5（NixOS）実機環境でのみ OS 更新を実行できる".to_string()),
+                Some("Raspberry Pi 5 実機環境でのみソフトウェアを更新できます".to_string()),
             )
         };
 
@@ -539,17 +539,17 @@ impl SystemManager {
         if let Some(ch) = patch.channel {
             let trimmed = ch.trim();
             if !is_valid_channel_id(trimmed) {
-                return Err((400, format!("更新チャンネルの指定が不正である: {trimmed}")));
+                return Err((
+                    400,
+                    format!("更新チャンネルの指定が正しくありません: {trimmed}"),
+                ));
             }
             next.channel = trimmed.to_string();
         }
         let mut ssh_changed_to: Option<bool> = None;
         if let Some(ssh) = patch.ssh_enabled {
             if ssh != next.ssh_enabled && !self.config.ssh_control_enabled && !self.config.fake {
-                return Err((
-                    501,
-                    "この環境では SSH の起動・停止を制御できない".to_string(),
-                ));
+                return Err((501, "この環境では SSH を切り替えられません".to_string()));
             }
             if !self.config.fake && (ssh != next.ssh_enabled || self.config.ssh_control_enabled) {
                 ssh_changed_to = Some(ssh);
@@ -558,7 +558,7 @@ impl SystemManager {
         }
 
         save_settings_to_disk(&self.config.state_dir, &next)
-            .map_err(|e| (500, format!("設定の保存に失敗した: {e:#}")))?;
+            .map_err(|e| (500, format!("設定を保存できませんでした: {e:#}")))?;
         *self.settings.write().unwrap() = next;
 
         if let Some(want_ssh) = ssh_changed_to
@@ -566,9 +566,9 @@ impl SystemManager {
             && !self.config.fake
         {
             write_ssh_desired_state(&self.config, want_ssh)
-                .map_err(|e| (500, format!("SSH 設定の反映に失敗した: {e:#}")))?;
+                .map_err(|e| (500, format!("SSH 設定を反映できませんでした: {e:#}")))?;
             wait_for_ssh_state(want_ssh, Duration::from_secs(5))
-                .map_err(|e| (500, format!("sshd の切り替えを確認できなかった: {e:#}")))?;
+                .map_err(|e| (500, format!("SSH の切り替えを確認できませんでした: {e:#}")))?;
         }
 
         Ok(self.snapshot())
@@ -594,7 +594,7 @@ impl SystemManager {
                 Ok(self.snapshot())
             }
             Err(e) => {
-                let msg = format!("{e:#}");
+                let msg = format!("更新情報を取得できませんでした: {e:#}");
                 cache.check_error = Some(msg.clone());
                 drop(cache);
                 Err(msg)
@@ -607,19 +607,25 @@ impl SystemManager {
         if !self.config.ota_enabled && !self.config.fake {
             return Err((
                 501,
-                "この環境では OS 更新を実行できない（Raspberry Pi 5 実機専用）".to_string(),
+                "この環境ではソフトウェアを更新できません（Raspberry Pi 5 実機専用）".to_string(),
             ));
         }
         if !is_valid_channel_id(&req.channel) {
-            return Err((400, format!("チャンネル名が不正である: {}", req.channel)));
+            return Err((
+                400,
+                format!("チャンネル名が正しくありません: {}", req.channel),
+            ));
         }
         if !is_valid_commit(&req.commit) {
-            return Err((400, format!("commit が不正である: {}", req.commit)));
+            return Err((
+                400,
+                format!("commit の形式が正しくありません: {}", req.commit),
+            ));
         }
         if !is_valid_system_store_path(&req.toplevel) {
             return Err((
                 400,
-                format!("toplevel のパスが不正である: {}", req.toplevel),
+                format!("更新先のパスが正しくありません: {}", req.toplevel),
             ));
         }
 
@@ -630,18 +636,18 @@ impl SystemManager {
 
         let _guard = self.action_lock.lock().unwrap();
         if read_poweroff_phase(&self.config) == PoweroffPhaseState::ShuttingDown {
-            return Err((409, "終了処理を実行中のため更新できない".to_string()));
+            return Err((409, "電源を切っているため更新できません".to_string()));
         }
         let cur_status = read_update_status(&self.config);
         if matches!(
             cur_status.state,
             UpdatePhaseState::Running | UpdatePhaseState::Rebooting
         ) {
-            return Err((409, "すでに更新を実行中である".to_string()));
+            return Err((409, "すでに更新を実行しています".to_string()));
         }
 
         write_update_request(&self.config, req)
-            .map_err(|e| (500, format!("更新要求の書き出しに失敗した: {e:#}")))?;
+            .map_err(|e| (500, format!("更新を開始できませんでした: {e:#}")))?;
 
         Ok(self.snapshot())
     }
@@ -651,7 +657,7 @@ impl SystemManager {
         if !self.config.poweroff_enabled && !self.config.fake {
             return Err((
                 501,
-                "この環境では電源を切れない（Raspberry Pi 5 実機専用）".to_string(),
+                "この環境では電源を切れません（Raspberry Pi 5 実機専用）".to_string(),
             ));
         }
 
@@ -666,14 +672,17 @@ impl SystemManager {
             cur_status.state,
             UpdatePhaseState::Running | UpdatePhaseState::Rebooting
         ) {
-            return Err((409, "OS 更新を実行中のため電源を切れない".to_string()));
+            return Err((
+                409,
+                "ソフトウェアを更新中のため電源を切れません".to_string(),
+            ));
         }
         if read_poweroff_phase(&self.config) == PoweroffPhaseState::ShuttingDown {
-            return Err((409, "すでに終了処理を実行中である".to_string()));
+            return Err((409, "すでに電源を切っています".to_string()));
         }
 
         write_poweroff_request(&self.config)
-            .map_err(|e| (500, format!("電源オフ要求の書き出しに失敗した: {e:#}")))?;
+            .map_err(|e| (500, format!("電源を切る準備ができませんでした: {e:#}")))?;
 
         Ok(self.snapshot())
     }
@@ -683,7 +692,7 @@ impl SystemManager {
             let path = self.config.rollback_path();
             if path.exists() {
                 fs::remove_file(&path)
-                    .with_context(|| format!("{} の削除に失敗", path.display()))?;
+                    .with_context(|| format!("通知を閉じられませんでした（{}）", path.display()))?;
             }
         }
         Ok(self.snapshot())
@@ -884,7 +893,7 @@ fn read_ssh_state(config: &SystemConfig) -> SshState {
         return SshState {
             available: false,
             unavailable_reason: Some(
-                "Raspberry Pi 5 実機環境でのみ SSH 切り替えを利用できる".to_string(),
+                "Raspberry Pi 5 実機環境でのみ SSH 切り替えを利用できます".to_string(),
             ),
             active: false,
         };
@@ -911,9 +920,9 @@ fn wait_for_ssh_state(want_active: bool, timeout: Duration) -> Result<()> {
         }
         if start.elapsed() >= timeout {
             bail!(
-                "sshd.service が {} 秒以内に {} にならなかった",
+                "{} 秒以内に SSH が{}状態になりませんでした（sshd.service）",
                 timeout.as_secs(),
-                if want_active { "起動" } else { "停止" }
+                if want_active { "有効な" } else { "停止" }
             );
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -935,7 +944,7 @@ fn read_update_status_at(config: &SystemConfig, now_secs: u64) -> UpdateStatus {
                 return UpdateStatus {
                     state: UpdatePhaseState::Running,
                     stage: Some("queued".to_string()),
-                    message: Some("更新の準備をしている...".to_string()),
+                    message: Some("更新の準備をしています…".to_string()),
                     error: None,
                     target_commit: Some(req.commit),
                     target_channel: Some(req.channel),
@@ -1002,9 +1011,7 @@ fn read_poweroff_state(config: &SystemConfig) -> PoweroffState {
     if !config.poweroff_enabled {
         return PoweroffState {
             available: false,
-            unavailable_reason: Some(
-                "Raspberry Pi 5（NixOS）実機環境でのみ電源を切れる".to_string(),
-            ),
+            unavailable_reason: Some("Raspberry Pi 5 実機環境でのみ電源を切れます".to_string()),
             state: PoweroffPhaseState::Idle,
         };
     }
@@ -1065,12 +1072,28 @@ fn curl_get_text(url: &str) -> Result<String> {
             url,
         ])
         .output()
-        .context("curl の起動に失敗した")?;
+        .context("curl を起動できませんでした")?;
+    interpret_curl_output(url, out)
+}
+
+fn interpret_curl_output(url: &str, out: std::process::Output) -> Result<String> {
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        bail!("HTTP 取得に失敗した ({url}): {}", stderr.trim());
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let detail = if !stderr.is_empty() {
+            stderr
+        } else if !stdout.is_empty() {
+            stdout
+        } else {
+            out.status.to_string()
+        };
+        match out.status.code() {
+            Some(22) => bail!("サーバーがエラーを返しました ({url}): {detail}"),
+            Some(5..=7) => bail!("サーバーに接続できませんでした ({url}): {detail}"),
+            _ => bail!("サーバーから取得できませんでした ({url}): {detail}"),
+        }
     }
-    String::from_utf8(out.stdout).context("応答が UTF-8 ではない")
+    String::from_utf8(out.stdout).context("サーバーからの応答を解釈できませんでした")
 }
 
 /// 資産名 `channel-master-<commit>.json` または `channel-pr-<番号>-<commit>.json` からチャンネル ID を取り出す。
@@ -1096,7 +1119,7 @@ pub fn parse_channel_asset_name(name: &str) -> Option<String> {
 fn fetch_channels_from_release(release_api_url: &str) -> Result<Vec<ChannelInfo>> {
     let raw = curl_get_text(release_api_url)?;
     let release: ReleasePayload =
-        serde_json::from_str(&raw).context("Release JSON の解析に失敗した")?;
+        serde_json::from_str(&raw).context("更新一覧の JSON 解析に失敗しました")?;
     let mut assets = release.assets.unwrap_or_default();
 
     // GitHub API の /releases/tags/{tag} が 100 件で切られた場合のみ /assets をページング取得する
@@ -1109,7 +1132,7 @@ fn fetch_channels_from_release(release_api_url: &str) -> Result<Vec<ChannelInfo>
             let url = format!("{assets_url}{sep}per_page=100&page={page}");
             let page_raw = curl_get_text(&url)?;
             let page_assets: Vec<ReleaseAsset> = serde_json::from_str(&page_raw)
-                .context("Release assets ページ JSON の解析に失敗した")?;
+                .context("更新一覧ページの JSON 解析に失敗しました")?;
             let count = page_assets.len();
             all.extend(page_assets);
             if count < 100 {
@@ -1159,16 +1182,16 @@ where
     for (channel_id, asset) in newest_by_channel {
         let body_raw = fetch(&asset.browser_download_url)?;
         let body: ChannelAssetBody = serde_json::from_str(&body_raw)
-            .with_context(|| format!("{} の JSON 解析に失敗した", asset.name))?;
+            .with_context(|| format!("{} の JSON 解析に失敗しました", asset.name))?;
         if body.channel != channel_id {
             bail!(
-                "{} の channel ({}) がファイル名 ({channel_id}) と一致しない",
+                "{} のチャンネル ({}) がファイル名 ({channel_id}) と一致しません",
                 asset.name,
                 body.channel
             );
         }
         if !is_valid_commit(&body.commit) || !is_valid_system_store_path(&body.toplevel) {
-            bail!("{} の commit または toplevel が不正である", asset.name);
+            bail!("{} の更新データの形式が正しくありません", asset.name);
         }
         let label = match (body.pr_number, body.pr_title.as_deref()) {
             (Some(num), Some(title)) if !title.trim().is_empty() => format!("PR #{num}: {title}"),
@@ -1670,6 +1693,94 @@ mod tests {
         // 破棄後は再要求が通る
         let retried = mgr.request_poweroff().unwrap();
         assert_eq!(retried.poweroff.state, PoweroffPhaseState::ShuttingDown);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn curl_error_distinguishes_http_error_from_connection_failure() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::{ExitStatus, Output};
+
+        let url = "https://api.github.com/repos/example/releases/tags/cache";
+
+        let http_err = interpret_curl_output(
+            url,
+            Output {
+                status: ExitStatus::from_raw(22 << 8),
+                stdout: Vec::new(),
+                stderr: b"curl: (22) The requested URL returned error: 403\n".to_vec(),
+            },
+        )
+        .unwrap_err();
+        let http_msg = format!("{http_err:#}");
+        assert!(
+            http_msg.starts_with("サーバーがエラーを返しました"),
+            "{http_msg}"
+        );
+        assert!(!http_msg.contains("接続できませんでした"), "{http_msg}");
+        assert!(http_msg.contains("403"), "{http_msg}");
+
+        let conn_err = interpret_curl_output(
+            url,
+            Output {
+                status: ExitStatus::from_raw(6 << 8),
+                stdout: Vec::new(),
+                stderr: b"curl: (6) Could not resolve host: api.github.com\n".to_vec(),
+            },
+        )
+        .unwrap_err();
+        let conn_msg = format!("{conn_err:#}");
+        assert!(
+            conn_msg.starts_with("サーバーに接続できませんでした"),
+            "{conn_msg}"
+        );
+        assert!(conn_msg.contains("Could not resolve host"), "{conn_msg}");
+
+        for (code, stderr_bytes, expected_detail) in [
+            (
+                28,
+                b"curl: (28) Operation timed out after 20001 milliseconds\n".as_slice(),
+                "Operation timed out",
+            ),
+            (
+                56,
+                b"curl: (56) Recv failure: Connection reset by peer\n".as_slice(),
+                "Connection reset by peer",
+            ),
+        ] {
+            let err = interpret_curl_output(
+                url,
+                Output {
+                    status: ExitStatus::from_raw(code << 8),
+                    stdout: Vec::new(),
+                    stderr: stderr_bytes.to_vec(),
+                },
+            )
+            .unwrap_err();
+            let msg = format!("{err:#}");
+            assert!(msg.starts_with("サーバーから取得できませんでした"), "{msg}");
+            assert!(!msg.contains("接続できませんでした"), "{msg}");
+            assert!(!msg.contains("エラーを返しました"), "{msg}");
+            assert!(msg.contains(expected_detail), "{msg}");
+        }
+    }
+
+    #[test]
+    fn dismiss_rollback_failure_includes_japanese_context() {
+        let dir =
+            std::env::temp_dir().join(format!("vertfx-sys-dismiss-err-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mgr = SystemManager::for_test(&dir);
+        // 削除対象にディレクトリを置いて remove_file を確実に失敗させる
+        fs::create_dir_all(mgr.config.rollback_path()).unwrap();
+
+        let err = mgr.dismiss_rollback().unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.starts_with("通知を閉じられませんでした（"), "{msg}");
 
         let _ = fs::remove_dir_all(&dir);
     }
