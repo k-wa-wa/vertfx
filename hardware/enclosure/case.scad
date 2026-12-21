@@ -123,14 +123,18 @@ module pin_rests() {
 }
 
 // 画面の四隅の柱を本体へ留める金具。i は左右、j は前後
-module clamp(i, j) {
+module clamp(i, j) intersection() {
+  linear_extrude(case_h) outline(wall + 0.6, inner_cut);  // 柱の位置が変わっても壁に当たらないよう、壁の手前で切る
+  clamp_body(i, j);
+}
+module clamp_body(i, j) {
   p = post(i, j); b = [clamp_x[i], clamp_y[j]];
   f = bosses[i * 2 + j];  // 近くを通る底板の柱
   translate([0, 0, clamp_z - clamp_t]) difference() {
     hull() { translate(p) cylinder(d = 7.4, h = clamp_t); translate(b) cylinder(d = 7, h = clamp_t); translate([p[0], b[1]]) cylinder(d = 7, h = clamp_t); }
     translate([f[0], f[1], -1]) cylinder(r = boss_r + 0.5, h = clamp_t + 2);
     translate([b[0], b[1], -1]) cylinder(d = 3.5, h = clamp_t + 2);
-    translate([p[0], p[1], -1]) cylinder(d = 4.4, h = clamp_t + 2);  // 柱の位置のずれを吸収する大きさ。座金を挟む
+    translate([p[0], p[1], -1]) cylinder(d = 4.4, h = clamp_t + 2);  // 太さ 3 のネジなら柱の位置のずれを片側 0.7 まで吸収する。座金を挟む
   }
 }
 
@@ -159,8 +163,8 @@ module floor_plate() difference() {
     // Pi を留める柱
     for (x = [3.5, 61.5], y = [3.5, 52.5]) translate([px(15 + x), py(y), 0]) cylinder(d = 6, h = pi_z);
     pin_rests();
-    // USB-C の穴で細くなるジャックの突起を、内側から補強する
-    translate([px(jack_x[0]) - jack_open / 2 + 0.3, case_d - wall - 2.6, 0]) cube([3.8, 3, 17]);
+    // USB-C の穴で細くなるジャックの突起を、内側から補強する。左隣の micro HDMI 端子（右端は px(37.1)）から 1mm 離す
+    translate([px(37.1) + 1, case_d - wall - 2.6, 0]) cube([px(26.35) - 6.5 - px(37.1) - 1, 3, 17]);
     // 右奥のネジを受ける台
     translate([back_screw[0] - 4, case_d - wall - 9.3, 0]) difference() {
       cube([8, 9, back_screw[1] + 4]);

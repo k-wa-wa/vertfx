@@ -25,7 +25,7 @@ view_gap = 0.8;    // [設計] 窓を表示部より片側でこれだけ広げ�
 view_w = 95.04;    // [仮] 表示部
 view_d = 53.86;    // [仮]
 disp_x = 11;       // [設計]
-disp_y = 4;        // [設計]
+disp_y_min = 4;    // [設計] 画面と前後の外面の間に空ける最小の幅。画面は奥行の中央に置く
 
 // 画面と Pisound の間。底板と押さえの柱、USB 端子の張り出しが入る
 middle = 11.3;     // [設計]
@@ -93,6 +93,7 @@ ps_top = ps_z + ps_t;
 
 // 外形
 case_w = ps_right + 0.7 + wall;
-case_d = max(disp_d + 2 * disp_y, ps_front + ps_d + jack_back + wall);
+case_d = max(disp_d + 2 * disp_y_min, ps_front + ps_d + jack_back + wall);
+disp_y = (case_d - disp_d) / 2;
 ps_y = case_d - wall - jack_back - ps_d;
 case_h = ps_top + pot_body + pot_gap + wall;

@@ -17,8 +17,10 @@ export -f run
 check_one() {
   local log
   log=$(run -D "t=\"$1\"" -o "$2/$1.stl" "$3/check.scad") || true
-  if grep -q "object is empty" <<<"$log"; then echo clear >"$2/$1.result"
-  elif grep -q "Facets:" <<<"$log" && ! grep -qE "ERROR|WARNING" <<<"$log"; then echo hit >"$2/$1.result"
+  # 警告を先に見る。名前の打ち間違いで部品が読めないと、空の形になって「重なり無し」に見える
+  if grep -qE "ERROR|WARNING" <<<"$log"; then echo "$log" >"$2/$1.result"
+  elif grep -q "object is empty" <<<"$log"; then echo clear >"$2/$1.result"
+  elif grep -q "Facets:" <<<"$log"; then echo hit >"$2/$1.result"
   else echo "$log" >"$2/$1.result"; fi
 }
 export -f check_one

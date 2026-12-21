@@ -22,7 +22,7 @@ module display_back() {
 module dsi_cable() {
   z = disp_top - disp_edge - 1.5; yd = disp_y + disp_d / 2 + dsi_y; 
   p = [[disp_x + disp_w - 1, yd, z, 16], [disp_x + disp_w + 5, yd, z, 16], [disp_x + disp_w + 9, yd + 1, ps_z - 4, 16],
-       [px(66), py(47.6), ps_z - 4, 12], [px(63.8), py(47.6), pi_top + 18, 12], [px(63.8), py(47.6), pi_top + 4, 12]];
+       [px(66), py(47.6), ps_z - 4, 12], [px(63.8), py(47.6), pi_top + 18, 12], [px(63.8), py(47.6), pi_top + 4.4, 12]];
   for (i = [0:len(p) - 2]) hull() for (q = [p[i], p[i + 1]]) translate([q[0], q[1], q[2]]) cube([0.4, q[3], 0.4], center = true);
 }
 module jacks() for (x = jack_x) box_ps(x - 9.1, x + 9.1, 32.5, 59, ps_z - jack_low, ps_z);
@@ -47,6 +47,10 @@ module metal() {
   box_ps(86.2, 103.5, 2.1, 15.9, pi_top, pi_top + 15.6);               // USB
   box_ps(86.2, 103.7, 20.1, 33.7, pi_top, pi_top + 16.8);
   box_ps(21.9, 30.8, 49.4, 57.2, pi_top, pi_top + 3.2);                // USB-C
+  // micro HDMI（開いた口の幅 7.4、基板の端から 1.75 出る）と DSI の端子、SD カード。どれも公式図面から読んだ
+  for (x = [40.8, 54.2]) box_ps(x - 3.7, x + 3.7, 49.1, 57.75, pi_top, pi_top + 3.4);
+  for (x = [63.8, 70]) box_ps(x - 1.5, x + 1.5, 39.8, 55.3, pi_top, pi_top + 4.1);
+  box_ps(13.2, 29, 22.4, 33.4, pi_z - 1.6, pi_z);
   for (x = [18.5, 76.5], y = [3.5, 52.5]) at_ps(x, y, pi_top) cylinder(d = 5, h = stack_gap, $fn = 6);
 }
 // 公式クーラー。土台は Pi の SoC の上に載る

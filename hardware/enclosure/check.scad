@@ -39,6 +39,12 @@ if (t == "dsi-cable") intersection() { dsi_cable(); union() { shell(); floor_pla
 // 印刷と組み立てのずれ: 中身が前後左右に 0.25mm、上に 0.6mm ずれても本体に当たらない
 if (t == "tolerance") intersection() { shell(); for (x = [-0.25, 0.25], y = [-0.25, 0.25], z = [-e, 0.6]) translate([x, y, z]) boards_all(); }
 
+// 基板が底板の上で前後左右に 0.25mm ずれても、底板の突起や台に当たらない
+if (t == "tolerance-floor") intersection() { down() floor_plate(); for (x = [-0.25, 0.25], y = [-0.25, 0.25]) translate([x, y, 0]) boards_all(); }
+
+// 組み立ての順: DSI ケーブルは Pisound を載せる前に、Pi の端子へ真上から挿せる
+if (t == "insert-dsi") intersection() { translate([px(63.8) - 0.5, py(47.6) - 6, pi_top + 4.2]) cube([1, 12, 40]); union() { cooler(); box_ps(15, 15 + pi_w, 0, pi_d, pi_z, pi_top); floor_plate(); } }
+
 // クーラーとジャックは計算では当たる（README の「計測待ち」）。ほかの部品には当たらず、重なりが 2mm を超えないこと
 if (t == "known-cooler-jack") intersection() { cooler(); jacks(); }
 if (t == "cooler-jack-limit") intersection() { translate([0, 0, -2]) cooler(); jacks(); }
