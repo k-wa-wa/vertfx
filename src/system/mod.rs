@@ -594,7 +594,7 @@ impl SystemManager {
                 Ok(self.snapshot())
             }
             Err(e) => {
-                let msg = format!("{e:#}");
+                let msg = format!("更新情報を取得できませんでした: {e:#}");
                 cache.check_error = Some(msg.clone());
                 drop(cache);
                 Err(msg)
@@ -920,9 +920,9 @@ fn wait_for_ssh_state(want_active: bool, timeout: Duration) -> Result<()> {
         }
         if start.elapsed() >= timeout {
             bail!(
-                "sshd.service が {} 秒以内に {} にならなかった",
+                "{} 秒以内に SSH が{}状態になりませんでした（sshd.service）",
                 timeout.as_secs(),
-                if want_active { "起動" } else { "停止" }
+                if want_active { "有効な" } else { "停止" }
             );
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -1072,12 +1072,12 @@ fn curl_get_text(url: &str) -> Result<String> {
             url,
         ])
         .output()
-        .context("curl の起動に失敗した")?;
+        .context("curl を起動できませんでした")?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
-        bail!("HTTP 取得に失敗した ({url}): {}", stderr.trim());
+        bail!("サーバーに接続できませんでした ({url}): {}", stderr.trim());
     }
-    String::from_utf8(out.stdout).context("応答が UTF-8 ではない")
+    String::from_utf8(out.stdout).context("サーバーからの応答を解釈できませんでした")
 }
 
 /// 資産名 `channel-master-<commit>.json` または `channel-pr-<番号>-<commit>.json` からチャンネル ID を取り出す。
@@ -1103,7 +1103,7 @@ pub fn parse_channel_asset_name(name: &str) -> Option<String> {
 fn fetch_channels_from_release(release_api_url: &str) -> Result<Vec<ChannelInfo>> {
     let raw = curl_get_text(release_api_url)?;
     let release: ReleasePayload =
-        serde_json::from_str(&raw).context("Release JSON の解析に失敗した")?;
+        serde_json::from_str(&raw).context("更新一覧の JSON 解析に失敗しました")?;
     let mut assets = release.assets.unwrap_or_default();
 
     // GitHub API の /releases/tags/{tag} が 100 件で切られた場合のみ /assets をページング取得する
@@ -1116,7 +1116,7 @@ fn fetch_channels_from_release(release_api_url: &str) -> Result<Vec<ChannelInfo>
             let url = format!("{assets_url}{sep}per_page=100&page={page}");
             let page_raw = curl_get_text(&url)?;
             let page_assets: Vec<ReleaseAsset> = serde_json::from_str(&page_raw)
-                .context("Release assets ページ JSON の解析に失敗した")?;
+                .context("更新一覧ページの JSON 解析に失敗しました")?;
             let count = page_assets.len();
             all.extend(page_assets);
             if count < 100 {
@@ -1166,16 +1166,16 @@ where
     for (channel_id, asset) in newest_by_channel {
         let body_raw = fetch(&asset.browser_download_url)?;
         let body: ChannelAssetBody = serde_json::from_str(&body_raw)
-            .with_context(|| format!("{} の JSON 解析に失敗した", asset.name))?;
+            .with_context(|| format!("{} の JSON 解析に失敗しました", asset.name))?;
         if body.channel != channel_id {
             bail!(
-                "{} の channel ({}) がファイル名 ({channel_id}) と一致しない",
+                "{} のチャンネル ({}) がファイル名 ({channel_id}) と一致しません",
                 asset.name,
                 body.channel
             );
         }
         if !is_valid_commit(&body.commit) || !is_valid_system_store_path(&body.toplevel) {
-            bail!("{} の commit または toplevel が不正である", asset.name);
+            bail!("{} の更新データの形式が正しくありません", asset.name);
         }
         let label = match (body.pr_number, body.pr_title.as_deref()) {
             (Some(num), Some(title)) if !title.trim().is_empty() => format!("PR #{num}: {title}"),

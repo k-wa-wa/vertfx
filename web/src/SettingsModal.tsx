@@ -20,6 +20,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   fetchSystemState,
   fetchWifiState,
+  formatApiError,
   requestPoweroff,
   type SystemState,
   type WifiState,
@@ -129,7 +130,7 @@ export function SettingsModal({
       .catch((e) => {
         setSystemError(
           t("common.systemState.fetchFailed", {
-            detail: e instanceof Error ? e.message : String(e),
+            detail: formatApiError(e),
           }),
         );
       });
@@ -144,7 +145,7 @@ export function SettingsModal({
     } catch (e) {
       setWifiError(
         t("settings.wifi.fetchErrorText", {
-          detail: e instanceof Error ? e.message : String(e),
+          detail: formatApiError(e),
         }),
       );
     } finally {
@@ -196,7 +197,7 @@ export function SettingsModal({
       onSystemChange(res.system);
       setPoweroffOpen(false);
     } catch (e) {
-      setPoweroffError(e instanceof Error ? e.message : String(e));
+      setPoweroffError(formatApiError(e));
     } finally {
       setPoweroffBusy(false);
     }

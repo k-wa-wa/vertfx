@@ -339,7 +339,7 @@ fn open_output(
         .ok_or_else(|| anyhow!("出力デバイスが見つかりません: {dev_id}"))?;
     let default = device
         .default_output_config()
-        .context("出力デバイスの既定設定を取れない")?;
+        .context("出力デバイスの既定設定を取得できません")?;
     let channels = default.channels() as usize;
     if channels == 0 || channels > MAX_CHANNELS {
         bail!("出力のチャンネル数（{channels}）は 1〜{MAX_CHANNELS} までしか対応していません");

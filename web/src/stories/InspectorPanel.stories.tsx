@@ -156,7 +156,7 @@ export const InputInterfaceUnavailable: Story = {
     node: makeNode("in1", "input", 0, 0, { port: "ch:1@usb-audio", sample: "riff1.wav" }),
     state: makeServerState({
       interface: "none",
-      interface_error: "デバイスが見つかりません（接続待ち）",
+      interface_error: "インターフェース usb-audio を開けません: 入力デバイスが見つかりません: usb-audio",
       devices: MOCK_DEVICES,
     }),
     status: STATUS_NORMAL,

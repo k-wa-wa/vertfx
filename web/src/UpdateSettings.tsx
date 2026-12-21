@@ -17,6 +17,7 @@ import {
   checkSystemUpdates,
   dismissSystemRollback,
   fetchSystemState,
+  formatApiError,
   type ChannelInfo,
   type SystemState,
 } from "./api";
@@ -112,7 +113,7 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
       const next = await checkSystemUpdates();
       if (mounted.current) onSystemChange(next);
     } catch (e) {
-      setCheckError(e instanceof Error ? e.message : String(e));
+      setCheckError(formatApiError(e));
       // check_error を反映させるため状態を再取得する
       const snapshot = await fetchSystemState().catch(() => null);
       if (snapshot && mounted.current) onSystemChange(snapshot);
@@ -172,7 +173,7 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
       setSelected(null);
       onSystemChange(res.system);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(formatApiError(e));
     } finally {
       setBusy(false);
     }
@@ -185,7 +186,7 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
       const res = await dismissSystemRollback();
       onSystemChange(res.system);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(formatApiError(e));
     } finally {
       setBusy(false);
     }

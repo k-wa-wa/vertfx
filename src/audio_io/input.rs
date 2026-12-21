@@ -98,7 +98,7 @@ fn open_stream(
         find_input(dev_id).ok_or_else(|| anyhow!("入力デバイスが見つかりません: {dev_id}"))?;
     let default = device
         .default_input_config()
-        .context("入力デバイスの既定設定を取れない")?;
+        .context("入力デバイスの既定設定を取得できません")?;
     let channels = default.channels() as usize;
     if channels == 0 || channels > MAX_CHANNELS {
         bail!("入力のチャンネル数（{channels}）は 1〜{MAX_CHANNELS} までしか対応していません");

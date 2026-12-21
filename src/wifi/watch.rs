@@ -128,7 +128,7 @@ impl NmWatchBackend {
             "ipv6.method",
             "disabled",
         ])
-        .context("AP 用プロファイルの作成に失敗")?;
+        .context("AP 用の設定を作成できませんでした")?;
         Ok(())
     }
 }
@@ -174,7 +174,7 @@ impl WatchBackend for NmWatchBackend {
     fn activate_ap(&mut self, ap_ssid: &str) -> Result<()> {
         self.ensure_ap_profile(ap_ssid)?;
         tracing::info!("自分の AP ({ap_ssid}, {AP_IP_CIDR}) を起動する");
-        nmcli::run_nmcli(&["connection", "up", AP_CON_NAME]).context("AP の起動に失敗")?;
+        nmcli::run_nmcli(&["connection", "up", AP_CON_NAME])?;
         Ok(())
     }
 

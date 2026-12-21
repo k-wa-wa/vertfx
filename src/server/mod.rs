@@ -534,7 +534,7 @@ where
                 Err(e) => {
                     let msg = format!("{e:#}");
                     if prev_err.as_deref() != Some(msg.as_str()) {
-                        tracing::warn!("{msg}");
+                        tracing::warn!("インターフェース {want} を開けなかった: {msg}");
                         let _ = app
                             .events_tx
                             .send(json!({"t": "error", "message": e.to_string()}).to_string());

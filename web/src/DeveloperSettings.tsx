@@ -1,7 +1,7 @@
 import { Alert, Button, ListItem, ListSection, LoadingState, NuageProvider, Toggle } from "@nuage/ui";
 import { ExternalLink } from "lucide-react";
 import { useRef, useState } from "react";
-import { updateDeveloperSettings, type SystemState } from "./api";
+import { formatApiError, updateDeveloperSettings, type SystemState } from "./api";
 import { useT, type NoArgMessageId } from "./i18n/t";
 
 const SCREEN_EXAMPLES: Array<
@@ -65,7 +65,7 @@ export function DeveloperSettings({
       const next = await updateDeveloperSettings(patch);
       onSystemChange(next);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(formatApiError(e));
     } finally {
       window.clearTimeout(timer);
       saving.current = false;

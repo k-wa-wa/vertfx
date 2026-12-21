@@ -20,6 +20,7 @@ import {
   deleteSavedWifi,
   dismissWifiError,
   fetchWifiState,
+  formatApiError,
   scanWifi,
   startWifiAp,
   useSavedWifi,
@@ -148,7 +149,7 @@ export function WifiSettings({
               ? startingAp && remote
                 ? t("wifi.poll.disconnectedDuringApText")
                 : t("wifi.poll.unreachableText")
-              : String(e),
+              : formatApiError(e),
           );
           timer = window.setTimeout(poll, 3000);
         }
@@ -188,9 +189,7 @@ export function WifiSettings({
       setError(
         e instanceof TypeError && dialog?.kind === "ap" && remote
           ? t("wifi.ap.actionFailedText")
-          : e instanceof Error
-            ? e.message
-            : String(e),
+          : formatApiError(e),
       );
     } finally {
       setOperation(null);

@@ -107,7 +107,7 @@ pub fn run_nmcli(args: &[&str]) -> Result<String> {
     let out = Command::new("nmcli")
         .args(args)
         .output()
-        .with_context(|| format!("nmcli {} の実行に失敗", args.join(" ")))?;
+        .with_context(|| format!("nmcli {} を実行できませんでした", args.join(" ")))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -141,7 +141,7 @@ pub fn device_status(iface: &str) -> Result<DeviceStatus> {
             });
         }
     }
-    bail!("デバイス {iface} が NetworkManager に見つからない")
+    bail!("デバイス {iface} が NetworkManager に見つかりません")
 }
 
 /// 指定インターフェースの IPv4 アドレス（プレフィックス無し）を返す。

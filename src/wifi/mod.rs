@@ -382,17 +382,18 @@ pub fn request_manual_ap(cfg: &WifiConfig) -> Result<()> {
 // 両プロセスで共有するディレクトリをロックする。
 fn lock_manual_ap(run_dir: &Path) -> Result<fs::File> {
     let dir = fs::File::open(run_dir)?;
-    dir.lock().context("手動 AP の指定をロックできない")?;
+    dir.lock()
+        .context("AP モードの切り替え準備に失敗しました")?;
     Ok(dir)
 }
 
 fn manual_ap_request(run_dir: &Path) -> Result<Option<u128>> {
     match fs::read(run_dir.join(MANUAL_AP_FILE)) {
         Ok(data) => Ok(Some(
-            serde_json::from_slice(&data).context("手動 AP の指定が不正")?,
+            serde_json::from_slice(&data).context("AP モード設定の形式が正しくありません")?,
         )),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e).context("手動 AP の指定を読み取れない"),
+        Err(e) => Err(e).context("AP モード設定を読み取れませんでした"),
     }
 }
 

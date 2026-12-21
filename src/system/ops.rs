@@ -170,20 +170,23 @@ pub(crate) fn consume_ota_request(cfg: &SystemConfig) -> Result<Option<UpdateReq
     };
 
     if !is_valid_commit(&req.commit) || !is_valid_system_store_path(&req.toplevel) {
-        let msg = "更新データの形式が正しくありません";
         let _ = write_update_status(
             cfg,
             &UpdateStatus {
                 state: UpdatePhaseState::Failed,
                 stage: Some("validate".to_string()),
                 message: None,
-                error: Some(msg.to_string()),
+                error: Some("更新データの形式が正しくありません".to_string()),
                 target_commit: Some(req.commit.clone()),
                 target_channel: Some(req.channel.clone()),
             },
         );
         let _ = fs::remove_file(&req_path);
-        bail!("{msg}");
+        bail!(
+            "更新要求の commit ({}) または toplevel ({}) の形式が不正である",
+            req.commit,
+            req.toplevel
+        );
     }
 
     // 状態ファイルを先に書き出してから要求ファイルを消すことで、監視側の状態が一瞬でも idle に戻らないようにする
@@ -246,8 +249,8 @@ pub fn run_ota_apply(cfg: &SystemConfig) -> Result<()> {
         None,
     );
     if let Err(e) = fetch_and_verify_toplevel(cfg, &req.toplevel) {
+        tracing::error!("OS の取得に失敗した: {e:#}");
         let msg = format!("新しいバージョンを取得できませんでした: {e:#}");
-        tracing::error!("{msg}");
         set_status(UpdatePhaseState::Failed, "downloading", None, Some(&msg));
         return Err(e);
     }
@@ -259,8 +262,8 @@ pub fn run_ota_apply(cfg: &SystemConfig) -> Result<()> {
         None,
     );
     if let Err(e) = activate_boot_generation(&req.toplevel, &previous_system, previous_gen) {
+        tracing::error!("起動世代の切り替えに失敗した: {e:#}");
         let msg = format!("新しいバージョンの適用に失敗しました: {e:#}");
-        tracing::error!("{msg}");
         set_status(UpdatePhaseState::Failed, "switching", None, Some(&msg));
         return Err(e);
     }
@@ -280,6 +283,7 @@ pub fn run_ota_apply(cfg: &SystemConfig) -> Result<()> {
         &serde_json::to_vec_pretty(&pending)?,
         0o600,
     ) {
+        tracing::error!("ロールバック情報の保存に失敗した: {e:#}");
         let msg = format!("更新の記録を保存できませんでした: {e:#}");
         set_status(UpdatePhaseState::Failed, "switching", None, Some(&msg));
         return Err(e);
@@ -517,7 +521,7 @@ pub fn verify_firmware_mount(firmware_path: &Path) -> Result<()> {
         .arg(firmware_path)
         .args(["-o", "FSTYPE"])
         .output()
-        .context("findmnt の実行に失敗した")?;
+        .context("更新に必要な領域を確認できませんでした（findmnt の実行に失敗しました）")?;
     if !out.status.success() {
         bail!(
             "更新に必要な領域を準備できないため更新できません（{} がマウントされていません）",
@@ -556,7 +560,7 @@ fn fetch_and_verify_toplevel(cfg: &SystemConfig, toplevel: &str) -> Result<()> {
     }
     let out = cmd
         .output()
-        .context("nix-store --realise の起動に失敗した")?;
+        .context("nix-store --realise を起動できませんでした")?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         bail!("{}", stderr.trim());
@@ -575,16 +579,16 @@ fn fetch_and_verify_toplevel(cfg: &SystemConfig, toplevel: &str) -> Result<()> {
                 toplevel,
             ])
             .output()
-            .context("nix store verify の起動に失敗した")?;
+            .context("nix store verify を起動できませんでした")?;
         if !verify_out.status.success() {
             let stderr = String::from_utf8_lossy(&verify_out.stderr);
-            bail!("署名の検証に失敗した: {}", stderr.trim());
+            bail!("署名の検証に失敗しました: {}", stderr.trim());
         }
     }
 
     let switch_bin = Path::new(toplevel).join("bin/switch-to-configuration");
     if !switch_bin.exists() {
-        bail!("{toplevel} に switch-to-configuration が無い");
+        bail!("{toplevel} に switch-to-configuration がありません");
     }
     Ok(())
 }
@@ -654,10 +658,10 @@ fn run_cmd(bin: &str, args: &[&str]) -> Result<()> {
     let out = Command::new(bin)
         .args(args)
         .output()
-        .with_context(|| format!("{bin} の起動に失敗した"))?;
+        .with_context(|| format!("{bin} を起動できませんでした"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
-        bail!("{bin} {} が失敗した: {}", args.join(" "), stderr.trim());
+        bail!("{bin} {} が失敗しました: {}", args.join(" "), stderr.trim());
     }
     Ok(())
 }
@@ -666,11 +670,11 @@ fn run_cmd_path(bin: &Path, args: &[&str]) -> Result<()> {
     let out = Command::new(bin)
         .args(args)
         .output()
-        .with_context(|| format!("{} の起動に失敗した", bin.display()))?;
+        .with_context(|| format!("{} を起動できませんでした", bin.display()))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         bail!(
-            "{} {} が失敗した: {}",
+            "{} {} が失敗しました: {}",
             bin.display(),
             args.join(" "),
             stderr.trim()

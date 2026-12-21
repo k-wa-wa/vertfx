@@ -303,11 +303,11 @@ export const SYSTEM_ROLLBACK_FAILED: SystemState = {
   ...SYSTEM_UPDATE_AVAILABLE,
   update: {
     ...SYSTEM_UPDATE_AVAILABLE.update,
-    check_error: "ネットワークに接続できないため更新一覧を更新できませんでした",
+    check_error: "更新情報を取得できませんでした: サーバーに接続できませんでした (https://api.github.com/repos/k-wa-wa/vertfx/releases/tags/cache): curl: (6) Could not resolve host: api.github.com",
     status: {
       state: "failed",
       stage: "build",
-      error: "新しいバージョンの適用に失敗しました: nixos-rebuild switch が終了コード 1 で失敗",
+      error: "新しいバージョンの適用に失敗しました: switch-to-configuration boot が失敗しました: exit status 1",
     },
     rollback: {
       from_commit: "9988776655443322",
@@ -328,7 +328,7 @@ export const SYSTEM_SSH_UNAVAILABLE: SystemState = {
   },
   ssh: {
     available: false,
-    unavailable_reason: "この環境（開発モード）では SSH 設定を操作できません",
+    unavailable_reason: "Raspberry Pi 5 実機環境でのみ SSH 切り替えを利用できます",
     active: false,
   },
 };

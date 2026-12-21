@@ -15,8 +15,10 @@ export type MessageArgs = {
 	'common.action.dismiss': {}
 	'common.action.retry': {}
 	'common.browser': {}
+	'common.httpErrorText': { status: string }
 	'common.limiterValue': { value: string }
 	'common.modBadge': { count: string }
+	'common.networkErrorText': { detail: string }
 	'common.node.inputTitle': {}
 	'common.node.outputTitle': {}
 	'common.port.inputUnsetText': {}

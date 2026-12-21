@@ -296,10 +296,21 @@ export interface WifiConnectResult {
   switching: boolean;
 }
 
+/** 通信失敗や例外を画面表示向けの日本語メッセージに整える（原文の詳細は後ろに残す）。 */
+export function formatApiError(e: unknown): string {
+  if (e instanceof TypeError) {
+    return t("common.networkErrorText", { detail: e.message });
+  }
+  return e instanceof Error ? e.message : String(e);
+}
+
 async function readJsonOrThrow<T>(res: Response): Promise<T> {
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const msg = typeof body?.error === "string" ? body.error : `HTTP ${res.status}`;
+    const msg =
+      typeof body?.error === "string"
+        ? body.error
+        : t("common.httpErrorText", { status: String(res.status) });
     throw new Error(msg);
   }
   return body as T;
