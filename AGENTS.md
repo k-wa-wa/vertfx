@@ -38,6 +38,7 @@ vertfx で作業するエージェント向けのルールである。
 | Storybook ビルド | `npm --prefix web run build-storybook` |
 | Storybook 用カタログ JSON 再生成 | `./scripts/gen_catalog.sh` |
 | Storybook 撮影・比較・ギャラリー生成 | `./scripts/storybook-gallery.sh`（`single` / `capture` / `compare` / `build-gallery`） |
+| ケースの図面の検査と STL の書き出し | `nix develop .#cad -c ./scripts/build_enclosure.sh` |
 | K8s マニフェスト検査 | `./k8s/lint.sh` |
 | テスト | `cargo test --release --workspace`（DSP のテストは release でないと遅い） |
 | 静的検査 | `cargo clippy --release --workspace --all-targets -- -D warnings` と `npm --prefix web run typecheck` |
@@ -118,4 +119,5 @@ sync.rs          AtomicF32（どの層からも使う下回り）
 - 文書とコメントは日本語の、である・する調で書く。
 - 周辺の画面を足したり状態を増やしたりしたら、対応する Storybook のストーリー（`web/src/stories/*.stories.tsx`）も追加する（機材外観一覧はカタログから自動生成される）。
 - 機材・つまみ定義（`src/nodes/params.rs`）・プリセット（`src/nodes/presets.rs`）・ジャンル（`GENRES`）を追加・変更したときは、`./scripts/gen_catalog.sh` で `web/src/stories/catalog.generated.json` を再生成する。
+- ケースの寸法は `hardware/enclosure/dimensions.scad` だけに書き、値ごとに出どころの区分（公式・有志・販売店・仮・設計）を付ける。形や寸法を変えたら `./scripts/build_enclosure.sh` を通し、`hardware/enclosure/README.md` を合わせて直す。
 - lint の設定はルート `Cargo.toml` の `[workspace.lints]` にある。警告を残さない（CI で `-D warnings` にしている）。

@@ -110,6 +110,9 @@
               export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD="''${PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD:-1}"
             '';
           };
+
+          # ケースの図面（hardware/enclosure）用。普段の開発と CI では使わないので分ける
+          cad = pkgs.mkShell { packages = [ pkgs.openscad-unstable ]; };
         }
       );
 
