@@ -373,6 +373,15 @@ export const UpdateLatest: Story = {
       handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_AP }),
     },
   },
+  play: async () => {
+    const body = within(document.body);
+    const title = await body.findByText("vertfx");
+    const row = title.closest(".nui-list-item");
+    await expect(row).not.toBeNull();
+    await expect(row?.textContent).toContain("a1b2c3d4 (master)");
+    const sidebarMatches = await body.findAllByText("a1b2c3d4 (master)");
+    await expect(sidebarMatches.length).toBeGreaterThanOrEqual(1);
+  },
 };
 
 export const UpdateAvailable: Story = {
@@ -400,7 +409,7 @@ export const UpdatePreview: Story = {
   name: "アップデート / PR の詳細",
   play: async () => {
     const body = within(document.body);
-    await openVersion(/PR 24/);
+    await openVersion(/PR #24/);
     const dialog = within(await body.findByRole("dialog", { name: "バージョンの詳細" }));
     await dialog.findByText("UI 刷新");
   },
