@@ -692,7 +692,7 @@ impl SystemManager {
             let path = self.config.rollback_path();
             if path.exists() {
                 fs::remove_file(&path)
-                    .with_context(|| format!("{} の削除に失敗", path.display()))?;
+                    .with_context(|| format!("通知を閉じられませんでした（{}）", path.display()))?;
             }
         }
         Ok(self.snapshot())
