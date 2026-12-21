@@ -6,12 +6,28 @@ on:
       - master
 
 permissions:
+  actions: read
   contents: read
   packages: write
   pull-requests: write
 
 jobs:
+  wait-for-faust:
+    name: Ensure Faust Image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Ensure prebuilt Faust image is publicly pullable
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        run: ./scripts/ci_wait_faust_image.sh Dockerfile
+
   docker-build-push:
+    needs: wait-for-faust
     uses: k-wa-wa/nuage-workspace/.github/workflows/docker-build-push.yml@master
     with:
       image: ghcr.io/${{ github.repository }}
