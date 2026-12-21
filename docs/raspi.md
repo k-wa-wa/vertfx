@@ -230,7 +230,7 @@ Pi 5 の `kernelboot` / `kernel` ブートローダーには起動時の世代�
 - **Secrets が無い場合と fork PR の扱い**:
   - `master` への push および同一リポジトリ内の PR で `NIX_CACHE_SIGNING_KEY` Secret が未設定のときは、公開ステップを明示的に失敗させる（黙って飛ばさない）。
   - fork からの PR では GitHub Actions の仕様上 Secrets が渡らないため、`toplevel` のビルド検証だけを行いキャッシュ公開ステップはスキップする。
-- **日次片付け（`.github/workflows/pi-cache-cleanup.yml`）**: 1 日 1 回 `scripts/ci_cleanup_cache.py` を動かし、閉じた PR の `channel-pr-*` 資産を削除する。あわせて、保持するチャンネル（開いている PR の最新・`master` の直近 3 件等）の `.narinfo` 参照グラフから辿れない 1 日以上前のキャッシュ資産を削除し、Release 資産数の上限（1000 件）を超えないよう維持する。
+- **日次片付け（`.github/workflows/pi-cache-cleanup.yml`）**: 1 日 1 回 `scripts/ci_cleanup_cache.py` を動かし、閉じた PR の `channel-pr-*` 資産と、開いている PR の最新でない `channel-pr-*` 資産を削除する。あわせて、保持するチャンネル（開いている PR の最新・`master` の直近 3 件等）の `.narinfo` 参照グラフから辿れないキャッシュ資産を、置いてから 1 時間を過ぎたものから削除し（アップロード中のファイルを消さないための猶予）、Release 資産数の上限（1000 件）を超えないよう維持する。
 
 ### バイナリキャッシュ用署名鍵の作り方（人間が行う作業）
 

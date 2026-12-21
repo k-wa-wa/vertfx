@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Release (cache) の閉じた PR のチャンネル資産と 1 日以上前の未参照キャッシュ資産を削除する。"""
+"""Release (cache) の古い PR ビルドのチャンネル資産と、どこからも参照されないキャッシュ資産を削除する。"""
 
 from __future__ import annotations
 
@@ -16,6 +16,10 @@ from datetime import datetime, timedelta, timezone
 
 RELEASE_TAG = "cache"
 KEEP_MASTER_CHANNELS = 3
+MASTER_CHANNEL_GRACE = timedelta(days=1)
+# アップロードは .nar.zst・.narinfo が先、チャンネル情報が最後なので、途中のファイルは未参照に見える。
+# 別のブランチが置いている途中のファイルを消さないための猶予である（アップロードは数分で終わる）。
+UNREFERENCED_GRACE = timedelta(hours=1)
 MAX_ASSETS_WARN = 800
 CHANNEL_MASTER_RE = re.compile(r"^channel-master-([0-9a-fA-F]{7,64})\.json$")
 CHANNEL_PR_RE = re.compile(r"^channel-pr-(\d+)-([0-9a-fA-F]{7,64})\.json$")
@@ -90,9 +94,10 @@ def parse_narinfo(text: str) -> tuple[str | None, list[str]]:
 
 
 def cleanup_cache(repo: str, *, now: datetime | None = None) -> CleanupResult:
-    """閉じた PR のチャンネル資産と 1 日以上前の未参照キャッシュ資産を削除する。"""
+    """古い PR ビルドのチャンネル資産と、どこからも参照されないキャッシュ資産を削除する。"""
     now = now or datetime.now(timezone.utc)
-    cutoff = now - timedelta(days=1)
+    master_cutoff = now - MASTER_CHANNEL_GRACE
+    unreferenced_cutoff = now - UNREFERENCED_GRACE
 
     rel_check = subprocess.run(
         ["gh", "api", f"/repos/{repo}/releases/tags/{RELEASE_TAG}"],
@@ -139,24 +144,21 @@ def cleanup_cache(repo: str, *, now: datetime | None = None) -> CleanupResult:
         else:
             other_assets.append(asset)
 
-    # 保持するチャンネル資産を決める（master は最新 3 件 + 1 日以内、開いている PR は最新 1 件 + 1 日以内）
+    # 保持するチャンネル資産を決める（master は最新 3 件 + 1 日以内、開いている PR は最新 1 件だけ）
     kept_channels: list[dict] = []
     stale_channels: list[dict] = []
 
     master_channels.sort(key=lambda a: (asset_time(a), int(a["id"])), reverse=True)
     for idx, asset in enumerate(master_channels):
-        if idx < KEEP_MASTER_CHANNELS or asset_time(asset) >= cutoff:
+        if idx < KEEP_MASTER_CHANNELS or asset_time(asset) >= master_cutoff:
             kept_channels.append(asset)
         else:
             stale_channels.append(asset)
 
-    for pr_num, items in pr_channels_by_num.items():
+    for items in pr_channels_by_num.values():
         items.sort(key=lambda a: (asset_time(a), int(a["id"])), reverse=True)
-        for idx, asset in enumerate(items):
-            if idx == 0 or asset_time(asset) >= cutoff:
-                kept_channels.append(asset)
-            else:
-                stale_channels.append(asset)
+        kept_channels.append(items[0])
+        stale_channels.extend(items[1:])
 
     # 保持するチャンネルから辿れるストアパス（narinfo / nar）を集める
     root_hashes: list[str] = []
@@ -201,11 +203,11 @@ def cleanup_cache(repo: str, *, now: datetime | None = None) -> CleanupResult:
     to_delete: list[dict] = []
     # 閉じた PR のチャンネル資産は経過時間にかかわらず即削除する
     to_delete.extend(closed_pr_channel_assets)
-    # 役目を終えた古いチャンネル資産（1 日以上前）も削除する
+    # 役目を終えた古いチャンネル資産も削除する
     to_delete.extend(stale_channels)
-    # どのチャンネルからも参照されないキャッシュ資産（.narinfo / .nar.zst 等）のうち 1 日以上前のものを削除する
+    # どのチャンネルからも参照されないキャッシュ資産（.narinfo / .nar.zst 等）のうち猶予を過ぎたものを削除する
     for asset in [*narinfo_assets.values(), *other_assets]:
-        if asset["name"] not in reachable_names and asset_time(asset) < cutoff:
+        if asset["name"] not in reachable_names and asset_time(asset) < unreferenced_cutoff:
             to_delete.append(asset)
 
     print(
