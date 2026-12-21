@@ -114,6 +114,32 @@ function WorkspaceHarness({
     };
   }, [pollSystem, isUpdating, shuttingDown, connected, applySystem]);
 
+  const applyScenePreset = (sceneId: string) => {
+    setGraph((prev) => ({
+      ...prev,
+      nodes: prev.nodes.map((node) => {
+        if (node.kind === "ts808") {
+          if (sceneId === "s1") return { ...node, bypass: true };
+          if (sceneId === "s2") {
+            return { ...node, bypass: false, params: { ...node.params, drive: 0.45 } };
+          }
+          if (sceneId === "s3") {
+            return { ...node, bypass: false, params: { ...node.params, drive: 0.85 } };
+          }
+          return { ...node, bypass: true };
+        }
+        if (node.kind === "reverb") {
+          return {
+            ...node,
+            bypass: sceneId === "s2",
+            params: { ...node.params, mix: sceneId === "s4" ? 0.55 : 0.25 },
+          };
+        }
+        return node;
+      }),
+    }));
+  };
+
   const handleSend: WorkspaceProps["onSend"] = (cmd: Parameters<Connection["send"]>[0]) => {
     onSend(cmd);
     if (cmd.t === "node_bypass") {
@@ -137,22 +163,32 @@ function WorkspaceHarness({
     } else if (cmd.t === "select_flow_index" && live) {
       const song = live.songs.find((s) => s.id === live.position.song_id);
       if (song && song.flow[cmd.flow_index]) {
+        const sceneId = song.flow[cmd.flow_index];
+        applyScenePreset(sceneId);
         setLive({
           ...live,
           position: {
             ...live.position,
             flow_index: cmd.flow_index,
-            scene_id: song.flow[cmd.flow_index],
+            scene_id: sceneId,
           },
         });
       }
+    } else if (cmd.t === "select_scene" && live) {
+      applyScenePreset(cmd.scene_id);
+      setLive({
+        ...live,
+        position: { ...live.position, song_id: null, flow_index: 0, scene_id: cmd.scene_id },
+      });
     } else if (cmd.t === "step_scene" && live) {
       const song = live.songs.find((s) => s.id === live.position.song_id);
       if (song) {
         const next = Math.max(0, Math.min(song.flow.length - 1, live.position.flow_index + cmd.delta));
+        const sceneId = song.flow[next];
+        applyScenePreset(sceneId);
         setLive({
           ...live,
-          position: { ...live.position, flow_index: next, scene_id: song.flow[next] },
+          position: { ...live.position, flow_index: next, scene_id: sceneId },
         });
       }
     } else if (cmd.t === "toggle_boost" && live) {

@@ -186,6 +186,13 @@ pub struct MidiSwitch {
     pub short: MidiAction,
     #[serde(default)]
     pub long: MidiAction,
+    /// 離した信号（CC < 64 / NoteOff）を送るスイッチなら true（長押しに対応）
+    #[serde(default = "default_true")]
+    pub momentary: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// パッチ（ボード 1 枚とシーン一覧・パッチごとの MIDI 上書き）
@@ -304,4 +311,5 @@ pub struct Tap {
     pub id: String,
     pub ring: rtrb::Consumer<f32>,
     pub seq: u32,
+    pub replaced_at: Option<std::time::Instant>,
 }

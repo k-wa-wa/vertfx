@@ -9,7 +9,7 @@ pub mod ports;
 pub mod store;
 
 pub use engine::{Engine, Shared};
-pub use live::{ChangeEffect, LiveSnapshot};
+pub use live::{ChangeEffect, ShortActionUndo};
 pub use model::{
     Cable, CableSpec, GraphFile, GraphView, INPUT, LivePosition, LiveView, MidiAction,
     MidiOverride, MidiSwitch, MidiTrigger, NO_INTERFACE, NodeDesc, NodeLink, OUTPUT, SWITCHER,

@@ -3921,6 +3921,32 @@ html.is-kiosk * {
   gap: 4px;
 }
 
+.live-row-select-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.live-row-select-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.live-row-select-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .flow-step-badge {
   display: inline-flex;
   align-items: center;
@@ -4024,6 +4050,15 @@ html.is-kiosk * {
   gap: 10px;
 }
 
+.midi-momentary-row {
+  padding-top: 2px;
+}
+
+.midi-momentary-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .midi-add-row {
   display: flex;
   justify-content: flex-start;
@@ -4120,13 +4155,14 @@ html.is-kiosk * {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
-  transition: transform var(--duration-press) var(--ease-snappy), border-color var(--duration-press);
+  transition: transform var(--duration-release) var(--ease-spring), border-color var(--duration-release);
 }
 
 .midi-demo-btn.is-down {
   transform: translateY(2px) scale(0.97);
   border-color: var(--accent);
   background: #193c58;
+  transition: transform var(--duration-press) var(--ease-snappy), border-color var(--duration-press);
 }
 
 .midi-demo-num {

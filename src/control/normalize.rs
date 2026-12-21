@@ -65,6 +65,7 @@ pub(super) fn default_midi_switches() -> Vec<MidiSwitch> {
             },
             short: MidiAction::PrevScene,
             long: MidiAction::PrevSong,
+            momentary: true,
         },
         MidiSwitch {
             id: "sw2".into(),
@@ -75,6 +76,7 @@ pub(super) fn default_midi_switches() -> Vec<MidiSwitch> {
             },
             short: MidiAction::NextScene,
             long: MidiAction::NextSong,
+            momentary: true,
         },
         MidiSwitch {
             id: "sw3".into(),
@@ -85,6 +87,7 @@ pub(super) fn default_midi_switches() -> Vec<MidiSwitch> {
             },
             short: MidiAction::None,
             long: MidiAction::None,
+            momentary: true,
         },
         MidiSwitch {
             id: "sw4".into(),
@@ -95,6 +98,7 @@ pub(super) fn default_midi_switches() -> Vec<MidiSwitch> {
             },
             short: MidiAction::None,
             long: MidiAction::None,
+            momentary: true,
         },
     ]
 }
@@ -356,12 +360,12 @@ pub(super) fn demo_live(res: &Resources, samples: &[Arc<Sample>]) -> LiveFile {
             demo_node("n7", OUTPUT, 900.0, 220.0, BROWSER, "", false),
         ],
         cables: vec![
-            demo_cable("c1", "n1", "", "n2", "in"),
+            demo_cable("c1", "n1", "", "n2", ""),
             demo_cable("c2", "n2", "send1", "n3", ""),
             demo_cable("c3", "n3", "", "n2", "ret1"),
             demo_cable("c4", "n2", "send2", "n4", ""),
             demo_cable("c5", "n4", "", "n2", "ret2"),
-            demo_cable("c6", "n2", "out", "n5", ""),
+            demo_cable("c6", "n2", "", "n5", ""),
             demo_cable("c7", "n5", "", "n7", ""),
             demo_cable("c8", "n1", "", "n6", ""),
             demo_cable("c9", "n6", "", "n7", ""),
@@ -627,6 +631,7 @@ pub(super) fn normalize_live(
     live.buffer_size = live.buffer_size.map(|v| v.min(MAX_BUFFER_SIZE));
 
     if live.patches.is_empty() {
+        tracing::warn!("ライブ設定のパッチが空のため初期パッチを補った");
         let g = initial(samples);
         live.patches.push(Patch {
             id: "p1".into(),
@@ -639,7 +644,13 @@ pub(super) fn normalize_live(
     }
 
     let mut seen_patches = HashSet::new();
-    live.patches.retain(|p| seen_patches.insert(p.id.clone()));
+    live.patches.retain(|p| {
+        let keep = seen_patches.insert(p.id.clone());
+        if !keep {
+            tracing::warn!("重複したパッチ id を除外した: {}", p.id);
+        }
+        keep
+    });
 
     for patch in &mut live.patches {
         let saved_wav_bypass: HashMap<String, bool> = if preserve_wav_bypass {
@@ -662,6 +673,7 @@ pub(super) fn normalize_live(
             }
         }
         if patch.scenes.is_empty() {
+            tracing::warn!("パッチ {} のシーンが空のため初期シーンを補った", patch.id);
             patch.scenes.push(Scene {
                 id: "s1".into(),
                 name: "Scene 1".into(),
@@ -670,7 +682,14 @@ pub(super) fn normalize_live(
             });
         }
         let mut seen_scenes = HashSet::new();
-        patch.scenes.retain(|s| seen_scenes.insert(s.id.clone()));
+        let pid_log = patch.id.clone();
+        patch.scenes.retain(|s| {
+            let keep = seen_scenes.insert(s.id.clone());
+            if !keep {
+                tracing::warn!("パッチ {pid_log} の重複したシーン id を除外した: {}", s.id);
+            }
+            keep
+        });
 
         let node_ids: HashSet<&str> = patch.graph.nodes.iter().map(|n| n.id.as_str()).collect();
         for scene in &mut patch.scenes {
@@ -716,12 +735,33 @@ pub(super) fn normalize_live(
         })
         .collect();
     let mut seen_songs = HashSet::new();
-    live.songs
-        .retain(|s| seen_songs.insert(s.id.clone()) && patch_scenes.contains_key(&s.patch_id));
+    live.songs.retain(|s| {
+        if !seen_songs.insert(s.id.clone()) {
+            tracing::warn!("重複した曲 id を除外した: {}", s.id);
+            return false;
+        }
+        if !patch_scenes.contains_key(&s.patch_id) {
+            tracing::warn!(
+                "存在しないパッチ {} を参照する曲 {} を除外した",
+                s.patch_id,
+                s.id
+            );
+            return false;
+        }
+        true
+    });
     for song in &mut live.songs {
         let valid_scenes = &patch_scenes[&song.patch_id];
-        song.flow.retain(|sid| valid_scenes.contains(sid));
+        let sid_log = song.id.clone();
+        song.flow.retain(|sid| {
+            let keep = valid_scenes.contains(sid);
+            if !keep {
+                tracing::warn!("曲 {sid_log} の流れから存在しないシーン {sid} を除いた");
+            }
+            keep
+        });
         if song.flow.is_empty() {
+            tracing::warn!("曲 {sid_log} の流れが空のため先頭シーンを補った");
             song.flow.push(valid_scenes[0].clone());
         }
     }
@@ -736,7 +776,19 @@ pub(super) fn normalize_live(
     }
     let song_ids: HashSet<&str> = live.songs.iter().map(|s| s.id.as_str()).collect();
     for sl in &mut live.setlists {
-        sl.song_ids.retain(|id| song_ids.contains(id.as_str()));
+        let sl_id_log = sl.id.clone();
+        let mut seen_sl_songs = HashSet::new();
+        sl.song_ids.retain(|id| {
+            if !song_ids.contains(id.as_str()) {
+                tracing::warn!("セットリスト {sl_id_log} から存在しない曲 {id} を除いた");
+                return false;
+            }
+            if !seen_sl_songs.insert(id.clone()) {
+                tracing::warn!("セットリスト {sl_id_log} の重複した曲 {id} を除いた");
+                return false;
+            }
+            true
+        });
     }
 
     // 位置の整合性を整える
@@ -745,26 +797,44 @@ pub(super) fn normalize_live(
         .iter()
         .any(|s| s.id == live.position.setlist_id)
     {
+        tracing::warn!(
+            "現在位置のセットリスト {} が無いため先頭へ戻した",
+            live.position.setlist_id
+        );
         live.position.setlist_id = live.setlists[0].id.clone();
     }
     if let Some(sid) = live.position.song_id.clone() {
         if let Some(song) = live.songs.iter().find(|s| s.id == sid) {
             live.position.patch_id = song.patch_id.clone();
             if live.position.flow_index >= song.flow.len() {
+                tracing::warn!(
+                    "曲 {sid} の流れ位置 {} が範囲外のため 0 へ戻した",
+                    live.position.flow_index
+                );
                 live.position.flow_index = 0;
             }
             live.position.scene_id = song.flow[live.position.flow_index].clone();
         } else {
+            tracing::warn!("現在位置の曲 {sid} が無いため曲選択を解いた");
             live.position.song_id = None;
             live.position.flow_index = 0;
         }
     }
     if live.position.song_id.is_none() {
         if !patch_scenes.contains_key(&live.position.patch_id) {
+            tracing::warn!(
+                "現在位置のパッチ {} が無いため先頭パッチへ戻した",
+                live.position.patch_id
+            );
             live.position.patch_id = live.patches[0].id.clone();
         }
         let scenes = &patch_scenes[&live.position.patch_id];
         if !scenes.contains(&live.position.scene_id) {
+            tracing::warn!(
+                "現在位置のシーン {} がパッチ {} に無いため先頭シーンへ戻した",
+                live.position.scene_id,
+                live.position.patch_id
+            );
             live.position.scene_id = scenes[0].clone();
         }
         live.position.flow_index = 0;
@@ -772,13 +842,26 @@ pub(super) fn normalize_live(
 
     // MIDI スイッチ・上書きの整合性を整える
     let mut seen_switches = HashSet::new();
-    live.midi_switches
-        .retain(|sw| seen_switches.insert(sw.id.clone()));
+    live.midi_switches.retain(|sw| {
+        let keep = seen_switches.insert(sw.id.clone());
+        if !keep {
+            tracing::warn!("重複した MIDI スイッチ id を除外した: {}", sw.id);
+        }
+        keep
+    });
     for sw in &mut live.midi_switches {
         if sw.short.is_patch_specific() {
+            tracing::warn!(
+                "共通スイッチ {} の短押しからパッチ固有操作を除外した",
+                sw.id
+            );
             sw.short = MidiAction::None;
         }
         if sw.long.is_patch_specific() {
+            tracing::warn!(
+                "共通スイッチ {} の長押しからパッチ固有操作を除外した",
+                sw.id
+            );
             sw.long = MidiAction::None;
         }
     }
@@ -786,8 +869,10 @@ pub(super) fn normalize_live(
     for patch in &mut live.patches {
         let valid_scenes: HashSet<&str> = patch.scenes.iter().map(|s| s.id.as_str()).collect();
         let valid_nodes: HashSet<&str> = patch.graph.nodes.iter().map(|n| n.id.as_str()).collect();
+        let pid_log = patch.id.clone();
         patch.midi_overrides.retain(|sw_id, ov| {
             if !switch_ids.contains(sw_id) {
+                tracing::warn!("パッチ {pid_log} から存在しないスイッチ {sw_id} の上書きを除いた");
                 return false;
             }
             let fix = |act: &mut Option<MidiAction>| {
@@ -802,6 +887,9 @@ pub(super) fn normalize_live(
                         _ => true,
                     };
                     if !ok {
+                        tracing::warn!(
+                            "パッチ {pid_log} のスイッチ {sw_id} 上書きから無効な操作を除いた"
+                        );
                         *act = None;
                     }
                 }

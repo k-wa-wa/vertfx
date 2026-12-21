@@ -479,6 +479,7 @@ export const LIVE_DEMO_STATE: LiveState = {
       trigger: { t: "cc", number: 20 },
       short: { t: "prev_scene" },
       long: { t: "prev_song" },
+      momentary: true,
     },
     {
       id: "sw2",
@@ -486,6 +487,7 @@ export const LIVE_DEMO_STATE: LiveState = {
       trigger: { t: "cc", number: 21 },
       short: { t: "next_scene" },
       long: { t: "next_song" },
+      momentary: true,
     },
     {
       id: "sw3",
@@ -493,6 +495,7 @@ export const LIVE_DEMO_STATE: LiveState = {
       trigger: { t: "cc", number: 22 },
       short: { t: "boost_toggle" },
       long: { t: "none" },
+      momentary: true,
     },
     {
       id: "sw4",
@@ -500,6 +503,7 @@ export const LIVE_DEMO_STATE: LiveState = {
       trigger: { t: "cc", number: 23 },
       short: { t: "tap_tempo" },
       long: { t: "none" },
+      momentary: true,
     },
   ],
   boost: false,

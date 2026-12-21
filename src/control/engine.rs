@@ -38,6 +38,11 @@ impl Engine {
         Self { shared, rig }
     }
 
+    /// 音声処理が休止している間に溜まった配線変更の命令を消化する
+    pub fn drain_idle(&mut self) {
+        self.rig.drain_commands_idle();
+    }
+
     /// n フレームを 48kHz で処理する。ブラウザ出力の音は各出力ノードのリングバッファへ書く。
     /// dev_out はインターフェースへ出す音（フレームごとに channels 個が並ぶ。呼ぶ側で 0 にしておく）
     pub fn render(&mut self, n: usize, mut dev_out: Option<(&mut [f32], usize)>) {

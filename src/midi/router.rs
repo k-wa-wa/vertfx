@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 
 use super::{MidiDeviceInfo, MidiLastEvent, MidiMessage, MidiStatus, now_epoch_ms};
-use crate::control::{ChangeEffect, GraphStore, LiveSnapshot, MidiAction, MidiSwitch};
+use crate::control::{ChangeEffect, GraphStore, MidiAction, MidiSwitch, ShortActionUndo};
 
 /// 長押し判定までの時間（0.5 秒）
 pub const HOLD_DURATION: Duration = Duration::from_millis(500);
@@ -30,7 +30,7 @@ pub struct RouterOutcome {
 
 struct ActivePress {
     token: u64,
-    snapshot: Option<LiveSnapshot>,
+    undo: Option<ShortActionUndo>,
     has_long: bool,
 }
 
@@ -75,9 +75,25 @@ impl MidiRouter {
         unavailable_reason: Option<String>,
         devices: Vec<MidiDeviceInfo>,
     ) {
+        let disconnected = !available
+            || self
+                .status
+                .devices
+                .iter()
+                .any(|old| !devices.iter().any(|cur| cur.id == old.id));
+        if disconnected {
+            self.active_presses.clear();
+        }
         self.status.available = available;
         self.status.unavailable_reason = unavailable_reason;
         self.status.devices = devices;
+    }
+
+    pub fn clear_switch(&mut self, switch_id: &str) {
+        self.active_presses.remove(switch_id);
+        if self.status.learning_target.as_deref() == Some(switch_id) {
+            self.cancel_learn();
+        }
     }
 
     pub fn start_learn(&mut self, target_switch_id: Option<String>) {
@@ -114,10 +130,10 @@ impl MidiRouter {
         {
             match target_opt {
                 Some(sw_id) => {
-                    store.update_midi_switch(&sw_id, None, Some(trig), None, None)?;
+                    store.update_midi_switch(&sw_id, None, Some(trig), None, None, None)?;
                 }
                 None => {
-                    store.add_midi_switch(None, trig, MidiAction::None, MidiAction::None)?;
+                    store.add_midi_switch(None, trig, MidiAction::None, MidiAction::None, true)?;
                 }
             }
             self.cancel_learn();
@@ -148,12 +164,14 @@ impl MidiRouter {
                     }
                     let (short, long) = store.resolve_switch_actions(&sw);
                     let has_long = long != MidiAction::None;
-                    let snapshot = if has_long {
-                        Some(store.take_snapshot())
-                    } else {
+                    let undo = if matches!(short, MidiAction::TapTempo) {
+                        self.run_action(store, &short, now, &mut out.effect)?;
                         None
+                    } else {
+                        let (eff, undo) = store.execute_short_with_undo(&short, has_long)?;
+                        merge_effect(&mut out.effect, eff);
+                        undo
                     };
-                    self.run_action(store, &short, now, &mut out.effect)?;
 
                     self.next_token += 1;
                     let token = self.next_token;
@@ -161,7 +179,7 @@ impl MidiRouter {
                         sw.id.clone(),
                         ActivePress {
                             token,
-                            snapshot,
+                            undo,
                             has_long,
                         },
                     );
@@ -193,8 +211,8 @@ impl MidiRouter {
         }
         let press = self.active_presses.remove(switch_id).unwrap();
         let mut effect = ChangeEffect::default();
-        if let Some(snap) = press.snapshot {
-            let r = store.restore_snapshot(snap)?;
+        if let Some(undo) = press.undo {
+            let r = store.undo_short_action(undo)?;
             merge_effect(&mut effect, r);
         }
         let switches = store.midi_switches();
@@ -256,7 +274,9 @@ fn matching_switches(switches: &[MidiSwitch], msg: &MidiMessage) -> Vec<(MidiSwi
                 number,
                 value,
             } if sw.trigger.matches_cc(*channel, *number) => {
-                if *value >= 64 {
+                if !sw.momentary {
+                    (*value >= 64).then_some(TriggerKind::Single)
+                } else if *value >= 64 {
                     Some(TriggerKind::Press)
                 } else {
                     Some(TriggerKind::Release)
@@ -270,13 +290,17 @@ fn matching_switches(switches: &[MidiSwitch], msg: &MidiMessage) -> Vec<(MidiSwi
                 note,
                 velocity,
             } if sw.trigger.matches_note(*channel, *note) => {
-                if *velocity > 0 {
+                if !sw.momentary {
+                    (*velocity > 0).then_some(TriggerKind::Single)
+                } else if *velocity > 0 {
                     Some(TriggerKind::Press)
                 } else {
                     Some(TriggerKind::Release)
                 }
             }
-            MidiMessage::NoteOff { channel, note } if sw.trigger.matches_note(*channel, *note) => {
+            MidiMessage::NoteOff { channel, note }
+                if sw.momentary && sw.trigger.matches_note(*channel, *note) =>
+            {
                 Some(TriggerKind::Release)
             }
             _ => None,
@@ -426,6 +450,7 @@ mod tests {
                 },
                 MidiAction::NextScene,
                 MidiAction::NextSong,
+                true,
             )
             .unwrap();
 
@@ -523,5 +548,186 @@ mod tests {
             .unwrap();
         assert_eq!(tap2.effect.param_updates.len(), 1);
         assert!((tap2.effect.param_updates[0].2 - 500.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn non_momentary_cc_executes_without_stuck_press_or_hold() {
+        let store = test_store();
+        let mut router = MidiRouter::new();
+        let sw_id = store
+            .add_midi_switch(
+                Some("CC Only Press"),
+                MidiTrigger::Cc {
+                    channel: None,
+                    number: 30,
+                },
+                MidiAction::NextScene,
+                MidiAction::NextSong,
+                false,
+            )
+            .unwrap();
+        let t0 = Instant::now();
+        // 1 回目の CC 127（離す信号なし）で即実行、長押し予約なし
+        let r1 = router
+            .on_message(
+                &store,
+                &MidiMessage::Cc {
+                    channel: 0,
+                    number: 30,
+                    value: 127,
+                },
+                t0,
+            )
+            .unwrap();
+        assert!(r1.schedules.is_empty());
+        assert_eq!(store.live_view().position.flow_index, 1);
+
+        // 2 回目の CC 127 も active_presses に詰まらず即実行される
+        let r2 = router
+            .on_message(
+                &store,
+                &MidiMessage::Cc {
+                    channel: 0,
+                    number: 30,
+                    value: 127,
+                },
+                t0 + Duration::from_millis(100),
+            )
+            .unwrap();
+        assert!(r2.schedules.is_empty());
+        assert_eq!(store.live_view().position.flow_index, 2);
+        assert!(
+            router
+                .on_hold_timeout(&store, &sw_id, 1, t0 + HOLD_DURATION)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn disconnect_clears_active_press_and_hold_undo_is_scoped() {
+        let store = test_store();
+        let mut router = MidiRouter::new();
+        let t0 = Instant::now();
+
+        // 1. 機器が抜けたら押下中を破棄し、遅延タイマーが発火しても何もしない
+        router.set_backend_state(
+            true,
+            None,
+            vec![MidiDeviceInfo {
+                id: "20:0".into(),
+                name: "Pedal".into(),
+                connected: true,
+            }],
+        );
+        let r = router
+            .on_message(
+                &store,
+                &MidiMessage::Cc {
+                    channel: 0,
+                    number: 21,
+                    value: 127,
+                },
+                t0,
+            )
+            .unwrap();
+        assert_eq!(r.schedules.len(), 1);
+        assert_eq!(store.live_view().position.flow_index, 1);
+        router.set_backend_state(true, None, vec![]);
+        let held = router
+            .on_hold_timeout(
+                &store,
+                &r.schedules[0].switch_id,
+                r.schedules[0].token,
+                t0 + HOLD_DURATION,
+            )
+            .unwrap();
+        assert!(held.is_none());
+
+        // 2. 短押し→長押し成立時、並行して入れた BoostToggle が消されないこと
+        store.select_song("song1", Some(0)).unwrap();
+        let r2 = router
+            .on_message(
+                &store,
+                &MidiMessage::Cc {
+                    channel: 0,
+                    number: 21,
+                    value: 127,
+                },
+                t0 + Duration::from_secs(1),
+            )
+            .unwrap();
+        assert_eq!(store.live_view().position.flow_index, 1);
+        store.set_boost(true);
+        let held2 = router
+            .on_hold_timeout(
+                &store,
+                &r2.schedules[0].switch_id,
+                r2.schedules[0].token,
+                t0 + Duration::from_secs(1) + HOLD_DURATION,
+            )
+            .unwrap()
+            .unwrap();
+        assert!(held2.patch_changed);
+        assert!(
+            store.boost_on(),
+            "長押し取り消しで無関係な Boost が消えてはいけない"
+        );
+
+        // 3. ToggleBypass が入力 WAV ノードの場合も長押しで確実に元に戻ること
+        store.select_song("song1", Some(0)).unwrap();
+        store.set_boost(false);
+        store.set_bypass("n1", true).unwrap();
+        let sw_in = store
+            .add_midi_switch(
+                Some("Input Toggle"),
+                MidiTrigger::Cc {
+                    channel: None,
+                    number: 31,
+                },
+                MidiAction::None,
+                MidiAction::BoostToggle,
+                true,
+            )
+            .unwrap();
+        store
+            .set_patch_midi_override(
+                "p1",
+                &sw_in,
+                crate::control::MidiOverride {
+                    short: Some(MidiAction::ToggleBypass {
+                        node_id: "n1".into(),
+                    }),
+                    long: None,
+                },
+            )
+            .unwrap();
+        let r3 = router
+            .on_message(
+                &store,
+                &MidiMessage::Cc {
+                    channel: 0,
+                    number: 31,
+                    value: 127,
+                },
+                t0 + Duration::from_secs(2),
+            )
+            .unwrap();
+        assert!(store.wav_on(), "n1 が ON になった時点では wav_on は true");
+        assert_eq!(store.view()["nodes"][0]["bypass"], false);
+        router
+            .on_hold_timeout(
+                &store,
+                &r3.schedules[0].switch_id,
+                r3.schedules[0].token,
+                t0 + Duration::from_secs(2) + HOLD_DURATION,
+            )
+            .unwrap();
+        assert_eq!(
+            store.view()["nodes"][0]["bypass"],
+            true,
+            "入力ノードの bypass も戻ること"
+        );
+        assert!(store.boost_on());
     }
 }

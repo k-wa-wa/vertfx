@@ -1,4 +1,6 @@
+import { usePrefersReducedMotion } from "@nuage/ui";
 import { ChevronLeft, Plus, Zap } from "lucide-react";
+import { useEffect, useRef, type Ref } from "react";
 import type { LiveState, PatchSummary, SceneSummary, Song } from "./api";
 import { getSceneColor } from "./liveColors";
 import { useLongPress } from "./useLongPress";
@@ -21,6 +23,7 @@ interface SceneChipProps {
   isCurrent: boolean;
   isNext: boolean;
   subIndex?: number;
+  chipRef?: Ref<HTMLButtonElement>;
   onSelect: () => void;
   onLongPress: () => void;
 }
@@ -31,6 +34,7 @@ function SceneBandChip({
   isCurrent,
   isNext,
   subIndex,
+  chipRef,
   onSelect,
   onLongPress,
 }: SceneChipProps) {
@@ -38,6 +42,7 @@ function SceneBandChip({
   const c = getSceneColor(colorId);
   return (
     <button
+      ref={chipRef}
       type="button"
       {...lp}
       className={[
@@ -76,14 +81,31 @@ export function SceneBar({
   onEditScene,
   onToggleBoost,
 }: Props) {
+  const reducedMotion = usePrefersReducedMotion();
+  const activeChipRef = useRef<HTMLButtonElement | null>(null);
   const patch: PatchSummary | undefined = live.patches.find(
     (p) => p.id === live.position.patch_id,
   );
-  if (!patch) return null;
-
   const song: Song | undefined = live.position.song_id
     ? live.songs.find((s) => s.id === live.position.song_id)
     : undefined;
+
+  useEffect(() => {
+    activeChipRef.current?.scrollIntoView({
+      block: "nearest",
+      inline: "center",
+      behavior: reducedMotion ? "auto" : "smooth",
+    });
+  }, [
+    liveMode,
+    live.position.patch_id,
+    live.position.song_id,
+    live.position.scene_id,
+    live.position.flow_index,
+    reducedMotion,
+  ]);
+
+  if (!patch) return null;
   const sceneMap = new Map(patch.scenes.map((s) => [s.id, s]));
 
   // 曲を開いているときは流れを、開いていないときはパッチのシーンを並べる
@@ -209,6 +231,7 @@ export function SceneBar({
             return (
               <button
                 key={e.key}
+                ref={isCur ? activeChipRef : undefined}
                 type="button"
                 className={`live-band-step ${isCur ? "is-current" : ""} ${isNxt ? "is-next" : ""}`}
                 style={isCur ? { borderColor: c.border, backgroundColor: c.bg } : undefined}
@@ -245,6 +268,7 @@ export function SceneBar({
         {entries.map((e, i) => (
           <SceneBandChip
             key={e.key}
+            chipRef={i === currentIdx ? activeChipRef : undefined}
             label={e.scene.name}
             colorId={e.scene.color}
             isCurrent={i === currentIdx}

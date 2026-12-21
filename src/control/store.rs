@@ -14,8 +14,8 @@ use vertfx_dsp::core::BASE_RATE;
 
 use super::compile::{compile, edges, reaches};
 use super::model::{
-    BROWSER, Cable, CableSpec, GraphFile, GraphView, INPUT, LiveFile, NodeDesc, NodeLink, OUTPUT,
-    Patch, SWITCHER, Scene, SceneNodeState, Tap, WAV,
+    BROWSER, Cable, CableSpec, GraphFile, GraphView, INPUT, LIVE_FILE_VERSION, LiveFile, NodeDesc,
+    NodeLink, OUTPUT, Patch, SWITCHER, Scene, SceneNodeState, Tap, WAV,
 };
 use super::normalize::{
     demo_live, devices_in_use, fill_node, from_legacy_graph, initial_live, normalize_live,
@@ -48,6 +48,7 @@ pub(super) struct Inner {
     pub(super) free: Vec<u16>,
     pub(super) link: Option<Link>,
     pub(super) song_undo: Option<SongNavUndo>,
+    pub(super) graph_rev: u64,
 }
 
 impl Inner {
@@ -80,6 +81,7 @@ impl Inner {
 pub struct GraphStore {
     pub(super) inner: Mutex<Inner>,
     pub(super) swap_lock: Mutex<()>,
+    save_lock: Mutex<()>,
     pub(super) res: Arc<Resources>,
     pub(super) samples: Arc<Vec<Arc<Sample>>>,
     /// ブラウザ出力の受け口（配る係が読む）
@@ -122,8 +124,16 @@ impl GraphStore {
                     .as_object()
                     .ok_or_else(|| anyhow!("設定ファイルの形式が不正: {}", p.display()))?;
                 if obj.contains_key("patches") || obj.contains_key("version") {
-                    serde_json::from_value::<LiveFile>(raw)
-                        .with_context(|| format!("ライブ設定を解釈できない: {}", p.display()))?
+                    let lf = serde_json::from_value::<LiveFile>(raw)
+                        .with_context(|| format!("ライブ設定を解釈できない: {}", p.display()))?;
+                    if lf.version != LIVE_FILE_VERSION {
+                        bail!(
+                            "未対応の設定バージョン {}（期待値: {LIVE_FILE_VERSION}）: {}",
+                            lf.version,
+                            p.display()
+                        );
+                    }
+                    lf
                 } else if obj.contains_key("nodes") {
                     let legacy = serde_json::from_value::<GraphFile>(raw).with_context(|| {
                         format!("配線のファイルを解釈できない: {}", p.display())
@@ -169,8 +179,10 @@ impl GraphStore {
                 free,
                 link: None,
                 song_undo: None,
+                graph_rev: 0,
             }),
             swap_lock: Mutex::new(()),
+            save_lock: Mutex::new(()),
             res,
             samples,
             taps: Mutex::new(Vec::new()),
@@ -219,6 +231,7 @@ impl GraphStore {
 
     /// 今の配線で Rig を作る（部品を全部作るので重い）。走っている Rig への口と、ブラウザ出力の受け口を差し替える
     pub fn build_rig(&self, capture: Option<Capture>) -> Rig {
+        let _swap_guard = self.swap_lock.lock().unwrap();
         let mut g = self.inner.lock().unwrap();
         let mut slots: Vec<Option<Box<Slot>>> = (0..MAX_NODES).map(|_| None).collect();
         let mut taps = Vec::new();
@@ -248,43 +261,64 @@ impl GraphStore {
     /// ロックの外で部品を作り、走っている Rig を約 10ms の絞りで別のパッチへ差し替える
     pub(super) fn rebuild_active_patch_rig(&self) -> Result<()> {
         let _swap_guard = self.swap_lock.lock().unwrap();
-        let patch = {
-            let g = self.inner.lock().unwrap();
-            g.active_patch().clone()
-        };
+        loop {
+            let (target_pid, rev, patch) = {
+                let g = self.inner.lock().unwrap();
+                (
+                    g.file.position.patch_id.clone(),
+                    g.graph_rev,
+                    g.active_patch().clone(),
+                )
+            };
 
-        let mut new_live = HashMap::new();
-        let mut free: Vec<u16> = (0..MAX_NODES as u16).rev().collect();
-        let mut slots: Vec<Option<Box<Slot>>> = (0..MAX_NODES).map(|_| None).collect();
-        let mut taps = Vec::new();
-        for n in &patch.graph.nodes {
-            let slot = free.pop().ok_or_else(|| anyhow!("ノードが多すぎる"))?;
-            let shared = Arc::new(make_shared(&self.res, &self.samples, n));
-            let (slot_box, tap) = self.make_slot(&n.kind, &n.id, shared.clone());
-            slots[slot as usize] = Some(slot_box);
-            taps.extend(tap);
-            new_live.insert(n.id.clone(), Live { slot, shared });
+            let mut new_live = HashMap::new();
+            let mut free: Vec<u16> = (0..MAX_NODES as u16).rev().collect();
+            let mut slots: Vec<Option<Box<Slot>>> = (0..MAX_NODES).map(|_| None).collect();
+            let mut new_taps = Vec::new();
+            for n in &patch.graph.nodes {
+                let slot = free.pop().ok_or_else(|| anyhow!("ノードが多すぎる"))?;
+                let shared = Arc::new(make_shared(&self.res, &self.samples, n));
+                let (slot_box, tap) = self.make_slot(&n.kind, &n.id, shared.clone());
+                slots[slot as usize] = Some(slot_box);
+                new_taps.extend(tap);
+                new_live.insert(n.id.clone(), Live { slot, shared });
+            }
+            let topo = compile(&patch.graph.nodes, &patch.graph.cables, |id| {
+                new_live.get(id).map(|l| l.slot)
+            });
+
+            let mut g = self.inner.lock().unwrap();
+            if g.file.position.patch_id != target_pid || g.graph_rev != rev {
+                // 部品生成中に別スレッドが配線やパッチを変えたので作り直す
+                continue;
+            }
+            let has_link = g.link.is_some();
+            if has_link {
+                send(
+                    &mut g,
+                    Cmd::Swap(Box::new(SwapPayload {
+                        slots,
+                        topo: Box::new(topo),
+                    })),
+                )?;
+            }
+            g.live = new_live;
+            g.free = free;
+            Self::push_scene_to_shared(&mut g, &self.res);
+            let mut taps_guard = self.taps.lock().unwrap();
+            if has_link {
+                let now = std::time::Instant::now();
+                for t in taps_guard.iter_mut() {
+                    if t.replaced_at.is_none() {
+                        t.replaced_at = Some(now);
+                    }
+                }
+                taps_guard.extend(new_taps);
+            } else {
+                *taps_guard = new_taps;
+            }
+            return Ok(());
         }
-        let topo = compile(&patch.graph.nodes, &patch.graph.cables, |id| {
-            new_live.get(id).map(|l| l.slot)
-        });
-
-        let mut g = self.inner.lock().unwrap();
-        g.live = new_live;
-        g.free = free;
-        let res = if g.link.is_some() {
-            send(
-                &mut g,
-                Cmd::Swap(Box::new(SwapPayload {
-                    slots,
-                    topo: Box::new(topo),
-                })),
-            )
-        } else {
-            Ok(())
-        };
-        *self.taps.lock().unwrap() = taps;
-        res
     }
 
     /// 現在のパッチ内の `live[*].shared` へ、現在のグラフ（アクティブシーン）のバイパスとつまみを反映する
@@ -306,29 +340,6 @@ impl GraphStore {
         }
     }
 
-    /// 現在のシーンへ、今のグラフのノード状態（bypass/params）を保存し直す
-    pub(super) fn sync_active_scene_from_graph(g: &mut Inner) {
-        let idx = g.active_patch_idx();
-        let sid = g.file.position.scene_id.clone();
-        let nodes: BTreeMap<String, SceneNodeState> = g.file.patches[idx]
-            .graph
-            .nodes
-            .iter()
-            .map(|n| {
-                (
-                    n.id.clone(),
-                    SceneNodeState {
-                        bypass: n.bypass,
-                        params: n.params.clone(),
-                    },
-                )
-            })
-            .collect();
-        if let Some(sc) = g.file.patches[idx].scenes.iter_mut().find(|s| s.id == sid) {
-            sc.nodes = nodes;
-        }
-    }
-
     /// ノードの部品を作る（重いこともある）。出力ならブラウザへ配る受け口も返す
     fn make_slot(&self, kind: &str, id: &str, shared: Arc<NodeShared>) -> (Box<Slot>, Option<Tap>) {
         match kind {
@@ -341,6 +352,7 @@ impl GraphStore {
                         id: id.to_string(),
                         ring: cons,
                         seq: 0,
+                        replaced_at: None,
                     }),
                 )
             }
@@ -377,12 +389,15 @@ impl GraphStore {
             .map(|n| n.kind.clone())
     }
 
-    /// 入出力の箱が使っているデバイス（同時に使えるのは 1 台なので、多くても 1 つ）
+    /// 入出力の箱が使っているデバイス（パッチをまたいで全体で 1 台まで）
     pub fn required_device(&self) -> Option<String> {
         let g = self.inner.lock().unwrap();
-        devices_in_use(&g.active_patch().graph.nodes, None)
-            .into_iter()
-            .next()
+        for patch in &g.file.patches {
+            if let Some(dev) = devices_in_use(&patch.graph.nodes, None).into_iter().next() {
+                return Some(dev);
+            }
+        }
+        None
     }
 
     /// 保存されているバッファサイズ（サンプル数）
@@ -441,6 +456,7 @@ impl GraphStore {
         let shared = Arc::new(make_shared(&self.res, &self.samples, &desc));
         // 部品は重いことがあるので、ロックの外で作る
         let (slot_box, tap) = self.make_slot(kind, "", shared.clone());
+        let _swap_guard = self.swap_lock.lock().unwrap();
         let mut g = self.inner.lock().unwrap();
         if g.free.is_empty() {
             bail!("置けるのは {MAX_NODES} 個まで");
@@ -501,6 +517,7 @@ impl GraphStore {
                 sc.nodes.insert(id.clone(), init_state.clone());
             }
         }
+        g.graph_rev += 1;
         g.live.insert(id.clone(), Live { slot, shared });
         let running = g.link.is_some();
         let mut r = send(&mut g, Cmd::Install(slot, slot_box));
@@ -521,6 +538,7 @@ impl GraphStore {
     }
 
     pub fn remove_node(&self, id: &str) -> Result<()> {
+        let _swap_guard = self.swap_lock.lock().unwrap();
         let mut g = self.inner.lock().unwrap();
         {
             let p = g.active_patch_mut();
@@ -545,7 +563,12 @@ impl GraphStore {
                 ov.short.is_some() || ov.long.is_some()
             });
         }
-        let live = g.live.remove(id).expect("ノードがある");
+        g.graph_rev += 1;
+        let Some(live) = g.live.remove(id) else {
+            drop(g);
+            self.save();
+            return Ok(());
+        };
         let topo = {
             let p = g.active_patch();
             compile(&p.graph.nodes, &p.graph.cables, |nid| {
@@ -584,6 +607,7 @@ impl GraphStore {
         to: &str,
         to_port: &str,
     ) -> Result<String> {
+        let _swap_guard = self.swap_lock.lock().unwrap();
         let mut g = self.inner.lock().unwrap();
         let id = {
             let p = g.active_patch_mut();
@@ -604,6 +628,7 @@ impl GraphStore {
             p.graph.next_id = next_id;
             id
         };
+        g.graph_rev += 1;
         let topo = {
             let p = g.active_patch();
             compile(&p.graph.nodes, &p.graph.cables, |nid| {
@@ -617,6 +642,7 @@ impl GraphStore {
     }
 
     pub fn disconnect(&self, id: &str) -> Result<()> {
+        let _swap_guard = self.swap_lock.lock().unwrap();
         let mut g = self.inner.lock().unwrap();
         {
             let p = g.active_patch_mut();
@@ -628,6 +654,7 @@ impl GraphStore {
                 .ok_or_else(|| anyhow!("知らないケーブル: {id}"))?;
             p.graph.cables.remove(pos);
         }
+        g.graph_rev += 1;
         let topo = {
             let p = g.active_patch();
             compile(&p.graph.nodes, &p.graph.cables, |nid| {
@@ -642,6 +669,7 @@ impl GraphStore {
 
     /// ケーブルを外してからつなぐのを一度に行う。どれか 1 つでも不正なら何も変えずにエラーにする
     pub fn rewire(&self, remove: &[String], add: &[CableSpec]) -> Result<Vec<String>> {
+        let _swap_guard = self.swap_lock.lock().unwrap();
         let mut g = self.inner.lock().unwrap();
         let added = {
             let p = g.active_patch_mut();
@@ -662,6 +690,7 @@ impl GraphStore {
             p.graph.next_id = next_id;
             added
         };
+        g.graph_rev += 1;
         let topo = {
             let p = g.active_patch();
             compile(&p.graph.nodes, &p.graph.cables, |nid| {
@@ -685,7 +714,9 @@ impl GraphStore {
             .ok_or_else(|| anyhow!("{kind} に {param} は無い"))?;
         let v = specs[i].clamp(v);
         node_mut(&mut g, id)?.params.insert(param.to_string(), v);
-        g.live[id].shared.set(i, v);
+        if let Some(live) = g.live.get(id) {
+            live.shared.set(i, v);
+        }
         if let Some(sc) = g.active_scene_mut()
             && let Some(st) = sc.nodes.get_mut(id)
         {
@@ -708,7 +739,9 @@ impl GraphStore {
             }
             n.bypass = on;
         }
-        g.live[id].shared.bypass.store(on, Ordering::Relaxed);
+        if let Some(live) = g.live.get(id) {
+            live.shared.bypass.store(on, Ordering::Relaxed);
+        }
         if let Some(sc) = g.active_scene_mut()
             && let Some(st) = sc.nodes.get_mut(id)
         {
@@ -728,12 +761,17 @@ impl GraphStore {
             bail!("port を持つのは入力・出力だけ");
         }
         let v = port_value(&kind, port)?;
-        if let Some((_, dev)) = parse_channel(port)
-            && let Some(other) = devices_in_use(&g.active_patch().graph.nodes, Some(id))
-                .into_iter()
-                .find(|d| d != dev)
-        {
-            bail!("同時に使えるインターフェースは 1 台である（今は {other} を使っている）");
+        if let Some((_, dev)) = parse_channel(port) {
+            let active_pid = g.file.position.patch_id.clone();
+            for patch in &g.file.patches {
+                let except = (patch.id == active_pid).then_some(id);
+                if let Some(other) = devices_in_use(&patch.graph.nodes, except)
+                    .into_iter()
+                    .find(|d| d != dev)
+                {
+                    bail!("同時に使えるインターフェースは 1 台である（今は {other} を使っている）");
+                }
+            }
         }
         let n = node_mut(&mut g, id)?;
         let is_wav = port == WAV;
@@ -745,9 +783,11 @@ impl GraphStore {
         }
         n.port = port.to_string();
         let bypass = n.bypass;
-        let shared = &g.live[id].shared;
-        shared.bypass.store(bypass, Ordering::Relaxed);
-        shared.port.store(v, Ordering::Relaxed);
+        g.graph_rev += 1;
+        if let Some(live) = g.live.get(id) {
+            live.shared.bypass.store(bypass, Ordering::Relaxed);
+            live.shared.port.store(v, Ordering::Relaxed);
+        }
         drop(g);
         self.save();
         Ok(())
@@ -776,11 +816,14 @@ impl GraphStore {
             bail!("音源を持つのは入力だけ");
         }
         n.sample = name;
-        let wav = &g.live[id].shared.wav;
-        if wav.sample.swap(sample, Ordering::Relaxed) != sample {
-            // 新しい音源は頭から流す。前の音源で動かした位置は持ち越さない
-            wav.seek.store(-1, Ordering::Relaxed);
-            wav.position.store(0, Ordering::Relaxed);
+        g.graph_rev += 1;
+        if let Some(live) = g.live.get(id) {
+            let wav = &live.shared.wav;
+            if wav.sample.swap(sample, Ordering::Relaxed) != sample {
+                // 新しい音源は頭から流す。前の音源で動かした位置は持ち越さない
+                wav.seek.store(-1, Ordering::Relaxed);
+                wav.position.store(0, Ordering::Relaxed);
+            }
         }
         drop(g);
         self.save();
@@ -809,7 +852,10 @@ impl GraphStore {
         if n.kind != INPUT {
             bail!("入力ではない: {id}");
         }
-        Ok(g.live[id].shared.clone())
+        g.live
+            .get(id)
+            .map(|l| l.shared.clone())
+            .ok_or_else(|| anyhow!("パッチ切り替え中のため操作できない"))
     }
 
     /// 各ノードの処理の重さ（直近の最大）を読んで 0 に戻す。0 のものは載せない
@@ -867,6 +913,7 @@ impl GraphStore {
 
     pub(super) fn save(&self) {
         let Some(path) = &self.path else { return };
+        let _save_guard = self.save_lock.lock().unwrap();
         let text = {
             let g = self.inner.lock().unwrap();
             serde_json::to_string_pretty(&g.file).expect("設定は JSON にできる")

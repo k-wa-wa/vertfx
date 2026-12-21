@@ -8,9 +8,10 @@ import {
   Segmented,
   SelectField,
   Stack,
+  Toggle,
 } from "@nuage/ui";
 import { Plus, Radio, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   Catalog,
   Connection,
@@ -69,12 +70,23 @@ export function MidiSettings({ live, midi, catalog, initialPatchId, onSend }: Pr
     initialPatchId ?? live?.position.patch_id ?? live?.patches[0]?.id ?? "",
   );
 
+  const learningRef = useRef(false);
+  learningRef.current = Boolean(midi?.learning);
+
   useEffect(() => {
     if (initialPatchId) {
       setScope("patch");
       setPatchId(initialPatchId);
     }
   }, [initialPatchId]);
+
+  useEffect(() => {
+    return () => {
+      if (learningRef.current) {
+        onSend({ t: "midi_learn", on: false });
+      }
+    };
+  }, [onSend]);
 
   const targetPatch: PatchSummary | undefined =
     live?.patches.find((p) => p.id === patchId) ?? live?.patches[0];
@@ -264,27 +276,44 @@ export function MidiSettings({ live, midi, catalog, initialPatchId, onSend }: Pr
                   >
                     {renderActionOptions(isPatchScope, sw.short)}
                   </SelectField>
-                  <SelectField
-                    inline
-                    label="長押し (0.5s)"
-                    value={longVal}
-                    onChange={(e) => {
-                      const act = decodeAction(e.target.value);
-                      if (isPatchScope && targetPatch) {
-                        onSend({
-                          t: "set_patch_midi_override",
-                          patch_id: targetPatch.id,
-                          switch_id: sw.id,
-                          short: ov?.short ?? null,
-                          long: act,
-                        });
-                      } else if (act) {
-                        onSend({ t: "update_midi_switch", id: sw.id, long: act });
-                      }
-                    }}
-                  >
-                    {renderActionOptions(isPatchScope, sw.long)}
-                  </SelectField>
+                  {sw.momentary === false ? (
+                    <div className="midi-momentary-note">
+                      離した信号を送らない設定のため、長押し (0.5s) は使わない（短押しのみ）
+                    </div>
+                  ) : (
+                    <SelectField
+                      inline
+                      label="長押し (0.5s)"
+                      value={longVal}
+                      onChange={(e) => {
+                        const act = decodeAction(e.target.value);
+                        if (isPatchScope && targetPatch) {
+                          onSend({
+                            t: "set_patch_midi_override",
+                            patch_id: targetPatch.id,
+                            switch_id: sw.id,
+                            short: ov?.short ?? null,
+                            long: act,
+                          });
+                        } else if (act) {
+                          onSend({ t: "update_midi_switch", id: sw.id, long: act });
+                        }
+                      }}
+                    >
+                      {renderActionOptions(isPatchScope, sw.long)}
+                    </SelectField>
+                  )}
+                  {!isPatchScope && (
+                    <div className="midi-momentary-row">
+                      <Toggle
+                        label="離した信号を送る（長押し 0.5s を使う）"
+                        checked={sw.momentary !== false}
+                        onChange={(checked) =>
+                          onSend({ t: "update_midi_switch", id: sw.id, momentary: checked })
+                        }
+                      />
+                    </div>
+                  )}
                 </div>
               </ListSection>
             );

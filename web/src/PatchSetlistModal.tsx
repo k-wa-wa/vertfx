@@ -395,13 +395,24 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
                           <ListItem
                             key={s.id}
                             selected={isActive}
-                            title={s.name}
-                            subtitle={`${p?.name ?? s.patch_id} · ${s.flow.length} 場面`}
-                            end={
-                              <div
-                                className="live-row-actions"
-                                onClick={(e) => e.stopPropagation()}
+                            title={
+                              <button
+                                type="button"
+                                className="live-row-select-btn nui-pressable"
+                                aria-pressed={isActive}
+                                onClick={() => {
+                                  onSend({ t: "select_song", song_id: s.id, flow_index: 0 });
+                                  onClose();
+                                }}
                               >
+                                <span className="live-row-select-title">{s.name}</span>
+                                <span className="live-row-select-sub">
+                                  {p?.name ?? s.patch_id} · {s.flow.length} 場面
+                                </span>
+                              </button>
+                            }
+                            end={
+                              <div className="live-row-actions">
                                 {isActive && <Chip tone="accent">選択中</Chip>}
                                 <IconButton
                                   label="上へ"
@@ -422,10 +433,6 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
                                 />
                               </div>
                             }
-                            onClick={() => {
-                              onSend({ t: "select_song", song_id: s.id, flow_index: 0 });
-                              onClose();
-                            }}
                           />
                         );
                       })}
@@ -496,13 +503,24 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
                         <ListItem
                           key={p.id}
                           selected={isActive || isSongUsing}
-                          title={p.name}
-                          subtitle={`${p.scenes.length} シーン · ${p.nodes.length} 機材`}
-                          end={
-                            <div
-                              className="live-row-actions"
-                              onClick={(e) => e.stopPropagation()}
+                          title={
+                            <button
+                              type="button"
+                              className="live-row-select-btn nui-pressable"
+                              aria-pressed={isActive || isSongUsing}
+                              onClick={() => {
+                                onSend({ t: "select_patch", patch_id: p.id });
+                                onClose();
+                              }}
                             >
+                              <span className="live-row-select-title">{p.name}</span>
+                              <span className="live-row-select-sub">
+                                {p.scenes.length} シーン · {p.nodes.length} 機材
+                              </span>
+                            </button>
+                          }
+                          end={
+                            <div className="live-row-actions">
                               {isActive && <Chip tone="accent">開いている</Chip>}
                               {isSongUsing && <Chip tone="neutral">曲で使用中</Chip>}
                               <IconButton
@@ -512,10 +530,6 @@ export function PatchSetlistModal({ live, onSend, onOpenPatchMidi, onClose }: Pr
                               />
                             </div>
                           }
-                          onClick={() => {
-                            onSend({ t: "select_patch", patch_id: p.id });
-                            onClose();
-                          }}
                         />
                       );
                     })}

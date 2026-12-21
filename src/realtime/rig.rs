@@ -441,6 +441,37 @@ impl Rig {
         }
     }
 
+    /// 音声処理が休止している間に溜まった命令を即座に適用し、コマンド列が空になるようにする
+    pub fn drain_commands_idle(&mut self) {
+        loop {
+            let Ok(c) = self.cmd.pop() else { break };
+            match c {
+                Cmd::Install(i, s) => {
+                    if let Some(old) = self.slots[i as usize].replace(s) {
+                        self.throw(Trash::Slot(old));
+                    }
+                }
+                Cmd::Remove(i) => {
+                    if let Some(old) = self.slots[i as usize].take() {
+                        self.throw(Trash::Slot(old));
+                    }
+                }
+                Cmd::Topo(t) => self.pending = Some(t),
+                Cmd::Swap(s) => self.pending_swap = Some(s),
+            }
+        }
+        if let Some(mut p) = self.pending_swap.take() {
+            std::mem::swap(&mut self.slots, &mut p.slots);
+            std::mem::swap(&mut self.topo, &mut p.topo);
+            self.throw(Trash::Swap(p));
+        }
+        if let Some(t) = self.pending.take() {
+            let old = std::mem::replace(&mut self.topo, t);
+            self.throw(Trash::Topo(old));
+        }
+        self.duck = 1.0;
+    }
+
     /// n フレームを処理する。dev_out はインターフェースへ出す音（フレームごとにチャンネルが並ぶ）で、
     /// 出力ノードの音を足し込む（呼ぶ側で 0 にしておく）。ヒープを確保しない
     pub fn process(&mut self, n: usize, dev_out: Option<(&mut [f32], usize)>) -> RigMeters {

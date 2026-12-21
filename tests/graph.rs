@@ -841,3 +841,22 @@ fn patch_swap_and_boost_affect_audio_output() {
         "元パッチへ戻した出力 {p1_back} ({p2})"
     );
 }
+
+#[test]
+fn audio_interface_remains_global_across_patches() {
+    let g = store(None);
+    g.set_port(IN, "ch:1@devA").unwrap();
+    assert_eq!(g.required_device().as_deref(), Some("devA"));
+
+    // WAV のみの新パッチへ移っても、別のパッチが使う devA の使用要求を保ち、別デバイスを拒否する
+    let (p2, _) = g.create_patch("wav_only").unwrap();
+    assert_eq!(
+        g.required_device().as_deref(),
+        Some("devA"),
+        "パッチ移動で実機要求が消えないこと ({p2})"
+    );
+    assert!(
+        g.set_port("n1", "ch:1@devB").is_err(),
+        "他パッチと別デバイスの選択は拒否すること"
+    );
+}

@@ -48,6 +48,12 @@ pub fn distribute(shared: &Shared, tx: &AudioTx) {
             t.seq = t.seq.wrapping_add(1);
         }
     }
+    // 差し替えられた古いタップは、5ms のフェードアウト尾を配り終えてから捨てる
+    taps.retain(|t| {
+        t.replaced_at.is_none_or(|at| {
+            at.elapsed() < Duration::from_millis(60) || t.ring.slots() >= FRAME_SAMPLES
+        })
+    });
 }
 
 /// インターフェースなし: 実時間に合わせて 10ms ごとに音を作って配る
@@ -57,7 +63,8 @@ pub(super) fn clock_loop(shared: &Arc<Shared>, tx: &AudioTx, stop: &AtomicBool) 
     let mut deadline = Instant::now();
     while !stop.load(Ordering::Relaxed) {
         if tx.receiver_count() == 0 && !shared.graph.wav_on() {
-            // 聴いている人がいなくても、ON の WAV は流し続ける。鳴らすものも無ければ DSP を回さない
+            // 聴いている人がいなくても、ON の WAV は流し続ける。鳴らすものも無ければ DSP を回さないが、溜まった命令は受け取る
+            engine.drain_idle();
             std::thread::sleep(Duration::from_millis(20));
             deadline = Instant::now();
             continue;

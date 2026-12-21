@@ -671,6 +671,10 @@ async fn status_loop(app: Arc<App>) {
     let mut tick_count = 0u64;
     loop {
         tick.tick().await;
+        tick_count += 1;
+        if tick_count.is_multiple_of(10) {
+            app.shared.graph.save_if_dirty();
+        }
         if app.events_tx.receiver_count() == 0 {
             continue;
         }
@@ -685,10 +689,6 @@ async fn status_loop(app: Arc<App>) {
         last_underruns = underruns;
         let node_loads = sh.graph.take_loads();
         let node_meters = sh.graph.take_meters();
-        tick_count += 1;
-        if tick_count.is_multiple_of(10) {
-            sh.graph.save_if_dirty();
-        }
         let msg = json!({
             "t": "status",
             "dsp_load": m.dsp_load.take(0.0),
@@ -721,13 +721,15 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
 
     reconcile_devices(&app, false).await;
 
+    // 初期スナップショットより先に購読し、直後の変更を取りこぼさないようにする
+    let mut events_rx = app.events_tx.subscribe();
     let _ = out_tx
         .send(Message::Text(state_json(&app).to_string().into()))
         .await;
 
     // 状態の配信
-    let mut events_rx = app.events_tx.subscribe();
     let ev_tx = out_tx.clone();
+    let app_ev = app.clone();
     let events_task = tokio::spawn(async move {
         loop {
             match events_rx.recv().await {
@@ -736,7 +738,13 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
                         break;
                     }
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                    tracing::warn!("イベント配信が {skipped} 件遅れたため最新状態を再送する");
+                    let snapshot = tokio::task::block_in_place(|| state_json(&app_ev).to_string());
+                    if ev_tx.send(Message::Text(snapshot.into())).await.is_err() {
+                        break;
+                    }
+                }
                 Err(_) => break,
             }
         }
@@ -1239,5 +1247,89 @@ mod tests {
 
         loop_task.abort();
         let _ = std::fs::remove_dir_all(&test_dir);
+    }
+
+    #[test]
+    fn midi_sim_requires_demo_mode_and_valid_ranges() {
+        use crate::midi::MidiMessage;
+        use crate::server::{Command, apply_command};
+        let dir = std::env::temp_dir().join(format!("vertfx-srv-midival-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let res = Arc::new(Resources {
+            nams: vec![],
+            irs: vec![],
+        });
+        let samples = Arc::new(vec![]);
+        let graph = GraphStore::load_with_options(None, res, samples, MAX_BLOCK, false).unwrap();
+        let shared = Arc::new(Shared::new(graph));
+        let (audio_tx, _) = broadcast::channel(4);
+        let (events_tx, _) = broadcast::channel(16);
+        let (midi_tx, _midi_rx) = mpsc::channel(16);
+        let (audio, _) = AudioManager::new(shared.clone(), audio_tx.clone(), 128);
+        let app = Arc::new(App {
+            shared,
+            audio,
+            audio_tx,
+            events_tx,
+            devices: RwLock::new(Vec::new()),
+            wifi: WifiConfig::default(),
+            system: SystemManager::for_test(&dir),
+            listen_port: AtomicU16::new(8787),
+            midi_router: Mutex::new(MidiRouter::new()),
+            midi_tx,
+        });
+
+        // demo_mode=false では midi_sim を拒否する
+        assert!(
+            apply_command(
+                &app,
+                Command::MidiSim {
+                    message: MidiMessage::Cc {
+                        channel: 0,
+                        number: 20,
+                        value: 127,
+                    },
+                },
+            )
+            .is_err()
+        );
+
+        // 範囲外のチャンネル・値は demo_mode=true でも拒否する
+        let demo_graph = GraphStore::load_with_options(
+            None,
+            app.shared.graph.resources().clone(),
+            Arc::new(vec![]),
+            MAX_BLOCK,
+            true,
+        )
+        .unwrap();
+        let demo_shared = Arc::new(Shared::new(demo_graph));
+        let (audio2, _) = AudioManager::new(demo_shared.clone(), app.audio_tx.clone(), 128);
+        let demo_app = App {
+            shared: demo_shared,
+            audio: audio2,
+            audio_tx: app.audio_tx.clone(),
+            events_tx: app.events_tx.clone(),
+            devices: RwLock::new(Vec::new()),
+            wifi: WifiConfig::default(),
+            system: SystemManager::for_test(&dir),
+            listen_port: AtomicU16::new(8787),
+            midi_router: Mutex::new(MidiRouter::new()),
+            midi_tx: app.midi_tx.clone(),
+        };
+        assert!(
+            apply_command(
+                &demo_app,
+                Command::MidiSim {
+                    message: MidiMessage::Cc {
+                        channel: 20,
+                        number: 20,
+                        value: 127,
+                    },
+                },
+            )
+            .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

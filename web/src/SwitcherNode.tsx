@@ -31,6 +31,7 @@ interface SwitcherBoxProps {
   isDeleteTarget?: boolean;
   handleClass?: (handleId: string, handleType: "source" | "target") => string;
   preview?: boolean;
+  isConnectable?: boolean;
 }
 
 /**
@@ -45,6 +46,7 @@ export function SwitcherBox({
   isDeleteTarget = false,
   handleClass,
   preview = false,
+  isConnectable = true,
 }: SwitcherBoxProps) {
   const pointerHandlers = useLongPress(onLongPress && (() => onLongPress(node.id)));
 
@@ -59,6 +61,7 @@ export function SwitcherBox({
             id="in"
             type="target"
             position={Position.Left}
+            isConnectable={isConnectable}
             className={`pedal-handle pedal-handle-in ${handleClass?.("in", "target") ?? ""}`}
             aria-label="IN"
           />
@@ -66,6 +69,7 @@ export function SwitcherBox({
             id="out"
             type="source"
             position={Position.Right}
+            isConnectable={isConnectable}
             className={`pedal-handle pedal-handle-out ${handleClass?.("out", "source") ?? ""}`}
             aria-label="OUT"
           />
@@ -75,6 +79,7 @@ export function SwitcherBox({
                 id={`send${l + 1}`}
                 type="source"
                 position={Position.Top}
+                isConnectable={isConnectable}
                 className={`pedal-handle switcher-jack ${handleClass?.(`send${l + 1}`, "source") ?? ""}`}
                 style={{ left: jackLeft(l, false) }}
                 aria-label={`ループ ${l + 1} の SEND`}
@@ -83,6 +88,7 @@ export function SwitcherBox({
                 id={`ret${l + 1}`}
                 type="target"
                 position={Position.Top}
+                isConnectable={isConnectable}
                 className={`pedal-handle switcher-jack ${handleClass?.(`ret${l + 1}`, "target") ?? ""}`}
                 style={{ left: jackLeft(l, true) }}
                 aria-label={`ループ ${l + 1} の RETURN`}
@@ -166,7 +172,11 @@ export const SwitcherPreview = memo(function SwitcherPreview({ product }: { prod
  * IN は左、OUT は右、ループごとの SEND と RETURN は上の辺に並ぶ。
  * ループはフットスイッチで切り替え、長押しで面板を開く
  */
-export const SwitcherNode = memo(function SwitcherNode({ data, selected }: NodeProps<PedalFlowNode>) {
+export const SwitcherNode = memo(function SwitcherNode({
+  data,
+  selected,
+  isConnectable,
+}: NodeProps<PedalFlowNode>) {
   const d = data as SwitcherData;
   const { node } = d;
   const guide = useContext(ConnectGuideContext);
@@ -180,6 +190,7 @@ export const SwitcherNode = memo(function SwitcherNode({ data, selected }: NodeP
       selected={selected}
       isDeleteTarget={guide.deleteNodeId === node.id}
       handleClass={(id, type) => guide.handleClass(node.id, id, type)}
+      isConnectable={isConnectable}
     />
   );
 });

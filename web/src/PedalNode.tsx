@@ -117,7 +117,7 @@ function IoState({ io, on }: { io?: PedalBoxIo; on: boolean }) {
   return <span className={`io-state-pill ${on ? "on" : ""}`}>{io.subLabel}</span>;
 }
 
-export type PedalFlowNode = Node<PedalNodeData, "pedal">;
+export type PedalFlowNode = Node<PedalNodeData, "pedal" | "switcher">;
 
 function dbToPercent(db: number): number {
   if (!Number.isFinite(db)) return 0;
@@ -353,6 +353,7 @@ interface PedalBoxProps extends Pick<PedalNodeData, "onParam" | "onDraggingParam
   ioData?: PedalBoxIo;
   preview?: boolean;
   hideHandles?: boolean;
+  isConnectable?: boolean;
   onLongPress?: (id: string) => void;
 }
 
@@ -384,6 +385,7 @@ export function PedalBox({
   ioData,
   preview = false,
   hideHandles = preview,
+  isConnectable = true,
   onLongPress,
   onParam,
   onDraggingParam,
@@ -501,6 +503,7 @@ export function PedalBox({
         <Handle
           type="target"
           position={Position.Left}
+          isConnectable={isConnectable}
           className={`pedal-handle pedal-handle-in ${inHandleClass}`}
           aria-label="入力端子"
         />
@@ -659,6 +662,7 @@ export function PedalBox({
         <Handle
           type="source"
           position={Position.Right}
+          isConnectable={isConnectable}
           className={`pedal-handle pedal-handle-out ${outHandleClass}`}
           aria-label="出力端子"
         />
@@ -697,7 +701,11 @@ export const PedalPreview = memo(function PedalPreview({
   return <PedalBox node={node} product={product} ioData={ioData} preview />;
 });
 
-export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProps<PedalFlowNode>) {
+export const PedalNode = memo(function PedalNode({
+  data: d,
+  selected,
+  isConnectable,
+}: NodeProps<PedalFlowNode>) {
   const live = useContext(NodeLiveContext);
   const guide = useContext(ConnectGuideContext);
   const { node, product } = d;
@@ -719,6 +727,7 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
       onLongPress={d.onLongPress}
       onParam={d.onParam}
       onDraggingParam={d.onDraggingParam}
+      isConnectable={isConnectable}
     />
   );
 });

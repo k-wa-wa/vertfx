@@ -83,7 +83,7 @@ export function SceneEditModal({
         </div>
 
         <div className="scene-edit-group">
-          <div className="scene-edit-label">順番・コピー</div>
+          <div className="scene-edit-label">{isCurrent ? "順番・コピー" : "順番"}</div>
           <div className="scene-edit-actions">
             <Button
               variant="secondary"
@@ -101,16 +101,18 @@ export function SceneEditModal({
               <span>右へ</span>
               <ArrowRight size={15} aria-hidden="true" />
             </Button>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                onDuplicate();
-                onClose();
-              }}
-            >
-              <Copy size={15} aria-hidden="true" />
-              <span>複製して追加</span>
-            </Button>
+            {isCurrent && (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  onDuplicate();
+                  onClose();
+                }}
+              >
+                <Copy size={15} aria-hidden="true" />
+                <span>複製して追加</span>
+              </Button>
+            )}
           </div>
         </div>
 

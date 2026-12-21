@@ -77,6 +77,42 @@ impl MidiMessage {
             _ => None,
         }
     }
+
+    pub fn validate(&self) -> anyhow::Result<()> {
+        match *self {
+            Self::Cc {
+                channel,
+                number,
+                value,
+            } => {
+                if channel > 15 || number > 127 || value > 127 {
+                    anyhow::bail!("MIDI CC の値が範囲外: ch={channel} cc={number} val={value}");
+                }
+            }
+            Self::Pc { channel, program } => {
+                if channel > 15 || program > 127 {
+                    anyhow::bail!("MIDI PC の値が範囲外: ch={channel} pc={program}");
+                }
+            }
+            Self::NoteOn {
+                channel,
+                note,
+                velocity,
+            } => {
+                if channel > 15 || note > 127 || velocity > 127 {
+                    anyhow::bail!(
+                        "MIDI NoteOn の値が範囲外: ch={channel} note={note} vel={velocity}"
+                    );
+                }
+            }
+            Self::NoteOff { channel, note } => {
+                if channel > 15 || note > 127 {
+                    anyhow::bail!("MIDI NoteOff の値が範囲外: ch={channel} note={note}");
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]

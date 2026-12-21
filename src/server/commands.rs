@@ -29,7 +29,7 @@ pub(super) fn send_midi(app: &App) {
 }
 
 pub(super) fn broadcast_change_effect(app: &App, eff: ChangeEffect) -> Result<()> {
-    if eff.patch_changed {
+    if eff.patch_changed || eff.sync_interface {
         let iface_res = sync_interface_if_needed(app);
         let _ = app.events_tx.send(state_json(app).to_string());
         return iface_res;
@@ -234,9 +234,10 @@ pub(super) fn apply_command(app: &App, cmd: Command) -> Result<()> {
             trigger,
             short,
             long,
+            momentary,
         } => {
             sh.graph
-                .add_midi_switch(label.as_deref(), trigger, short, long)?;
+                .add_midi_switch(label.as_deref(), trigger, short, long, momentary)?;
             send_live(app);
         }
         Command::UpdateMidiSwitch {
@@ -245,14 +246,20 @@ pub(super) fn apply_command(app: &App, cmd: Command) -> Result<()> {
             trigger,
             short,
             long,
+            momentary,
         } => {
             sh.graph
-                .update_midi_switch(&id, label, trigger, short, long)?;
+                .update_midi_switch(&id, label, trigger, short, long, momentary)?;
+            if momentary == Some(false) {
+                app.midi_router.lock().unwrap().clear_switch(&id);
+            }
             send_live(app);
         }
         Command::RemoveMidiSwitch { id } => {
             sh.graph.remove_midi_switch(&id)?;
+            app.midi_router.lock().unwrap().clear_switch(&id);
             send_live(app);
+            send_midi(app);
         }
         Command::SetPatchMidiOverride {
             patch_id,
@@ -268,7 +275,13 @@ pub(super) fn apply_command(app: &App, cmd: Command) -> Result<()> {
             send_live(app);
         }
         Command::MidiSim { message } => {
-            let _ = app.midi_tx.try_send(MidiInputEvent::Message(message));
+            if !sh.graph.demo_mode() {
+                anyhow::bail!("擬似 MIDI はライブデモモードでのみ使える");
+            }
+            message.validate()?;
+            app.midi_tx
+                .try_send(MidiInputEvent::Message(message))
+                .map_err(|_| anyhow::anyhow!("MIDI 入力キューが満杯である"))?;
         }
         Command::ToggleBoost => {
             sh.graph.toggle_boost();

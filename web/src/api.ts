@@ -129,6 +129,7 @@ export interface MidiSwitch {
   trigger: MidiTrigger;
   short: MidiAction;
   long: MidiAction;
+  momentary?: boolean;
 }
 
 export interface PatchSummary {
@@ -298,6 +299,7 @@ export type Command =
       trigger: MidiTrigger;
       short: MidiAction;
       long: MidiAction;
+      momentary?: boolean;
     }
   | {
       t: "update_midi_switch";
@@ -306,6 +308,7 @@ export type Command =
       trigger?: MidiTrigger;
       short?: MidiAction;
       long?: MidiAction;
+      momentary?: boolean;
     }
   | { t: "remove_midi_switch"; id: string }
   | {

@@ -178,6 +178,8 @@ pub(super) enum Command {
         short: MidiAction,
         #[serde(default)]
         long: MidiAction,
+        #[serde(default = "default_true")]
+        momentary: bool,
     },
     UpdateMidiSwitch {
         id: String,
@@ -189,6 +191,8 @@ pub(super) enum Command {
         short: Option<MidiAction>,
         #[serde(default)]
         long: Option<MidiAction>,
+        #[serde(default)]
+        momentary: Option<bool>,
     },
     RemoveMidiSwitch {
         id: String,
@@ -227,14 +231,15 @@ pub(super) fn state_json(app: &App) -> Value {
         .collect();
     let devices = app.devices.read().unwrap().clone();
     let midi = app.midi_router.lock().unwrap().status();
+    let (graph, live) = sh.graph.state_views();
     json!({
         "t": "state",
         "catalog": {
             "genres": GENRES,
             "products": sh.graph.resources().catalog(),
         },
-        "graph": sh.graph.view(),
-        "live": sh.graph.live_view(),
+        "graph": graph,
+        "live": live,
         "midi": midi,
         "samples": samples,
         "devices": devices,
@@ -243,4 +248,8 @@ pub(super) fn state_json(app: &App) -> Value {
         "buffer_size": app.audio.buffer_size(),
         "audio": { "sample_rate": BASE_RATE, "channels": 1, "frame_samples": FRAME_SAMPLES, "format": "s16le", "header_bytes": 4 },
     })
+}
+
+fn default_true() -> bool {
+    true
 }

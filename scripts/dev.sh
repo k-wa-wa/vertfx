@@ -94,11 +94,20 @@ esac
 # nix develop 外から実行された場合は自動で nix develop に入り直す
 if ! command -v faust >/dev/null 2>&1 || ! command -v cargo >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
   if command -v nix >/dev/null 2>&1; then
-    exec nix develop -c bash "$SCRIPT_PATH" \
-      ${VERTFX_WIFI_FAKE:+--wifi-fake "$VERTFX_WIFI_FAKE"} \
-      ${VERTFX_SYSTEM_FAKE:+--system-fake} \
-      ${VERTFX_AUDIO_FAKE:+--audio-fake "$VERTFX_AUDIO_FAKE"} \
-      ${VERTFX_LIVE_DEMO:+--live-demo}
+    REEXEC_ARGS=()
+    if [ -n "${VERTFX_WIFI_FAKE:-}" ]; then
+      REEXEC_ARGS+=(--wifi-fake "$VERTFX_WIFI_FAKE")
+    fi
+    if [ "${VERTFX_SYSTEM_FAKE:-0}" = "1" ]; then
+      REEXEC_ARGS+=(--system-fake)
+    fi
+    if [ -n "${VERTFX_AUDIO_FAKE:-}" ]; then
+      REEXEC_ARGS+=(--audio-fake "$VERTFX_AUDIO_FAKE")
+    fi
+    if [ "${VERTFX_LIVE_DEMO:-0}" = "1" ]; then
+      REEXEC_ARGS+=(--live-demo)
+    fi
+    exec nix develop -c bash "$SCRIPT_PATH" "${REEXEC_ARGS[@]}"
   fi
   echo "エラー: faust / cargo / npm が見つからない（nix develop の中で実行する）" >&2
   exit 1

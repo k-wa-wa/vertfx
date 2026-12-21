@@ -1,6 +1,6 @@
 import { Hand, LayoutList, Trash2 } from "lucide-react";
 import { LoadingState, NuageUIProvider, Presence, ToastProvider, usePrefersReducedMotion, useToast } from "@nuage/ui";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -8,9 +8,9 @@ import {
   useConnectionStore,
   useOptionsStore,
   useReactFlow,
+  useUpdateNodeInternals,
   type Connection as FlowConnection,
   type IsValidConnection,
-  type NodeProps,
   type OnConnectEnd,
   type OnNodeDrag,
   type OnNodesChange,
@@ -71,12 +71,7 @@ import {
   type TapDebugController,
 } from "./tapdebug";
 
-/** スイッチャーだけ別の箱で描く（ノードの種類は 1 つのまま、中身で分ける） */
-const AnyNode = memo(function AnyNode(props: NodeProps<PedalFlowNode>) {
-  return props.data.node.kind === "switcher" ? <SwitcherNode {...props} /> : <PedalNode {...props} />;
-});
-
-const NODE_TYPES = { pedal: AnyNode };
+const NODE_TYPES = { pedal: PedalNode, switcher: SwitcherNode };
 const EDGE_TYPES = { cable: CableEdge };
 
 interface PendingDropLink {
@@ -157,6 +152,9 @@ export function FlowWorkspace({
 }: WorkspaceProps) {
   const reducedMotion = usePrefersReducedMotion();
   const reactFlow = useReactFlow<PedalFlowNode, CableFlowEdge>();
+  const updateNodeInternals = useUpdateNodeInternals();
+  const updateNodeInternalsRef = useRef(updateNodeInternals);
+  updateNodeInternalsRef.current = updateNodeInternals;
 
   const toggleBypass = (id: string, bypass: boolean) => {
     onSend({ t: "node_bypass", id, on: bypass });
@@ -195,6 +193,7 @@ export function FlowWorkspace({
   const [liveSheetOpen, setLiveSheetOpen] = useState(false);
   const [editingSceneId, setEditingSceneId] = useState<string | null>(null);
   const prevPatchIdRef = useRef<string | undefined>(live?.position.patch_id);
+  const lastRfPatchIdRef = useRef<string | undefined>(live?.position.patch_id);
   const metricsDebug = useMemo(
     () => Boolean(system?.developer.metrics) || hasDebugQueryParam(),
     [system?.developer.metrics],
@@ -315,34 +314,51 @@ export function FlowWorkspace({
   useEffect(() => {
     const graphStructureOrServerChanged = lastServerGraphRef.current !== graph;
     lastServerGraphRef.current = graph;
+    const curPatchId = live?.position.patch_id;
+    const samePatch = lastRfPatchIdRef.current === curPatchId;
+    lastRfPatchIdRef.current = curPatchId;
+    if (!samePatch) {
+      didFitViewRef.current = false;
+    }
 
     setRfNodes((prev) => {
       const prevMap = new Map(prev.map((n) => [n.id, n]));
       return graph.nodes.map((gNode) => {
         const existing = prevMap.get(gNode.id);
+        const sameKind = existing?.data.node.kind === gNode.kind;
         const keepHandPos =
-          existing &&
+          samePatch &&
+          sameKind &&
           (draggingNodeIdsRef.current.has(gNode.id) || !graphStructureOrServerChanged);
         return {
           id: gNode.id,
-          type: "pedal",
+          type: gNode.kind === "switcher" ? "switcher" : "pedal",
           position: keepHandPos ? existing.position : { x: gNode.x, y: gNode.y },
-          // 更新のたびに React Flow が未計測とみなしてノードを隠さないよう、実測値を引き継ぐ。
-          measured: existing?.measured,
+          // パッチが替わったときや箱の種類が替わったときは端子・寸法を測り直す
+          measured: samePatch && sameKind ? existing?.measured : undefined,
           selected: gNode.id === selectedNodeId,
           data: makeNodeData(gNode),
         };
       });
     });
 
+    if (!samePatch && graph.nodes.length > 0) {
+      const ids = graph.nodes.map((n) => n.id);
+      requestAnimationFrame(() => {
+        updateNodeInternalsRef.current(ids);
+      });
+    }
+
     if (!didFitViewRef.current && graph.nodes.length > 0) {
       didFitViewRef.current = true;
       requestAnimationFrame(() => {
-        // 箱が少ないときに大きくなりすぎないよう、等倍までにする
-        void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: 0 });
+        requestAnimationFrame(() => {
+          // 箱が少ないときに大きくなりすぎないよう、等倍までにする
+          void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: 0 });
+        });
       });
     }
-  }, [graph, makeNodeData, selectedNodeId, draggingNodeIdsRef, reactFlow]);
+  }, [graph, live?.position.patch_id, makeNodeData, selectedNodeId, draggingNodeIdsRef, reactFlow]);
 
   // 消されたノード・ケーブルの選択状態を整理する
   useEffect(() => {
@@ -640,6 +656,7 @@ export function FlowWorkspace({
 
   const onConnect = useCallback(
     (conn: FlowConnection) => {
+      if (liveMode) return;
       if (!conn.source || !conn.target) return;
       onSend({
         t: "connect",
@@ -649,15 +666,17 @@ export function FlowWorkspace({
         to_port: portOf(conn.targetHandle),
       });
     },
-    [onSend],
+    [liveMode, onSend],
   );
 
   const onConnectStart = useCallback(() => {
+    if (liveMode) return;
     updateConnectionClickStart(null);
-  }, [updateConnectionClickStart]);
+  }, [liveMode, updateConnectionClickStart]);
 
   const onConnectEnd = useCallback<OnConnectEnd>(
     (_e, connectionState) => {
+      if (liveMode) return;
       if (reconnectingRef.current) return;
       if (
         connectionState.isValid ||
@@ -679,21 +698,23 @@ export function FlowWorkspace({
       });
       setBrowserOpen(true);
     },
-    [],
+    [liveMode],
   );
 
   const onReconnectStart = useCallback(
     (_e: React.MouseEvent, edge: CableFlowEdge) => {
+      if (liveMode) return;
       reconnectingRef.current = { edgeId: edge.id, succeeded: false };
       setReconnectingEdgeId(edge.id);
       setSelectedEdgeId((prev) => (prev === edge.id ? null : prev));
       updateConnectionClickStart(null);
     },
-    [updateConnectionClickStart],
+    [liveMode, updateConnectionClickStart],
   );
 
   const onReconnect: OnReconnect<CableFlowEdge> = useCallback(
     (oldEdge, newConn) => {
+      if (liveMode) return;
       if (reconnectingRef.current) reconnectingRef.current.succeeded = true;
       if (!newConn.source || !newConn.target) return;
       const fromPort = portOf(newConn.sourceHandle);
@@ -719,7 +740,7 @@ export function FlowWorkspace({
         ],
       });
     },
-    [onSend],
+    [liveMode, onSend],
   );
 
   const onReconnectEnd = useCallback(
@@ -729,6 +750,7 @@ export function FlowWorkspace({
       _handleType: "source" | "target",
       connectionState: { toHandle: unknown },
     ) => {
+      if (liveMode) return;
       const rec = reconnectingRef.current;
       reconnectingRef.current = null;
       setReconnectingEdgeId(null);
@@ -737,7 +759,7 @@ export function FlowWorkspace({
         onSend({ t: "disconnect", id: edge.id });
       }
     },
-    [onSend],
+    [liveMode, onSend],
   );
 
   const handleAddNode = useCallback(
@@ -1185,11 +1207,26 @@ function AppContent() {
   const headerBytesRef = useRef<number>(4);
   const draggingNodeIdsRef = useRef<Set<string>>(new Set());
   const draggingParamsRef = useRef<Set<string>>(new Set());
-  const pendingParamsRef = useRef<Map<string, { id: string; param: string; v: number }>>(
-    new Map(),
-  );
+  const dragTimersRef = useRef<Map<string, number>>(new Map());
+  const activeSceneKeyRef = useRef<string>("");
+  const pendingParamsRef = useRef<
+    Map<string, { id: string; param: string; v: number; sceneKey: string }>
+  >(new Map());
   const rafRef = useRef<number | null>(null);
   const lastToastRef = useRef<{ message: string; at: number } | null>(null);
+
+  const clearPendingDragParams = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    pendingParamsRef.current.clear();
+    draggingParamsRef.current.clear();
+    for (const tid of dragTimersRef.current.values()) {
+      window.clearTimeout(tid);
+    }
+    dragTimersRef.current.clear();
+  }, []);
 
   const showError = useCallback(
     (message: string) => {
@@ -1209,6 +1246,13 @@ function AppContent() {
     const c = new Connection({
       onState: (s) => {
         headerBytesRef.current = s.audio?.header_bytes ?? 4;
+        const nextKey = s.live
+          ? `${s.live.position.patch_id}:${s.live.position.scene_id}`
+          : "";
+        if (nextKey !== activeSceneKeyRef.current) {
+          activeSceneKeyRef.current = nextKey;
+          clearPendingDragParams();
+        }
         setState(s);
         setLive(s.live ?? null);
         setMidi(s.midi ?? null);
@@ -1223,6 +1267,11 @@ function AppContent() {
         );
       },
       onLive: (nextLive) => {
+        const nextKey = `${nextLive.position.patch_id}:${nextLive.position.scene_id}`;
+        if (nextKey !== activeSceneKeyRef.current) {
+          activeSceneKeyRef.current = nextKey;
+          clearPendingDragParams();
+        }
         setLive(nextLive);
       },
       onMidi: (nextMidi) => {
@@ -1350,12 +1399,20 @@ function AppContent() {
         ),
       };
     });
-    pendingParamsRef.current.set(`${nodeId}:${paramId}`, { id: nodeId, param: paramId, v });
+    const sceneKey = activeSceneKeyRef.current;
+    pendingParamsRef.current.set(`${nodeId}:${paramId}`, {
+      id: nodeId,
+      param: paramId,
+      v,
+      sceneKey,
+    });
     if (rafRef.current === null) {
       rafRef.current = requestAnimationFrame(() => {
         rafRef.current = null;
         for (const item of pendingParamsRef.current.values()) {
-          conn.current?.send({ t: "node_param", id: item.id, param: item.param, v: item.v });
+          if (item.sceneKey === activeSceneKeyRef.current) {
+            conn.current?.send({ t: "node_param", id: item.id, param: item.param, v: item.v });
+          }
         }
         pendingParamsRef.current.clear();
       });
@@ -1364,10 +1421,19 @@ function AppContent() {
 
   const handleDraggingParam = useCallback((nodeId: string, paramId: string, dragging: boolean) => {
     const key = `${nodeId}:${paramId}`;
+    const prevTimer = dragTimersRef.current.get(key);
+    if (prevTimer !== undefined) {
+      window.clearTimeout(prevTimer);
+      dragTimersRef.current.delete(key);
+    }
     if (dragging) {
       draggingParamsRef.current.add(key);
     } else {
-      window.setTimeout(() => draggingParamsRef.current.delete(key), 300);
+      const tid = window.setTimeout(() => {
+        dragTimersRef.current.delete(key);
+        draggingParamsRef.current.delete(key);
+      }, 300);
+      dragTimersRef.current.set(key, tid);
     }
   }, []);
 
@@ -1423,18 +1489,22 @@ function AppContent() {
   useEffect(() => {
     if (!listeningOutId || !graph) return;
     const curPatchId = live?.position.patch_id ?? null;
+    const patchChanged = curPatchId !== listeningPatchRef.current;
     const target = graph.nodes.find((n) => n.id === listeningOutId);
-    if (!target) {
-      if (curPatchId !== listeningPatchRef.current) {
-        const nextOut = graph.nodes.find(
-          (n) => n.kind === "output" && n.port === "browser",
-        );
-        if (nextOut) {
-          listeningPatchRef.current = curPatchId;
-          conn.current?.listen(true, nextOut.id);
-          setListeningOutId(nextOut.id);
-          return;
-        }
+    const targetValid = Boolean(target && target.kind === "output" && target.port === "browser");
+    if (patchChanged) {
+      if (targetValid) {
+        listeningPatchRef.current = curPatchId;
+        return;
+      }
+      const nextOut = graph.nodes.find(
+        (n) => n.kind === "output" && n.port === "browser",
+      );
+      if (nextOut) {
+        listeningPatchRef.current = curPatchId;
+        conn.current?.listen(true, nextOut.id);
+        setListeningOutId(nextOut.id);
+        return;
       }
       conn.current?.listen(false);
       void player.current.suspend();
@@ -1443,7 +1513,7 @@ function AppContent() {
       return;
     }
     listeningPatchRef.current = curPatchId;
-    if (target.kind !== "output" || target.port !== "browser") {
+    if (!targetValid) {
       conn.current?.listen(false);
       void player.current.suspend();
       listeningPatchRef.current = null;

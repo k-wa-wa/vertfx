@@ -85,12 +85,17 @@ fn run_loop(tx: &mpsc::Sender<MidiInputEvent>, stop: &AtomicBool) {
         if needs_scan || last_scan.elapsed() >= RESCAN_INTERVAL {
             let devices = sync_subscriptions(&seq, my_client, my_addr, &mut subscribed);
             if last_devices.as_ref() != Some(&devices) {
-                last_devices = Some(devices.clone());
-                let _ = tx.try_send(MidiInputEvent::BackendState {
+                match tx.try_send(MidiInputEvent::BackendState {
                     available: true,
                     unavailable_reason: None,
-                    devices,
-                });
+                    devices: devices.clone(),
+                }) {
+                    Ok(()) => last_devices = Some(devices),
+                    Err(mpsc::error::TrySendError::Full(_)) => {
+                        tracing::warn!("MIDI 状態通知キューが満杯のため次回再試行する");
+                    }
+                    Err(mpsc::error::TrySendError::Closed(_)) => break,
+                }
             }
             last_scan = Instant::now();
             needs_scan = false;
@@ -106,28 +111,51 @@ fn run_loop(tx: &mpsc::Sender<MidiInputEvent>, stop: &AtomicBool) {
         while let Ok(ev) = input.event_input() {
             let t = ev.get_type();
             match t {
-                EventType::PortStart
-                | EventType::PortExit
-                | EventType::PortChange
-                | EventType::ClientStart
-                | EventType::ClientExit => {
+                EventType::PortStart | EventType::PortChange => {
+                    if let Some(addr) = ev.get_data::<Addr>() {
+                        subscribed.remove(&(addr.client, addr.port));
+                    }
+                    needs_scan = true;
+                }
+                EventType::PortExit => {
+                    if let Some(addr) = ev.get_data::<Addr>() {
+                        subscribed.remove(&(addr.client, addr.port));
+                    }
+                    needs_scan = true;
+                }
+                EventType::ClientStart => {
+                    if let Some(addr) = ev.get_data::<Addr>() {
+                        subscribed.retain(|&(c, _)| c != addr.client);
+                    }
+                    needs_scan = true;
+                }
+                EventType::ClientExit => {
+                    if let Some(addr) = ev.get_data::<Addr>() {
+                        subscribed.retain(|&(c, _)| c != addr.client);
+                    }
                     needs_scan = true;
                 }
                 EventType::Controller => {
                     if let Some(d) = ev.get_data::<EvCtrl>() {
-                        let _ = tx.try_send(MidiInputEvent::Message(MidiMessage::Cc {
-                            channel: d.channel & 0x0f,
-                            number: (d.param as u8) & 0x7f,
-                            value: d.value.clamp(0, 127) as u8,
-                        }));
+                        try_send_msg(
+                            tx,
+                            MidiMessage::Cc {
+                                channel: d.channel & 0x0f,
+                                number: (d.param as u8) & 0x7f,
+                                value: d.value.clamp(0, 127) as u8,
+                            },
+                        );
                     }
                 }
                 EventType::Pgmchange => {
                     if let Some(d) = ev.get_data::<EvCtrl>() {
-                        let _ = tx.try_send(MidiInputEvent::Message(MidiMessage::Pc {
-                            channel: d.channel & 0x0f,
-                            program: (d.value.clamp(0, 127)) as u8,
-                        }));
+                        try_send_msg(
+                            tx,
+                            MidiMessage::Pc {
+                                channel: d.channel & 0x0f,
+                                program: (d.value.clamp(0, 127)) as u8,
+                            },
+                        );
                     }
                 }
                 EventType::Noteon => {
@@ -144,20 +172,29 @@ fn run_loop(tx: &mpsc::Sender<MidiInputEvent>, stop: &AtomicBool) {
                                 velocity: d.velocity & 0x7f,
                             }
                         };
-                        let _ = tx.try_send(MidiInputEvent::Message(msg));
+                        try_send_msg(tx, msg);
                     }
                 }
                 EventType::Noteoff => {
                     if let Some(d) = ev.get_data::<EvNote>() {
-                        let _ = tx.try_send(MidiInputEvent::Message(MidiMessage::NoteOff {
-                            channel: d.channel & 0x0f,
-                            note: d.note & 0x7f,
-                        }));
+                        try_send_msg(
+                            tx,
+                            MidiMessage::NoteOff {
+                                channel: d.channel & 0x0f,
+                                note: d.note & 0x7f,
+                            },
+                        );
                     }
                 }
                 _ => {}
             }
         }
+    }
+}
+
+fn try_send_msg(tx: &mpsc::Sender<MidiInputEvent>, msg: MidiMessage) {
+    if let Err(mpsc::error::TrySendError::Full(_)) = tx.try_send(MidiInputEvent::Message(msg)) {
+        tracing::warn!("MIDI イベントキューが満杯のため入力を 1 件落とした");
     }
 }
 

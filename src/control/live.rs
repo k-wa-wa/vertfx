@@ -6,19 +6,29 @@ use anyhow::{Result, bail};
 
 use super::model::{
     DEFAULT_SCENE_COLOR, INPUT, LivePosition, LiveView, MidiAction, MidiOverride, MidiSwitch,
-    MidiTrigger, OUTPUT, Patch, PatchNodeSummaryView, PatchSummaryView, Scene, SceneNodeState,
-    SceneSummaryView, Song, WAV,
+    MidiTrigger, Patch, PatchNodeSummaryView, PatchSummaryView, Scene, SceneSummaryView, Song, WAV,
 };
-use super::normalize::{apply_scene_to_graph, initial, normalize_live, scene_nodes_from_graph};
+use super::normalize::{
+    apply_scene_to_graph, initial, normalize, normalize_live, scene_nodes_from_graph,
+};
 use super::store::{GraphStore, SongNavUndo};
 
-/// 長押し時に「前半の短押しの結果を取り消す」ためのスナップショット
+/// 長押し成立時に「直前に実行した短押し分の変更だけ」を元に戻すための記憶
 #[derive(Clone, Debug)]
-pub struct LiveSnapshot {
-    pub position: LivePosition,
-    pub song_undo: Option<SongNavUndo>,
-    pub boost: bool,
-    pub scene_nodes: BTreeMap<String, SceneNodeState>,
+pub enum ShortActionUndo {
+    Boost {
+        was_boost: bool,
+    },
+    Bypass {
+        patch_id: String,
+        scene_id: String,
+        node_id: String,
+        was_bypass: bool,
+    },
+    Position {
+        position: LivePosition,
+        song_undo: Option<SongNavUndo>,
+    },
 }
 
 /// 位置変更・シーン変更・パッチ変更などの結果（クライアントへの配信種別の判定に使う）
@@ -27,6 +37,7 @@ pub struct ChangeEffect {
     pub patch_changed: bool,
     pub graph_changed: bool,
     pub live_changed: bool,
+    pub sync_interface: bool,
     pub param_updates: Vec<(String, String, f64)>,
 }
 
@@ -59,6 +70,23 @@ impl MidiTrigger {
 impl GraphStore {
     pub fn live_view(&self) -> LiveView {
         let g = self.inner.lock().unwrap();
+        self.build_live_view(&g)
+    }
+
+    /// 配線とライブ状態を同じロック内で揃えて取り出す
+    pub fn state_views(&self) -> (serde_json::Value, LiveView) {
+        let g = self.inner.lock().unwrap();
+        let p = g.active_patch();
+        let graph = serde_json::to_value(super::model::GraphView {
+            nodes: &p.graph.nodes,
+            cables: &p.graph.cables,
+        })
+        .expect("配線は JSON にできる");
+        let live = self.build_live_view(&g);
+        (graph, live)
+    }
+
+    fn build_live_view(&self, g: &super::store::Inner) -> LiveView {
         let patches = g
             .file
             .patches
@@ -120,74 +148,212 @@ impl GraphStore {
         self.inner.lock().unwrap().file.midi_switches.clone()
     }
 
-    /// 短押し実行前のスナップショットを取る
-    pub fn take_snapshot(&self) -> LiveSnapshot {
-        let g = self.inner.lock().unwrap();
-        let scene_nodes = scene_nodes_from_graph(&g.active_patch().graph.nodes);
-        LiveSnapshot {
-            position: g.file.position.clone(),
-            song_undo: g.song_undo.clone(),
-            boost: self.boost_on(),
-            scene_nodes,
+    /// 短押しを実行し、長押し成立時に「その短押し分だけ」を戻せる記憶を返す
+    pub fn execute_short_with_undo(
+        &self,
+        action: &MidiAction,
+        record_undo: bool,
+    ) -> Result<(ChangeEffect, Option<ShortActionUndo>)> {
+        if !record_undo {
+            return Ok((self.execute_midi_action(action)?, None));
+        }
+        match action {
+            MidiAction::None | MidiAction::TapTempo => {
+                Ok((self.execute_midi_action(action)?, None))
+            }
+            MidiAction::BoostToggle => {
+                let was_boost = self.boost_on();
+                self.toggle_boost();
+                Ok((
+                    ChangeEffect {
+                        live_changed: true,
+                        ..Default::default()
+                    },
+                    Some(ShortActionUndo::Boost { was_boost }),
+                ))
+            }
+            MidiAction::ToggleBypass { node_id } => {
+                let info = {
+                    let g = self.inner.lock().unwrap();
+                    g.active_patch()
+                        .graph
+                        .nodes
+                        .iter()
+                        .find(|n| n.id == *node_id)
+                        .map(|n| {
+                            (
+                                g.file.position.patch_id.clone(),
+                                g.file.position.scene_id.clone(),
+                                n.bypass,
+                            )
+                        })
+                };
+                let Some((patch_id, scene_id, was_bypass)) = info else {
+                    return Ok((ChangeEffect::default(), None));
+                };
+                self.set_bypass(node_id, !was_bypass)?;
+                Ok((
+                    ChangeEffect {
+                        graph_changed: true,
+                        ..Default::default()
+                    },
+                    Some(ShortActionUndo::Bypass {
+                        patch_id,
+                        scene_id,
+                        node_id: node_id.clone(),
+                        was_bypass,
+                    }),
+                ))
+            }
+            MidiAction::PrevScene
+            | MidiAction::NextScene
+            | MidiAction::SelectScene { .. }
+            | MidiAction::PrevSong
+            | MidiAction::NextSong => {
+                let (position, song_undo) = {
+                    let g = self.inner.lock().unwrap();
+                    (g.file.position.clone(), g.song_undo.clone())
+                };
+                let eff = self.execute_midi_action(action)?;
+                let changed = eff.patch_changed || eff.graph_changed || eff.live_changed;
+                Ok((
+                    eff,
+                    changed.then_some(ShortActionUndo::Position {
+                        position,
+                        song_undo,
+                    }),
+                ))
+            }
         }
     }
 
-    /// スナップショットへ戻す（長押し成立時の取り消し）
-    pub fn restore_snapshot(&self, snap: LiveSnapshot) -> Result<ChangeEffect> {
+    /// 長押し成立時に、直前の短押しで変えた分だけを元に戻す
+    pub fn undo_short_action(&self, undo: ShortActionUndo) -> Result<ChangeEffect> {
         let mut eff = ChangeEffect::default();
-        if self.boost_on() != snap.boost {
-            self.set_boost(snap.boost);
-            eff.live_changed = true;
-        }
-        let prev_wav_on = self.wav_on();
-        let patch_changed = {
-            let mut g = self.inner.lock().unwrap();
-            let cur_pos = g.file.position.clone();
-            let patch_changed = cur_pos.patch_id != snap.position.patch_id;
-            let pos_changed = cur_pos != snap.position;
-            g.file.position = snap.position.clone();
-            g.song_undo = snap.song_undo;
-
-            let p_idx = g.active_patch_idx();
-            let cur_nodes = &mut g.file.patches[p_idx].graph.nodes;
-            if !patch_changed {
-                for n in cur_nodes.iter_mut() {
-                    if let Some(st) = snap.scene_nodes.get(&n.id) {
-                        if n.kind != INPUT && n.kind != OUTPUT {
-                            n.bypass = st.bypass;
-                        }
-                        n.params = st.params.clone();
+        match undo {
+            ShortActionUndo::Boost { was_boost } => {
+                if self.boost_on() != was_boost {
+                    self.set_boost(was_boost);
+                    eff.live_changed = true;
+                }
+            }
+            ShortActionUndo::Bypass {
+                patch_id,
+                scene_id,
+                node_id,
+                was_bypass,
+            } => {
+                let changed = {
+                    let mut g = self.inner.lock().unwrap();
+                    let is_active = g.file.position.patch_id == patch_id
+                        && g.file.position.scene_id == scene_id;
+                    let mut did_change = false;
+                    if let Some(patch) = g.file.patches.iter_mut().find(|p| p.id == patch_id)
+                        && let Some(sc) = patch.scenes.iter_mut().find(|s| s.id == scene_id)
+                        && let Some(st) = sc.nodes.get_mut(&node_id)
+                    {
+                        st.bypass = was_bypass;
+                        did_change = true;
                     }
-                }
-                Self::sync_active_scene_from_graph(&mut g);
-                Self::push_scene_to_shared(&mut g, &self.res);
-                eff.graph_changed = true;
-            } else {
-                // パッチも戻す場合は該当パッチのシーンを反映してリグ差し替え
-                let sid = g.file.position.scene_id.clone();
-                if let Some(scene) = g.file.patches[p_idx]
-                    .scenes
-                    .iter()
-                    .find(|s| s.id == sid)
-                    .cloned()
-                {
-                    apply_scene_to_graph(&mut g.file.patches[p_idx].graph.nodes, &scene);
-                }
-                if prev_wav_on {
-                    ensure_wav_on(&mut g.file.patches[p_idx].graph.nodes);
+                    if is_active {
+                        if let Some(n) = g
+                            .active_patch_mut()
+                            .graph
+                            .nodes
+                            .iter_mut()
+                            .find(|n| n.id == node_id)
+                        {
+                            n.bypass = was_bypass;
+                            did_change = true;
+                        }
+                        if let Some(live) = g.live.get(&node_id) {
+                            live.shared
+                                .bypass
+                                .store(was_bypass, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
+                    did_change
+                };
+                if changed {
+                    self.save();
+                    eff.graph_changed = true;
                 }
             }
-            if pos_changed {
-                eff.live_changed = true;
+            ShortActionUndo::Position {
+                mut position,
+                song_undo,
+            } => {
+                let prev_wav_on = self.wav_on();
+                let (changed, patch_changed) = {
+                    let mut g = self.inner.lock().unwrap();
+                    let Some(target_patch_idx) = g
+                        .file
+                        .patches
+                        .iter()
+                        .position(|p| p.id == position.patch_id)
+                    else {
+                        return Ok(eff);
+                    };
+                    if let Some(sid) = position.song_id.clone() {
+                        if let Some(song) = g.file.songs.iter().find(|s| s.id == sid)
+                            && song.patch_id == position.patch_id
+                            && !song.flow.is_empty()
+                        {
+                            position.flow_index = position.flow_index.min(song.flow.len() - 1);
+                            position.scene_id = song.flow[position.flow_index].clone();
+                        } else {
+                            position.song_id = None;
+                            position.flow_index = 0;
+                        }
+                    }
+                    if !g.file.patches[target_patch_idx]
+                        .scenes
+                        .iter()
+                        .any(|s| s.id == position.scene_id)
+                    {
+                        position.scene_id = g.file.patches[target_patch_idx].scenes[0].id.clone();
+                    }
+                    let cur_pos = g.file.position.clone();
+                    let patch_changed = cur_pos.patch_id != position.patch_id;
+                    let pos_changed = cur_pos != position;
+                    if !pos_changed {
+                        return Ok(eff);
+                    }
+                    g.file.position = position;
+                    g.song_undo = song_undo;
+                    if patch_changed {
+                        g.graph_rev += 1;
+                    }
+                    let p_idx = g.active_patch_idx();
+                    let sid = g.file.position.scene_id.clone();
+                    if let Some(scene) = g.file.patches[p_idx]
+                        .scenes
+                        .iter()
+                        .find(|s| s.id == sid)
+                        .cloned()
+                    {
+                        apply_scene_to_graph(&mut g.file.patches[p_idx].graph.nodes, &scene);
+                    }
+                    if patch_changed {
+                        if prev_wav_on {
+                            ensure_wav_on(&mut g.file.patches[p_idx].graph.nodes);
+                        }
+                    } else {
+                        Self::push_scene_to_shared(&mut g, &self.res);
+                    }
+                    (true, patch_changed)
+                };
+                if patch_changed {
+                    self.rebuild_active_patch_rig()?;
+                }
+                if changed {
+                    self.save();
+                    eff.patch_changed = patch_changed;
+                    eff.graph_changed = true;
+                    eff.live_changed = true;
+                }
             }
-            eff.patch_changed = patch_changed;
-            patch_changed
-        };
-        if patch_changed {
-            self.rebuild_active_patch_rig()?;
-            eff.graph_changed = true;
         }
-        self.save();
         Ok(eff)
     }
 
@@ -210,6 +376,9 @@ impl GraphStore {
             g.file.position.patch_id = patch_id.to_string();
             g.file.position.scene_id = first_scene.clone();
             g.song_undo = None;
+            if patch_changed {
+                g.graph_rev += 1;
+            }
 
             let idx = g.active_patch_idx();
             let scene = g.file.patches[idx].scenes[0].clone();
@@ -235,7 +404,7 @@ impl GraphStore {
         })
     }
 
-    /// 同じパッチ内のシーンを切り替える（song_id が付いていてパッチ編集的に呼んだ場合もシーンを切り替える）
+    /// 同じパッチ内の指定シーンへ移る（曲の流れを開いていた場合は曲選択を解き、帯・再起動時と位置を揃える）
     pub fn select_scene(&self, scene_id: &str) -> Result<ChangeEffect> {
         let mut g = self.inner.lock().unwrap();
         let idx = g.active_patch_idx();
@@ -247,11 +416,10 @@ impl GraphStore {
         else {
             bail!("知らないシーン: {scene_id}");
         };
-        let changed = g.file.position.scene_id != scene_id;
+        g.file.position.song_id = None;
+        g.file.position.flow_index = 0;
         g.file.position.scene_id = scene_id.to_string();
-        if changed && let Some(u) = g.song_undo.as_mut() {
-            u.moved_scene_in_new_song = true;
-        }
+        g.song_undo = None;
         apply_scene_to_graph(&mut g.file.patches[idx].graph.nodes, &scene);
         Self::push_scene_to_shared(&mut g, &self.res);
         drop(g);
@@ -284,6 +452,9 @@ impl GraphStore {
             g.file.position.patch_id = song.patch_id;
             g.file.position.scene_id = target_scene_id.clone();
             g.song_undo = None;
+            if patch_changed {
+                g.graph_rev += 1;
+            }
 
             let idx = g.active_patch_idx();
             if let Some(scene) = g.file.patches[idx]
@@ -543,6 +714,7 @@ impl GraphStore {
             g.file.next_patch_id += 1;
             let pid = format!("p{}", g.file.next_patch_id);
             let mut graph = initial(&self.samples);
+            normalize(&mut graph, &self.res, &self.samples);
             if prev_wav_on {
                 ensure_wav_on(&mut graph.nodes);
             }
@@ -566,6 +738,7 @@ impl GraphStore {
             g.file.position.patch_id = pid.clone();
             g.file.position.scene_id = "s1".into();
             g.song_undo = None;
+            g.graph_rev += 1;
             pid
         };
         self.rebuild_active_patch_rig()?;
@@ -586,6 +759,7 @@ impl GraphStore {
         patch_id: &str,
         name: Option<&str>,
     ) -> Result<(String, ChangeEffect)> {
+        let prev_wav_on = self.wav_on();
         let pid = {
             let mut g = self.inner.lock().unwrap();
             let Some(src) = g.file.patches.iter().find(|p| p.id == patch_id).cloned() else {
@@ -598,16 +772,22 @@ impl GraphStore {
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("{} コピー", src.name));
-            let first_scene = src.scenes[0].id.clone();
+            let first_scene = src.scenes[0].clone();
+            let first_scene_id = first_scene.id.clone();
             let mut copy = src;
             copy.id = pid.clone();
             copy.name = new_name;
+            apply_scene_to_graph(&mut copy.graph.nodes, &first_scene);
+            if prev_wav_on {
+                ensure_wav_on(&mut copy.graph.nodes);
+            }
             g.file.patches.push(copy);
             g.file.position.song_id = None;
             g.file.position.flow_index = 0;
             g.file.position.patch_id = pid.clone();
-            g.file.position.scene_id = first_scene;
+            g.file.position.scene_id = first_scene_id;
             g.song_undo = None;
+            g.graph_rev += 1;
             pid
         };
         self.rebuild_active_patch_rig()?;
@@ -692,6 +872,7 @@ impl GraphStore {
         };
         if was_active && remaining_pid.is_some() {
             let mut g = self.inner.lock().unwrap();
+            g.graph_rev += 1;
             let idx = g.active_patch_idx();
             let sc = g.file.patches[idx].scenes[0].clone();
             apply_scene_to_graph(&mut g.file.patches[idx].graph.nodes, &sc);
@@ -703,6 +884,7 @@ impl GraphStore {
             patch_changed: was_active,
             graph_changed: was_active,
             live_changed: true,
+            sync_interface: true,
             ..Default::default()
         })
     }
@@ -732,7 +914,10 @@ impl GraphStore {
             color: scene_color,
             nodes: cur_nodes,
         });
+        g.file.position.song_id = None;
+        g.file.position.flow_index = 0;
         g.file.position.scene_id = sid.clone();
+        g.song_undo = None;
         drop(g);
         self.save();
         Ok(sid)
@@ -776,13 +961,22 @@ impl GraphStore {
         if scene_ids.len() != p.scenes.len() {
             bail!("シーンの数が一致しない");
         }
+        let existing: HashSet<&str> = p.scenes.iter().map(|s| s.id.as_str()).collect();
+        let mut seen = HashSet::with_capacity(scene_ids.len());
+        for id in scene_ids {
+            if !existing.contains(id.as_str()) {
+                bail!("知らないシーン: {id}");
+            }
+            if !seen.insert(id.as_str()) {
+                bail!("重複したシーン: {id}");
+            }
+        }
         let mut by_id: BTreeMap<String, Scene> =
             p.scenes.drain(..).map(|s| (s.id.clone(), s)).collect();
         for id in scene_ids {
-            let Some(sc) = by_id.remove(id) else {
-                bail!("知らないシーン: {id}");
-            };
-            p.scenes.push(sc);
+            if let Some(sc) = by_id.remove(id) {
+                p.scenes.push(sc);
+            }
         }
         drop(g);
         self.save();
@@ -792,7 +986,8 @@ impl GraphStore {
     pub fn delete_scene(&self, scene_id: &str) -> Result<ChangeEffect> {
         let mut g = self.inner.lock().unwrap();
         let pid = g.file.position.patch_id.clone();
-        let active_changed = {
+        let prev_scene_id = g.file.position.scene_id.clone();
+        {
             let p = g.active_patch_mut();
             if p.scenes.len() <= 1 {
                 bail!("最後のシーンは削除できない");
@@ -813,28 +1008,40 @@ impl GraphStore {
             let fallback_id = p.scenes[pos.min(p.scenes.len() - 1)].id.clone();
             if g.file.position.scene_id == scene_id {
                 g.file.position.scene_id = fallback_id;
-                true
-            } else {
-                false
             }
         };
         let fallback_scene_id = g.active_patch().scenes[0].id.clone();
+        let active_song_id = g.file.position.song_id.clone();
+        let old_flow_index = g.file.position.flow_index;
+        let mut new_flow_scene: Option<(usize, String)> = None;
         for song in &mut g.file.songs {
             if song.patch_id == pid {
+                let removed_before = if active_song_id.as_deref() == Some(song.id.as_str()) {
+                    song.flow
+                        .iter()
+                        .take(old_flow_index.min(song.flow.len()))
+                        .filter(|sid| sid.as_str() == scene_id)
+                        .count()
+                } else {
+                    0
+                };
                 song.flow.retain(|sid| sid != scene_id);
                 if song.flow.is_empty() {
                     song.flow.push(fallback_scene_id.clone());
                 }
+                if active_song_id.as_deref() == Some(song.id.as_str()) {
+                    let fi = old_flow_index
+                        .saturating_sub(removed_before)
+                        .min(song.flow.len() - 1);
+                    new_flow_scene = Some((fi, song.flow[fi].clone()));
+                }
             }
         }
-        if let Some(sid) = g.file.position.song_id.clone()
-            && let Some(song) = g.file.songs.iter().find(|s| s.id == sid).cloned()
-        {
-            if g.file.position.flow_index >= song.flow.len() {
-                g.file.position.flow_index = song.flow.len() - 1;
-            }
-            g.file.position.scene_id = song.flow[g.file.position.flow_index].clone();
+        if let Some((fi, sid)) = new_flow_scene {
+            g.file.position.flow_index = fi;
+            g.file.position.scene_id = sid;
         }
+        let active_changed = prev_scene_id != g.file.position.scene_id;
         if active_changed {
             let idx = g.active_patch_idx();
             let sid = g.file.position.scene_id.clone();
@@ -967,12 +1174,6 @@ impl GraphStore {
 
     pub fn reorder_songs(&self, song_ids: &[String]) -> Result<()> {
         let mut g = self.inner.lock().unwrap();
-        let valid: HashSet<String> = g.file.songs.iter().map(|s| s.id.clone()).collect();
-        for id in song_ids {
-            if !valid.contains(id) {
-                bail!("知らない曲: {id}");
-            }
-        }
         let sl_id = g.file.position.setlist_id.clone();
         let Some(sl) = g.file.setlists.iter_mut().find(|s| s.id == sl_id) else {
             bail!("セットリストが見つからない");
@@ -980,7 +1181,18 @@ impl GraphStore {
         if song_ids.len() != sl.song_ids.len() {
             bail!("曲数が一致しない");
         }
+        let existing: HashSet<&str> = sl.song_ids.iter().map(String::as_str).collect();
+        let mut seen = HashSet::with_capacity(song_ids.len());
+        for id in song_ids {
+            if !existing.contains(id.as_str()) {
+                bail!("セットリストに含まれない曲: {id}");
+            }
+            if !seen.insert(id.as_str()) {
+                bail!("重複した曲: {id}");
+            }
+        }
         sl.song_ids = song_ids.to_vec();
+        g.song_undo = None;
         drop(g);
         self.save();
         Ok(())
@@ -998,6 +1210,12 @@ impl GraphStore {
         if g.file.position.song_id.as_deref() == Some(song_id) {
             g.file.position.song_id = None;
             g.file.position.flow_index = 0;
+            g.song_undo = None;
+        } else if g
+            .song_undo
+            .as_ref()
+            .is_some_and(|u| u.from_song_id == song_id)
+        {
             g.song_undo = None;
         }
         drop(g);
@@ -1069,11 +1287,16 @@ impl GraphStore {
         trigger: MidiTrigger,
         short: MidiAction,
         long: MidiAction,
+        momentary: bool,
     ) -> Result<String> {
+        validate_trigger(&trigger)?;
         if short.is_patch_specific() || long.is_patch_specific() {
             bail!("機材やシーンを指す機能はパッチごとの上書きで指定する");
         }
         let mut g = self.inner.lock().unwrap();
+        if g.file.midi_switches.iter().any(|s| s.trigger == trigger) {
+            bail!("同じ MIDI 信号を使うスイッチがすでにある");
+        }
         g.file.next_switch_id += 1;
         let id = format!("sw{}", g.file.next_switch_id);
         let label = label
@@ -1087,6 +1310,7 @@ impl GraphStore {
             trigger,
             short,
             long,
+            momentary,
         });
         drop(g);
         self.save();
@@ -1100,13 +1324,25 @@ impl GraphStore {
         trigger: Option<MidiTrigger>,
         short: Option<MidiAction>,
         long: Option<MidiAction>,
+        momentary: Option<bool>,
     ) -> Result<()> {
+        if let Some(ref tr) = trigger {
+            validate_trigger(tr)?;
+        }
         if short.as_ref().is_some_and(MidiAction::is_patch_specific)
             || long.as_ref().is_some_and(MidiAction::is_patch_specific)
         {
             bail!("機材やシーンを指す機能はパッチごとの上書きで指定する");
         }
         let mut g = self.inner.lock().unwrap();
+        if let Some(ref tr) = trigger
+            && g.file
+                .midi_switches
+                .iter()
+                .any(|s| s.id != id && s.trigger == *tr)
+        {
+            bail!("同じ MIDI 信号を使うスイッチがすでにある");
+        }
         let Some(sw) = g.file.midi_switches.iter_mut().find(|s| s.id == id) else {
             bail!("知らないスイッチ: {id}");
         };
@@ -1124,6 +1360,9 @@ impl GraphStore {
         }
         if let Some(l) = long {
             sw.long = l;
+        }
+        if let Some(m) = momentary {
+            sw.momentary = m;
         }
         drop(g);
         self.save();
@@ -1268,6 +1507,36 @@ impl GraphStore {
         let samples = self.samples.clone();
         normalize_live(&mut g.file, &res, &samples, true);
     }
+}
+
+fn validate_trigger(tr: &MidiTrigger) -> Result<()> {
+    match *tr {
+        MidiTrigger::Cc { channel, number } => {
+            if channel.is_some_and(|c| c > 15) {
+                bail!("MIDI チャンネルが範囲外: {channel:?}");
+            }
+            if number > 127 {
+                bail!("MIDI CC 番号が範囲外: {number}");
+            }
+        }
+        MidiTrigger::Pc { channel, program } => {
+            if channel.is_some_and(|c| c > 15) {
+                bail!("MIDI チャンネルが範囲外: {channel:?}");
+            }
+            if program > 127 {
+                bail!("MIDI PC 番号が範囲外: {program}");
+            }
+        }
+        MidiTrigger::Note { channel, note } => {
+            if channel.is_some_and(|c| c > 15) {
+                bail!("MIDI チャンネルが範囲外: {channel:?}");
+            }
+            if note > 127 {
+                bail!("MIDI ノート番号が範囲外: {note}");
+            }
+        }
+    }
+    Ok(())
 }
 
 fn ensure_wav_on(nodes: &mut [super::model::NodeDesc]) {
@@ -1501,6 +1770,129 @@ mod tests {
 
         let reloaded = GraphStore::load(Some(&path), res, samples, MAX_BLOCK).unwrap();
         assert_eq!(reloaded.buffer_size(), Some(256));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_unknown_version_and_invalid_reorders_and_preserves_consistency() {
+        let dir = std::env::temp_dir().join(format!("vertfx-live-edge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("graph.json");
+
+        let res = Arc::new(Resources {
+            nams: vec![],
+            irs: vec![],
+        });
+        let samples = Arc::new(vec![Arc::new(Sample {
+            name: "s".into(),
+            path: PathBuf::from("s"),
+            frames: vec![0.0; 128],
+            source_rate: 48000,
+            source_channels: 1,
+        })]);
+
+        // 1. 未知バージョンはエラーにして黙って上書きしない
+        std::fs::write(&path, r#"{"version": 99, "patches": []}"#).unwrap();
+        assert!(GraphStore::load(Some(&path), res.clone(), samples.clone(), MAX_BLOCK).is_err());
+
+        // 2. demo の保存ファイルを使って重複並び替え・create_patch・duplicate_patch・delete_scene・select_scene を検査
+        let _ = std::fs::remove_file(&path);
+        let store = GraphStore::load_with_options(
+            Some(&path),
+            res.clone(),
+            samples.clone(),
+            MAX_BLOCK,
+            true,
+        )
+        .unwrap();
+
+        // reorder_scenes の重複・未知 ID は配列を壊さずエラーになる
+        let p1_scenes: Vec<String> = store.live_view().patches[0]
+            .scenes
+            .iter()
+            .map(|s| s.id.clone())
+            .collect();
+        assert!(
+            store
+                .reorder_scenes(&[
+                    p1_scenes[0].clone(),
+                    p1_scenes[0].clone(),
+                    p1_scenes[2].clone(),
+                    p1_scenes[3].clone()
+                ])
+                .is_err()
+        );
+        let p1_after: Vec<String> = store.live_view().patches[0]
+            .scenes
+            .iter()
+            .map(|s| s.id.clone())
+            .collect();
+        assert_eq!(p1_scenes, p1_after);
+
+        // reorder_songs の重複・未知 ID はエラーになる
+        let sl_songs = store.live_view().setlists[0].song_ids.clone();
+        assert!(
+            store
+                .reorder_songs(&[
+                    sl_songs[0].clone(),
+                    sl_songs[0].clone(),
+                    sl_songs[2].clone()
+                ])
+                .is_err()
+        );
+        assert_eq!(store.live_view().setlists[0].song_ids, sl_songs);
+
+        // step_scene は曲の流れの端で止まる
+        store.select_song("song1", Some(0)).unwrap();
+        assert!(store.step_scene(-1).is_ok());
+        assert_eq!(store.live_view().position.flow_index, 0);
+
+        // delete_scene: song1 = [s1, s2, s3, s2, s4] の flow_index=1 (s2) で s1 を消すと flow_index=0 (s2) に揃う
+        store.select_song("song1", Some(1)).unwrap();
+        let eff = store.delete_scene("s1").unwrap();
+        assert!(!eff.graph_changed);
+        assert_eq!(store.live_view().position.flow_index, 0);
+        assert_eq!(store.live_view().position.scene_id, "s2");
+
+        // 曲中に add_scene / select_scene すると曲選択を解き、再読み込みしても位置がずれない
+        store.select_song("song1", Some(0)).unwrap();
+        let added_sc = store.add_scene(Some("Bridge"), None).unwrap();
+        assert_eq!(store.live_view().position.song_id, None);
+        assert_eq!(store.live_view().position.scene_id, added_sc);
+        let reloaded =
+            GraphStore::load(Some(&path), res.clone(), samples.clone(), MAX_BLOCK).unwrap();
+        assert_eq!(reloaded.live_view().position.song_id, None);
+        assert_eq!(reloaded.live_view().position.scene_id, added_sc);
+
+        // create_patch は WAV を正規化（既定 OFF、かつ前が ON なら引き継ぎ）し、duplicate_patch は scenes[0] を反映する
+        store.set_bypass("n1", false).unwrap();
+        let (new_pid, _) = store.create_patch("Fresh").unwrap();
+        let g = store.view();
+        assert_eq!(g["nodes"][0]["bypass"], false);
+        assert!(g["nodes"][0]["params"]["input_db"].is_number());
+        store.select_patch("p1").unwrap();
+        store.set_param("n1", "input_db", 3.5).unwrap();
+        store.select_scene(&added_sc).unwrap();
+        store.set_param("n1", "input_db", -2.5).unwrap();
+        let (dup_pid, _) = store.duplicate_patch("p1", None).unwrap();
+        let dg = store.view();
+        let n1_gain = dg["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == "n1")
+            .unwrap()["params"]["input_db"]
+            .as_f64()
+            .unwrap();
+        assert!(
+            (n1_gain - 3.5).abs() < 1e-6,
+            "先頭シーンの値に戻るべき ({new_pid}, {dup_pid})"
+        );
+
+        // 存在しないノードの削除はエラー
+        assert!(store.remove_node("no_such_node").is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
