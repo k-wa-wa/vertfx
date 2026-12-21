@@ -1,4 +1,5 @@
 import type { DeviceInfo, ParamSpec, Preset } from "./api";
+import { t } from "./i18n/t";
 
 function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
@@ -115,23 +116,27 @@ export function parsePort(port: string): { ch: number; dev: string } | null {
 }
 
 function deviceLabel(dev: string, devices: DeviceInfo[]): string {
-  return devices.find((d) => d.id === dev)?.label ?? "見つからないインターフェース";
+  return devices.find((d) => d.id === dev)?.label ?? t("pedalNode.port.missingInterfaceText");
 }
 
 /** 入力ノードの port 表示文字列を返す。 */
 export function formatInputPort(port: string, sample: string | undefined, devices: DeviceInfo[]): string {
   if (port === "wav") {
-    return sample ? `WAV: ${sample}` : "WAV";
+    return sample ? t("pedalNode.port.wavSampleText", { sample }) : t("common.wav");
   }
   const p = parsePort(port);
-  return p ? `${deviceLabel(p.dev, devices)} IN ${p.ch}` : port || "入力未設定";
+  return p
+    ? t("pedalNode.port.interfaceInText", { device: deviceLabel(p.dev, devices), channel: String(p.ch) })
+    : port || t("pedalNode.port.inputUnsetText");
 }
 
 /** 出力ノードの port 表示文字列を返す。 */
 export function formatOutputPort(port: string, devices: DeviceInfo[]): string {
   if (port === "browser") {
-    return "ブラウザ";
+    return t("common.browser");
   }
   const p = parsePort(port);
-  return p ? `${deviceLabel(p.dev, devices)} OUT ${p.ch}` : port || "出力未設定";
+  return p
+    ? t("pedalNode.port.interfaceOutText", { device: deviceLabel(p.dev, devices), channel: String(p.ch) })
+    : port || t("pedalNode.port.outputUnsetText");
 }

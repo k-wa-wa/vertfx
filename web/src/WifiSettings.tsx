@@ -27,6 +27,7 @@ import {
   type WifiNetwork,
   type WifiState,
 } from "./api";
+import { useT } from "./i18n/t";
 
 interface Props {
   wifi: WifiState | null;
@@ -39,7 +40,6 @@ interface Props {
 }
 
 const URL_LOCAL = "http://vertfx.local:8787";
-const AP_GUIDE = "切断後は、この端末の Wi-Fi 設定で本体の「vertfx-XXXX」に接続する。";
 
 type Dialog =
   | { kind: "ap" | "edit" }
@@ -52,19 +52,22 @@ function escapeQr(value: string) {
 }
 
 function ApCode({ wifi }: { wifi: WifiState }) {
+  const t = useT();
   const { ap_ssid: ssid, ap_passphrase: pass } = wifi;
-  if (!ssid || !pass) return <Alert tone="warn">AP の SSID またはパスワードを取得できない</Alert>;
+  if (!ssid || !pass) return <Alert tone="warn">{t("wifi.ap.missingCredentialsText")}</Alert>;
   return (
     <div className="wifi-ap">
       <QRCodeSVG
-        title="アクセスポイント接続用 QR コード"
+        title={t("wifi.ap.qrAriaLabel")}
         value={`WIFI:T:WPA;S:${escapeQr(ssid)};P:${escapeQr(pass)};;`}
         size={260}
         marginSize={4}
         level="M"
       />
       <div>
-        <strong>{ssid}</strong>　パスワード {pass}
+        <strong>{ssid}</strong>
+        {"　"}
+        {t("wifi.ap.passphraseText", { passphrase: pass })}
       </div>
     </div>
   );
@@ -75,13 +78,23 @@ function secured(network: WifiNetwork) {
 }
 
 function Signal({ network }: { network?: WifiNetwork }) {
+  const t = useT();
   const strength = network?.signal;
   const Icon =
     strength === undefined ? WifiZero : strength >= 70 ? Wifi : strength >= 45 ? WifiHigh : WifiLow;
   return (
     <span className="settings-inline-actions">
-      {network && secured(network) && <LockKeyhole size={15} aria-label="保護あり" />}
-      <Icon size={20} aria-label={strength === undefined ? "電波の強さは不明" : `電波 ${strength}%`} />
+      {network && secured(network) && (
+        <LockKeyhole size={15} aria-label={t("wifi.network.securedAriaLabel")} />
+      )}
+      <Icon
+        size={20}
+        aria-label={
+          strength === undefined
+            ? t("wifi.network.signalUnknownAriaLabel")
+            : t("wifi.network.signalAriaLabel", { signal: String(strength) })
+        }
+      />
     </span>
   );
 }
@@ -95,6 +108,7 @@ export function WifiSettings({
   onWifiChange,
   onReload,
 }: Props) {
+  const t = useT();
   const [browse, setBrowse] = useState(false);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [operation, setOperation] = useState<"scan" | "other" | { ssid: string } | null>(null);
@@ -132,8 +146,8 @@ export function WifiSettings({
           setPollError(
             e instanceof TypeError
               ? startingAp && remote
-                ? "本体との通信が切れた。"
-                : "本体と通信できない。Wi-Fi の接続先を確認する。"
+                ? t("wifi.poll.disconnectedDuringApText")
+                : t("wifi.poll.unreachableText")
               : String(e),
           );
           timer = window.setTimeout(poll, 3000);
@@ -145,7 +159,7 @@ export function WifiSettings({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [busy, loading, wifi, target, startingAp, remote, onWifiChange]);
+  }, [busy, loading, wifi, target, startingAp, remote, onWifiChange, t]);
 
   useEffect(() => {
     if (!startingAp) return;
@@ -173,7 +187,7 @@ export function WifiSettings({
     } catch (e) {
       setError(
         e instanceof TypeError && dialog?.kind === "ap" && remote
-          ? "本体との通信が切れたため、切り替え結果を確認できない。"
+          ? t("wifi.ap.actionFailedText")
           : e instanceof Error
             ? e.message
             : String(e),
@@ -200,10 +214,10 @@ export function WifiSettings({
     return wifiError ? (
       <div className="settings-stack">
         <Alert tone="warn">{wifiError}</Alert>
-        <Button onClick={onReload}>再試行</Button>
+        <Button onClick={onReload}>{t("common.action.retry")}</Button>
       </div>
     ) : (
-      <LoadingState fill message="Wi-Fi の状態を読み込んでいる…" />
+      <LoadingState fill message={t("wifi.loadingText")} />
     );
   }
   const cancelAp = wifi.manual_ap && !showAp && !target && (
@@ -217,13 +231,13 @@ export function WifiSettings({
         })
       }
     >
-      {remoteAp ? "手動 AP を解除して切断する" : "手動 AP を解除"}
+      {t(remoteAp ? "wifi.ap.cancelRemoteLabel" : "wifi.ap.cancelLabel")}
     </Button>
   );
   if (!wifi.available) {
     return (
       <>
-        <EmptyState>{wifi.unavailable_reason ?? "Wi-Fi を利用できない"}</EmptyState>
+        <EmptyState>{wifi.unavailable_reason ?? t("wifi.unavailableEmpty")}</EmptyState>
         {error && <Alert tone="warn">{error}</Alert>}
         {cancelAp}
       </>
@@ -267,16 +281,16 @@ export function WifiSettings({
         >
           <span className="settings-check-icon">
             {target === name ? (
-              <Spinner size={18} label="接続処理中" />
+              <Spinner size={18} label={t("wifi.network.connectingLabel")} />
             ) : (
-              active === name && <Check size={19} aria-label="接続中" />
+              active === name && <Check size={19} aria-label={t("wifi.network.connectedAriaLabel")} />
             )}
           </span>
           <span className="wifi-name">{name}</span>
           <Signal network={network} />
         </button>
         <IconButton
-          label={`${name} の詳細`}
+          label={t("wifi.network.detailsAriaLabel", { ssid: name })}
           icon={<Info size={20} />}
           onClick={info}
           disabled={disabled}
@@ -295,18 +309,18 @@ export function WifiSettings({
   const message = error ?? wifiError ?? pollError;
   const title =
     dialog?.kind === "ap"
-      ? "アクセスポイントに切り替える？"
+      ? t("wifi.ap.confirm.title")
       : dialog?.kind === "edit"
-        ? "保存済みのネットワーク"
+        ? t("wifi.saved.title")
         : dialog?.kind === "delete"
-          ? "ネットワーク設定を削除する？"
-          : (detail ?? joiningSsid ?? "その他のネットワーク");
+          ? t("wifi.delete.confirm.title")
+          : (detail ?? joiningSsid ?? t("wifi.join.otherTitle"));
 
   return (
     <div className="settings-stack wifi-settings">
       <div className="wifi-toolbar">
         <SelectField
-          aria-label="Wi-Fi モード"
+          aria-label={t("wifi.mode.ariaLabel")}
           value={showAp || startingAp ? "ap" : "client"}
           disabled={disabled}
           onChange={(e) => {
@@ -315,31 +329,31 @@ export function WifiSettings({
             else open({ kind: "ap" });
           }}
           options={[
-            { value: "client", label: "Wi-Fi に接続" },
-            { value: "ap", label: "アクセスポイント（AP）" },
+            { value: "client", label: t("wifi.mode.clientLabel") },
+            { value: "ap", label: t("wifi.mode.apLabel") },
           ]}
         />
         {!showAp && (
           <Button variant="ghost" disabled={disabled} onClick={() => open({ kind: "edit" })}>
-            編集
+            {t("wifi.editLabel")}
           </Button>
         )}
       </div>
-      {startingAp && <LoadingState message="AP を起動中…" />}
+      {startingAp && <LoadingState message={t("wifi.ap.startingText")} />}
       {apRequest === "timeout" && (
-        <Alert tone="warn">AP の起動を確認できない。本体の状態を確認する。</Alert>
+        <Alert tone="warn">{t("wifi.ap.timeoutText")}</Alert>
       )}
-      {apRequest && remote && <Alert tone="accent">{AP_GUIDE}</Alert>}
+      {apRequest && remote && <Alert tone="accent">{t("wifi.ap.guideText")}</Alert>}
       {remoteAp && wifi.switching_to && (
         <Alert tone="accent">
-          この端末も「{wifi.switching_to}」に戻り、{URL_LOCAL} を開く。
+          {t("wifi.ap.switchingText", { ssid: wifi.switching_to, url: URL_LOCAL })}
         </Alert>
       )}
       {message && !dialog && (
         <Alert tone={startingAp && remote && pollError === message ? "accent" : "warn"}>{message}</Alert>
       )}
       {wifi.last_error && !target && (
-        <Alert tone="warn" title={`「${wifi.last_error.ssid}」の接続に失敗`}>
+        <Alert tone="warn" title={t("wifi.lastError.title", { ssid: wifi.last_error.ssid })}>
           <div className="settings-alert-row">
             <span>{wifi.last_error.reason}</span>
             <Button
@@ -353,7 +367,7 @@ export function WifiSettings({
                 })
               }
             >
-              閉じる
+              {t("common.action.dismiss")}
             </Button>
           </div>
         </Alert>
@@ -364,13 +378,19 @@ export function WifiSettings({
       ) : (
         <>
           {active && <ListSection>{row(active)}</ListSection>}
-          {mine.length > 0 && <ListSection title="マイネットワーク">{mine.map(row)}</ListSection>}
+          {mine.length > 0 && (
+            <ListSection title={t("wifi.sections.mineTitle")}>{mine.map(row)}</ListSection>
+          )}
           <ListSection
-            title="ほかのネットワーク"
+            title={t("wifi.sections.othersTitle")}
             footer={wifi.scan_from_cache || !nearby.length ? wifi.scan_note : null}
           >
             {others.map(row)}
-            <ListItem title="その他…" disabled={disabled} onClick={() => open({ kind: "join" })} />
+            <ListItem
+              title={t("wifi.otherNetworkLabel")}
+              disabled={disabled}
+              onClick={() => open({ kind: "join" })}
+            />
           </ListSection>
           <Button
             variant="ghost"
@@ -378,7 +398,7 @@ export function WifiSettings({
             loading={operation === "scan"}
             onClick={() => run(async () => onWifiChange(await scanWifi()), "scan")}
           >
-            再スキャン
+            {t("wifi.rescanLabel")}
           </Button>
         </>
       )}
@@ -395,11 +415,11 @@ export function WifiSettings({
             {error && <Alert tone="warn">{error}</Alert>}
             {dialog.kind === "ap" && (
               <>
-                <p>現在の Wi-Fi から切断する。Wi-Fi 経由で操作中の端末は本体との接続が切れる。</p>
-                {remote && <p>{AP_GUIDE}</p>}
+                <p>{t("wifi.ap.confirm.text")}</p>
+                {remote && <p>{t("wifi.ap.guideText")}</p>}
                 <div className="wifi-actions">
                   <Button variant="secondary" disabled={busy} onClick={() => open(null)}>
-                    キャンセル
+                    {t("common.action.cancel")}
                   </Button>
                   <Button
                     variant="primary"
@@ -413,7 +433,7 @@ export function WifiSettings({
                       })
                     }
                   >
-                    OK
+                    {t("wifi.ap.confirm.submitLabel")}
                   </Button>
                 </div>
               </>
@@ -430,7 +450,7 @@ export function WifiSettings({
               >
                 {!joiningSsid && (
                   <TextField
-                    label="SSID"
+                    label={t("wifi.join.ssidLabel")}
                     value={ssid}
                     required
                     autoCapitalize="none"
@@ -442,7 +462,11 @@ export function WifiSettings({
                   <div className="wifi-pw-field">
                     <TextField
                       className="wifi-pw-input"
-                      label={joiningSsid ? "パスワード" : "パスワード（公開の場合は空欄）"}
+                      label={t(
+                        joiningSsid
+                          ? "wifi.join.passwordLabel"
+                          : "wifi.join.passwordOptionalLabel",
+                      )}
                       type={showPassword ? "text" : "password"}
                       required={!!joining && !dialog.saved}
                       value={password}
@@ -452,18 +476,20 @@ export function WifiSettings({
                     />
                     <IconButton
                       type="button"
-                      label={showPassword ? "パスワードを隠す" : "パスワードを表示"}
+                      label={t(
+                        showPassword
+                          ? "wifi.join.passwordHideAriaLabel"
+                          : "wifi.join.passwordShowAriaLabel",
+                      )}
                       icon={showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                       onClick={() => setShowPassword(!showPassword)}
                     />
                   </div>
                 )}
-                {dialog.saved && needsPassword && (
-                  <p>パスワードを入力し直すか、空欄のまま保存済みの設定で接続する。</p>
-                )}
+                {dialog.saved && needsPassword && <p>{t("wifi.join.savedHintText")}</p>}
                 {remoteAp && (
                   <Alert tone="accent">
-                    接続すると AP が切れる。この端末も同じ Wi-Fi に戻り、{URL_LOCAL} を開く。
+                    {t("wifi.join.remoteApWarningText", { url: URL_LOCAL })}
                   </Alert>
                 )}
                 <Button
@@ -473,7 +499,7 @@ export function WifiSettings({
                   loading={busy}
                   disabled={!joiningSsid && !ssid.trim()}
                 >
-                  接続
+                  {t("wifi.join.submitLabel")}
                 </Button>
               </form>
             )}
@@ -484,7 +510,13 @@ export function WifiSettings({
                     <ListItem
                       key={s.uuid}
                       title={s.ssid}
-                      subtitle={s.active ? "接続中" : networks.has(s.ssid) ? undefined : "圏外"}
+                      subtitle={
+                        s.active
+                          ? t("wifi.saved.connectedSubtitle")
+                          : networks.has(s.ssid)
+                            ? undefined
+                            : t("wifi.saved.outOfRangeSubtitle")
+                      }
                       end={
                         <div className="settings-inline-actions">
                           {!s.active && !networks.has(s.ssid) && (
@@ -493,7 +525,7 @@ export function WifiSettings({
                               disabled={disabled}
                               onClick={() => selectNetwork(s.ssid, undefined, s)}
                             >
-                              接続
+                              {t("wifi.saved.connectLabel")}
                             </Button>
                           )}
                           <Button
@@ -502,7 +534,7 @@ export function WifiSettings({
                             disabled={disabled}
                             onClick={() => open({ kind: "delete", saved: s })}
                           >
-                            削除
+                            {t("wifi.saved.deleteLabel")}
                           </Button>
                         </div>
                       }
@@ -510,16 +542,19 @@ export function WifiSettings({
                   ))}
                 </ListSection>
               ) : (
-                <EmptyState>保存済みのネットワークはない</EmptyState>
+                <EmptyState>{t("wifi.saved.empty")}</EmptyState>
               ))}
             {detail && (
               <>
                 <ListSection>
                   {detail === active && (
                     <>
-                      <ListItem title="IP アドレス" end={wifi.ip ?? "未取得"} />
                       <ListItem
-                        title="URL"
+                        title={t("wifi.info.ipTitle")}
+                        end={wifi.ip ?? t("wifi.info.ipUnsetText")}
+                      />
+                      <ListItem
+                        title={t("wifi.info.urlTitle")}
                         end={
                           <a className="wifi-url-link" href={URL_LOCAL}>
                             {URL_LOCAL}
@@ -531,21 +566,21 @@ export function WifiSettings({
                   {network && (
                     <>
                       <ListItem
-                        title="セキュリティ"
-                        end={secured(network) ? network.security : "公開"}
+                        title={t("wifi.info.securityTitle")}
+                        end={secured(network) ? network.security : t("wifi.info.securityOpenText")}
                       />
-                      <ListItem title="電波の強さ" end={`${network.signal}%`} />
+                      <ListItem title={t("wifi.info.signalTitle")} end={`${network.signal}%`} />
                     </>
                   )}
                 </ListSection>
                 {saved && network && secured(network) && detail !== active && (
                   <Button onClick={() => open({ kind: "join", network, saved, retry: true })}>
-                    パスワードを入力し直す
+                    {t("wifi.info.reenterPasswordLabel")}
                   </Button>
                 )}
                 {saved && (
                   <Button variant="danger" onClick={() => open({ kind: "delete", saved })}>
-                    このネットワーク設定を削除
+                    {t("wifi.info.deleteLabel")}
                   </Button>
                 )}
               </>
@@ -553,12 +588,16 @@ export function WifiSettings({
             {dialog.kind === "delete" && (
               <>
                 <p>
-                  「{dialog.saved.ssid}」の設定を削除する。
-                  {dialog.saved.active && "現在の Wi-Fi 接続も切れる。"}
+                  {t(
+                    dialog.saved.active
+                      ? "wifi.delete.confirm.activeText"
+                      : "wifi.delete.confirm.text",
+                    { ssid: dialog.saved.ssid },
+                  )}
                 </p>
                 <div className="wifi-actions">
                   <Button variant="secondary" disabled={busy} onClick={() => open(null)}>
-                    キャンセル
+                    {t("common.action.cancel")}
                   </Button>
                   <Button
                     variant="danger"
@@ -570,7 +609,7 @@ export function WifiSettings({
                       })
                     }
                   >
-                    削除
+                    {t("wifi.delete.confirm.submitLabel")}
                   </Button>
                 </div>
               </>

@@ -1,4 +1,5 @@
 // サーバーとの WebSocket 通信。状態（JSON）と音（バイナリ）を受け、操作（JSON）を送る。
+import { t } from "./i18n/t";
 
 export type Scale = "linear" | "log";
 export type DisplayMode = "dial" | "db" | "value" | "switch";
@@ -359,7 +360,7 @@ export async function dismissWifiError(): Promise<void> {
 
 const LEGACY_POWEROFF_UNAVAILABLE: PoweroffState = {
   available: false,
-  unavailable_reason: "このバージョンでは電源を切る機能に対応していない",
+  unavailable_reason: t("api.poweroff.legacyUnavailableText"),
   state: "idle",
 };
 

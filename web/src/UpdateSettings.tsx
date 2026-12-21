@@ -20,6 +20,7 @@ import {
   type ChannelInfo,
   type SystemState,
 } from "./api";
+import { t as staticT, useT } from "./i18n/t";
 
 export function shortCommit(commit: string): string {
   return commit.length > 8 ? commit.slice(0, 8) : commit;
@@ -35,9 +36,9 @@ export function formatTime(unixSecs: number): string {
 export function channelLabel(id: string, channels: ChannelInfo[]): string {
   const found = channels.find((c) => c.id === id);
   if (found) return found.label;
-  if (id === "master") return "master";
+  if (id === "master") return staticT("update.masterLabel");
   const m = id.match(/^pr-(\d+)$/);
-  return m ? `PR #${m[1]}` : id;
+  return m ? staticT("update.prLabel", { number: m[1] }) : id;
 }
 
 function isInstalled(system: SystemState, version: ChannelInfo): boolean {
@@ -46,7 +47,8 @@ function isInstalled(system: SystemState, version: ChannelInfo): boolean {
 }
 
 function versionName(version: ChannelInfo): string {
-  return version.id.replace(/^pr-/, "PR #");
+  const m = version.id.match(/^pr-(.+)$/);
+  return m ? staticT("update.prLabel", { number: m[1] }) : version.id;
 }
 
 export function installedVersion(system: SystemState): ChannelInfo | undefined {
@@ -56,7 +58,9 @@ export function installedVersion(system: SystemState): ChannelInfo | undefined {
 export function formatCurrentVersion(system: SystemState): string {
   const commit = shortCommit(system.current_commit);
   const installed = installedVersion(system);
-  return installed ? `${commit} (${versionName(installed)})` : commit;
+  return installed
+    ? staticT("update.currentVersion.withNameText", { commit, name: versionName(installed) })
+    : commit;
 }
 
 function buildInfo(version: ChannelInfo) {
@@ -83,6 +87,7 @@ interface Props {
 }
 
 export function UpdateSettings({ system, systemError, onRetrySystem, onSystemChange }: Props) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
   const [checking, setChecking] = useState(true);
@@ -130,12 +135,12 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
     if (systemError) {
       return (
         <div className="settings-stack">
-          <Alert tone="warn" title="システム状態を取得できない">
+          <Alert tone="warn" title={t("common.systemState.loadErrorTitle")}>
             <div className="settings-alert-stack">
               <p>{systemError}</p>
               <div>
                 <Button size="sm" variant="secondary" onClick={onRetrySystem}>
-                  再試行
+                  {t("common.action.retry")}
                 </Button>
               </div>
             </div>
@@ -143,7 +148,7 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
         </div>
       );
     }
-    return <LoadingState fill message="システムの状態を読み込んでいる…" />;
+    return <LoadingState fill message={t("common.systemState.loading")} />;
   }
 
   const channels = system.update.channels;
@@ -199,12 +204,12 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
   return (
     <div className="settings-stack">
       {systemError && (
-        <Alert tone="warn" title="システム状態を取得できない">
+        <Alert tone="warn" title={t("common.systemState.loadErrorTitle")}>
           <div className="settings-alert-stack">
             <p>{systemError}</p>
             <div>
               <Button size="sm" variant="secondary" onClick={onRetrySystem}>
-                再試行
+                {t("common.action.retry")}
               </Button>
             </div>
           </div>
@@ -216,19 +221,21 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
           <div className="settings-alert-row">
             <span>{error}</span>
             <Button size="sm" variant="ghost" onClick={() => setError(null)}>
-              閉じる
+              {t("common.action.dismiss")}
             </Button>
           </div>
         </Alert>
       )}
 
       {rollback && (
-        <Alert tone="warn" title="前の世代へ自動復帰した">
+        <Alert tone="warn" title={t("update.rollback.title")}>
           <div className="settings-alert-stack">
             <p>
-              更新後に起動を確認できなかったため、{shortCommit(rollback.from_commit)} (
-              {channelLabel(rollback.from_channel, channels)}) から{" "}
-              {shortCommit(rollback.to_commit)} へ自動復帰した。
+              {t("update.rollback.text", {
+                fromCommit: shortCommit(rollback.from_commit),
+                fromChannel: channelLabel(rollback.from_channel, channels),
+                toCommit: shortCommit(rollback.to_commit),
+              })}
             </p>
             <p>{rollback.reason}</p>
             <div>
@@ -238,14 +245,14 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
                 disabled={busy}
                 onClick={() => void handleDismissRollback()}
               >
-                確認
+                {t("update.rollback.confirmLabel")}
               </Button>
             </div>
           </div>
         </Alert>
       )}
 
-      <ListSection title="現在のバージョン">
+      <ListSection title={t("update.currentVersion.title")}>
         <ListItem
           title="vertfx"
           subtitle={installed?.pr_title}
@@ -262,7 +269,11 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
       {isUpdating && (
         <ListSection>
           <ListItem
-            title={updatePhase === "rebooting" ? "再起動中…" : "インストール中…"}
+            title={
+              updatePhase === "rebooting"
+                ? t("update.status.rebootingTitle")
+                : t("update.status.installingTitle")
+            }
             subtitle={updateStatus.message}
             start={<Spinner size={16} />}
           />
@@ -272,7 +283,7 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
       {checkFailed && !waiting && !isUpdating && (
         <Alert tone="warn">
           <details className="update-error">
-            <summary>最新情報を取得できませんでした</summary>
+            <summary>{t("update.checkError.summaryText")}</summary>
             {checkFailed}
           </details>
         </Alert>
@@ -281,7 +292,7 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
         <Alert tone="warn">{system.update.unavailable_reason}</Alert>
       )}
       {updateStatus.state === "failed" && updateStatus.error && (
-        <Alert tone="warn" title="更新に失敗した（現在の環境のまま動作を続ける）">
+        <Alert tone="warn" title={t("update.status.failedTitle")}>
           {updateStatus.error}
         </Alert>
       )}
@@ -291,9 +302,15 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
           className="update-versions"
           title={
             <>
-              <span>{checkFailed ? "前回取得したバージョン" : "インストール可能なバージョン"}</span>
+              <span>
+                {t(
+                  checkFailed
+                    ? "update.versions.previousTitle"
+                    : "update.versions.availableTitle",
+                )}
+              </span>
               <IconButton
-                label="バージョン一覧を更新"
+                label={t("update.versions.refreshAriaLabel")}
                 icon={<RefreshCw size={16} />}
                 loading={waiting}
                 disabled={busy || waiting}
@@ -302,13 +319,21 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
             </>
           }
           footer={!waiting && !checkFailed && system.update.last_checked_at != null
-            ? `最終確認 ${formatTime(system.update.last_checked_at)}`
+            ? t("update.versions.lastCheckedNote", {
+                time: formatTime(system.update.last_checked_at),
+              })
             : undefined}
         >
           {waiting && versions.length === 0 ? (
-            <ListItem title="バージョンを確認中…" />
+            <ListItem title={t("update.versions.checkingTitle")} />
           ) : versions.length === 0 ? (
-            <ListItem title={installed && !checkFailed ? "最新の状態です" : "候補がありません"} />
+            <ListItem
+              title={t(
+                installed && !checkFailed
+                  ? "update.versions.upToDateTitle"
+                  : "update.versions.emptyTitle",
+              )}
+            />
           ) : versions.map((version) => (
             <ListItem
               key={version.id}
@@ -320,9 +345,9 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
                 </>
               }
               end={version.commit === system.current_commit ? (
-                <Chip>別ビルド</Chip>
+                <Chip>{t("update.versions.otherBuildLabel")}</Chip>
               ) : version.id === "master" && !checkFailed ? (
-                <Chip tone="accent">最新</Chip>
+                <Chip tone="accent">{t("update.versions.latestLabel")}</Chip>
               ) : undefined}
               chevron
               disabled={busy || waiting}
@@ -338,14 +363,14 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
       <Modal
         open={Boolean(target) && !isUpdating && !waiting}
         onClose={closeDetails}
-        title="バージョンの詳細"
+        title={t("update.detail.title")}
         size="sm"
         elevated
         closeDisabled={busy}
         footer={
           <>
             <Button variant="secondary" disabled={busy} onClick={closeDetails}>
-              キャンセル
+              {t("common.action.cancel")}
             </Button>
             <Button
               variant="primary"
@@ -353,7 +378,7 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
               disabled={!system.update.available}
               onClick={() => void handleApply()}
             >
-              インストールして再起動
+              {t("update.detail.installLabel")}
             </Button>
           </>
         }
@@ -363,10 +388,14 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
             <strong>{versionName(target)}</strong>
             {target.pr_title && <p>{target.pr_title}</p>}
             <p className="settings-muted-text">{buildInfo(target)}</p>
-            {checkFailed && <Alert tone="warn">前回取得したバージョンです。</Alert>}
-            {target.commit === system.current_commit && <p>現在と同じコミットの別ビルドです。</p>}
+            {checkFailed && <Alert tone="warn">{t("update.detail.cachedWarningText")}</Alert>}
+            {target.commit === system.current_commit && (
+              <p>{t("update.detail.sameCommitText")}</p>
+            )}
             {!system.update.available && (
-              <Alert tone="warn">{system.update.unavailable_reason ?? "インストールできません"}</Alert>
+              <Alert tone="warn">
+                {system.update.unavailable_reason ?? t("update.detail.unavailableText")}
+              </Alert>
             )}
             {error && <Alert tone="warn">{error}</Alert>}
           </Stack>

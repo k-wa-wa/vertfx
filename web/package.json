@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
+    "i18n:types": "nuage-i18n-types",
+    "i18n:verify": "nuage-i18n-verify",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build"
   },
@@ -16,7 +18,8 @@
     "lucide-react": "^1.92.0",
     "qrcode.react": "^4.2.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "react-intl": "^12.2.4"
   },
   "devDependencies": {
     "@fontsource/noto-sans-jp": "^5.2.9",
