@@ -1101,18 +1101,43 @@ function AppContent() {
   const updatePhase = systemState?.update.status.state ?? "idle";
   const isUpdating = updatePhase === "running" || updatePhase === "rebooting";
 
-  // 更新中・終了中のあいだは定期的にシステム状態を取得し、設定画面を閉じても進捗とロックに追従させる
+  // 更新中・終了中のあいだは接続中のみ定期的にシステム状態を取得し、設定画面を閉じても進捗とロックに追従させる
   useEffect(() => {
-    if (!isUpdating && !shuttingDown) return;
-    const id = window.setInterval(() => {
-      fetchSystemState()
-        .then(applySystemState)
-        .catch(() => {
-          // 再起動中や電源オフ中の一時的な通信切断は無視し、次の応答を待つ
-        });
+    if ((!isUpdating && !shuttingDown) || !connected) return;
+    let cancelled = false;
+    let timerId: number | null = null;
+    let currentController: AbortController | null = null;
+
+    const poll = async () => {
+      const controller = new AbortController();
+      currentController = controller;
+      const timeoutId = window.setTimeout(() => controller.abort(), 3000);
+      try {
+        const next = await fetchSystemState({ signal: controller.signal });
+        if (!cancelled) applySystemState(next);
+      } catch {
+        // 再起動中や電源オフ中の一時的な通信切断は無視し、次の接続回復を待つ
+      } finally {
+        window.clearTimeout(timeoutId);
+        if (currentController === controller) currentController = null;
+        if (!cancelled) {
+          timerId = window.setTimeout(() => {
+            void poll();
+          }, 600);
+        }
+      }
+    };
+
+    timerId = window.setTimeout(() => {
+      void poll();
     }, 600);
-    return () => clearInterval(id);
-  }, [isUpdating, shuttingDown, applySystemState]);
+
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+      currentController?.abort();
+    };
+  }, [isUpdating, shuttingDown, connected, applySystemState]);
 
   useEffect(() => {
     tapDebugRef.current?.setEnabled(Boolean(systemState?.developer.metrics) || hasDebugQueryParam());

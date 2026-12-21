@@ -108,6 +108,9 @@ impl FakeSystemState {
     pub fn start_update(&self, req: &ApplyUpdateRequest) -> Result<(), (u16, String)> {
         {
             let mut guard = self.inner.lock().unwrap();
+            if guard.poweroff_state == PoweroffPhaseState::ShuttingDown {
+                return Err((409, "終了処理を実行中のため更新できない".to_string()));
+            }
             if matches!(
                 guard.status.state,
                 UpdatePhaseState::Running | UpdatePhaseState::Rebooting
@@ -217,6 +220,12 @@ impl FakeSystemState {
     pub fn start_poweroff(&self) -> Result<(), (u16, String)> {
         {
             let mut guard = self.inner.lock().unwrap();
+            if matches!(
+                guard.status.state,
+                UpdatePhaseState::Running | UpdatePhaseState::Rebooting
+            ) {
+                return Err((409, "OS 更新を実行中のため電源を切れない".to_string()));
+            }
             if guard.poweroff_state == PoweroffPhaseState::ShuttingDown {
                 return Err((409, "すでに終了処理を実行中である".to_string()));
             }

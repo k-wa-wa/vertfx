@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
@@ -42,6 +42,8 @@ const ROLLBACK_FILE: &str = "rollback.json";
 const UPDATE_STATUS_FILE: &str = "update-status.json";
 const POWEROFF_STATUS_FILE: &str = "poweroff-status.json";
 const PENDING_FILE: &str = "pending.json";
+const UPDATE_REQUEST_TIMEOUT_SECS: u64 = 30;
+const POWEROFF_REQUEST_TIMEOUT_SECS: u64 = 15;
 
 #[derive(Clone, Debug)]
 pub struct SystemConfig {
@@ -334,6 +336,7 @@ pub struct SystemManager {
     check_cache: RwLock<CheckCache>,
     fake: Option<fake::FakeSystemState>,
     on_change: RwLock<Option<SystemChangeListener>>,
+    action_lock: Mutex<()>,
 }
 
 impl SystemManager {
@@ -368,6 +371,7 @@ impl SystemManager {
             check_cache: RwLock::new(CheckCache::default()),
             fake,
             on_change: RwLock::new(None),
+            action_lock: Mutex::new(()),
         });
         if let Some(fake_state) = &mgr.fake {
             let weak = Arc::downgrade(&mgr);
@@ -624,6 +628,10 @@ impl SystemManager {
             return Ok(self.snapshot());
         }
 
+        let _guard = self.action_lock.lock().unwrap();
+        if read_poweroff_phase(&self.config) == PoweroffPhaseState::ShuttingDown {
+            return Err((409, "終了処理を実行中のため更新できない".to_string()));
+        }
         let cur_status = read_update_status(&self.config);
         if matches!(
             cur_status.state,
@@ -631,17 +639,6 @@ impl SystemManager {
         ) {
             return Err((409, "すでに更新を実行中である".to_string()));
         }
-
-        // 初期表示で古い失敗が残らないよう開始前に状態を初期化する
-        let initial_status = UpdateStatus {
-            state: UpdatePhaseState::Running,
-            stage: Some("queued".to_string()),
-            message: Some("更新の準備をしている...".to_string()),
-            error: None,
-            target_commit: Some(req.commit.clone()),
-            target_channel: Some(req.channel.clone()),
-        };
-        let _ = write_update_status(&self.config, &initial_status);
 
         write_update_request(&self.config, req)
             .map_err(|e| (500, format!("更新要求の書き出しに失敗した: {e:#}")))?;
@@ -663,6 +660,14 @@ impl SystemManager {
             return Ok(self.snapshot());
         }
 
+        let _guard = self.action_lock.lock().unwrap();
+        let cur_status = read_update_status(&self.config);
+        if matches!(
+            cur_status.state,
+            UpdatePhaseState::Running | UpdatePhaseState::Rebooting
+        ) {
+            return Err((409, "OS 更新を実行中のため電源を切れない".to_string()));
+        }
         if read_poweroff_phase(&self.config) == PoweroffPhaseState::ShuttingDown {
             return Err((409, "すでに終了処理を実行中である".to_string()));
         }
@@ -799,6 +804,20 @@ pub fn write_update_status(config: &SystemConfig, status: &UpdateStatus) -> Resu
 }
 
 #[derive(Serialize, Deserialize)]
+pub(crate) struct UpdateRequestFile {
+    pub channel: String,
+    pub commit: String,
+    pub toplevel: String,
+    #[serde(default)]
+    pub requested_at: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct PoweroffRequestFile {
+    pub requested_at: u64,
+}
+
+#[derive(Serialize, Deserialize)]
 struct PoweroffStatusFile {
     state: PoweroffPhaseState,
     updated_at: u64,
@@ -902,6 +921,40 @@ fn wait_for_ssh_state(want_active: bool, timeout: Duration) -> Result<()> {
 }
 
 fn read_update_status(config: &SystemConfig) -> UpdateStatus {
+    read_update_status_at(config, unix_now())
+}
+
+fn read_update_status_at(config: &SystemConfig, now_secs: u64) -> UpdateStatus {
+    let req_path = config.update_request_path();
+    if let Ok(raw) = fs::read(&req_path) {
+        match serde_json::from_slice::<UpdateRequestFile>(&raw) {
+            Ok(req)
+                if req.requested_at == 0
+                    || now_secs.saturating_sub(req.requested_at) < UPDATE_REQUEST_TIMEOUT_SECS =>
+            {
+                return UpdateStatus {
+                    state: UpdatePhaseState::Running,
+                    stage: Some("queued".to_string()),
+                    message: Some("更新の準備をしている...".to_string()),
+                    error: None,
+                    target_commit: Some(req.commit),
+                    target_channel: Some(req.channel),
+                };
+            }
+            Ok(req) => {
+                tracing::error!(
+                    "更新要求（{}）が {} 秒経過しても処理されなかったため破棄する",
+                    req.commit,
+                    now_secs.saturating_sub(req.requested_at)
+                );
+                let _ = fs::remove_file(&req_path);
+            }
+            Err(e) => {
+                tracing::error!("更新要求ファイルが破損しているため破棄する: {e:#}");
+                let _ = fs::remove_file(&req_path);
+            }
+        }
+    }
     let Ok(bytes) = fs::read(config.update_status_path()) else {
         return UpdateStatus::default();
     };
@@ -909,8 +962,33 @@ fn read_update_status(config: &SystemConfig) -> UpdateStatus {
 }
 
 fn read_poweroff_phase(config: &SystemConfig) -> PoweroffPhaseState {
-    if config.poweroff_request_path().exists() {
-        return PoweroffPhaseState::ShuttingDown;
+    read_poweroff_phase_at(config, unix_now())
+}
+
+fn read_poweroff_phase_at(config: &SystemConfig, now_secs: u64) -> PoweroffPhaseState {
+    let req_path = config.poweroff_request_path();
+    if let Ok(raw) = fs::read(&req_path) {
+        match serde_json::from_slice::<PoweroffRequestFile>(&raw) {
+            Ok(req)
+                if req.requested_at > 0
+                    && now_secs.saturating_sub(req.requested_at)
+                        < POWEROFF_REQUEST_TIMEOUT_SECS =>
+            {
+                return PoweroffPhaseState::ShuttingDown;
+            }
+            Ok(req) => {
+                tracing::error!(
+                    "電源オフ要求がタイムアウト（requested_at={}, 経過={}秒）または不正なため破棄する",
+                    req.requested_at,
+                    now_secs.saturating_sub(req.requested_at)
+                );
+                let _ = fs::remove_file(&req_path);
+            }
+            Err(e) => {
+                tracing::error!("電源オフ要求ファイルが破損しているため破棄する: {e:#}");
+                let _ = fs::remove_file(&req_path);
+            }
+        }
     }
     let Ok(bytes) = fs::read(config.poweroff_status_path()) else {
         return PoweroffPhaseState::Idle;
@@ -1504,6 +1582,94 @@ mod tests {
             vec![PoweroffPhaseState::ShuttingDown, PoweroffPhaseState::Idle]
         );
         assert_eq!(notified.load(Ordering::SeqCst), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_and_poweroff_are_mutually_exclusive_and_apply_reports_running() {
+        let dir = std::env::temp_dir().join(format!("vertfx-sys-mutex-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut cfg = SystemManager::test_config(&dir, false);
+        cfg.ota_enabled = true;
+        cfg.poweroff_enabled = true;
+        let mgr = SystemManager::load(cfg);
+
+        // 古い failed 状態があっても、update_request 書き出し直後は queued/running を返す
+        write_update_status(
+            &mgr.config,
+            &UpdateStatus {
+                state: UpdatePhaseState::Failed,
+                stage: Some("checking_boot".into()),
+                message: None,
+                error: Some("old failure".into()),
+                target_commit: None,
+                target_channel: None,
+            },
+        )
+        .unwrap();
+
+        let req = ApplyUpdateRequest {
+            channel: "master".to_string(),
+            commit: "0123456789abcdef".to_string(),
+            toplevel: "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nixos-system-vertfx-1"
+                .to_string(),
+        };
+        let started = mgr.request_update(&req).unwrap();
+        assert_eq!(started.update.status.state, UpdatePhaseState::Running);
+        assert_eq!(started.update.status.stage.as_deref(), Some("queued"));
+
+        // 更新中に電源オフは 409 で拒否される
+        let pwr_err = mgr.request_poweroff().unwrap_err();
+        assert_eq!(pwr_err.0, 409);
+
+        // 要求ファイルを消してアイドルに戻したあと、電源オフ中は更新を 409 で拒否する
+        fs::remove_file(mgr.config.update_request_path()).unwrap();
+        write_update_status(&mgr.config, &UpdateStatus::default()).unwrap();
+        mgr.request_poweroff().unwrap();
+        let upd_err = mgr.request_update(&req).unwrap_err();
+        assert_eq!(upd_err.0, 409);
+
+        // 擬似モードでも相互排他される
+        let fake = SystemManager::for_fake_test(&dir.join("fake"), Duration::from_millis(80));
+        fake.request_update(&req).unwrap();
+        assert_eq!(fake.request_poweroff().unwrap_err().0, 409);
+
+        let fake2 =
+            SystemManager::for_fake_poweroff_test(&dir.join("fake2"), Duration::from_millis(80));
+        fake2.request_poweroff().unwrap();
+        assert_eq!(fake2.request_update(&req).unwrap_err().0, 409);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn expired_poweroff_request_is_discarded_and_allows_retry() {
+        let dir = std::env::temp_dir().join(format!("vertfx-sys-pwr-exp-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mgr = SystemManager::for_poweroff_test(&dir);
+        let old_ts = unix_now().saturating_sub(POWEROFF_REQUEST_TIMEOUT_SECS + 5);
+        write_atomic_bytes(
+            &mgr.config.state_dir,
+            &mgr.config.poweroff_request_path(),
+            serde_json::to_string(&serde_json::json!({ "requested_at": old_ts }))
+                .unwrap()
+                .as_bytes(),
+            0o644,
+        )
+        .unwrap();
+
+        let snap = mgr.snapshot();
+        assert_eq!(snap.poweroff.state, PoweroffPhaseState::Idle);
+        assert!(!mgr.config.poweroff_request_path().exists());
+
+        // 破棄後は再要求が通る
+        let retried = mgr.request_poweroff().unwrap();
+        assert_eq!(retried.poweroff.state, PoweroffPhaseState::ShuttingDown);
 
         let _ = fs::remove_dir_all(&dir);
     }

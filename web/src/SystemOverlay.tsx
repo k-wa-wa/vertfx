@@ -28,6 +28,7 @@ interface Props {
 /** 電源オフ中・ソフトウェアアップデート中の全画面ロックオーバーレイ */
 export function SystemOverlay({ system, shuttingDown }: Props) {
   const mode = resolveSystemOverlayMode(system, shuttingDown);
+  const message = system?.update.status.message ?? null;
   const reducedMotion = usePrefersReducedMotion();
   const titleId = useId();
   const overlayRef = useRef<HTMLDivElement | null>(null);
@@ -35,31 +36,32 @@ export function SystemOverlay({ system, shuttingDown }: Props) {
 
   const [rendered, setRendered] = useState<{
     mode: OverlayMode;
-    message?: string | null;
-  } | null>(
-    mode ? { mode, message: system?.update.status.message } : null,
-  );
+    message: string | null;
+  } | null>(mode ? { mode, message } : null);
   const exiting = mode === null && rendered !== null;
+  const isShown = rendered !== null;
+  const active = mode !== null;
 
   useEffect(() => {
     if (mode !== null) {
-      setRendered({ mode, message: system?.update.status.message });
+      setRendered((prev) =>
+        prev && prev.mode === mode && prev.message === message
+          ? prev
+          : { mode, message },
+      );
       return;
     }
-    if (rendered === null) return;
     if (reducedMotion) {
       setRendered(null);
       return;
     }
     const timer = window.setTimeout(() => setRendered(null), 350);
     return () => window.clearTimeout(timer);
-  }, [mode, system?.update.status.message, rendered, reducedMotion]);
-
-  const active = mode !== null;
+  }, [mode, message, reducedMotion]);
 
   useEffect(() => {
-    if (!active) return;
-    if (document.activeElement instanceof HTMLElement) {
+    if (!active || !isShown) return;
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== overlayRef.current) {
       previousFocusRef.current = document.activeElement;
     }
     overlayRef.current?.focus({ preventScroll: true });
@@ -88,7 +90,7 @@ export function SystemOverlay({ system, shuttingDown }: Props) {
         prev.focus({ preventScroll: true });
       }
     };
-  }, [active]);
+  }, [active, isShown]);
 
   if (!rendered || typeof document === "undefined") return null;
 

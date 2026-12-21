@@ -472,6 +472,12 @@ pkgs.testers.runNixOSTest {
     assert still_shut["text"] == "終了中…", f"shutting_down reverted after stop: {still_shut}"
     pi.succeed("systemctl start vertfx.service")
     pi.wait_for_open_port(8787)
+    # 電源オフ失敗などで UI が ready を返したときは通常画面へ復帰できることも確かめる
+    cdp_eval(
+        "http://localhost:8787/",
+        "window.parent.postMessage({ type: 'vertfx-kiosk', status: 'ready' }, '*')",
+    )
+    wait_splash_state("ready", True)
 
     # Plymouth・カーネル引数・カーソル設定を確かめる
     kernel_cmdline = pi.succeed("cat /proc/cmdline")

@@ -357,8 +357,12 @@ export async function dismissWifiError(): Promise<void> {
   );
 }
 
-export async function fetchSystemState(): Promise<SystemState> {
-  return readJsonOrThrow<SystemState>(await fetch("/api/system", { cache: "no-store" }));
+export async function fetchSystemState(options?: {
+  signal?: AbortSignal;
+}): Promise<SystemState> {
+  return readJsonOrThrow<SystemState>(
+    await fetch("/api/system", { cache: "no-store", signal: options?.signal }),
+  );
 }
 
 export async function updateDeveloperSettings(
@@ -401,7 +405,11 @@ export async function dismissSystemRollback(): Promise<{ ok: boolean; system: Sy
 
 export async function requestPoweroff(): Promise<{ ok: boolean; system: SystemState }> {
   return readJsonOrThrow<{ ok: boolean; system: SystemState }>(
-    await fetch("/api/system/poweroff", { method: "POST" }),
+    await fetch("/api/system/poweroff", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }),
   );
 }
 

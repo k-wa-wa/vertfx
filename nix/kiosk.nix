@@ -505,12 +505,12 @@ let
                   probeTimer = null;
                 }
                 setSplash(true, "終了中…", "shutting_down");
-              } else if (phase === "shutting_down") {
-                return;
               } else if (data.status === "ready") {
                 appReadyOnce = true;
                 phase = "ready";
                 setSplash(false, "", "ready");
+              } else if (phase === "shutting_down") {
+                return;
               } else if (data.status === "reconnecting") {
                 phase = "reconnecting";
                 setSplash(true, "再接続中…", "reconnecting");

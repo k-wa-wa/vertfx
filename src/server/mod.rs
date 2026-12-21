@@ -21,6 +21,7 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{delete, get, post};
 use futures_util::{SinkExt, StreamExt};
 use rust_embed::RustEmbed;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
@@ -68,7 +69,19 @@ pub async fn serve(app: Arc<App>, addr: SocketAddr, fail_rx: FailureRx) -> Resul
     register_system_listener(&app);
     tokio::spawn(status_loop(app.clone()));
     tokio::spawn(device_watch_loop(app.clone(), fail_rx));
-    let router = Router::new()
+    let router = build_router(app.clone());
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    let local_addr = listener.local_addr()?;
+    app.listen_port.store(local_addr.port(), Ordering::Relaxed);
+    tracing::info!("http://{local_addr}/ で待ち受ける");
+    axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
+    Ok(())
+}
+
+fn build_router(app: Arc<App>) -> Router {
+    Router::new()
         .route("/api/state", get(api_state))
         .route("/api/samples/{id}/original", get(api_sample_original))
         .route("/api/wifi", get(api_wifi_state))
@@ -89,15 +102,7 @@ pub async fn serve(app: Arc<App>, addr: SocketAddr, fail_rx: FailureRx) -> Resul
         .route("/api/system/poweroff", post(api_system_poweroff))
         .route("/ws", get(ws_handler))
         .fallback(static_handler)
-        .with_state(app.clone());
-    let listener = tokio::net::TcpListener::bind(addr).await?;
-    let local_addr = listener.local_addr()?;
-    app.listen_port.store(local_addr.port(), Ordering::Relaxed);
-    tracing::info!("http://{local_addr}/ で待ち受ける");
-    axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
-    Ok(())
+        .with_state(app)
 }
 
 async fn shutdown_signal() {
@@ -441,7 +446,13 @@ async fn api_system_rollback_dismiss(State(app): State<Arc<App>>) -> Response {
     }
 }
 
-async fn api_system_poweroff(State(app): State<Arc<App>>) -> Response {
+#[derive(Deserialize)]
+struct PoweroffRequest {}
+
+async fn api_system_poweroff(
+    State(app): State<Arc<App>>,
+    Json(_req): Json<PoweroffRequest>,
+) -> Response {
     let sys = app.system.clone();
     let res = tokio::task::spawn_blocking(move || sys.request_poweroff()).await;
     match res {
@@ -890,15 +901,63 @@ mod tests {
 
     #[tokio::test]
     async fn poweroff_api_returns_501_when_unavailable() {
-        use super::{State, StatusCode, api_system_poweroff};
+        use super::{Json, PoweroffRequest, State, StatusCode, api_system_poweroff};
         let app = Arc::new(test_app());
-        let resp = api_system_poweroff(State(app)).await;
+        let resp = api_system_poweroff(State(app), Json(PoweroffRequest {})).await;
         assert_eq!(resp.status(), StatusCode::NOT_IMPLEMENTED);
     }
 
     #[tokio::test]
+    async fn poweroff_api_requires_json_content_type() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let dir = std::env::temp_dir().join(format!("vertfx-srv-pwr-json-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut app = test_app();
+        app.system = SystemManager::for_poweroff_test(&dir);
+        let router = super::build_router(Arc::new(app));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        async fn send_raw(addr: std::net::SocketAddr, req: &str) -> String {
+            let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+            stream.write_all(req.as_bytes()).await.unwrap();
+            let mut buf = Vec::new();
+            stream.read_to_end(&mut buf).await.unwrap();
+            String::from_utf8_lossy(&buf).into_owned()
+        }
+
+        // 単純リクエスト（Content-Type なし・form 等）は 415 で拒否される
+        let plain = send_raw(
+            addr,
+            "POST /api/system/poweroff HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(plain.starts_with("HTTP/1.1 415"), "{plain}");
+
+        // application/json + {} は 200 で受理される
+        let json = send_raw(
+            addr,
+            "POST /api/system/poweroff HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+        )
+        .await;
+        assert!(json.starts_with("HTTP/1.1 200"), "{json}");
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn poweroff_api_broadcasts_and_recovers_in_fake_mode() {
-        use super::{State, StatusCode, api_system_poweroff, register_system_listener};
+        use super::{
+            Json, PoweroffRequest, State, StatusCode, api_system_poweroff, register_system_listener,
+        };
         use std::time::Duration;
 
         let dir = std::env::temp_dir().join(format!("vertfx-srv-pwr-fake-{}", std::process::id()));
@@ -906,16 +965,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let mut app = test_app();
-        app.system = SystemManager::for_fake_poweroff_test(&dir, Duration::from_millis(60));
+        app.system = SystemManager::for_fake_poweroff_test(&dir, Duration::from_millis(200));
         let app = Arc::new(app);
         register_system_listener(&app);
         let mut rx = app.events_tx.subscribe();
 
-        let resp = api_system_poweroff(State(app.clone())).await;
+        let resp = api_system_poweroff(State(app.clone()), Json(PoweroffRequest {})).await;
         assert_eq!(resp.status(), StatusCode::OK);
 
         // 重複呼び出しは 409 を返す
-        let conflict = api_system_poweroff(State(app.clone())).await;
+        let conflict = api_system_poweroff(State(app.clone()), Json(PoweroffRequest {})).await;
         assert_eq!(conflict.status(), StatusCode::CONFLICT);
 
         // 最初に shutting_down、その後に自動復帰で idle が WebSocket イベントとして配信される
@@ -936,7 +995,7 @@ mod tests {
 
     #[tokio::test]
     async fn poweroff_api_writes_request_and_broadcasts_when_enabled() {
-        use super::{State, StatusCode, api_system_poweroff};
+        use super::{Json, PoweroffRequest, State, StatusCode, api_system_poweroff};
 
         let dir = std::env::temp_dir().join(format!("vertfx-srv-pwr-real-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -947,7 +1006,7 @@ mod tests {
         let app = Arc::new(app);
         let mut rx = app.events_tx.subscribe();
 
-        let resp = api_system_poweroff(State(app.clone())).await;
+        let resp = api_system_poweroff(State(app.clone()), Json(PoweroffRequest {})).await;
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(app.system.config.poweroff_request_path().is_file());
 
@@ -956,7 +1015,7 @@ mod tests {
         assert_eq!(msg["system"]["poweroff"]["available"], true);
         assert_eq!(msg["system"]["poweroff"]["state"], "shutting_down");
 
-        let conflict = api_system_poweroff(State(app.clone())).await;
+        let conflict = api_system_poweroff(State(app.clone()), Json(PoweroffRequest {})).await;
         assert_eq!(conflict.status(), StatusCode::CONFLICT);
 
         let _ = std::fs::remove_dir_all(&dir);
