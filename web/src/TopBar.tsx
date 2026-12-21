@@ -72,7 +72,7 @@ export function TopBar({
         <div className="topbar-right">
           <div className="topbar-settings-wrap">
             <IconButton
-              label={t("topBar.settings.ariaLabel")}
+              label={t("settings.title")}
               icon={<Settings size={20} aria-hidden="true" />}
               onClick={onOpenSettings}
             />

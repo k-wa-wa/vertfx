@@ -100,8 +100,8 @@ export function SystemOverlay({ system, shuttingDown }: Props) {
     rendered.mode === "shutting_down"
       ? t("systemOverlay.shuttingDown.title")
       : rendered.mode === "rebooting"
-        ? t("systemOverlay.rebooting.title")
-        : t("systemOverlay.running.title");
+        ? t("update.status.rebootingTitle")
+        : t("update.status.installingTitle");
 
   return createPortal(
     <div

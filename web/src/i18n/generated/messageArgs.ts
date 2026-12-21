@@ -19,6 +19,12 @@ export type MessageArgs = {
 	'common.modBadge': { count: string }
 	'common.node.inputTitle': {}
 	'common.node.outputTitle': {}
+	'common.port.inputUnsetText': {}
+	'common.port.interfaceInText': { channel: string; device: string }
+	'common.port.interfaceOutText': { channel: string; device: string }
+	'common.port.missingInterfaceText': {}
+	'common.port.outputUnsetText': {}
+	'common.port.wavSampleText': { sample: string }
 	'common.powerState.bypass': {}
 	'common.powerState.listening': {}
 	'common.powerState.off': {}
@@ -35,7 +41,6 @@ export type MessageArgs = {
 	'developer.examples.title': {}
 	'developer.metrics.subtitle': {}
 	'developer.metrics.title': {}
-	'developer.section.title': {}
 	'developer.ssh.subtitle': {}
 	'developer.ssh.title': {}
 	'gearBrowser.groups.irSubtitle': {}
@@ -67,8 +72,6 @@ export type MessageArgs = {
 	'inspector.output.unavailableWithReasonNote': { reason: string }
 	'inspector.panelAriaLabel': { title: string }
 	'inspector.port.inputLabel': {}
-	'inspector.port.interfaceInOptionLabel': { channel: string; device: string }
-	'inspector.port.interfaceOutOptionLabel': { channel: string; device: string }
 	'inspector.port.noInterfaceOptionLabel': {}
 	'inspector.port.outputLabel': {}
 	'inspector.port.unavailableOptionLabel': { portLabel: string }
@@ -92,12 +95,6 @@ export type MessageArgs = {
 	'pedalNode.io.playingAriaLabel': {}
 	'pedalNode.io.unavailableText': {}
 	'pedalNode.missingText': {}
-	'pedalNode.port.inputUnsetText': {}
-	'pedalNode.port.interfaceInText': { channel: string; device: string }
-	'pedalNode.port.interfaceOutText': { channel: string; device: string }
-	'pedalNode.port.missingInterfaceText': {}
-	'pedalNode.port.outputUnsetText': {}
-	'pedalNode.port.wavSampleText': { sample: string }
 	'pedalNode.powerAriaLabel': { title: string }
 	'pedalNode.preview.inputLabel': {}
 	'pedalNode.preview.outputLabel': {}
@@ -144,8 +141,6 @@ export type MessageArgs = {
 	'switcher.loop.returnOpenText': {}
 	'switcher.loop.turnOffAriaLabel': { index: string }
 	'switcher.loop.turnOnAriaLabel': { index: string }
-	'systemOverlay.rebooting.title': {}
-	'systemOverlay.running.title': {}
 	'systemOverlay.shuttingDown.text': {}
 	'systemOverlay.shuttingDown.title': {}
 	'topBar.connection.connectedAriaLabel': {}
@@ -154,7 +149,6 @@ export type MessageArgs = {
 	'topBar.metrics.ariaLabel': {}
 	'topBar.metrics.dspText': { pct: string }
 	'topBar.metrics.underrunsText': { count: string }
-	'topBar.settings.ariaLabel': {}
 	'topBar.settings.rollbackDotAriaLabel': {}
 	'update.checkError.summaryText': {}
 	'update.currentVersion.title': {}

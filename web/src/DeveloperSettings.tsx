@@ -99,7 +99,7 @@ export function DeveloperSettings({
         </Alert>
       )}
 
-      <ListSection title={t("developer.section.title")}>
+      <ListSection title={t("settings.categories.developerTitle")}>
         <ListItem
           title={t("developer.metrics.title")}
           subtitle={t("developer.metrics.subtitle")}

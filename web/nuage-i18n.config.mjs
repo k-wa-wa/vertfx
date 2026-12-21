@@ -11,7 +11,21 @@ export default {
   i18nDir: "src/i18n",
   excludeDirs: ["src/stories", "src/mocks"],
   hardcodedText: {
-    callNames: [...DEFAULT_HARDCODED_TEXT_RULES.callNames, "showError"],
+    objectProperties: [
+      ...DEFAULT_HARDCODED_TEXT_RULES.objectProperties,
+      "portLabel",
+      "subLabel",
+    ],
+    callNames: [
+      ...DEFAULT_HARDCODED_TEXT_RULES.callNames,
+      "showError",
+      "setError",
+      "setSystemError",
+      "setWifiError",
+      "setPoweroffError",
+      "setPollError",
+      "setCheckError",
+    ],
     allow: [
       "vertfx",
       "Storybook",

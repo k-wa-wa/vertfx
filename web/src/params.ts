@@ -116,18 +116,18 @@ export function parsePort(port: string): { ch: number; dev: string } | null {
 }
 
 function deviceLabel(dev: string, devices: DeviceInfo[]): string {
-  return devices.find((d) => d.id === dev)?.label ?? t("pedalNode.port.missingInterfaceText");
+  return devices.find((d) => d.id === dev)?.label ?? t("common.port.missingInterfaceText");
 }
 
 /** 入力ノードの port 表示文字列を返す。 */
 export function formatInputPort(port: string, sample: string | undefined, devices: DeviceInfo[]): string {
   if (port === "wav") {
-    return sample ? t("pedalNode.port.wavSampleText", { sample }) : t("common.wav");
+    return sample ? t("common.port.wavSampleText", { sample }) : t("common.wav");
   }
   const p = parsePort(port);
   return p
-    ? t("pedalNode.port.interfaceInText", { device: deviceLabel(p.dev, devices), channel: String(p.ch) })
-    : port || t("pedalNode.port.inputUnsetText");
+    ? t("common.port.interfaceInText", { device: deviceLabel(p.dev, devices), channel: String(p.ch) })
+    : port || t("common.port.inputUnsetText");
 }
 
 /** 出力ノードの port 表示文字列を返す。 */
@@ -137,6 +137,6 @@ export function formatOutputPort(port: string, devices: DeviceInfo[]): string {
   }
   const p = parsePort(port);
   return p
-    ? t("pedalNode.port.interfaceOutText", { device: deviceLabel(p.dev, devices), channel: String(p.ch) })
-    : port || t("pedalNode.port.outputUnsetText");
+    ? t("common.port.interfaceOutText", { device: deviceLabel(p.dev, devices), channel: String(p.ch) })
+    : port || t("common.port.outputUnsetText");
 }

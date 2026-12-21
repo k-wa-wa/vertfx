@@ -82,8 +82,8 @@ function PortSelect({
             <option key={ch} value={`ch:${ch}@${d.id}`}>
               {t(
                 isIn
-                  ? "inspector.port.interfaceInOptionLabel"
-                  : "inspector.port.interfaceOutOptionLabel",
+                  ? "common.port.interfaceInText"
+                  : "common.port.interfaceOutText",
                 { device: d.label, channel: String(ch) },
               )}
             </option>
