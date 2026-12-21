@@ -2,9 +2,14 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { http, HttpResponse } from "msw";
 import { useEffect, useState } from "react";
 import { expect, userEvent, waitFor, within } from "storybook/test";
-import type { SystemState } from "../api";
+import type { Catalog, LiveState, MidiStatus, SystemState } from "../api";
 import { SettingsModal, type SettingsCategory } from "../SettingsModal";
+import { BUNDLED_CATALOG } from "../mocks/catalog";
 import {
+  LIVE_DEMO_STATE,
+  MIDI_CONNECTED,
+  MIDI_LEARNING,
+  MIDI_UNAVAILABLE,
   SYSTEM_LATEST,
   SYSTEM_POWEROFF_UNAVAILABLE,
   SYSTEM_REBOOTING,
@@ -24,14 +29,22 @@ const noop = () => {};
 function SettingsHarness({
   bufferSize = 128,
   initialSystem,
+  live = LIVE_DEMO_STATE,
+  midi = MIDI_CONNECTED,
+  catalog = BUNDLED_CATALOG,
   initialCategory,
+  initialMidiPatchId,
   wifiHostname = "vertfx.local",
   isKiosk = false,
   failWifiFetch = false,
 }: {
   bufferSize?: number;
   initialSystem: SystemState | null;
+  live?: LiveState | null;
+  midi?: MidiStatus | null;
+  catalog?: Catalog;
   initialCategory?: SettingsCategory;
+  initialMidiPatchId?: string;
   wifiHostname?: string;
   isKiosk?: boolean;
   failWifiFetch?: boolean;
@@ -62,11 +75,16 @@ function SettingsHarness({
     <SettingsModal
       bufferSize={size}
       system={system}
+      live={live}
+      midi={midi}
+      catalog={catalog}
       initialCategory={initialCategory}
+      initialMidiPatchId={initialMidiPatchId}
       wifiHostname={wifiHostname}
       isKiosk={isKiosk}
       onChangeBufferSize={setSize}
       onSystemChange={setSystem}
+      onSend={noop}
       onClose={noop}
     />
   );
@@ -573,5 +591,33 @@ export const PoweroffConfirmUnavailable: Story = {
       ).toBeVisible();
       expect(dialog.getByRole("button", { name: "電源を切る" })).toBeDisabled();
     });
+  },
+};
+
+export const MidiGlobal: Story = {
+  name: "MIDI（全パッチ共通・機器接続中）",
+  args: {
+    initialCategory: "midi",
+    live: LIVE_DEMO_STATE,
+    midi: MIDI_CONNECTED,
+  },
+};
+
+export const MidiPatchOverrideAndLearn: Story = {
+  name: "MIDI（パッチごと上書き・ラーン中）",
+  args: {
+    initialCategory: "midi",
+    initialMidiPatchId: "p1",
+    live: LIVE_DEMO_STATE,
+    midi: MIDI_LEARNING,
+  },
+};
+
+export const MidiUnavailable: Story = {
+  name: "MIDI（ALSA 非対応・デモスイッチ案内）",
+  args: {
+    initialCategory: "midi",
+    live: LIVE_DEMO_STATE,
+    midi: MIDI_UNAVAILABLE,
   },
 };

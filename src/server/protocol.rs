@@ -6,7 +6,8 @@ use vertfx_dsp::core::BASE_RATE;
 
 use super::App;
 use crate::audio_io::FRAME_SAMPLES;
-use crate::control::{CableSpec, NodeLink};
+use crate::control::{CableSpec, MidiAction, MidiTrigger, NodeLink};
+use crate::midi::MidiMessage;
 use crate::nodes::GENRES;
 
 #[derive(Deserialize)]
@@ -79,6 +80,132 @@ pub(super) enum Command {
     SetBufferSize {
         size: u32,
     },
+    /// パッチ単体を開く
+    SelectPatch {
+        patch_id: String,
+    },
+    /// 同じパッチ内のシーンを切り替える
+    SelectScene {
+        scene_id: String,
+    },
+    /// 曲を開き、流れの指定位置（省略時は先頭）へ移る
+    SelectSong {
+        song_id: String,
+        #[serde(default)]
+        flow_index: Option<usize>,
+    },
+    /// 開いている曲の流れの指定位置へ移る
+    SelectFlowIndex {
+        flow_index: usize,
+    },
+    /// シーンを前後に進める（delta: -1 / +1）
+    StepScene {
+        delta: isize,
+    },
+    /// 曲を前後に進める（delta: -1 / +1）
+    StepSong {
+        delta: isize,
+    },
+    CreatePatch {
+        name: String,
+    },
+    DuplicatePatch {
+        patch_id: String,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    RenamePatch {
+        patch_id: String,
+        name: String,
+    },
+    DeletePatch {
+        patch_id: String,
+        #[serde(default)]
+        force: bool,
+    },
+    AddScene {
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        color: Option<String>,
+    },
+    RenameScene {
+        scene_id: String,
+        name: String,
+    },
+    SetSceneColor {
+        scene_id: String,
+        color: String,
+    },
+    ReorderScenes {
+        scene_ids: Vec<String>,
+    },
+    DeleteScene {
+        scene_id: String,
+    },
+    ApplySceneToAll,
+    CreateSong {
+        name: String,
+        patch_id: String,
+    },
+    UpdateSong {
+        song_id: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        patch_id: Option<String>,
+    },
+    ReorderSongs {
+        song_ids: Vec<String>,
+    },
+    DeleteSong {
+        song_id: String,
+    },
+    SetSongFlow {
+        song_id: String,
+        flow: Vec<String>,
+    },
+    MidiLearn {
+        on: bool,
+        #[serde(default)]
+        target_switch_id: Option<String>,
+    },
+    AddMidiSwitch {
+        #[serde(default)]
+        label: Option<String>,
+        trigger: MidiTrigger,
+        #[serde(default)]
+        short: MidiAction,
+        #[serde(default)]
+        long: MidiAction,
+    },
+    UpdateMidiSwitch {
+        id: String,
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        trigger: Option<MidiTrigger>,
+        #[serde(default)]
+        short: Option<MidiAction>,
+        #[serde(default)]
+        long: Option<MidiAction>,
+    },
+    RemoveMidiSwitch {
+        id: String,
+    },
+    SetPatchMidiOverride {
+        patch_id: String,
+        switch_id: String,
+        #[serde(default)]
+        short: Option<MidiAction>,
+        #[serde(default)]
+        long: Option<MidiAction>,
+    },
+    /// 擬似 MIDI スイッチからの入力（ALSA MIDI と同じ経路を通す）
+    MidiSim {
+        message: MidiMessage,
+    },
+    ToggleBoost,
 }
 
 pub(super) fn state_json(app: &App) -> Value {
@@ -99,6 +226,7 @@ pub(super) fn state_json(app: &App) -> Value {
         })
         .collect();
     let devices = app.devices.read().unwrap().clone();
+    let midi = app.midi_router.lock().unwrap().status();
     json!({
         "t": "state",
         "catalog": {
@@ -106,6 +234,8 @@ pub(super) fn state_json(app: &App) -> Value {
             "products": sh.graph.resources().catalog(),
         },
         "graph": sh.graph.view(),
+        "live": sh.graph.live_view(),
+        "midi": midi,
         "samples": samples,
         "devices": devices,
         "interface": app.audio.current(),

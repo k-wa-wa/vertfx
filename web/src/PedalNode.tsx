@@ -68,7 +68,7 @@ export const NodeLiveContext = createContext<NodeLive>({
 });
 
 /** 入出力の箱に出すもの */
-function ioView(node: GraphNode, live: NodeLive) {
+export function ioView(node: GraphNode, live: NodeLive) {
   const meter = live.status?.node_meters?.[node.id];
   const p = parsePort(node.port);
   // 選んだインターフェースを開けていない（見つからない・開けない）と、無音になる
@@ -352,6 +352,7 @@ interface PedalBoxProps extends Pick<PedalNodeData, "onParam" | "onDraggingParam
   debug?: boolean;
   ioData?: PedalBoxIo;
   preview?: boolean;
+  hideHandles?: boolean;
   onLongPress?: (id: string) => void;
 }
 
@@ -371,7 +372,7 @@ function defaultNodeForProduct(product: Product): GraphNode {
 }
 
 /** キャンバスの箱と一覧の見本で共有するペダル・アンプ・キャビ・入出力の描画 */
-function PedalBox({
+export function PedalBox({
   node,
   product,
   selected = false,
@@ -382,6 +383,7 @@ function PedalBox({
   debug = false,
   ioData,
   preview = false,
+  hideHandles = preview,
   onLongPress,
   onParam,
   onDraggingParam,
@@ -495,7 +497,7 @@ function PedalBox({
         .filter(Boolean)
         .join(" ")}
     >
-      {!preview && !isInput && (
+      {!hideHandles && !isInput && (
         <Handle
           type="target"
           position={Position.Left}
@@ -653,7 +655,7 @@ function PedalBox({
         )}
       </div>
 
-      {!preview && !isOutput && (
+      {!hideHandles && !isOutput && (
         <Handle
           type="source"
           position={Position.Right}

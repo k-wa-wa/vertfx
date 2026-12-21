@@ -1,6 +1,7 @@
 import { Chip, IconButton } from "@nuage/ui";
-import { Settings } from "lucide-react";
-import type { Graph, ServerState, Status } from "./api";
+import { ChevronDown, Radio, Settings } from "lucide-react";
+import type { Graph, LiveState, ServerState, Status } from "./api";
+import { getSceneColor } from "./liveColors";
 
 interface Props {
   state: ServerState;
@@ -11,6 +12,10 @@ interface Props {
   debug: boolean;
   /** 更新後に自動ロールバックした通知があるか */
   hasRollback?: boolean;
+  live?: LiveState | null;
+  liveMode?: boolean;
+  onToggleLiveMode?: () => void;
+  onOpenLiveSheet?: () => void;
   onOpenSettings: () => void;
 }
 
@@ -21,6 +26,10 @@ export function TopBar({
   connected,
   debug,
   hasRollback = false,
+  live = null,
+  liveMode = false,
+  onToggleLiveMode,
+  onOpenLiveSheet,
   onOpenSettings,
 }: Props) {
   // 入出力の音量は、それぞれの箱のメーターで見る。ここではリミッターだけを集める
@@ -51,6 +60,15 @@ export function TopBar({
   const dspPct = status ? Math.round(status.dsp_load * 100) : 0;
   const limiting = limiterMin !== undefined && limiterMin < -0.1;
 
+  const activePatch = live?.patches.find((p) => p.id === live.position.patch_id);
+  const activeSong = live?.position.song_id
+    ? live.songs.find((s) => s.id === live.position.song_id)
+    : undefined;
+  const activeScene = activePatch?.scenes.find((s) => s.id === live?.position.scene_id);
+  const sceneColor = getSceneColor(activeScene?.color);
+  const titleText = activeSong ? activeSong.name : activePatch?.name ?? "ボード";
+  const subText = activeSong && activePatch ? activePatch.name : undefined;
+
   // 計測値はヘッダーの下の別の行に出す（値の長さでヘッダーが 2 行に折り返さないように）
   return (
     <>
@@ -61,9 +79,37 @@ export function TopBar({
             title={connected ? "サーバーに接続中" : "接続待ち"}
           />
           <strong className="topbar-brand">vertfx</strong>
+          {live && onOpenLiveSheet && (
+            <button
+              type="button"
+              className="topbar-live-pill nui-pressable"
+              onClick={onOpenLiveSheet}
+              aria-label="パッチとセットリストを開く"
+            >
+              <span
+                className="topbar-live-dot"
+                style={{ backgroundColor: sceneColor.hex }}
+                aria-hidden="true"
+              />
+              <span className="topbar-live-label">{titleText}</span>
+              {subText && <span className="topbar-live-sub">{subText}</span>}
+              <ChevronDown size={14} className="topbar-live-chevron" aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         <div className="topbar-right">
+          {live && onToggleLiveMode && (
+            <button
+              type="button"
+              className={`topbar-live-toggle nui-pressable ${liveMode ? "is-active" : ""}`}
+              aria-pressed={liveMode}
+              onClick={onToggleLiveMode}
+            >
+              <Radio size={14} aria-hidden="true" />
+              <span>ライブ</span>
+            </button>
+          )}
           <div className="topbar-settings-wrap">
             <IconButton
               label="設定"

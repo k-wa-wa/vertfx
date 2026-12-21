@@ -36,7 +36,7 @@ interface SwitcherBoxProps {
 /**
  * ループスイッチャー本体。キャンバスのノードと一覧の見本で共有する
  */
-function SwitcherBox({
+export function SwitcherBox({
   node,
   returns,
   onParam,

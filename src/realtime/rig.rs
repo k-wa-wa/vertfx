@@ -279,6 +279,11 @@ impl Topo {
     }
 }
 
+pub struct SwapPayload {
+    pub slots: Vec<Option<Box<Slot>>>,
+    pub topo: Box<Topo>,
+}
+
 pub enum Cmd {
     /// 番号の場所にノードを置く（空いている場所に限る）
     Install(u16, Box<Slot>),
@@ -286,11 +291,14 @@ pub enum Cmd {
     Remove(u16),
     /// 処理の順番を差し替える（出力を一度絞ってから）
     Topo(Box<Topo>),
+    /// パッチ切り替え用に全スロットと処理順をまとめて差し替える（出力を一度絞ってから）
+    Swap(Box<SwapPayload>),
 }
 
 pub enum Trash {
     Slot(Box<Slot>),
     Topo(Box<Topo>),
+    Swap(Box<SwapPayload>),
 }
 
 /// 制御スレッドが持つ、走っている Rig への口
@@ -323,10 +331,12 @@ pub struct Rig {
     slots: Vec<Option<Box<Slot>>>,
     topo: Box<Topo>,
     pending: Option<Box<Topo>>,
+    pending_swap: Option<Box<SwapPayload>>,
     cmd: rtrb::Consumer<Cmd>,
     trash: rtrb::Producer<Trash>,
     samples: Arc<Vec<Arc<Sample>>>,
     capture: Option<Capture>,
+    boost: Arc<AtomicBool>,
     /// 録音から取り出したこのブロックの入力（フレームごとにチャンネルが並ぶ）
     dev_in: Vec<f32>,
     dev_in_channels: usize,
@@ -353,6 +363,7 @@ impl Rig {
         topo: Box<Topo>,
         samples: Arc<Vec<Arc<Sample>>>,
         capture: Option<Capture>,
+        boost: Arc<AtomicBool>,
         max_block: usize,
     ) -> (Self, Link) {
         assert_eq!(slots.len(), MAX_NODES);
@@ -363,10 +374,12 @@ impl Rig {
             slots,
             topo,
             pending: None,
+            pending_swap: None,
             cmd: cmd_rx,
             trash: trash_tx,
             samples,
             capture,
+            boost,
             dev_in: vec![0.0; max_block * MAX_CHANNELS],
             dev_in_channels: 0,
             capture_primed: false,
@@ -409,7 +422,7 @@ impl Rig {
 
     /// 命令を取り出して反映する。順番の差し替えを待っている間は、後ろの命令を取り出さない
     fn take_commands(&mut self) {
-        while self.pending.is_none() {
+        while self.pending.is_none() && self.pending_swap.is_none() {
             let Ok(c) = self.cmd.pop() else { break };
             match c {
                 Cmd::Install(i, s) => {
@@ -423,6 +436,7 @@ impl Rig {
                     }
                 }
                 Cmd::Topo(t) => self.pending = Some(t),
+                Cmd::Swap(s) => self.pending_swap = Some(s),
             }
         }
     }
@@ -438,7 +452,11 @@ impl Rig {
         };
 
         // 配線の切り替えで絞る量
-        let duck_target = if self.pending.is_some() { 0.0 } else { 1.0 };
+        let duck_target = if self.pending.is_some() || self.pending_swap.is_some() {
+            0.0
+        } else {
+            1.0
+        };
         for d in &mut self.duck_buf[..n] {
             self.duck = step_toward(self.duck, duck_target, self.duck_step);
             *d = self.duck;
@@ -526,7 +544,12 @@ impl Rig {
                 }
                 Body::Output(rt) => {
                     let port = slot.shared.port.load(Ordering::Relaxed);
-                    let master_target = db_to_lin(slot.shared.get(0));
+                    let boost_db = if self.boost.load(Ordering::Relaxed) {
+                        3.0
+                    } else {
+                        0.0
+                    };
+                    let master_target = db_to_lin(slot.shared.get(0) + boost_db);
                     let on_target = power_target(&slot.shared);
                     let mut peak = 0f32;
                     let mut lim = 1f32;
@@ -575,12 +598,17 @@ impl Rig {
             }
         }
 
-        // 絞りきったら順番を差し替える（次のブロックから戻していく）
-        if self.duck <= 0.0
-            && let Some(t) = self.pending.take()
-        {
-            let old = std::mem::replace(&mut self.topo, t);
-            self.throw(Trash::Topo(old));
+        // 絞りきったら順番・パッチを差し替える（次のブロックから戻していく）
+        if self.duck <= 0.0 {
+            if let Some(mut p) = self.pending_swap.take() {
+                std::mem::swap(&mut self.slots, &mut p.slots);
+                std::mem::swap(&mut self.topo, &mut p.topo);
+                self.throw(Trash::Swap(p));
+            }
+            if let Some(t) = self.pending.take() {
+                let old = std::mem::replace(&mut self.topo, t);
+                self.throw(Trash::Topo(old));
+            }
         }
         m
     }

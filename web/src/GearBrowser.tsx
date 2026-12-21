@@ -49,7 +49,8 @@ function groupRuleFor(p: Product): GroupRule | undefined {
 }
 
 /** 各機材の元の描画サイズ（PedalNode / SwitcherNode の CSS と合わせる） */
-function previewRawSize(p: Product): { w: number; h: number } {
+export function previewRawSize(p?: Product): { w: number; h: number } {
+  if (!p) return { w: 184, h: 94 };
   if (p.preview_size) return { w: p.preview_size[0], h: p.preview_size[1] };
   if (p.genre === "drive" || p.genre === "space") return { w: 132, h: 200 };
   if (p.genre === "amp") return { w: 204, h: 160 };

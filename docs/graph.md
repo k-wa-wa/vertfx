@@ -76,6 +76,8 @@
     ]
   },
   "graph": { /* Graph。下記 */ },
+  "live": { /* パッチ・シーン・曲・セットリスト・現在位置・MIDI 割り当て・ブースト状態 */ },
+  "midi": { /* MIDI 機器の接続状態・ラーン中か・直近の受信イベント */ },
   "samples": [ { "id": 0, "name": "riff1", "duration": 16.8, … } ],
   "devices": [ { "id": "device:…", "label": "…", "inputs": 2, "outputs": 2 } ],  // 利用できるインターフェースの一覧。ALSA が 1 台を何度も並べても 1 台 1 つにまとめる（起動時と、デバイス未接続時の接続・再探索で更新する）
   "interface": "none",                 // 今開いているインターフェース（箱が選んだチャンネルから決まる）
@@ -133,6 +135,17 @@ Graph:
 | WAV の再生位置 | `{ t: "seek", id, pos }`（秒） | 計測値に出る |
 | 聴く | `{ t: "listen", on, out? }`（out はブラウザ出力のノード id。省くと最初のブラウザ出力） | — |
 | バッファサイズ | `{ t: "set_buffer_size", size }`（サンプル数。0 はデバイスの既定値） | `{ t: "state", … }` |
+| パッチ・シーン・曲の移動 | `select_patch` / `select_scene` / `select_song` / `select_flow_index` / `step_scene` / `step_song` | `{ t: "live", live }`（シーン変更時は `{ t: "graph", graph }`、パッチ変更時は `{ t: "state", … }`） |
+| パッチ・シーン・曲の編集 | `create_patch` / `duplicate_patch` / `rename_patch` / `delete_patch` / `add_scene` / `rename_scene` / `set_scene_color` / `reorder_scenes` / `delete_scene` / `apply_scene_to_all` / `create_song` / `update_song` / `reorder_songs` / `delete_song` / `set_song_flow` | `{ t: "live", live }` / `{ t: "graph", graph }` / `{ t: "state", … }` |
+| MIDI 設定・ラーン・擬似入力 | `midi_learn` / `add_midi_switch` / `update_midi_switch` / `remove_midi_switch` / `set_patch_midi_override` / `midi_sim` | `{ t: "midi", midi }` / `{ t: "live", live }` |
+| 出力ブースト切替 | `{ t: "toggle_boost" }`（+3 dB の ON/OFF を切り替える） | `{ t: "live", live }` |
+
+## パッチ・シーン・曲・セットリスト・MIDI
+
+- 1 つの保存ファイル（`graph.json`）に複数のパッチ・シーン・曲・セットリスト・現在位置・MIDI スイッチ割り当てを保存する。旧 `graph.json`（トップレベルが `nodes` / `cables`）を読み込んだ場合は、1 つのパッチ・1 つのシーンとして引き継ぐ。
+- シーンはパッチ内のノードごとのバイパスとつまみの値を持ち、同じパッチ内のシーン切り替えは既存の原子変数（`NodeShared`）と 10ms クロスフェードで行い、配線を組み直さない。
+- 別パッチへの切り替え時は、制御スレッド側で新しいスロット群と `Topo` を作り終えてから `Cmd::Swap` で 5ms 絞り＋差し替え＋5ms 戻しで入れ替える。
+- `src/midi/` が Linux ALSA Sequencer から CC・PC・ノートを受信し（数秒ごとにポートを再探索して抜き差しに自動追従）、短押し即時実行・0.5 秒長押し時のスナップショット取り消し＆実行・タップテンポを行う。`VERTFX_LIVE_DEMO=1` では見本データと画面上の擬似スイッチを有効にする。
 
 失敗したときは、送った端末へ `{ t: "error", message }` を返す（ループになるケーブル、2 台目のインターフェース、範囲外のチャンネル、開けないインターフェースなど）。
 
@@ -210,6 +223,7 @@ AP 動作中（`/run/vertfx-wifi/ap-active` が存在するとき）および各
 | `src/control/` | 配線の管理（制御スレッド）と `Engine`。操作の検査、処理の順番（`Topo`）の組み立て、保存 |
 | `src/realtime/` | 配線を音声スレッドで回す（`rig.rs`）。入力（WAV の再生・インターフェース）・各エフェクト・出力（マスター・リミッター） |
 | `src/audio_io/` | オーディオインターフェースの一覧と録音・再生、音を作る時計（サーバーの時計か、デバイスのコールバック） |
+| `src/midi/` | ALSA Sequencer MIDI 入力・自動再接続・MIDI ラーン・短押し/長押し判定・タップテンポ。音声スレッドに関わらない |
 | `src/wifi/` | NetworkManager（`nmcli`）による Wi-Fi 設定操作と監視（`vertfx wifi-watch`）。音声スレッドに関わらない |
 | `src/system/` | 開発者設定・SSH 制御・OTA 更新・自動ロールバック管理（`system-ssh-sync` / `ota-apply` / `ota-boot-guard`）。音声スレッドに関わらない |
 | `web/src/` | キャンバス（@xyflow/react）、機材ブラウザ、つまみの面板、Wi-Fi・アップデート・開発者設定画面 |

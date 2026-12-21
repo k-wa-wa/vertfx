@@ -9,6 +9,8 @@ import {
   normalizeSystemState,
   type Connection,
   type Graph,
+  type LiveState,
+  type MidiStatus,
   type ServerState,
   type Status,
   type SystemState,
@@ -19,8 +21,10 @@ import {
   GRAPH_PARALLEL_SWITCHER,
   GRAPH_SERIAL,
   GRAPH_WITH_MISSING,
+  LIVE_DEMO_STATE,
   makeNode,
   makeServerState,
+  MIDI_CONNECTED,
   MOCK_DEVICES,
   STATUS_NORMAL,
   STATUS_WARN,
@@ -39,6 +43,8 @@ const noop = () => {};
 function WorkspaceHarness({
   initialState,
   initialGraph,
+  initialLive = null,
+  initialMidi = null,
   status,
   initialSystem,
   connected = true,
@@ -50,6 +56,8 @@ function WorkspaceHarness({
 }: {
   initialState: ServerState;
   initialGraph: Graph;
+  initialLive?: LiveState | null;
+  initialMidi?: MidiStatus | null;
   status: Status | null;
   initialSystem: SystemState;
   connected?: boolean;
@@ -60,6 +68,7 @@ function WorkspaceHarness({
   onDraggingParam?: WorkspaceProps["onDraggingParam"];
 }) {
   const [graph, setGraph] = useState(initialGraph);
+  const [live, setLive] = useState<LiveState | null>(initialLive);
   const [listening, setListening] = useState(listeningOutId);
   const draggingNodeIdsRef = useRef<Set<string>>(new Set());
   const [system, setSystem] = useState<SystemState | null>(() =>
@@ -125,6 +134,29 @@ function WorkspaceHarness({
           makeNode(`added-${prev.nodes.length + 1}`, cmd.kind, cmd.x, cmd.y),
         ],
       }));
+    } else if (cmd.t === "select_flow_index" && live) {
+      const song = live.songs.find((s) => s.id === live.position.song_id);
+      if (song && song.flow[cmd.flow_index]) {
+        setLive({
+          ...live,
+          position: {
+            ...live.position,
+            flow_index: cmd.flow_index,
+            scene_id: song.flow[cmd.flow_index],
+          },
+        });
+      }
+    } else if (cmd.t === "step_scene" && live) {
+      const song = live.songs.find((s) => s.id === live.position.song_id);
+      if (song) {
+        const next = Math.max(0, Math.min(song.flow.length - 1, live.position.flow_index + cmd.delta));
+        setLive({
+          ...live,
+          position: { ...live.position, flow_index: next, scene_id: song.flow[next] },
+        });
+      }
+    } else if (cmd.t === "toggle_boost" && live) {
+      setLive({ ...live, boost: !live.boost });
     }
   };
 
@@ -137,6 +169,8 @@ function WorkspaceHarness({
           <FlowWorkspace
             state={initialState}
             graph={graph}
+            live={live}
+            midi={initialMidi}
             status={status}
             system={system}
             connected={connected}
@@ -985,5 +1019,66 @@ export const LegacySystemResponseUnlocks: Story = {
         within(settings).getByText(/このバージョンでは電源を切る機能に対応していない/),
       ).toBeVisible();
     });
+  },
+};
+
+export const LiveCanvasWithSceneBar: Story = {
+  name: "ライブ帯・シーン切替・擬似 MIDI スイッチ",
+  args: {
+    initialState: makeServerState({ graph: GRAPH_SERIAL, live: LIVE_DEMO_STATE, midi: MIDI_CONNECTED }),
+    initialGraph: GRAPH_SERIAL,
+    initialLive: LIVE_DEMO_STATE,
+    initialMidi: MIDI_CONNECTED,
+    status: STATUS_NORMAL,
+  },
+};
+
+export const LiveModePerformance: Story = {
+  name: "ライブモード（大帯・操作ロック・ブースト）",
+  args: {
+    initialState: makeServerState({
+      graph: GRAPH_SERIAL,
+      live: { ...LIVE_DEMO_STATE, boost: true },
+      midi: MIDI_CONNECTED,
+    }),
+    initialGraph: GRAPH_SERIAL,
+    initialLive: { ...LIVE_DEMO_STATE, boost: true },
+    initialMidi: MIDI_CONNECTED,
+    status: STATUS_NORMAL,
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const liveBtn = await canvas.findByRole("button", { name: "ライブ" });
+    await userEvent.click(liveBtn);
+    await expect(liveBtn).toHaveAttribute("aria-pressed", "true");
+    await canvas.findByRole("region", { name: "ライブ操作帯" });
+  },
+};
+
+export const AlignedBoardView: Story = {
+  name: "整列表示（信号順・並列上下・見る専用）",
+  args: {
+    initialState: makeServerState({
+      graph: GRAPH_PARALLEL_SWITCHER,
+      live: {
+        ...LIVE_DEMO_STATE,
+        position: { ...LIVE_DEMO_STATE.position, song_id: "song2", patch_id: "p2", scene_id: "s1" },
+      },
+      midi: MIDI_CONNECTED,
+    }),
+    initialGraph: GRAPH_PARALLEL_SWITCHER,
+    initialLive: {
+      ...LIVE_DEMO_STATE,
+      position: { ...LIVE_DEMO_STATE.position, song_id: "song2", patch_id: "p2", scene_id: "s1" },
+    },
+    initialMidi: MIDI_CONNECTED,
+    status: STATUS_NORMAL,
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const alignBtn = await canvas.findByRole("button", { name: "整列表示" });
+    await userEvent.click(alignBtn);
+    await expect(alignBtn).toHaveAttribute("aria-pressed", "true");
+    await canvas.findByRole("region", { name: "整列表示（見る専用）" });
   },
 };

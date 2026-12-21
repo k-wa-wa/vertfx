@@ -50,6 +50,8 @@ spec:
               value: "ap"
             - name: VERTFX_SYSTEM_FAKE
               value: "1"
+            - name: VERTFX_LIVE_DEMO
+              value: "1"
           readinessProbe:
             httpGet:
               path: /api/state

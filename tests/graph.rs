@@ -804,3 +804,40 @@ fn output_power_is_kept_but_cleared_for_the_browser() {
     assert!(!bypass_of(&g, OUT), "ブラウザへ替えると ON");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn patch_swap_and_boost_affect_audio_output() {
+    let g = store(None);
+    let mut rig = g.build_rig(None);
+    g.set_bypass(IN, false).unwrap();
+    g.connect(IN, OUT).unwrap();
+
+    let base = rms(&run(&g, &mut rig, 0.3)[OUT]);
+    assert!((base - SINE_RMS).abs() < 0.001, "基準出力 {base}");
+
+    // +3 dB ブーストで 10^(3/20) ≈ 1.4125 倍になる
+    assert!(g.toggle_boost());
+    let boosted = rms(&run(&g, &mut rig, 0.3)[OUT]);
+    let expected = base * 10f64.powf(3.0 / 20.0);
+    assert!(
+        (boosted - expected).abs() < 0.003,
+        "ブースト出力 {boosted} vs 期待 {expected}"
+    );
+    assert!(!g.toggle_boost());
+    let restored = rms(&run(&g, &mut rig, 0.3)[OUT]);
+    assert!((restored - base).abs() < 0.003, "ブースト解除 {restored}");
+
+    // 新しいパッチを作成して切り替え（Cmd::Swap で音切れなく差し替わる）
+    let (p2, _) = g.create_patch("p2").unwrap();
+    g.connect("n1", "n2").unwrap();
+    let p2_out = rms(&run(&g, &mut rig, 0.3)["n2"]);
+    assert!((p2_out - base).abs() < 0.003, "新パッチ出力 {p2_out}");
+
+    // 元のパッチに戻してもそのまま音が出る
+    g.select_patch("p1").unwrap();
+    let p1_back = rms(&run(&g, &mut rig, 0.3)[OUT]);
+    assert!(
+        (p1_back - base).abs() < 0.003,
+        "元パッチへ戻した出力 {p1_back} ({p2})"
+    );
+}

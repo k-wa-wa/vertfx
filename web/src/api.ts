@@ -91,10 +91,118 @@ export interface SampleInfo {
   source_channels: number;
 }
 
+export interface SceneSummary {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface PatchNodeSummary {
+  id: string;
+  kind: string;
+}
+
+export type MidiTrigger =
+  | { t: "cc"; channel?: number; number: number }
+  | { t: "pc"; channel?: number; program: number }
+  | { t: "note"; channel?: number; note: number };
+
+export type MidiAction =
+  | { t: "none" }
+  | { t: "prev_scene" }
+  | { t: "next_scene" }
+  | { t: "prev_song" }
+  | { t: "next_song" }
+  | { t: "select_scene"; scene_id: string }
+  | { t: "toggle_bypass"; node_id: string }
+  | { t: "boost_toggle" }
+  | { t: "tap_tempo" };
+
+export interface MidiOverride {
+  short?: MidiAction | null;
+  long?: MidiAction | null;
+}
+
+export interface MidiSwitch {
+  id: string;
+  label: string;
+  trigger: MidiTrigger;
+  short: MidiAction;
+  long: MidiAction;
+}
+
+export interface PatchSummary {
+  id: string;
+  name: string;
+  scenes: SceneSummary[];
+  nodes: PatchNodeSummary[];
+  midi_overrides: Record<string, MidiOverride>;
+}
+
+export interface Song {
+  id: string;
+  name: string;
+  patch_id: string;
+  flow: string[];
+}
+
+export interface Setlist {
+  id: string;
+  name: string;
+  song_ids: string[];
+}
+
+export interface LivePosition {
+  setlist_id: string;
+  song_id?: string | null;
+  flow_index: number;
+  patch_id: string;
+  scene_id: string;
+}
+
+export interface LiveState {
+  patches: PatchSummary[];
+  songs: Song[];
+  setlists: Setlist[];
+  position: LivePosition;
+  midi_switches: MidiSwitch[];
+  boost: boolean;
+  demo_mode: boolean;
+}
+
+export type MidiMessage =
+  | { t: "cc"; channel: number; number: number; value: number }
+  | { t: "pc"; channel: number; program: number }
+  | { t: "note_on"; channel: number; note: number; velocity: number }
+  | { t: "note_off"; channel: number; note: number };
+
+export interface MidiDeviceInfo {
+  id: string;
+  name: string;
+  connected: boolean;
+}
+
+export interface MidiLastEvent {
+  trigger: MidiTrigger;
+  summary: string;
+  at_ms: number;
+}
+
+export interface MidiStatus {
+  available: boolean;
+  unavailable_reason?: string | null;
+  devices: MidiDeviceInfo[];
+  learning: boolean;
+  learning_target?: string | null;
+  last_event?: MidiLastEvent | null;
+}
+
 export interface ServerState {
   t: "state";
   catalog: Catalog;
   graph: Graph;
+  live?: LiveState;
+  midi?: MidiStatus;
   samples: SampleInfo[];
   devices: DeviceInfo[];
   /** 今開いているインターフェース（入出力の箱が選んだチャンネルから決まる。使っていなければ none） */
@@ -161,11 +269,60 @@ export type Command =
   | { t: "listen"; on: boolean; out?: string }
   | { t: "set_buffer_size"; size: number }
   /** タップの記録（?debug のときだけ送る） */
-  | { t: "debug"; msg: string };
+  | { t: "debug"; msg: string }
+  | { t: "select_patch"; patch_id: string }
+  | { t: "select_scene"; scene_id: string }
+  | { t: "select_song"; song_id: string; flow_index?: number }
+  | { t: "select_flow_index"; flow_index: number }
+  | { t: "step_scene"; delta: number }
+  | { t: "step_song"; delta: number }
+  | { t: "create_patch"; name: string }
+  | { t: "duplicate_patch"; patch_id: string; name?: string }
+  | { t: "rename_patch"; patch_id: string; name: string }
+  | { t: "delete_patch"; patch_id: string; force?: boolean }
+  | { t: "add_scene"; name?: string; color?: string }
+  | { t: "rename_scene"; scene_id: string; name: string }
+  | { t: "set_scene_color"; scene_id: string; color: string }
+  | { t: "reorder_scenes"; scene_ids: string[] }
+  | { t: "delete_scene"; scene_id: string }
+  | { t: "apply_scene_to_all" }
+  | { t: "create_song"; name: string; patch_id: string }
+  | { t: "update_song"; song_id: string; name?: string; patch_id?: string }
+  | { t: "reorder_songs"; song_ids: string[] }
+  | { t: "delete_song"; song_id: string }
+  | { t: "set_song_flow"; song_id: string; flow: string[] }
+  | { t: "midi_learn"; on: boolean; target_switch_id?: string | null }
+  | {
+      t: "add_midi_switch";
+      label?: string;
+      trigger: MidiTrigger;
+      short: MidiAction;
+      long: MidiAction;
+    }
+  | {
+      t: "update_midi_switch";
+      id: string;
+      label?: string;
+      trigger?: MidiTrigger;
+      short?: MidiAction;
+      long?: MidiAction;
+    }
+  | { t: "remove_midi_switch"; id: string }
+  | {
+      t: "set_patch_midi_override";
+      patch_id: string;
+      switch_id: string;
+      short?: MidiAction | null;
+      long?: MidiAction | null;
+    }
+  | { t: "midi_sim"; message: MidiMessage }
+  | { t: "toggle_boost" };
 
 export interface Handlers {
   onState: (s: ServerState) => void;
   onGraph: (g: Graph) => void;
+  onLive?: (live: LiveState) => void;
+  onMidi?: (midi: MidiStatus) => void;
   onNodeParam: (id: string, param: string, v: number) => void;
   onStatus: (s: Status) => void;
   onSystem?: (s: SystemState) => void;
@@ -472,6 +629,12 @@ export class Connection {
           break;
         case "graph":
           this.h.onGraph(msg.graph as Graph);
+          break;
+        case "live":
+          this.h.onLive?.(msg.live as LiveState);
+          break;
+        case "midi":
+          this.h.onMidi?.(msg.midi as MidiStatus);
           break;
         case "node_param":
           this.h.onNodeParam(msg.id, msg.param, msg.v);

@@ -21,10 +21,15 @@ import {
   fetchSystemState,
   fetchWifiState,
   requestPoweroff,
+  type Catalog,
+  type Connection,
+  type LiveState,
+  type MidiStatus,
   type SystemState,
   type WifiState,
 } from "./api";
 import { DeveloperSettings } from "./DeveloperSettings";
+import { MidiSettings } from "./MidiSettings";
 import {
   UpdateSettings,
   formatCurrentVersion,
@@ -42,10 +47,11 @@ const BUFFER_SIZES: { value: number; label: string }[] = [
   { value: 0, label: "デバイスの既定" },
 ];
 
-export type SettingsCategory = "audio" | "wifi" | "update" | "developer";
+export type SettingsCategory = "audio" | "midi" | "wifi" | "update" | "developer";
 
 const CATEGORY_TITLES: Record<SettingsCategory, string> = {
   audio: "オーディオ",
+  midi: "MIDI",
   wifi: "Wi-Fi",
   update: "ソフトウェア・アップデート",
   developer: "開発者設定",
@@ -54,16 +60,28 @@ const CATEGORY_TITLES: Record<SettingsCategory, string> = {
 interface Props {
   bufferSize: number;
   system: SystemState | null;
+  live?: LiveState | null;
+  midi?: MidiStatus | null;
+  catalog?: Catalog;
   initialCategory?: SettingsCategory;
+  initialMidiPatchId?: string;
   wifiHostname?: string;
   isKiosk?: boolean;
   onChangeBufferSize: (size: number) => void;
   onSystemChange: (s: SystemState) => void;
+  onSend?: (cmd: Parameters<Connection["send"]>[0]) => void;
   onClose: () => void;
 }
 
 function summarizeAudio(bufferSize: number): string {
   return bufferSize === 0 ? "デバイスの既定" : `${bufferSize} サンプル`;
+}
+
+function summarizeMidi(midi: MidiStatus | null | undefined, live: LiveState | null | undefined): string {
+  if (!midi) return "未接続";
+  if (!midi.available) return live?.demo_mode ? "デモ" : "利用不可";
+  const count = midi.devices.filter((d) => d.connected).length;
+  return count > 0 ? `${count} 台接続中` : "未接続";
 }
 
 function summarizeWifi(
@@ -88,15 +106,20 @@ function summarizeWifi(
   }
 }
 
-/** 設定（オーディオ・Wi-Fi・ソフトウェア・アップデート・開発者設定） */
+/** 設定（オーディオ・MIDI・Wi-Fi・ソフトウェア・アップデート・開発者設定） */
 export function SettingsModal({
   bufferSize,
   system,
+  live = null,
+  midi = null,
+  catalog = { genres: [], products: [] },
   initialCategory,
+  initialMidiPatchId,
   wifiHostname = location.hostname,
   isKiosk = false,
   onChangeBufferSize,
   onSystemChange,
+  onSend = () => {},
   onClose,
 }: Props) {
   const exiting = useIsExiting();
@@ -163,6 +186,7 @@ export function SettingsModal({
   }, [isWide, exiting, onClose]);
 
   const audioSummary = summarizeAudio(bufferSize);
+  const midiSummary = summarizeMidi(midi, live);
   const wifiSummary = summarizeWifi(wifi, wifiLoading, wifiError);
   const commitSummary = system ? formatCurrentVersion(system) : undefined;
   const poweroffAvailable = Boolean(system?.poweroff?.available);
@@ -280,6 +304,16 @@ export function SettingsModal({
             </ListRadioGroup>
           </div>
         );
+      case "midi":
+        return (
+          <MidiSettings
+            live={live}
+            midi={midi}
+            catalog={catalog}
+            initialPatchId={initialMidiPatchId}
+            onSend={onSend}
+          />
+        );
       case "wifi":
         return (
           <WifiSettings
@@ -343,6 +377,15 @@ export function SettingsModal({
                     chevron
                     onClick={() => {
                       setCategory("audio");
+                      setMobileShowDetail(true);
+                    }}
+                  />
+                  <ListItem
+                    title="MIDI"
+                    end={midiSummary}
+                    chevron
+                    onClick={() => {
+                      setCategory("midi");
                       setMobileShowDetail(true);
                     }}
                   />
@@ -422,6 +465,15 @@ export function SettingsModal({
                   selected={category === "audio"}
                   onClick={() => {
                     setCategory("audio");
+                    setMobileShowDetail(true);
+                  }}
+                />
+                <ListItem
+                  title="MIDI"
+                  subtitle={midiSummary}
+                  selected={category === "midi"}
+                  onClick={() => {
+                    setCategory("midi");
                     setMobileShowDetail(true);
                   }}
                 />

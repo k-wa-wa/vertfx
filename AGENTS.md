@@ -64,6 +64,7 @@ vertfx で作業するエージェント向けのルールである。
 ./scripts/dev.sh --wifi-fake ap     # Wi-Fi 設定画面を擬似 AP モードで確認する（ap / client）
 ./scripts/dev.sh --system-fake      # システム設定画面を擬似モードで確認する（SSH・OS 更新を擬似実行）
 ./scripts/dev.sh --audio-fake hxstomp # HX Stomp をつないだときの入出力の選択を擬似デバイスで確認する
+./scripts/dev.sh --live-demo        # ライブ運用のデモ（擬似 MIDI スイッチ＋見本データ）で起動する
 VERTFX_WIFI_FAKE=client VERTFX_SYSTEM_FAKE=1 ./scripts/dev.sh  # 環境変数でも指定できる
 ```
 
@@ -76,6 +77,7 @@ main.rs          CLI（clap）の定義と振り分けだけ
 app/             serve / render / bench の組み立て
 ├ server/        HTTP・WebSocket と、UI との取り決め
 ├ audio_io/      cpal（デバイス一覧・録音・再生・時計・バッファサイズ）
+├ midi/          ALSA MIDI 入力・MIDI ラーン・短押し/長押し判定・タップテンポ
 └ control/       配線の管理（制御スレッド）と Engine
    └ realtime/   音声スレッドで回す部分（ヒープ確保禁止）
       └ nodes/   NodeDsp・ParamSpec・カタログ・製品ごとのつなぎ

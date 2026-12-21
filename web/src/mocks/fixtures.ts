@@ -2,6 +2,8 @@ import type {
   DeviceInfo,
   Graph,
   GraphNode,
+  LiveState,
+  MidiStatus,
   SampleInfo,
   ServerState,
   Status,
@@ -412,4 +414,122 @@ export const WIFI_LAST_ERROR: WifiState = {
     reason: "認証に失敗した（パスフレーズを確認すること）",
     at: FIXED_NOW_SEC - 120,
   },
+};
+
+export const LIVE_DEMO_STATE: LiveState = {
+  patches: [
+    {
+      id: "p1",
+      name: "メイン・ドライブ",
+      scenes: [
+        { id: "s1", name: "Clean", color: "slate" },
+        { id: "s2", name: "Crunch", color: "amber" },
+        { id: "s3", name: "Lead", color: "rose" },
+        { id: "s4", name: "Ambient", color: "blue" },
+      ],
+      nodes: [
+        { id: "in1", kind: "input" },
+        { id: "ts1", kind: "ts808" },
+        { id: "amp1", kind: "deluxe" },
+        { id: "cab1", kind: "ir:01-greenback-sm57-a" },
+        { id: "rev1", kind: "reverb" },
+        { id: "out1", kind: "output" },
+      ],
+      midi_overrides: {
+        sw3: { short: { t: "select_scene", scene_id: "s3" }, long: null },
+      },
+    },
+    {
+      id: "p2",
+      name: "パラレル・ボード",
+      scenes: [
+        { id: "s1", name: "Backing", color: "emerald" },
+        { id: "s2", name: "Drive + Echo", color: "violet" },
+        { id: "s3", name: "Space Clean", color: "cyan" },
+      ],
+      nodes: [
+        { id: "in1", kind: "input" },
+        { id: "sw1", kind: "switcher" },
+        { id: "bd1", kind: "bd2" },
+        { id: "dm1", kind: "dm2" },
+        { id: "out1", kind: "output" },
+      ],
+      midi_overrides: {},
+    },
+  ],
+  songs: [
+    { id: "song1", name: "Opening Riff", patch_id: "p1", flow: ["s1", "s2", "s3", "s2", "s4"] },
+    { id: "song2", name: "Parallel Groove", patch_id: "p2", flow: ["s1", "s2", "s1", "s3"] },
+    { id: "song3", name: "Encore Drive", patch_id: "p1", flow: ["s2", "s3", "s2", "s3"] },
+  ],
+  setlists: [
+    { id: "sl1", name: "見本セットリスト", song_ids: ["song1", "song2", "song3"] },
+  ],
+  position: {
+    setlist_id: "sl1",
+    song_id: "song1",
+    flow_index: 1,
+    patch_id: "p1",
+    scene_id: "s2",
+  },
+  midi_switches: [
+    {
+      id: "sw1",
+      label: "スイッチ 1",
+      trigger: { t: "cc", number: 20 },
+      short: { t: "prev_scene" },
+      long: { t: "prev_song" },
+    },
+    {
+      id: "sw2",
+      label: "スイッチ 2",
+      trigger: { t: "cc", number: 21 },
+      short: { t: "next_scene" },
+      long: { t: "next_song" },
+    },
+    {
+      id: "sw3",
+      label: "スイッチ 3",
+      trigger: { t: "cc", number: 22 },
+      short: { t: "boost_toggle" },
+      long: { t: "none" },
+    },
+    {
+      id: "sw4",
+      label: "スイッチ 4",
+      trigger: { t: "cc", number: 23 },
+      short: { t: "tap_tempo" },
+      long: { t: "none" },
+    },
+  ],
+  boost: false,
+  demo_mode: true,
+};
+
+export const MIDI_CONNECTED: MidiStatus = {
+  available: true,
+  unavailable_reason: null,
+  devices: [{ id: "20:0", name: "M-VAVE Chocolate · MIDI 1", connected: true }],
+  learning: false,
+  learning_target: null,
+  last_event: {
+    trigger: { t: "cc", number: 21 },
+    summary: "CH1 CC 21 (127)",
+    at_ms: FIXED_NOW_SEC * 1000,
+  },
+};
+
+export const MIDI_LEARNING: MidiStatus = {
+  ...MIDI_CONNECTED,
+  learning: true,
+  learning_target: null,
+};
+
+export const MIDI_UNAVAILABLE: MidiStatus = {
+  available: false,
+  unavailable_reason: "ALSA MIDI を開けない: /dev/snd/seq が無い",
+  devices: [],
+  learning: false,
+  learning_target: null,
+  last_event: null,
 };

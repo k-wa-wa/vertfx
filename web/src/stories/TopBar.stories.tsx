@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { TopBar } from "../TopBar";
 import {
   GRAPH_SERIAL,
+  LIVE_DEMO_STATE,
   makeServerState,
   MOCK_DEVICES,
   STATUS_NORMAL,
@@ -61,5 +62,25 @@ export const Disconnected: Story = {
   args: {
     connected: false,
     status: null,
+  },
+};
+
+export const WithLiveSong: Story = {
+  name: "曲・パッチ選択ピルとライブボタン",
+  args: {
+    live: LIVE_DEMO_STATE,
+    liveMode: false,
+    onToggleLiveMode: noop,
+    onOpenLiveSheet: noop,
+  },
+};
+
+export const LiveModeActive: Story = {
+  name: "ライブモード ON",
+  args: {
+    live: { ...LIVE_DEMO_STATE, boost: true },
+    liveMode: true,
+    onToggleLiveMode: noop,
+    onOpenLiveSheet: noop,
   },
 };

@@ -2,18 +2,19 @@
 
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::AtomicU16;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 use vertfx_dsp::core::BASE_RATE;
 use vertfx_dsp::core::convolver::Ir;
 
 use crate::assets::{ir::load_ir, load_irs, load_nams, wav};
 use crate::audio_io::{AudioManager, DEFAULT_BUFFER_SIZE, fake, list_devices};
 use crate::control::{GraphStore, NO_INTERFACE, Shared};
+use crate::midi::{self, MidiRouter};
 use crate::nodes::{GENRES, Resources};
 use crate::offline::chain::Chain;
 use crate::offline::params::{self, PARAMS, SharedParams};
@@ -89,7 +90,12 @@ pub fn serve(
         irs: irs.into_iter().map(Arc::new).collect(),
     });
     let samples = Arc::new(samples.into_iter().map(Arc::new).collect());
-    let graph = GraphStore::load(Some(graph_path), res, samples, MAX_BLOCK)?;
+    let demo_mode = std::env::var("VERTFX_LIVE_DEMO").as_deref() == Ok("1");
+    let graph =
+        GraphStore::load_with_options(Some(graph_path), res, samples, MAX_BLOCK, demo_mode)?;
+    if demo_mode {
+        tracing::info!("ライブ運用のデモモード（VERTFX_LIVE_DEMO=1）で起動する");
+    }
     tracing::info!("配線: {}", graph_path.display());
     let devices = list_devices(graph.required_device().as_deref());
     let interface = graph
@@ -101,10 +107,12 @@ pub fn serve(
     let shared = Arc::new(Shared::new(graph));
     let (audio_tx, _) = broadcast::channel(256);
     let (events_tx, _) = broadcast::channel(256);
+    let (midi_tx, midi_rx) = mpsc::channel(256);
     let (audio, fail_rx) = AudioManager::new(shared.clone(), audio_tx.clone(), initial_buffer_size);
     if fake::enabled()? {
         tracing::info!("オーディオインターフェースの擬似モード（VERTFX_AUDIO_FAKE）で起動する");
     }
+    let _midi_stop = midi::spawn_backend(midi_tx.clone());
     let wifi = WifiConfig::from_env()?;
     let system = SystemManager::load(SystemConfig::from_env(Some(graph_path)));
     let app = Arc::new(App {
@@ -116,6 +124,8 @@ pub fn serve(
         wifi,
         system,
         listen_port: AtomicU16::new(listen.port()),
+        midi_router: Mutex::new(MidiRouter::new()),
+        midi_tx,
     });
     // 開けなければ「なし」で回し、数秒ごとに再試行して見えたら開く（箱の選択は書き換えない）
     if let Err(e) = app.audio.select(&interface) {
@@ -125,7 +135,7 @@ pub fn serve(
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    rt.block_on(server::serve(app, listen, fail_rx))
+    rt.block_on(server::serve(app, listen, fail_rx, midi_rx))
 }
 
 pub fn render(

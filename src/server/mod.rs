@@ -9,8 +9,8 @@ pub mod protocol;
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU16, Ordering};
-use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use axum::Router;
@@ -23,13 +23,14 @@ use futures_util::{SinkExt, StreamExt};
 use rust_embed::RustEmbed;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 
-use self::commands::apply_command;
+use self::commands::{apply_command, broadcast_change_effect, send_live, send_midi};
 use self::protocol::{Command, state_json};
 use crate::audio_io::{AudioManager, AudioPacket, DeviceInfo, FailureRx, list_devices};
 use crate::control::NO_INTERFACE;
 use crate::control::engine::Shared;
+use crate::midi::{MidiInputEvent, MidiRouter};
 use crate::system::{ApplyUpdateRequest, DeveloperSettingsPatch, SystemManager};
 use crate::wifi::{self, ConnectRequest, UseSavedRequest, WifiConfig};
 
@@ -48,6 +49,8 @@ pub struct App {
     pub wifi: WifiConfig,
     pub system: Arc<SystemManager>,
     pub listen_port: AtomicU16,
+    pub midi_router: Mutex<MidiRouter>,
+    pub midi_tx: mpsc::Sender<MidiInputEvent>,
 }
 
 impl App {
@@ -65,10 +68,16 @@ pub fn register_system_listener(app: &Arc<App>) {
     });
 }
 
-pub async fn serve(app: Arc<App>, addr: SocketAddr, fail_rx: FailureRx) -> Result<()> {
+pub async fn serve(
+    app: Arc<App>,
+    addr: SocketAddr,
+    fail_rx: FailureRx,
+    midi_rx: mpsc::Receiver<MidiInputEvent>,
+) -> Result<()> {
     register_system_listener(&app);
     tokio::spawn(status_loop(app.clone()));
     tokio::spawn(device_watch_loop(app.clone(), fail_rx));
+    tokio::spawn(midi_loop(app.clone(), midi_rx));
     let router = build_router(app.clone());
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let local_addr = listener.local_addr()?;
@@ -571,6 +580,89 @@ async fn device_watch_loop(app: Arc<App>, mut fail_rx: FailureRx) {
     }
 }
 
+/// MIDI 入力（実機 ALSA と擬似スイッチ）と長押し 0.5 秒タイマーを処理する
+async fn midi_loop(app: Arc<App>, mut midi_rx: mpsc::Receiver<MidiInputEvent>) {
+    while let Some(ev) = midi_rx.recv().await {
+        match ev {
+            MidiInputEvent::BackendState {
+                available,
+                unavailable_reason,
+                devices,
+            } => {
+                app.midi_router.lock().unwrap().set_backend_state(
+                    available,
+                    unavailable_reason,
+                    devices,
+                );
+                send_midi(&app);
+            }
+            MidiInputEvent::Message(msg) => {
+                let outcome = tokio::task::block_in_place(|| {
+                    let mut router = app.midi_router.lock().unwrap();
+                    router.on_message(&app.shared.graph, &msg, Instant::now())
+                });
+                match outcome {
+                    Ok(out) => {
+                        if out.status_changed {
+                            send_midi(&app);
+                        }
+                        if out.learned {
+                            send_live(&app);
+                        }
+                        if let Err(e) = tokio::task::block_in_place(|| {
+                            broadcast_change_effect(&app, out.effect)
+                        }) {
+                            let _ = app
+                                .events_tx
+                                .send(json!({"t": "error", "message": e.to_string()}).to_string());
+                        }
+                        for sched in out.schedules {
+                            let app2 = app.clone();
+                            tokio::spawn(async move {
+                                tokio::time::sleep_until(tokio::time::Instant::from_std(sched.due))
+                                    .await;
+                                let res = tokio::task::block_in_place(|| {
+                                    let mut router = app2.midi_router.lock().unwrap();
+                                    router.on_hold_timeout(
+                                        &app2.shared.graph,
+                                        &sched.switch_id,
+                                        sched.token,
+                                        Instant::now(),
+                                    )
+                                });
+                                match res {
+                                    Ok(Some(eff)) => {
+                                        if let Err(e) = tokio::task::block_in_place(|| {
+                                            broadcast_change_effect(&app2, eff)
+                                        }) {
+                                            let _ = app2.events_tx.send(
+                                                json!({"t": "error", "message": e.to_string()})
+                                                    .to_string(),
+                                            );
+                                        }
+                                    }
+                                    Ok(None) => {}
+                                    Err(e) => {
+                                        let _ = app2.events_tx.send(
+                                            json!({"t": "error", "message": e.to_string()})
+                                                .to_string(),
+                                        );
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    Err(e) => {
+                        let _ = app
+                            .events_tx
+                            .send(json!({"t": "error", "message": e.to_string()}).to_string());
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// 計測値を 10Hz で全クライアントに配る
 async fn status_loop(app: Arc<App>) {
     let mut tick = tokio::time::interval(Duration::from_millis(100));
@@ -674,21 +766,35 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
                     t.abort();
                 }
                 let out = out.or_else(|| app.shared.graph.browser_outputs().into_iter().next());
-                if on && let Some(out) = out {
+                if on && let Some(initial_out) = out {
                     let mut rx = app.audio_tx.subscribe();
                     let tx = out_tx.clone();
+                    let shared = app.shared.clone();
                     audio_task = Some(tokio::spawn(async move {
+                        let mut current_out = initial_out;
+                        let mut active_patch = shared.graph.active_patch_id();
                         loop {
                             match rx.recv().await {
-                                Ok(p) if p.out == out => {
-                                    // 送信が詰まっているときは捨てる（ブラウザ側でアンダーランとして数える）
-                                    if let Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) =
-                                        tx.try_send(Message::Binary(p.bytes.clone()))
+                                Ok(p) => {
+                                    let now_patch = shared.graph.active_patch_id();
+                                    if now_patch != active_patch {
+                                        active_patch = now_patch;
+                                        let outs = shared.graph.browser_outputs();
+                                        if !outs.contains(&current_out)
+                                            && let Some(first) = outs.into_iter().next()
+                                        {
+                                            current_out = first;
+                                        }
+                                    }
+                                    if p.out == current_out
+                                        && let Err(tokio::sync::mpsc::error::TrySendError::Closed(
+                                            _,
+                                        )) = tx.try_send(Message::Binary(p.bytes.clone()))
                                     {
                                         break;
                                     }
                                 }
-                                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                                Err(broadcast::error::RecvError::Lagged(_)) => continue,
                                 Err(_) => break,
                             }
                         }
@@ -722,14 +828,15 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
 mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
-    use std::sync::{Arc, RwLock};
+    use std::sync::{Arc, Mutex, RwLock};
 
-    use tokio::sync::broadcast;
+    use tokio::sync::{broadcast, mpsc};
 
     use super::{App, is_captive_redirect, needs_device_poll, reconcile_devices_with};
     use crate::assets::wav::Sample;
     use crate::audio_io::{AudioManager, DeviceInfo};
     use crate::control::{GraphStore, Shared};
+    use crate::midi::MidiRouter;
     use crate::nodes::Resources;
     use crate::realtime::MAX_BLOCK;
     use crate::system::SystemManager;
@@ -751,6 +858,7 @@ mod tests {
         let shared = Arc::new(Shared::new(graph));
         let (audio_tx, _) = broadcast::channel(4);
         let (events_tx, _) = broadcast::channel(4);
+        let (midi_tx, _midi_rx) = mpsc::channel(32);
         let (audio, _fail_rx) = AudioManager::new(shared.clone(), audio_tx.clone(), 128);
         let test_dir = std::env::temp_dir().join(format!("vertfx-srv-test-{}", std::process::id()));
         App {
@@ -762,6 +870,8 @@ mod tests {
             wifi: WifiConfig::default(),
             system: SystemManager::for_test(&test_dir),
             listen_port: AtomicU16::new(8787),
+            midi_router: Mutex::new(MidiRouter::new()),
+            midi_tx,
         }
     }
 
@@ -1019,5 +1129,115 @@ mod tests {
         assert_eq!(conflict.status(), StatusCode::CONFLICT);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn midi_loop_processes_sim_short_and_hold_and_broadcasts() {
+        use super::{Command, apply_command, midi_loop};
+        use crate::midi::MidiMessage;
+        use std::time::Duration;
+
+        let res = Arc::new(Resources {
+            nams: vec![],
+            irs: vec![],
+        });
+        let samples = Arc::new(vec![
+            Arc::new(Sample {
+                name: "riff1".into(),
+                path: PathBuf::from("riff1"),
+                frames: vec![0.0; 256],
+                source_rate: 48000,
+                source_channels: 1,
+            }),
+            Arc::new(Sample {
+                name: "riff2".into(),
+                path: PathBuf::from("riff2"),
+                frames: vec![0.0; 256],
+                source_rate: 48000,
+                source_channels: 1,
+            }),
+        ]);
+        let graph = GraphStore::load_with_options(None, res, samples, MAX_BLOCK, true).unwrap();
+        let shared = Arc::new(Shared::new(graph));
+        let (audio_tx, _) = broadcast::channel(4);
+        let (events_tx, _) = broadcast::channel(16);
+        let (midi_tx, midi_rx) = mpsc::channel(16);
+        let (audio, _fail_rx) = AudioManager::new(shared.clone(), audio_tx.clone(), 128);
+        let test_dir =
+            std::env::temp_dir().join(format!("vertfx-srv-midi-test-{}", std::process::id()));
+        let app = Arc::new(App {
+            shared,
+            audio,
+            audio_tx,
+            events_tx,
+            devices: RwLock::new(Vec::new()),
+            wifi: WifiConfig::default(),
+            system: SystemManager::for_test(&test_dir),
+            listen_port: AtomicU16::new(8787),
+            midi_router: Mutex::new(MidiRouter::new()),
+            midi_tx,
+        });
+
+        let mut rx = app.events_tx.subscribe();
+        let loop_task = tokio::spawn(midi_loop(app.clone(), midi_rx));
+
+        // 短押し CC 21（次のシーン）
+        apply_command(
+            &app,
+            Command::MidiSim {
+                message: MidiMessage::Cc {
+                    channel: 0,
+                    number: 21,
+                    value: 127,
+                },
+            },
+        )
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        apply_command(
+            &app,
+            Command::MidiSim {
+                message: MidiMessage::Cc {
+                    channel: 0,
+                    number: 21,
+                    value: 0,
+                },
+            },
+        )
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert_eq!(app.shared.graph.live_view().position.flow_index, 1);
+
+        // 長押し CC 21（0.5 秒で短押しを取り消して曲 2 へ進み、state が配信される）
+        apply_command(
+            &app,
+            Command::MidiSim {
+                message: MidiMessage::Cc {
+                    channel: 0,
+                    number: 21,
+                    value: 127,
+                },
+            },
+        )
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(550)).await;
+        let saw_state = tokio::time::timeout(Duration::from_secs(2), async {
+            while let Ok(raw) = rx.recv().await {
+                let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+                if v["t"] == "state" && v["live"]["position"]["song_id"] == "song2" {
+                    return true;
+                }
+            }
+            false
+        })
+        .await
+        .unwrap_or(false);
+        let pos = app.shared.graph.live_view().position;
+        assert_eq!(pos.song_id.as_deref(), Some("song2"));
+        assert_eq!(pos.flow_index, 0);
+        assert!(saw_state, "パッチ変更を伴う曲移動で state が配信されるべき");
+
+        loop_task.abort();
+        let _ = std::fs::remove_dir_all(&test_dir);
     }
 }

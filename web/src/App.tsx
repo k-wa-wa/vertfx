@@ -1,4 +1,4 @@
-import { Hand, Trash2 } from "lucide-react";
+import { Hand, LayoutList, Trash2 } from "lucide-react";
 import { LoadingState, NuageUIProvider, Presence, ToastProvider, usePrefersReducedMotion, useToast } from "@nuage/ui";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -23,12 +23,15 @@ import {
   normalizeSystemState,
   type Graph,
   type GraphNode,
+  type LiveState,
+  type MidiStatus,
   type NodeLink,
   type Product,
   type ServerState,
   type Status,
   type SystemState,
 } from "./api";
+import { AlignedBoard } from "./AlignedBoard";
 import { PcmPlayer, type PlayerStats } from "./audio";
 import { CableConnectionLine, CableEdge, type CableFlowEdge } from "./CableEdge";
 import {
@@ -41,7 +44,11 @@ import {
 } from "./cableGeometry";
 import { GearBrowser } from "./GearBrowser";
 import { InspectorPanel } from "./InspectorPanel";
+import { MidiDemoPad } from "./MidiDemoPad";
 import { ModifyModal } from "./ModifyModal";
+import { PatchSetlistModal } from "./PatchSetlistModal";
+import { SceneBar } from "./SceneBar";
+import { SceneEditModal } from "./SceneEditModal";
 import { getSchematic } from "./schematics";
 import {
   ConnectGuideContext,
@@ -109,6 +116,8 @@ export interface WorkspaceProps {
   isKiosk?: boolean;
   state: ServerState;
   graph: Graph;
+  live?: LiveState | null;
+  midi?: MidiStatus | null;
   status: Status | null;
   system: SystemState | null;
   connected: boolean;
@@ -129,6 +138,8 @@ export function FlowWorkspace({
   isKiosk = false,
   state,
   graph,
+  live = null,
+  midi = null,
   status,
   system,
   connected,
@@ -177,7 +188,13 @@ export function FlowWorkspace({
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory | undefined>(
     isCaptiveLaunch ? "wifi" : undefined,
   );
+  const [settingsMidiPatchId, setSettingsMidiPatchId] = useState<string | undefined>(undefined);
   const [modNodeId, setModNodeId] = useState<string | null>(null);
+  const [liveMode, setLiveMode] = useState(false);
+  const [alignedView, setAlignedView] = useState(false);
+  const [liveSheetOpen, setLiveSheetOpen] = useState(false);
+  const [editingSceneId, setEditingSceneId] = useState<string | null>(null);
+  const prevPatchIdRef = useRef<string | undefined>(live?.position.patch_id);
   const metricsDebug = useMemo(
     () => Boolean(system?.developer.metrics) || hasDebugQueryParam(),
     [system?.developer.metrics],
@@ -236,12 +253,13 @@ export function FlowWorkspace({
 
   const makeNodeData = useCallback(
     (gNode: GraphNode): PedalNodeData => {
+      const locked = placing || liveMode;
       const data: SwitcherData = {
         node: gNode,
         product: catalogMap.get(gNode.kind),
-        onLongPress: placing ? undefined : openInspector,
-        onParam: placing ? undefined : onChangeParam,
-        onDraggingParam,
+        onLongPress: locked ? undefined : openInspector,
+        onParam: locked ? undefined : onChangeParam,
+        onDraggingParam: locked ? undefined : onDraggingParam,
       };
       if (gNode.kind === "switcher") {
         data.returns = Array.from({ length: LOOPS }, (_, l) =>
@@ -250,8 +268,37 @@ export function FlowWorkspace({
       }
       return data;
     },
-    [catalogMap, openInspector, graph.cables, onChangeParam, onDraggingParam, placing],
+    [catalogMap, openInspector, graph.cables, onChangeParam, onDraggingParam, placing, liveMode],
   );
+
+  // パッチが切り替わったらキャンバスを再フィットし、シーン編集や選択を整理する
+  useEffect(() => {
+    const pid = live?.position.patch_id;
+    if (prevPatchIdRef.current !== pid) {
+      prevPatchIdRef.current = pid;
+      didFitViewRef.current = false;
+      setSelectedNodeId(null);
+      setSelectedEdgeId(null);
+      setModNodeId(null);
+      setEditingSceneId(null);
+    }
+  }, [live?.position.patch_id]);
+
+  // ライブモード切り替え時は編集系の状態を閉じる
+  const toggleLiveMode = useCallback(() => {
+    setLiveMode((prev) => {
+      const next = !prev;
+      if (next) {
+        setSelectedNodeId(null);
+        setSelectedEdgeId(null);
+        setPlacing(false);
+        setBrowserOpen(false);
+        setEditingSceneId(null);
+        updateConnectionClickStart(null);
+      }
+      return next;
+    });
+  }, [updateConnectionClickStart]);
 
   const nodeLive = useMemo<NodeLive>(
     () => ({
@@ -757,6 +804,20 @@ export function FlowWorkspace({
   const modProduct = modNode ? catalogMap.get(modNode.kind) : undefined;
   const modSchematic = modProduct ? getSchematic(modProduct.id) : undefined;
 
+  const activePatch = useMemo(
+    () => (live ? live.patches.find((p) => p.id === live.position.patch_id) ?? null : null),
+    [live],
+  );
+  const editingSceneIdx = useMemo(
+    () =>
+      activePatch && editingSceneId
+        ? activePatch.scenes.findIndex((s) => s.id === editingSceneId)
+        : -1,
+    [activePatch, editingSceneId],
+  );
+  const editingScene =
+    activePatch && editingSceneIdx >= 0 ? activePatch.scenes[editingSceneIdx] : null;
+
   return (
     <>
       <TopBar
@@ -766,13 +827,18 @@ export function FlowWorkspace({
         connected={connected}
         debug={metricsDebug}
         hasRollback={Boolean(system?.update.rollback)}
+        live={live}
+        liveMode={liveMode}
+        onToggleLiveMode={live ? toggleLiveMode : undefined}
+        onOpenLiveSheet={live ? () => setLiveSheetOpen(true) : undefined}
         onOpenSettings={() => {
+          setSettingsMidiPatchId(undefined);
           setSettingsCategory(system?.update.rollback ? "update" : undefined);
           setSettingsOpen(true);
         }}
       />
 
-      <div className="canvas-wrap" ref={canvasWrapRef}>
+      <div className={`canvas-wrap ${liveMode ? "is-live-mode" : ""}`} ref={canvasWrapRef}>
         <NodeLiveContext.Provider value={nodeLive}>
           <ConnectGuideContext.Provider value={connectGuide}>
             <PedalDefs />
@@ -787,6 +853,7 @@ export function FlowWorkspace({
               onNodeDrag={onNodeDrag}
               onNodeDragStop={onNodeDragStop}
               onNodeClick={(e, node) => {
+                if (liveMode) return;
                 if ((e.target as Element).closest(".react-flow__handle")) return;
                 if (clickStartHandle) {
                   updateConnectionClickStart(null);
@@ -801,6 +868,7 @@ export function FlowWorkspace({
                 }
               }}
               onEdgeClick={(e, edge) => {
+                if (liveMode) return;
                 if (clickStartHandle) updateConnectionClickStart(null);
                 setCableTap(reactFlow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
                 setSelectedEdgeId(edge.id);
@@ -813,12 +881,15 @@ export function FlowWorkspace({
               onConnect={onConnect}
               onConnectStart={onConnectStart}
               onConnectEnd={onConnectEnd}
-              edgesReconnectable
+              edgesReconnectable={!liveMode}
+              nodesDraggable={!liveMode}
+              nodesConnectable={!liveMode}
+              elementsSelectable={!liveMode}
               reconnectRadius={22}
               onReconnectStart={onReconnectStart}
               onReconnect={onReconnect}
               onReconnectEnd={onReconnectEnd}
-              connectOnClick
+              connectOnClick={!liveMode}
               isValidConnection={isValidConnection}
               connectionRadius={32}
               connectionDragThreshold={8}
@@ -832,10 +903,11 @@ export function FlowWorkspace({
               className="dark"
               proOptions={{ hideAttribution: true }}
             />
+            {alignedView && <AlignedBoard graph={graph} catalogMap={catalogMap} />}
           </ConnectGuideContext.Provider>
         </NodeLiveContext.Provider>
 
-        {clickStartHandle && (
+        {clickStartHandle && !liveMode && !alignedView && (
           <div className="tap-connect-hint" role="status">
             <span>つなぐ先の端子をタップ（同じ端子・空白で取消）</span>
             <button
@@ -848,49 +920,82 @@ export function FlowWorkspace({
           </div>
         )}
 
-        <button
-          type="button"
-          className="placement-button"
-          aria-label="配置モード"
-          aria-pressed={placing}
-          onClick={() => {
-            setSelectedNodeId(null);
-            setPlacing((prev) => !prev);
-          }}
-        >
-          <Hand size={20} aria-hidden="true" />
-        </button>
+        {live?.demo_mode && <MidiDemoPad live={live} onSend={onSend} />}
+
+        {!liveMode && !alignedView && (
+          <button
+            type="button"
+            className="placement-button"
+            aria-label="配置モード"
+            aria-pressed={placing}
+            onClick={() => {
+              setSelectedNodeId(null);
+              setPlacing((prev) => !prev);
+            }}
+          >
+            <Hand size={20} aria-hidden="true" />
+          </button>
+        )}
 
         <button
           type="button"
-          className="fit-view-button"
-          onClick={() =>
-            void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: reducedMotion ? 0 : 250 })
-          }
-          aria-label="全体を表示"
-          title="全体を表示"
+          className="align-view-button"
+          aria-label="整列表示"
+          aria-pressed={alignedView}
+          title={alignedView ? "自由配置に戻す" : "信号順に整列表示"}
+          onClick={() => setAlignedView((prev) => !prev)}
         >
-          <svg
-            viewBox="0 0 24 24"
-            className="fit-view-icon"
-            aria-hidden="true"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M4 9V5a1 1 0 0 1 1-1h4" />
-            <path d="M15 4h4a1 1 0 0 1 1 1v4" />
-            <path d="M20 15v4a1 1 0 0 1-1 1h-4" />
-            <path d="M9 20H5a1 1 0 0 1-1-1v-4" />
-          </svg>
+          <LayoutList size={20} aria-hidden="true" />
         </button>
+
+        {!alignedView && (
+          <button
+            type="button"
+            className="fit-view-button"
+            onClick={() =>
+              void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: reducedMotion ? 0 : 250 })
+            }
+            aria-label="全体を表示"
+            title="全体を表示"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              className="fit-view-icon"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M4 9V5a1 1 0 0 1 1-1h4" />
+              <path d="M15 4h4a1 1 0 0 1 1 1v4" />
+              <path d="M20 15v4a1 1 0 0 1-1 1h-4" />
+              <path d="M9 20H5a1 1 0 0 1-1-1v-4" />
+            </svg>
+          </button>
+        )}
+
+        {live && (
+          <SceneBar
+            live={live}
+            liveMode={liveMode}
+            onSelectScene={(scene_id) => onSend({ t: "select_scene", scene_id })}
+            onSelectFlowIndex={(flow_index) => onSend({ t: "select_flow_index", flow_index })}
+            onStepScene={(delta) => onSend({ t: "step_scene", delta })}
+            onStepSong={(delta) => onSend({ t: "step_song", delta })}
+            onAddScene={() => onSend({ t: "add_scene" })}
+            onEditScene={(sceneId) => {
+              if (!liveMode) setEditingSceneId(sceneId);
+            }}
+            onToggleBoost={() => onSend({ t: "toggle_boost" })}
+          />
+        )}
 
         {/* iOS Safari でタップが効かなくなるのを防ぐため、出し入れせずクラスで切り替える */}
         <div
           ref={trashZoneRef}
-          className={`trash-zone ${trashEnabled && draggingNodeId ? "is-visible" : ""} ${deleteNodeId ? "is-over" : ""}`}
+          className={`trash-zone ${!liveMode && !alignedView && trashEnabled && draggingNodeId ? "is-visible" : ""} ${deleteNodeId ? "is-over" : ""}`}
           aria-hidden="true"
         >
           <div className="trash-zone-inner">
@@ -898,20 +1003,22 @@ export function FlowWorkspace({
           </div>
         </div>
 
-        <button
-          type="button"
-          className="fab-add"
-          onClick={() => {
-            setPendingDropLink(null);
-            setBrowserOpen(true);
-          }}
-          aria-label="機材を追加"
-        >
-          ＋
-        </button>
+        {!liveMode && !alignedView && (
+          <button
+            type="button"
+            className="fab-add"
+            onClick={() => {
+              setPendingDropLink(null);
+              setBrowserOpen(true);
+            }}
+            aria-label="機材を追加"
+          >
+            ＋
+          </button>
+        )}
 
         <Presence>
-          {selectedNode && (
+          {selectedNode && !liveMode && !alignedView && (
             <InspectorPanel
               node={selectedNode}
               product={selectedProduct}
@@ -943,7 +1050,7 @@ export function FlowWorkspace({
       </div>
 
       <Presence>
-        {browserOpen && (
+        {browserOpen && !liveMode && (
           <GearBrowser
             catalog={state.catalog}
             linkDirection={
@@ -963,15 +1070,64 @@ export function FlowWorkspace({
       </Presence>
 
       <Presence>
+        {live && liveSheetOpen && (
+          <PatchSetlistModal
+            live={live}
+            onSend={onSend}
+            onOpenPatchMidi={(patchId) => {
+              setSettingsMidiPatchId(patchId);
+              setSettingsCategory("midi");
+              setSettingsOpen(true);
+            }}
+            onClose={() => setLiveSheetOpen(false)}
+          />
+        )}
+      </Presence>
+
+      <Presence>
+        {editingScene && activePatch && (
+          <SceneEditModal
+            key={editingScene.id}
+            scene={editingScene}
+            sceneIndex={editingSceneIdx}
+            sceneCount={activePatch.scenes.length}
+            isCurrent={live?.position.scene_id === editingScene.id}
+            onRename={(name) =>
+              onSend({ t: "rename_scene", scene_id: editingScene.id, name })
+            }
+            onSetColor={(color) =>
+              onSend({ t: "set_scene_color", scene_id: editingScene.id, color })
+            }
+            onMove={(delta) => {
+              const ids = activePatch.scenes.map((s) => s.id);
+              const next = editingSceneIdx + delta;
+              if (next < 0 || next >= ids.length) return;
+              [ids[editingSceneIdx], ids[next]] = [ids[next], ids[editingSceneIdx]];
+              onSend({ t: "reorder_scenes", scene_ids: ids });
+            }}
+            onDuplicate={() => onSend({ t: "add_scene" })}
+            onApplyToAll={() => onSend({ t: "apply_scene_to_all" })}
+            onDelete={() => onSend({ t: "delete_scene", scene_id: editingScene.id })}
+            onClose={() => setEditingSceneId(null)}
+          />
+        )}
+      </Presence>
+
+      <Presence>
         {settingsOpen && (
           <SettingsModal
-            key={settingsCategory ?? "top"}
+            key={`${settingsCategory ?? "top"}-${settingsMidiPatchId ?? ""}`}
             bufferSize={state.buffer_size}
             system={system}
+            live={live}
+            midi={midi}
+            catalog={state.catalog}
             initialCategory={settingsCategory}
+            initialMidiPatchId={settingsMidiPatchId}
             isKiosk={isKiosk}
             onChangeBufferSize={(size) => onSend({ t: "set_buffer_size", size })}
             onSystemChange={onSystemChange}
+            onSend={onSend}
             onClose={() => setSettingsOpen(false)}
           />
         )}
@@ -1004,6 +1160,8 @@ function AppContent() {
   );
   const [state, setState] = useState<ServerState | null>(null);
   const [graph, setGraph] = useState<Graph | null>(null);
+  const [live, setLive] = useState<LiveState | null>(null);
+  const [midi, setMidi] = useState<MidiStatus | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [systemState, setSystemState] = useState<SystemState | null>(null);
   const [connected, setConnected] = useState(false);
@@ -1012,6 +1170,7 @@ function AppContent() {
   const [stats, setStats] = useState<PlayerStats | null>(null);
   const [listeningOutId, setListeningOutId] = useState<string | null>(null);
   const [bufferMs, setBufferMs] = useState(150);
+  const listeningPatchRef = useRef<string | null>(null);
 
   const applySystemState = useCallback((next: SystemState) => {
     const normalized = normalizeSystemState(next);
@@ -1051,6 +1210,8 @@ function AppContent() {
       onState: (s) => {
         headerBytesRef.current = s.audio?.header_bytes ?? 4;
         setState(s);
+        setLive(s.live ?? null);
+        setMidi(s.midi ?? null);
         setGraph((prev) =>
           mergeGraphWithDraggingParams(s.graph, prev, draggingParamsRef.current),
         );
@@ -1060,6 +1221,12 @@ function AppContent() {
         setGraph((prev) =>
           mergeGraphWithDraggingParams(g, prev, draggingParamsRef.current),
         );
+      },
+      onLive: (nextLive) => {
+        setLive(nextLive);
+      },
+      onMidi: (nextMidi) => {
+        setMidi(nextMidi);
       },
       onNodeParam: (id, param, v) => {
         if (draggingParamsRef.current.has(`${id}:${param}`)) return;
@@ -1225,17 +1392,19 @@ function AppContent() {
         await player.current.start(bufferMs);
         player.current.reset();
         conn.current?.listen(true, outId);
+        listeningPatchRef.current = live?.position.patch_id ?? null;
         setListeningOutId(outId);
       } catch (e) {
         showError(`音を出せない: ${e}`);
       }
     },
-    [bufferMs, showError],
+    [bufferMs, live?.position.patch_id, showError],
   );
 
   const stopListen = useCallback(async () => {
     conn.current?.listen(false);
     await player.current.suspend();
+    listeningPatchRef.current = null;
     setListeningOutId(null);
   }, []);
 
@@ -1250,16 +1419,37 @@ function AppContent() {
     [listeningOutId, startListen, stopListen],
   );
 
-  // 聴いている出力ノードが消えたりブラウザ出力でなくなったりしたら聴取を止める
+  // 聴いている出力ノードが同じパッチ内で消えたりブラウザ出力でなくなったら止め、パッチ切替時は新パッチのブラウザ出力に追従する
   useEffect(() => {
     if (!listeningOutId || !graph) return;
+    const curPatchId = live?.position.patch_id ?? null;
     const target = graph.nodes.find((n) => n.id === listeningOutId);
-    if (!target || target.kind !== "output" || target.port !== "browser") {
+    if (!target) {
+      if (curPatchId !== listeningPatchRef.current) {
+        const nextOut = graph.nodes.find(
+          (n) => n.kind === "output" && n.port === "browser",
+        );
+        if (nextOut) {
+          listeningPatchRef.current = curPatchId;
+          conn.current?.listen(true, nextOut.id);
+          setListeningOutId(nextOut.id);
+          return;
+        }
+      }
       conn.current?.listen(false);
       void player.current.suspend();
+      listeningPatchRef.current = null;
+      setListeningOutId(null);
+      return;
+    }
+    listeningPatchRef.current = curPatchId;
+    if (target.kind !== "output" || target.port !== "browser") {
+      conn.current?.listen(false);
+      void player.current.suspend();
+      listeningPatchRef.current = null;
       setListeningOutId(null);
     }
-  }, [graph, listeningOutId]);
+  }, [graph, listeningOutId, live?.position.patch_id]);
 
   const handleChangeBufferMs = useCallback((ms: number) => {
     setBufferMs(ms);
@@ -1282,6 +1472,8 @@ function AppContent() {
               isKiosk={isKiosk}
               state={state}
               graph={graph}
+              live={live}
+              midi={midi}
               status={status}
               system={systemState}
               connected={connected}

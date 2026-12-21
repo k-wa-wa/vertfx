@@ -9,7 +9,9 @@ const LONG_PRESS_SLOP_PX = 8;
  * 長押しやドラッグの後に指を離しても、フットスイッチなどのクリックにはしない。
  * 端子とつまみ（.nodrag）の上では始めない
  */
-export function useLongPress(onLongPress: (() => void) | undefined): HTMLAttributes<HTMLDivElement> {
+export function useLongPress<T extends HTMLElement = HTMLDivElement>(
+  onLongPress: (() => void) | undefined,
+): HTMLAttributes<T> {
   const press = useRef<{ timer: number; x: number; y: number } | null>(null);
   const suppressClick = useRef(false);
   const cancel = () => {

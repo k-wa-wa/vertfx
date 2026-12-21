@@ -288,4 +288,36 @@ fn render_does_not_allocate() {
     assert!(buf.iter().all(|v| v.is_finite()));
     assert!(heard > 0.1, "インターフェースへ音が出ていない");
     assert!(browser_peak > -60.0, "ブラウザ出力に音が出ていない");
+
+    // パッチ作成・Cmd::Swap によるパッチ切り替え・ブースト切替でも音声スレッドは確保・解放しない
+    let (p2, _) = g.create_patch("p2").unwrap();
+    g.connect("n1", "n2").unwrap();
+    g.set_bypass("n1", false).unwrap();
+    for i in 0..60 {
+        if i == 10 {
+            g.toggle_boost();
+        }
+        if i == 25 {
+            g.select_patch("p1").unwrap();
+        }
+        if i == 40 {
+            g.select_patch(&p2).unwrap();
+            g.toggle_boost();
+        }
+        buf.fill(0.0);
+        COUNTING.with(|c| c.set(true));
+        engine.render(480, Some((&mut buf, 2)));
+        COUNTING.with(|c| c.set(false));
+        for t in g.taps().iter_mut() {
+            let n = t.ring.slots();
+            t.ring.read_chunk(n).unwrap().commit_all();
+        }
+        let _ = g.take_loads();
+        let _ = g.take_meters();
+    }
+    assert_eq!(
+        ALLOCS.load(Ordering::Relaxed),
+        0,
+        "パッチ切り替え時に Engine::render がヒープを確保・解放した"
+    );
 }
