@@ -1087,10 +1087,11 @@ fn interpret_curl_output(url: &str, out: std::process::Output) -> Result<String>
         } else {
             out.status.to_string()
         };
-        if out.status.code() == Some(22) {
-            bail!("サーバーがエラーを返しました ({url}): {detail}");
+        match out.status.code() {
+            Some(22) => bail!("サーバーがエラーを返しました ({url}): {detail}"),
+            Some(5..=7) => bail!("サーバーに接続できませんでした ({url}): {detail}"),
+            _ => bail!("サーバーから取得できませんでした ({url}): {detail}"),
         }
-        bail!("サーバーに接続できませんでした ({url}): {detail}");
     }
     String::from_utf8(out.stdout).context("サーバーからの応答を解釈できませんでした")
 }
@@ -1736,5 +1737,51 @@ mod tests {
             "{conn_msg}"
         );
         assert!(conn_msg.contains("Could not resolve host"), "{conn_msg}");
+
+        for (code, stderr_bytes, expected_detail) in [
+            (
+                28,
+                b"curl: (28) Operation timed out after 20001 milliseconds\n".as_slice(),
+                "Operation timed out",
+            ),
+            (
+                56,
+                b"curl: (56) Recv failure: Connection reset by peer\n".as_slice(),
+                "Connection reset by peer",
+            ),
+        ] {
+            let err = interpret_curl_output(
+                url,
+                Output {
+                    status: ExitStatus::from_raw(code << 8),
+                    stdout: Vec::new(),
+                    stderr: stderr_bytes.to_vec(),
+                },
+            )
+            .unwrap_err();
+            let msg = format!("{err:#}");
+            assert!(msg.starts_with("サーバーから取得できませんでした"), "{msg}");
+            assert!(!msg.contains("接続できませんでした"), "{msg}");
+            assert!(!msg.contains("エラーを返しました"), "{msg}");
+            assert!(msg.contains(expected_detail), "{msg}");
+        }
+    }
+
+    #[test]
+    fn dismiss_rollback_failure_includes_japanese_context() {
+        let dir =
+            std::env::temp_dir().join(format!("vertfx-sys-dismiss-err-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mgr = SystemManager::for_test(&dir);
+        // 削除対象にディレクトリを置いて remove_file を確実に失敗させる
+        fs::create_dir_all(mgr.config.rollback_path()).unwrap();
+
+        let err = mgr.dismiss_rollback().unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.starts_with("通知を閉じられませんでした（"), "{msg}");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

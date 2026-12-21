@@ -179,8 +179,10 @@ fn interpret_nmcli_output(args: &[&str], out: &std::process::Output) -> Result<S
             stderr
         } else if !stdout.is_empty() {
             stdout
+        } else if let Some(code) = out.status.code() {
+            format!("nmcli が終了コード {code} で終了しました")
         } else {
-            format!("終了コード {} で失敗しました", out.status)
+            "nmcli が異常終了しました".to_string()
         };
         let secrets = secret_values(args);
         let detail = mask_secrets(&raw_detail, &secrets);
@@ -543,5 +545,18 @@ Station 11:22:33:44:55:66 (on wlan0)
             "stderr 経由でパスワードが漏れている: {msg}"
         );
         assert!(msg.contains("***"), "{msg}");
+
+        let empty_err = interpret_nmcli_output(
+            &["connection", "up", "uuid", "u1"],
+            &Output {
+                status: ExitStatus::from_raw(4 << 8),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            },
+        )
+        .unwrap_err();
+        let empty_msg = format!("{empty_err:#}");
+        assert_eq!(empty_msg, "nmcli が終了コード 4 で終了しました");
+        assert!(!empty_msg.contains("exit status"), "{empty_msg}");
     }
 }

@@ -28,6 +28,8 @@ function SettingsHarness({
   wifiHostname = "vertfx.local",
   isKiosk = false,
   failWifiFetch = false,
+  failWifiNetwork = false,
+  failRollbackDismiss = false,
 }: {
   bufferSize?: number;
   initialSystem: SystemState | null;
@@ -35,18 +37,30 @@ function SettingsHarness({
   wifiHostname?: string;
   isKiosk?: boolean;
   failWifiFetch?: boolean;
+  failWifiNetwork?: boolean;
+  failRollbackDismiss?: boolean;
 }) {
   const [size, setSize] = useState(bufferSize);
   const [system, setSystem] = useState<SystemState | null>(initialSystem);
-  const [fetchReady, setFetchReady] = useState(!failWifiFetch);
+  const needsFetchMock = failWifiFetch || failWifiNetwork || failRollbackDismiss;
+  const [fetchReady, setFetchReady] = useState(!needsFetchMock);
 
   useEffect(() => {
-    if (!failWifiFetch) return;
+    if (!needsFetchMock) return;
     const origFetch = window.fetch.bind(window);
     window.fetch = (input, init) => {
       const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
-      if (url.includes("/api/wifi")) {
-        return Promise.reject(new Error("NetworkManager D-Bus への接続に失敗しました"));
+      if ((failWifiFetch || failWifiNetwork) && url.includes("/api/wifi")) {
+        return Promise.reject(
+          failWifiNetwork
+            ? new TypeError("Failed to fetch")
+            : new Error("NetworkManager D-Bus への接続に失敗しました"),
+        );
+      }
+      if (failRollbackDismiss && url.includes("/api/system/rollback/dismiss")) {
+        return Promise.resolve(
+          new Response("<html>502 Bad Gateway</html>", { status: 502 }),
+        );
       }
       return origFetch(input, init);
     };
@@ -54,7 +68,7 @@ function SettingsHarness({
     return () => {
       window.fetch = origFetch;
     };
-  }, [failWifiFetch]);
+  }, [needsFetchMock, failWifiFetch, failWifiNetwork, failRollbackDismiss]);
 
   if (!fetchReady) return null;
 
@@ -405,6 +419,25 @@ export const WifiFetchError: Story = {
   },
 };
 
+export const WifiNetworkError: Story = {
+  name: "Wi-Fi / 通信断エラー（TypeError）",
+  args: {
+    initialCategory: "wifi",
+    failWifiNetwork: true,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_AP }),
+    },
+  },
+  play: async () => {
+    const body = within(document.body);
+    await expect(
+      await body.findByText(/Wi-Fi の状態を取得できません: 本体と通信できません（Failed to fetch）/),
+    ).toBeVisible();
+  },
+};
+
 export const UpdateLatest: Story = {
   name: "アップデート / 最新",
   args: {
@@ -494,6 +527,32 @@ export const UpdateRollbackFailed: Story = {
     msw: {
       handlers: createApiHandlers({ system: SYSTEM_ROLLBACK_FAILED, wifi: WIFI_AP }),
     },
+  },
+};
+
+export const UpdateRollbackDismissError: Story = {
+  name: "ソフトウェア更新 / 通知を閉じられない（非 JSON 502）",
+  args: {
+    initialCategory: "update",
+    initialSystem: SYSTEM_ROLLBACK_FAILED,
+    failRollbackDismiss: true,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_ROLLBACK_FAILED, wifi: WIFI_AP }),
+    },
+  },
+  play: async () => {
+    const body = within(document.body);
+    const rollbackTitle = await body.findByText("前のバージョンに戻しました");
+    const alert = rollbackTitle.closest('[role="alert"], .nui-alert') as HTMLElement | null;
+    await expect(alert).not.toBeNull();
+    const dismiss = await within(alert!).findByRole("button", { name: "閉じる" });
+    await waitFor(() => expect(dismiss).toBeEnabled());
+    await userEvent.click(dismiss);
+    await expect(
+      await body.findByText("サーバーがエラーを返しました（HTTP 502）"),
+    ).toBeVisible();
   },
 };
 
