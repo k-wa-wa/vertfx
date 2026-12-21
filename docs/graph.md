@@ -185,7 +185,7 @@ AP 動作中（`/run/vertfx-wifi/ap-active` が存在するとき）および各
 
 ## システム更新・開発者設定・電源制御（HTTP API・WebSocket 通知）
 
-設定画面の「開発者設定」「ソフトウェア・アップデート」「電源を切る」から `src/system/` 経由で、開発者設定・SSH 制御・OS（toplevel）更新・ロールバック確認・電源オフを行う。設定は `/var/lib/vertfx/system-settings.json` 等に保存され、再起動後も残る。
+設定画面の「開発者設定」「ソフトウェア更新」「電源を切る」から `src/system/` 経由で、開発者設定・SSH 制御・OS（toplevel）更新・ロールバック確認・電源オフを行う。設定は `/var/lib/vertfx/system-settings.json` 等に保存され、再起動後も残る。
 
 | メソッド・パス | 役割 | 返すもの |
 | :-- | :-- | :-- |

@@ -103,6 +103,7 @@ sync.rs          AtomicF32（どの層からも使う下回り）
 - 新しいエフェクトは、回路を `crates/vertfx-dsp/src/circuits/` に、製品情報（名前・副題・ジャンル・表示設定・DK 法かどうか等）を `resources/gear/<モデル>/gear.toml` に置き、`src/nodes/`（`params.rs`・`impls.rs`・`catalog.rs`）に部品（`NodeDsp`）と `params_of`・`create` を足す。UI は `Product` と `ParamSpec` から描画とつまみを作るので、通常は Web 側を変えなくてよい（独自の筐体外観や回路図を足すときは `resources/gear/<モデル>/face.css` や `schematic.tsx` を置く）。
 - サーバーと UI の取り決め（状態・操作・計測値）を変えたら、`docs/graph.md` と `web/src/api.ts` を合わせて直す。
 - 画面の文言は `web/src/i18n/locales/ja.json` に置き、コードへ直接書かない（追加・変更時は `npm --prefix web run i18n:types` と `npm --prefix web run i18n:verify` を通す）。
+- 画面の文言（サーバーから画面に出すエラーや状態文を含む）は、です・ます調にする（下の「文書とコメントは、である・する調」とは対象が異なる）。原則は [Apple HIG の Writing](https://developer.apple.com/design/human-interface-guidelines/writing) と [NN/g のエラー文ガイドライン](https://www.nngroup.com/articles/error-message-guidelines/) に従う。
 - UI の動きは `@nuage/ui` に揃える。シートと進む・戻るは `--duration-nav` と `--ease-nav`、閉じる動きは `Presence` または `Modal` で `--duration-exit` と `--ease-exit` を使う。
   押すときは `--duration-press` と `--ease-snappy`、戻すときは `--duration-release` と `--ease-spring` を使う。JS も `usePrefersReducedMotion` に従う。
   LED・つまみの値・ケーブルに動きを足さず、メーターの追従は変えない。
