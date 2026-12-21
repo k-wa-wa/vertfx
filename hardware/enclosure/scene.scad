@@ -8,14 +8,17 @@ show("boards") boards();
 show("glass") glass();
 show("screen") screen();
 show("dispback") display_back();
-show("black") black_parts();
-show("metal") metal();
+show("black") { jacks(); black_parts(); }
+show("metal") { metal(); nuts(); }
 show("cooler") cooler();
 show("knobs") knobs();
 show("button") button_cap();
 show("pwrpin") power_pin();
-show("clampl") clamp(0);
-show("clampr") clamp(1);
+show("clampa") clamp(0, 0);
+show("clampb") clamp(0, 1);
+show("clampc") clamp(1, 0);
+show("clampd") clamp(1, 1);
+show("dsi") dsi_cable();
 show("usbcap") usb_cap();
 show("collar") pot_collar();
 show("shafts") shafts();

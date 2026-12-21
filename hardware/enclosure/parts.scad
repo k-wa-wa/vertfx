@@ -9,11 +9,24 @@ module boards() {
   translate([px(ps_w), py(0), ps_z]) linear_extrude(ps_t) offset(3) offset(-3) square([ps_w, ps_d]);
   box_ps(15, 15 + pi_w, 0, pi_d, pi_z, pi_top);
 }
-module glass() translate([disp_x, disp_y, case_h - wall - disp_edge]) cube([disp_w, disp_d, disp_edge]);
-module screen() translate([disp_x + (disp_w - view_w) / 2, disp_y + (disp_d - view_d) / 2, case_h - wall]) cube([view_w, view_d, 0.2]);
-module display_back() translate([disp_x + 18, disp_y + 14, case_h - wall - disp_t]) cube([disp_w - 36, disp_d - 28, disp_t - disp_edge]);
+disp_top = case_h - wall - disp_foam;
+module glass() translate([disp_x, disp_y, disp_top - disp_edge]) cube([disp_w, disp_d, disp_edge]);
+module screen() translate([disp_x + (disp_w - view_w) / 2, disp_y + (disp_d - view_d) / 2, disp_top]) cube([view_w, view_d, 0.2]);
+// 画面の裏: 部品は基板の全面にあるものとして扱う。四隅の柱と、右の短辺の DSI コネクタを足す
+module display_back() {
+  z = disp_top - disp_edge;
+  translate([disp_x + 1, disp_y + 1, z - disp_parts]) cube([disp_w - 2, disp_d - 2, disp_parts]);
+  for (i = [0, 1], j = [0, 1]) translate([post(i, j)[0], post(i, j)[1], z - post_h]) cylinder(d = post_d, h = post_h);
+}
+// 画面と Pi をつなぐ DSI ケーブル。幅は画面側 16、Pi 側 12。前後に 27mm ほど寄せる必要があり、曲げ方は仮
+module dsi_cable() {
+  z = disp_top - disp_edge - 1.5; yd = disp_y + disp_d / 2 + dsi_y; 
+  p = [[disp_x + disp_w - 1, yd, z, 16], [disp_x + disp_w + 5, yd, z, 16], [disp_x + disp_w + 9, yd + 1, ps_z - 4, 16],
+       [px(66), py(47.6), ps_z - 4, 12], [px(63.8), py(47.6), pi_top + 18, 12], [px(63.8), py(47.6), pi_top + 4, 12]];
+  for (i = [0:len(p) - 2]) hull() for (q = [p[i], p[i + 1]]) translate([q[0], q[1], q[2]]) cube([0.4, q[3], 0.4], center = true);
+}
+module jacks() for (x = jack_x) box_ps(x - 9.1, x + 9.1, 32.5, 59, ps_z - jack_low, ps_z);
 module black_parts() {
-  for (x = jack_x) box_ps(x - 9.1, x + 9.1, 32.5, 59, ps_z - jack_low, ps_z);
   for (y = midi_y) difference() {
     box_ps(0, 13.4, y - 10.6, y + 10.6, ps_z - 21, ps_z);
     translate([px(5), py(y), ps_z - midi_drop]) rotate([0, 90, 0]) difference() { cylinder(d = 15, h = 9); cylinder(d = 9, h = 9); }
@@ -23,9 +36,11 @@ module black_parts() {
   at_ps(button_x, button_y, ps_top) cylinder(d = 3.2, h = button_top);
   for (y = pot_y) at_ps(pot_x, y, ps_top) translate([-6.6, -6, 0]) cube([13.2, 15.5, pot_body]);
 }
+// ジャックのナット。本体をかぶせた後に付ける
+module nuts() for (x = jack_x) at_ps(x, 62.4, ps_z - jack_drop) rotate([-90, 0, 0]) difference() { cylinder(d = 14, h = 1.9, $fn = 6); translate([0, 0, -1]) cylinder(d = 11, h = 4); }
 module metal() {
   for (x = jack_x) at_ps(x, 59, ps_z - jack_drop) rotate([-90, 0, 0]) difference() {
-    union() { cylinder(d = 11, h = 5.3); translate([0, 0, 3.4]) cylinder(d = 14, h = 1.9, $fn = 6); }
+    cylinder(d = 11, h = 5.3);
     cylinder(d = 6.4, h = 9);
   }
   box_ps(81.8, 103.2, 37.9, 53.8, pi_top - 1, pi_top + 13.5);          // LAN
@@ -36,7 +51,9 @@ module metal() {
 }
 // 公式クーラー。土台は Pi の SoC の上に載る
 module cooler() translate([px(15 + 61.5 + 2.7), py(6.7), pi_top + cooler_z]) {
-  translate([6.5, 0, 0]) cube([50.5, 40, 1.5]);
+  // 土台は、DSI の端子をよけて角が斜めに落ちている（公式図面）
+  linear_extrude(1.5) polygon([[0, 0.2], [57.2, 0.2], [57.2, 40], [27.5, 40], [18.2, 31.2], [0, 31.2]]);
+  for (p = [[2.7, 2.8], [60.7, 39.8]]) translate([p[0], p[1], 0]) cylinder(d = 6, h = 10.4, $fn = 6);  // ばね付きのピン
   for (i = [0:5]) translate([38.5 + i * 3.4, 0, 0]) cube([1.5, 40, cooler_h]);
   difference() { translate([6.6, 0.8, 1.5]) cube([30, 30, cooler_h - 1.5]); translate([21.6, 15.8, 4]) cylinder(d = 23, h = 9); }
   translate([21.6, 15.8, 1.5]) cylinder(d = 10, h = cooler_h - 2.5);
@@ -58,18 +75,22 @@ module knobs() {
 module path(p, d) for (i = [0:len(p) - 2]) hull() { translate(p[i]) sphere(d = d, $fn = 14); translate(p[i + 1]) sphere(d = d, $fn = 14); }
 module usb_cable() {
   z = pi_top + 12;
-  translate([px(103.7) - 14, py(20), z - 4]) cube([14, 14, 8]);
-  path([[px(103.7) - 8, py(34), z], [px(103.7) - 14, py(44), z - 3], [usb_notch_x + 4, case_d - 20, 9], [usb_notch_x, case_d - 12, wall + 2.6], [usb_notch_x, case_d + 8, wall + 2.6], [usb_notch_x - 8, case_d + 16, 0], [-14, case_d + 16, -2], [-22, case_d, -6], [-22, -30, -10], [-4, -42, -14]], 4);
+  translate([px(103.7) - 14, py(20), z - 4]) cube([13.99, 14, 8]);
+  path([[px(103.7) - 8, py(34), z], [px(103.7) - 14, py(40), z - 3], [usb_notch_x, case_d - 24, 9], [usb_notch_x, case_d - 12, wall + 2.6], [usb_notch_x, case_d + 8, wall + 2.6], [usb_notch_x - 8, case_d + 16, 0], [-10, case_d + 14, 4], [-12, case_d, 4], [-12, -30, 4], [6, -40, 4]], 4);
+}
+module power_plug() translate([px(26.35) - 5.5, case_d - 4, 7]) cube([11, 22, 6]);
+module jack_plugs() {
+  z = ps_z - jack_drop;
+  translate([px(jack_x[0]) - 8, case_d + 2.5, z - 7]) cube([30, 14, 14]);
+  translate([px(jack_x[1]) - 22, case_d + 2.5, z - 7]) cube([30, 14, 14]);
 }
 module plugs() {
   z = ps_z - jack_drop;
-  // 6.35mm の L 字プラグ
-  translate([px(jack_x[0]) - 8, case_d + 2.5, z - 7]) cube([30, 14, 14]);
-  translate([px(jack_x[1]) - 22, case_d + 2.5, z - 7]) cube([30, 14, 14]);
+  jack_plugs();
   path([[px(jack_x[0]) + 20, case_d + 9.5, z], [case_w + 20, case_d + 8, z - 4], [case_w + 38, 58, z - 4], [case_w + 38, 22, z - 2]], 5);
   path([[px(jack_x[1]) - 20, case_d + 9.5, z], [130, case_d + 16, z], [120, case_d + 60, 0]], 5);
   // 電源
-  translate([px(26.35) - 5.5, case_d - 4, 7]) cube([11, 22, 6]);
+  power_plug();
   path([[px(26.35), case_d + 18, 10], [px(26.35) + 4, case_d + 60, 0]], 4);
 }
 // MIDI の L 字プラグ。奥まで挿した位置に置く（曲がりから先の形は仮）
