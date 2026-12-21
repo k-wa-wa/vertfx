@@ -9,18 +9,24 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use super::{
-    PendingUpdate, RollbackInfo, SystemConfig, UpdatePhaseState, UpdateStatus, is_sshd_active,
-    is_valid_commit, is_valid_store_path, is_valid_system_store_path, read_current_commit,
-    unix_now, write_atomic_bytes, write_update_status,
+    PendingUpdate, PoweroffPhaseState, RollbackInfo, SystemConfig, UpdatePhaseState, UpdateStatus,
+    is_sshd_active, is_valid_commit, is_valid_store_path, is_valid_system_store_path,
+    read_current_commit, unix_now, write_atomic_bytes, write_poweroff_status, write_update_status,
 };
 
 const SYSTEM_PROFILE: &str = "/nix/var/nix/profiles/system";
+const POWEROFF_WAIT_DURATION: Duration = Duration::from_millis(800);
 
 #[derive(Deserialize)]
 struct UpdateRequestFile {
     channel: String,
     commit: String,
     toplevel: String,
+}
+
+#[derive(Deserialize)]
+struct PoweroffRequestFile {
+    requested_at: u64,
 }
 
 /// `/var/lib/vertfx/ssh-state/enabled` を読み、`sshd.service` を起動または停止する。
@@ -55,6 +61,89 @@ pub fn run_ssh_sync(cfg: &SystemConfig) -> Result<()> {
         &status_body,
         0o644,
     );
+    Ok(())
+}
+
+/// 電源オフ要求を受け取り、状態書き出し・`sync`・短時間待機の後に `systemctl poweroff` を実行する。
+pub fn run_poweroff(cfg: &SystemConfig) -> Result<()> {
+    run_poweroff_with(
+        cfg,
+        || {
+            run_sync();
+            std::thread::sleep(POWEROFF_WAIT_DURATION);
+        },
+        || run_cmd("systemctl", &["poweroff"]),
+    )
+}
+
+pub(crate) fn run_poweroff_with<W, P>(
+    cfg: &SystemConfig,
+    before_poweroff: W,
+    exec_poweroff: P,
+) -> Result<()>
+where
+    W: FnOnce(),
+    P: FnOnce() -> Result<()>,
+{
+    let req_path = cfg.poweroff_request_path();
+    if !req_path.exists() {
+        return Ok(());
+    }
+
+    let raw = match fs::read(&req_path) {
+        Ok(b) => b,
+        Err(e) => {
+            tracing::error!("電源オフ要求を読めない ({}): {e:#}", req_path.display());
+            let _ = fs::remove_file(&req_path);
+            let _ = write_poweroff_status(cfg, PoweroffPhaseState::Idle);
+            return Err(e).with_context(|| format!("{} を読めない", req_path.display()));
+        }
+    };
+
+    let req: PoweroffRequestFile = match serde_json::from_slice(&raw) {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::error!("電源オフ要求 JSON の解析に失敗した: {e:#}");
+            let _ = fs::remove_file(&req_path);
+            let _ = write_poweroff_status(cfg, PoweroffPhaseState::Idle);
+            return Err(e).context("電源オフ要求 JSON の解析に失敗した");
+        }
+    };
+
+    if req.requested_at == 0 {
+        tracing::error!("電源オフ要求の requested_at が不正である");
+        let _ = fs::remove_file(&req_path);
+        let _ = write_poweroff_status(cfg, PoweroffPhaseState::Idle);
+        bail!("電源オフ要求の requested_at が不正である");
+    }
+
+    if let Err(e) = write_poweroff_status(cfg, PoweroffPhaseState::ShuttingDown) {
+        tracing::error!("終了状態の書き出しに失敗した: {e:#}");
+        let _ = fs::remove_file(&req_path);
+        let _ = write_poweroff_status(cfg, PoweroffPhaseState::Idle);
+        return Err(e).context("終了状態の書き出しに失敗した");
+    }
+
+    // 再起動後の再実行を防ぐため、状態書き出し直後に要求ファイルを削除する
+    if let Err(e) = fs::remove_file(&req_path) {
+        tracing::error!(
+            "電源オフ要求ファイルの削除に失敗した ({}): {e:#}",
+            req_path.display()
+        );
+        let _ = write_poweroff_status(cfg, PoweroffPhaseState::Idle);
+        return Err(e).with_context(|| format!("{} の削除に失敗した", req_path.display()));
+    }
+
+    before_poweroff();
+
+    if let Err(e) = exec_poweroff() {
+        tracing::error!("電源オフの実行に失敗した: {e:#}");
+        if let Err(reset_err) = write_poweroff_status(cfg, PoweroffPhaseState::Idle) {
+            tracing::warn!("終了状態の復帰に失敗した: {reset_err:#}");
+        }
+        return Err(e);
+    }
+
     Ok(())
 }
 
@@ -553,8 +642,20 @@ fn run_cmd_path(bin: &Path, args: &[&str]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::write_updating_marker;
+    use super::{run_poweroff_with, write_updating_marker};
+    use crate::system::{PoweroffPhaseState, SystemConfig, write_atomic_bytes};
+    use anyhow::bail;
     use std::fs;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    fn test_cfg(base: &Path) -> SystemConfig {
+        let mut cfg = SystemConfig::from_env(None);
+        cfg.state_dir = base.join("state");
+        cfg.run_dir = base.join("run");
+        cfg.poweroff_enabled = true;
+        cfg
+    }
 
     #[test]
     fn updating_marker_creates_parent_and_file() {
@@ -566,6 +667,122 @@ mod tests {
         let marker = run_dir.join("updating");
         assert!(marker.is_file());
         assert_eq!(fs::read_to_string(&marker).unwrap(), "1\n");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn poweroff_noop_when_request_missing() {
+        let base = std::env::temp_dir().join(format!("vertfx-ops-pwr-noop-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let cfg = test_cfg(&base);
+
+        let called = AtomicBool::new(false);
+        run_poweroff_with(
+            &cfg,
+            || {},
+            || {
+                called.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(!called.load(Ordering::SeqCst));
+        assert!(!cfg.poweroff_status_path().exists());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn poweroff_rejects_invalid_request_deletes_file_and_resets_status() {
+        let base = std::env::temp_dir().join(format!("vertfx-ops-pwr-bad-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let cfg = test_cfg(&base);
+
+        write_atomic_bytes(
+            &cfg.state_dir,
+            &cfg.poweroff_request_path(),
+            b"{invalid",
+            0o644,
+        )
+        .unwrap();
+        let called = AtomicBool::new(false);
+        let err = run_poweroff_with(
+            &cfg,
+            || {},
+            || {
+                called.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert!(!called.load(Ordering::SeqCst));
+        assert!(!cfg.poweroff_request_path().exists());
+        let status = fs::read_to_string(cfg.poweroff_status_path()).unwrap();
+        assert!(status.contains("\"idle\""), "{err:#}: {status}");
+
+        // requested_at == 0 も拒否して削除する
+        write_atomic_bytes(
+            &cfg.state_dir,
+            &cfg.poweroff_request_path(),
+            br#"{"requested_at":0}"#,
+            0o644,
+        )
+        .unwrap();
+        assert!(run_poweroff_with(&cfg, || {}, || Ok(())).is_err());
+        assert!(!cfg.poweroff_request_path().exists());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn poweroff_writes_shutting_down_removes_request_and_reverts_on_failure() {
+        let base = std::env::temp_dir().join(format!("vertfx-ops-pwr-run-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let cfg = test_cfg(&base);
+
+        write_atomic_bytes(
+            &cfg.state_dir,
+            &cfg.poweroff_request_path(),
+            br#"{"requested_at":12345}"#,
+            0o644,
+        )
+        .unwrap();
+
+        let waited = AtomicBool::new(false);
+        run_poweroff_with(
+            &cfg,
+            || {
+                // 待機時点で要求ファイルは消えており、shutting_down が書かれていること
+                assert!(!cfg.poweroff_request_path().exists());
+                let st = fs::read_to_string(cfg.poweroff_status_path()).unwrap();
+                assert!(st.contains("\"shutting_down\""), "{st}");
+                waited.store(true, Ordering::SeqCst);
+            },
+            || Ok(()),
+        )
+        .unwrap();
+        assert!(waited.load(Ordering::SeqCst));
+        let st = fs::read_to_string(cfg.poweroff_status_path()).unwrap();
+        assert!(st.contains("\"shutting_down\""), "{st}");
+
+        // 実行失敗時は idle に戻す
+        write_atomic_bytes(
+            &cfg.state_dir,
+            &cfg.poweroff_request_path(),
+            br#"{"requested_at":12346}"#,
+            0o644,
+        )
+        .unwrap();
+        let err = run_poweroff_with(&cfg, || {}, || bail!("systemctl failed")).unwrap_err();
+        assert!(format!("{err:#}").contains("systemctl failed"));
+        assert!(!cfg.poweroff_request_path().exists());
+        let reverted: serde_json::Value =
+            serde_json::from_slice(&fs::read(cfg.poweroff_status_path()).unwrap()).unwrap();
+        assert_eq!(
+            reverted["state"],
+            serde_json::to_value(PoweroffPhaseState::Idle).unwrap()
+        );
 
         let _ = fs::remove_dir_all(&base);
     }

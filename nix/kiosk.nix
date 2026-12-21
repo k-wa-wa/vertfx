@@ -417,7 +417,7 @@ let
             }
 
             function recoverFromFailedLoad(reason) {
-              if (sawAppMessageInLoad) return;
+              if (sawAppMessageInLoad || phase === "shutting_down") return;
               clearTimeout(loadGuardTimer);
               loadGuardTimer = null;
               loadAttempts += 1;
@@ -498,7 +498,16 @@ let
                 loadGuardTimer = null;
               }
 
-              if (data.status === "ready") {
+              if (data.status === "shutting_down") {
+                phase = "shutting_down";
+                if (probeTimer !== null) {
+                  clearTimeout(probeTimer);
+                  probeTimer = null;
+                }
+                setSplash(true, "終了中…", "shutting_down");
+              } else if (phase === "shutting_down") {
+                return;
+              } else if (data.status === "ready") {
                 appReadyOnce = true;
                 phase = "ready";
                 setSplash(false, "", "ready");

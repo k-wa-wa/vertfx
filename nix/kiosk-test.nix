@@ -453,6 +453,26 @@ pkgs.testers.runNixOSTest {
     resumed_dot = cdp_eval("http://localhost:8787/", "Boolean(document.querySelector('.dot.on'))")
     assert resumed_dot is True, "UI did not reconnect cleanly"
 
+    # 3-b. shutting_down 通知を受けたあとは「終了中…」を出し続け、接続切れや reconnecting 通知でも戻らないことを確かめる
+    cdp_eval(
+        "http://localhost:8787/",
+        "window.parent.postMessage({ type: 'vertfx-kiosk', status: 'shutting_down' }, '*')",
+    )
+    shut_info = wait_splash_state("shutting_down", False)
+    assert shut_info["text"] == "終了中…", f"unexpected shutting_down text: {shut_info}"
+    assert shut_info["bg"] == "rgb(0, 0, 0)", f"unexpected shutting_down bg: {shut_info}"
+
+    cdp_eval(
+        "http://localhost:8787/",
+        "window.parent.postMessage({ type: 'vertfx-kiosk', status: 'reconnecting' }, '*')",
+    )
+    pi.succeed("systemctl stop vertfx.service")
+    time.sleep(1.0)
+    still_shut = wait_splash_state("shutting_down", False)
+    assert still_shut["text"] == "終了中…", f"shutting_down reverted after stop: {still_shut}"
+    pi.succeed("systemctl start vertfx.service")
+    pi.wait_for_open_port(8787)
+
     # Plymouth・カーネル引数・カーソル設定を確かめる
     kernel_cmdline = pi.succeed("cat /proc/cmdline")
     for param in ("quiet", "splash", "vt.global_cursor_default=0"):

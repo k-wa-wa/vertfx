@@ -1,5 +1,7 @@
 import {
+  Alert,
   BackButton,
+  Button,
   Chip,
   IconButton,
   ListItem,
@@ -9,12 +11,19 @@ import {
   Modal,
   Page,
   SplitView,
+  Stack,
   useIsExiting,
   useIsWide,
 } from "@nuage/ui";
 import { Check, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { fetchSystemState, fetchWifiState, type SystemState, type WifiState } from "./api";
+import {
+  fetchSystemState,
+  fetchWifiState,
+  requestPoweroff,
+  type SystemState,
+  type WifiState,
+} from "./api";
 import { DeveloperSettings } from "./DeveloperSettings";
 import {
   UpdateSettings,
@@ -101,6 +110,9 @@ export function SettingsModal({
   const [wifi, setWifi] = useState<WifiState | null>(null);
   const [wifiLoading, setWifiLoading] = useState(true);
   const [wifiError, setWifiError] = useState<string | null>(null);
+  const [poweroffOpen, setPoweroffOpen] = useState(false);
+  const [poweroffBusy, setPoweroffBusy] = useState(false);
+  const [poweroffError, setPoweroffError] = useState<string | null>(null);
 
   const loadSystem = useCallback(() => {
     setSystemError(null);
@@ -136,27 +148,12 @@ export function SettingsModal({
     void reloadWifi();
   }, [loadSystem, reloadWifi]);
 
-  const updatePhase = system?.update.status.state ?? "idle";
-  const isUpdating = updatePhase === "running" || updatePhase === "rebooting";
-
-  // 更新の実行中・再起動待ちのあいだは定期的に進み具合を取る
-  useEffect(() => {
-    if (!isUpdating) return;
-    const id = window.setInterval(() => {
-      fetchSystemState()
-        .then(onSystemChange)
-        .catch(() => {
-          // 再起動中は一時的に通信が切れるので次の接続回復を待つ
-        });
-    }, 600);
-    return () => clearInterval(id);
-  }, [isUpdating, onSystemChange]);
-
-  // スマホ・キオスク全画面表示時の Escape キー処理（elevated な確認モーダルがあるときは閉じない）
+  // スマホ・キオスク全画面表示時の Escape キー処理（全画面ロックや elevated な確認モーダルがあるときは閉じない）
   useEffect(() => {
     if (isWide || exiting) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector('[data-system-overlay="true"]')) return;
       if (document.querySelector('[data-elevated="true"]:not([data-state="exiting"])')) return;
       e.preventDefault();
       onClose();
@@ -168,6 +165,11 @@ export function SettingsModal({
   const audioSummary = summarizeAudio(bufferSize);
   const wifiSummary = summarizeWifi(wifi, wifiLoading, wifiError);
   const commitSummary = system ? shortCommit(system.current_commit) : undefined;
+  const poweroffAvailable = Boolean(system?.poweroff.available);
+  const poweroffSubtitle =
+    system && !system.poweroff.available
+      ? (system.poweroff.unavailable_reason ?? "この環境では利用できない")
+      : undefined;
   const hasRollback = Boolean(system?.update.rollback);
   const hasUpdate = isSystemUpdateAvailable(system);
   const updateChip = hasRollback ? (
@@ -175,6 +177,68 @@ export function SettingsModal({
   ) : hasUpdate ? (
     <Chip tone="accent">更新あり</Chip>
   ) : undefined;
+
+  const handlePoweroff = async () => {
+    if (poweroffBusy || !poweroffAvailable) return;
+    setPoweroffBusy(true);
+    setPoweroffError(null);
+    try {
+      const res = await requestPoweroff();
+      onSystemChange(res.system);
+      setPoweroffOpen(false);
+    } catch (e) {
+      setPoweroffError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPoweroffBusy(false);
+    }
+  };
+
+  const openPoweroffConfirm = () => {
+    setPoweroffError(null);
+    setPoweroffOpen(true);
+  };
+
+  const poweroffModal = (
+    <Modal
+      open={poweroffOpen && !exiting}
+      onClose={() => setPoweroffOpen(false)}
+      title="電源を切る？"
+      size="sm"
+      elevated
+      closeDisabled={poweroffBusy}
+      footer={
+        <>
+          <Button
+            variant="secondary"
+            disabled={poweroffBusy}
+            onClick={() => setPoweroffOpen(false)}
+          >
+            キャンセル
+          </Button>
+          <Button
+            variant="danger"
+            loading={poweroffBusy}
+            disabled={!poweroffAvailable}
+            onClick={() => void handlePoweroff()}
+          >
+            電源を切る
+          </Button>
+        </>
+      }
+    >
+      <Stack gap="sm">
+        <p className="settings-confirm-text">
+          本体の電源を切る。再び使うときは電源を入れ直す必要がある。
+        </p>
+        {system && !system.poweroff.available && (
+          <Alert tone="warn">
+            {system.poweroff.unavailable_reason ?? "この環境では電源を切れない"}
+          </Alert>
+        )}
+        {poweroffError && <Alert tone="warn">{poweroffError}</Alert>}
+      </Stack>
+    </Modal>
+  );
 
   const hasPreset = BUFFER_SIZES.some((o) => o.value === bufferSize);
 
@@ -313,6 +377,12 @@ export function SettingsModal({
                       setMobileShowDetail(true);
                     }}
                   />
+                  <ListItem
+                    title="電源を切る"
+                    subtitle={poweroffSubtitle}
+                    disabled={!system}
+                    onClick={openPoweroffConfirm}
+                  />
                 </ListSection>
               </div>
             </Page>
@@ -334,6 +404,7 @@ export function SettingsModal({
             </Page>
           ) : null}
         />
+        {poweroffModal}
       </div>
     );
   }
@@ -385,6 +456,12 @@ export function SettingsModal({
                     setMobileShowDetail(true);
                   }}
                 />
+                <ListItem
+                  title="電源を切る"
+                  subtitle={poweroffSubtitle}
+                  disabled={!system}
+                  onClick={openPoweroffConfirm}
+                />
               </ListSection>
             </div>
           }
@@ -395,6 +472,7 @@ export function SettingsModal({
           }
         />
       </div>
+      {poweroffModal}
     </Modal>
   );
 }

@@ -247,6 +247,11 @@ export const SYSTEM_LATEST: SystemState = {
     },
     rollback: null,
   },
+  poweroff: {
+    available: true,
+    unavailable_reason: null,
+    state: "idle",
+  },
 };
 
 export const SYSTEM_UPDATE_AVAILABLE: SystemState = {
@@ -325,6 +330,24 @@ export const SYSTEM_SSH_UNAVAILABLE: SystemState = {
     available: false,
     unavailable_reason: "この環境（開発モード）では SSH 設定を操作できない",
     active: false,
+  },
+};
+
+export const SYSTEM_POWEROFF_UNAVAILABLE: SystemState = {
+  ...SYSTEM_LATEST,
+  poweroff: {
+    available: false,
+    unavailable_reason: "Raspberry Pi 5（NixOS）実機環境でのみ電源を切れる",
+    state: "idle",
+  },
+};
+
+export const SYSTEM_SHUTTING_DOWN: SystemState = {
+  ...SYSTEM_LATEST,
+  poweroff: {
+    available: true,
+    unavailable_reason: null,
+    state: "shutting_down",
   },
 };
 

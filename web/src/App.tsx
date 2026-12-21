@@ -56,6 +56,7 @@ import {
 import { LOOPS, SwitcherNode, type SwitcherData } from "./SwitcherNode";
 import { TopBar } from "./TopBar";
 import { SettingsModal, type SettingsCategory } from "./SettingsModal";
+import { SystemOverlay, resolveSystemOverlayMode } from "./SystemOverlay";
 import {
   createTapDebug,
   hasDebugQueryParam,
@@ -1006,9 +1007,15 @@ function AppContent() {
   const [systemState, setSystemState] = useState<SystemState | null>(null);
   const [connected, setConnected] = useState(false);
   const [synced, setSynced] = useState(false);
+  const [shuttingDown, setShuttingDown] = useState(false);
   const [stats, setStats] = useState<PlayerStats | null>(null);
   const [listeningOutId, setListeningOutId] = useState<string | null>(null);
   const [bufferMs, setBufferMs] = useState(150);
+
+  const applySystemState = useCallback((next: SystemState) => {
+    setSystemState(next);
+    setShuttingDown(next.poweroff.state === "shutting_down");
+  }, []);
 
   const conn = useRef<Connection | null>(null);
   const readyOnceRef = useRef(false);
@@ -1065,7 +1072,7 @@ function AppContent() {
         });
       },
       onStatus: setStatus,
-      onSystem: setSystemState,
+      onSystem: applySystemState,
       onAudio: (buf) => player.current.push(buf, headerBytesRef.current),
       onError: showError,
       onConnection: (isConnected) => {
@@ -1073,7 +1080,7 @@ function AppContent() {
         if (!isConnected) {
           setSynced(false);
         } else {
-          fetchSystemState().then(setSystemState).catch(() => {});
+          fetchSystemState().then(applySystemState).catch(() => {});
         }
       },
     });
@@ -1089,7 +1096,23 @@ function AppContent() {
       tapDebugRef.current = null;
       c.close();
     };
-  }, [showError]);
+  }, [showError, applySystemState]);
+
+  const updatePhase = systemState?.update.status.state ?? "idle";
+  const isUpdating = updatePhase === "running" || updatePhase === "rebooting";
+
+  // 更新中・終了中のあいだは定期的にシステム状態を取得し、設定画面を閉じても進捗とロックに追従させる
+  useEffect(() => {
+    if (!isUpdating && !shuttingDown) return;
+    const id = window.setInterval(() => {
+      fetchSystemState()
+        .then(applySystemState)
+        .catch(() => {
+          // 再起動中や電源オフ中の一時的な通信切断は無視し、次の応答を待つ
+        });
+    }, 600);
+    return () => clearInterval(id);
+  }, [isUpdating, shuttingDown, applySystemState]);
 
   useEffect(() => {
     tapDebugRef.current?.setEnabled(Boolean(systemState?.developer.metrics) || hasDebugQueryParam());
@@ -1106,13 +1129,17 @@ function AppContent() {
 
   useEffect(() => {
     if (!isKiosk) return;
+    if (shuttingDown) {
+      window.parent.postMessage({ type: "vertfx-kiosk", status: "shutting_down" }, "*");
+      return;
+    }
     if (connected && synced && state && graph) {
       readyOnceRef.current = true;
       window.parent.postMessage({ type: "vertfx-kiosk", status: "ready" }, "*");
     } else if (!connected && readyOnceRef.current) {
       window.parent.postMessage({ type: "vertfx-kiosk", status: "reconnecting" }, "*");
     }
-  }, [isKiosk, connected, synced, state, graph]);
+  }, [isKiosk, shuttingDown, connected, synced, state, graph]);
 
   const send = useCallback((cmd: Parameters<Connection["send"]>[0]) => {
     conn.current?.send(cmd);
@@ -1212,40 +1239,41 @@ function AppContent() {
     player.current.setTarget(ms);
   }, []);
 
-  if (!state || !graph) {
-    return (
-      <div className="nui-app" data-theme="dark">
-        <LoadingState
-          fill
-          message={connected ? "読み込み中…" : "サーバーに接続しています…"}
-        />
-      </div>
-    );
-  }
+  const systemLocked = resolveSystemOverlayMode(systemState, shuttingDown) !== null;
 
   return (
     <div className="nui-app" data-theme="dark">
-      <ReactFlowProvider>
-        <FlowWorkspace
-          isKiosk={isKiosk}
-          state={state}
-          graph={graph}
-          status={status}
-          system={systemState}
-          connected={connected}
-          listeningOutId={listeningOutId}
-          bufferMs={bufferMs}
-          stats={stats}
-          draggingNodeIdsRef={draggingNodeIdsRef}
-          onSend={send}
-          onSystemChange={setSystemState}
-          onChangeParam={handleChangeParam}
-          onDraggingParam={handleDraggingParam}
-          onApplyPreset={handleApplyPreset}
-          onListenOutput={(id) => void toggleListenOutput(id)}
-          onChangeBufferMs={handleChangeBufferMs}
-        />
-      </ReactFlowProvider>
+      <div className="app-shell" inert={systemLocked || undefined}>
+        {!state || !graph ? (
+          <LoadingState
+            fill
+            message={connected ? "読み込み中…" : "サーバーに接続しています…"}
+          />
+        ) : (
+          <ReactFlowProvider>
+            <FlowWorkspace
+              isKiosk={isKiosk}
+              state={state}
+              graph={graph}
+              status={status}
+              system={systemState}
+              connected={connected}
+              listeningOutId={listeningOutId}
+              bufferMs={bufferMs}
+              stats={stats}
+              draggingNodeIdsRef={draggingNodeIdsRef}
+              onSend={send}
+              onSystemChange={applySystemState}
+              onChangeParam={handleChangeParam}
+              onDraggingParam={handleDraggingParam}
+              onApplyPreset={handleApplyPreset}
+              onListenOutput={(id) => void toggleListenOutput(id)}
+              onChangeBufferMs={handleChangeBufferMs}
+            />
+          </ReactFlowProvider>
+        )}
+      </div>
+      <SystemOverlay system={systemState} shuttingDown={shuttingDown} />
     </div>
   );
 }

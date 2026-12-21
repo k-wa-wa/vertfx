@@ -232,12 +232,21 @@ export interface UpdateState {
   rollback?: RollbackInfo | null;
 }
 
+export type PoweroffPhaseState = "idle" | "shutting_down";
+
+export interface PoweroffState {
+  available: boolean;
+  unavailable_reason?: string | null;
+  state: PoweroffPhaseState;
+}
+
 export interface SystemState {
   current_commit: string;
   current_toplevel?: string | null;
   developer: DeveloperSettings;
   ssh: SshState;
   update: UpdateState;
+  poweroff: PoweroffState;
 }
 
 export type WifiMode = "ap" | "client" | "disconnected" | "unavailable";
@@ -387,6 +396,12 @@ export async function applySystemUpdate(req: {
 export async function dismissSystemRollback(): Promise<{ ok: boolean; system: SystemState }> {
   return readJsonOrThrow<{ ok: boolean; system: SystemState }>(
     await fetch("/api/system/rollback/dismiss", { method: "POST" }),
+  );
+}
+
+export async function requestPoweroff(): Promise<{ ok: boolean; system: SystemState }> {
+  return readJsonOrThrow<{ ok: boolean; system: SystemState }>(
+    await fetch("/api/system/poweroff", { method: "POST" }),
   );
 }
 

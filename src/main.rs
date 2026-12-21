@@ -98,6 +98,9 @@ enum Cmd {
     /// 開発者モードの SSH 設定を sshd.service へ反映する（systemd 用）
     #[command(hide = true)]
     SystemSshSync,
+    /// 終了要求を処理し、状態を書き出してから電源を切る（systemd 用）
+    #[command(hide = true)]
+    SystemPoweroff,
     /// OTA 更新要求を処理し、新しい世代へ切り替えて再起動する（systemd 用）
     #[command(hide = true)]
     OtaApply,
@@ -174,6 +177,7 @@ fn main() -> Result<()> {
             poll_interval: Duration::from_secs(poll_secs.max(1)),
         }),
         Cmd::SystemSshSync => ops::run_ssh_sync(&SystemConfig::from_env(None)),
+        Cmd::SystemPoweroff => ops::run_poweroff(&SystemConfig::from_env(None)),
         Cmd::OtaApply => ops::run_ota_apply(&SystemConfig::from_env(None)),
         Cmd::OtaBootGuard => ops::run_ota_boot_guard(&SystemConfig::from_env(None)),
         Cmd::Catalog { irs } => {

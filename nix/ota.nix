@@ -82,6 +82,8 @@ in
       "d /var/lib/vertfx/ota 0755 vertfx vertfx -"
       "d /var/lib/vertfx/ssh-state 0755 vertfx vertfx -"
       "d /var/lib/vertfx/update-request 0755 vertfx vertfx -"
+      "d /var/lib/vertfx/poweroff-request 0755 vertfx vertfx -"
+      "r! /var/lib/vertfx/poweroff-request/request.json - - - - -"
       "d /var/lib/vertfx-ota 0700 root root -"
       "d /run/vertfx-system 0755 root root -"
     ];
@@ -98,6 +100,7 @@ in
         VERTFX_RELEASE_API_URL = cfg.releaseApiUrl;
         VERTFX_OTA_ENABLED = "1";
         VERTFX_SSH_CONTROL_ENABLED = "1";
+        VERTFX_POWEROFF_ENABLED = "1";
       };
     };
 
@@ -139,6 +142,36 @@ in
       pathConfig = {
         PathChanged = "/var/lib/vertfx/update-request";
         Unit = "vertfx-update.service";
+      };
+    };
+
+    # UI からの終了要求を受けて状態書き出し・sync・電源オフを行う
+    systemd.paths.vertfx-poweroff = {
+      description = "Watch vertfx poweroff request";
+      wantedBy = [ "multi-user.target" ];
+      pathConfig = {
+        PathChanged = "/var/lib/vertfx/poweroff-request";
+        Unit = "vertfx-poweroff.service";
+      };
+    };
+
+    systemd.services.vertfx-poweroff = {
+      description = "Power off vertfx system";
+      after = [
+        "local-fs.target"
+        "systemd-tmpfiles-setup.service"
+      ];
+      path = [
+        pkgs.systemd
+        pkgs.coreutils
+      ];
+      environment = {
+        VERTFX_STATE_DIR = "/var/lib/vertfx";
+        VERTFX_SYSTEM_RUN_DIR = "/run/vertfx-system";
+      };
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${vertfx}/bin/vertfx system-poweroff";
       };
     };
 

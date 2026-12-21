@@ -73,6 +73,7 @@
 .inspector,
 .settings-overlay,
 .settings-split,
+.system-overlay,
 .gear-browser-body,
 .gear-showcase,
 .gear-floor-corner,
@@ -2419,6 +2420,88 @@
 
 .settings-check-icon {
   color: var(--accent);
+}
+
+.settings-confirm-text {
+  margin: 0;
+}
+
+.app-shell {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* ---------------------------------------------------------------- システム全画面ロック */
+.system-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6);
+  background: rgba(0, 0, 0, 0.78);
+  backdrop-filter: blur(4px);
+  outline: none;
+  touch-action: none;
+}
+
+.system-overlay[data-mode="shutting_down"] {
+  background: rgba(0, 0, 0, 0.92);
+}
+
+.system-overlay[data-state="open"] {
+  animation: nui-fade-in var(--duration-nav) var(--ease-nav);
+}
+
+.system-overlay[data-state="open"] .system-overlay-card {
+  animation: nui-pop-in var(--duration-release) var(--ease-spring);
+}
+
+.system-overlay[data-state="exiting"] {
+  animation: nui-fade-out var(--duration-exit) var(--ease-exit) forwards;
+  pointer-events: none;
+}
+
+.system-overlay-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  width: min(360px, 100%);
+  padding: var(--space-6);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  box-shadow: var(--shadow-pop);
+  text-align: center;
+}
+
+.system-overlay-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg);
+}
+
+.system-overlay[data-mode="shutting_down"] .system-overlay-icon {
+  color: var(--muted);
+}
+
+.system-overlay-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.system-overlay-message {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  line-height: 1.5;
 }
 
 .wifi-url-link {

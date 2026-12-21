@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import type { Connection, Graph, ServerState, Status, SystemState } from "../api";
 import { FlowWorkspace, type WorkspaceProps } from "../App";
+import { resolveSystemOverlayMode, SystemOverlay } from "../SystemOverlay";
 import {
   GRAPH_PARALLEL_SWITCHER,
   GRAPH_SERIAL,
@@ -15,6 +16,9 @@ import {
   STATUS_NORMAL,
   STATUS_WARN,
   SYSTEM_LATEST,
+  SYSTEM_REBOOTING,
+  SYSTEM_RUNNING,
+  SYSTEM_SHUTTING_DOWN,
 } from "../mocks/fixtures";
 
 const noop = () => {};
@@ -44,6 +48,14 @@ function WorkspaceHarness({
   const [listening, setListening] = useState(listeningOutId);
   const draggingNodeIdsRef = useRef<Set<string>>(new Set());
   const [system, setSystem] = useState<SystemState | null>(initialSystem);
+  const [shuttingDown, setShuttingDown] = useState(
+    initialSystem.poweroff.state === "shutting_down",
+  );
+
+  const applySystem = (next: SystemState) => {
+    setSystem(next);
+    setShuttingDown(next.poweroff.state === "shutting_down");
+  };
 
   const handleSend: WorkspaceProps["onSend"] = (cmd: Parameters<Connection["send"]>[0]) => {
     onSend(cmd);
@@ -68,41 +80,46 @@ function WorkspaceHarness({
     }
   };
 
+  const systemLocked = resolveSystemOverlayMode(system, shuttingDown) !== null;
+
   return (
     <div className="story-workspace-frame">
-      <ReactFlowProvider>
-        <FlowWorkspace
-          state={initialState}
-          graph={graph}
-          status={status}
-          system={system}
-          connected={connected}
-          listeningOutId={listening}
-          bufferMs={150}
-          stats={null}
-          draggingNodeIdsRef={draggingNodeIdsRef}
-          onSend={handleSend}
-          onSystemChange={setSystem}
-          onChangeParam={(id, param, value) => setGraph((prev) => ({
-            ...prev,
-            nodes: prev.nodes.map((node) => node.id === id
-              ? { ...node, params: { ...node.params, [param]: value } }
-              : node),
-          }))}
-          onDraggingParam={onDraggingParam}
-          onApplyPreset={(id, values) => setGraph((prev) => ({
-            ...prev,
-            nodes: prev.nodes.map((node) => node.id === id
-              ? { ...node, params: { ...node.params, ...values } }
-              : node),
-          }))}
-          onListenOutput={(id) => {
-            onListenOutput(id);
-            setListening((prev) => (prev === id ? null : id));
-          }}
-          onChangeBufferMs={noop}
-        />
-      </ReactFlowProvider>
+      <div className="app-shell" inert={systemLocked || undefined}>
+        <ReactFlowProvider>
+          <FlowWorkspace
+            state={initialState}
+            graph={graph}
+            status={status}
+            system={system}
+            connected={connected}
+            listeningOutId={listening}
+            bufferMs={150}
+            stats={null}
+            draggingNodeIdsRef={draggingNodeIdsRef}
+            onSend={handleSend}
+            onSystemChange={applySystem}
+            onChangeParam={(id, param, value) => setGraph((prev) => ({
+              ...prev,
+              nodes: prev.nodes.map((node) => node.id === id
+                ? { ...node, params: { ...node.params, [param]: value } }
+                : node),
+            }))}
+            onDraggingParam={onDraggingParam}
+            onApplyPreset={(id, values) => setGraph((prev) => ({
+              ...prev,
+              nodes: prev.nodes.map((node) => node.id === id
+                ? { ...node, params: { ...node.params, ...values } }
+                : node),
+            }))}
+            onListenOutput={(id) => {
+              onListenOutput(id);
+              setListening((prev) => (prev === id ? null : id));
+            }}
+            onChangeBufferMs={noop}
+          />
+        </ReactFlowProvider>
+      </div>
+      <SystemOverlay system={system} shuttingDown={shuttingDown} />
     </div>
   );
 }
@@ -683,5 +700,71 @@ export const SettingsNavigation: Story = {
       expect(wifi).not.toBeInTheDocument();
       expect(settings).not.toBeInTheDocument();
     });
+  },
+};
+
+export const UpdateRunningLock: Story = {
+  name: "アップデート / 更新中（全画面ロック）",
+  args: {
+    initialSystem: SYSTEM_RUNNING,
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(document.body);
+    const lock = await body.findByRole("dialog", { name: "インストール中…" });
+    await waitFor(() => {
+      expect(lock).toBeVisible();
+      expect(
+        within(lock).getByText("新しい世代を取得して切り替えている…"),
+      ).toBeVisible();
+    });
+    await expect(canvasElement.querySelector(".app-shell")).toHaveAttribute("inert");
+
+    const esc = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    window.dispatchEvent(esc);
+    await expect(esc.defaultPrevented).toBe(true);
+    await expect(lock).toBeInTheDocument();
+  },
+};
+
+export const UpdateRebootingLock: Story = {
+  name: "アップデート / 再起動中（全画面ロック）",
+  args: {
+    initialSystem: SYSTEM_REBOOTING,
+  },
+  play: async () => {
+    const body = within(document.body);
+    const lock = await body.findByRole("dialog", { name: "再起動中…" });
+    await waitFor(() => {
+      expect(lock).toBeVisible();
+      expect(
+        within(lock).getByText("再起動を実行した。新しい世代の応答を待っている…"),
+      ).toBeVisible();
+    });
+  },
+};
+
+export const ShuttingDownOverlay: Story = {
+  name: "電源オフ / 終了中オーバーレイ",
+  args: {
+    // 更新中と重なっても終了中が優先されることも合わせて確認する
+    initialSystem: {
+      ...SYSTEM_RUNNING,
+      poweroff: SYSTEM_SHUTTING_DOWN.poweroff,
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(document.body);
+    const overlay = await body.findByRole("dialog", { name: "終了中…" });
+    await waitFor(() => {
+      expect(overlay).toBeVisible();
+      expect(within(overlay).getByText("電源を入れ直すと再び起動します")).toBeVisible();
+    });
+    await expect(body.queryByText("インストール中…")).toBeNull();
+    await expect(canvasElement.querySelector(".app-shell")).toHaveAttribute("inert");
+
+    const esc = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    window.dispatchEvent(esc);
+    await expect(esc.defaultPrevented).toBe(true);
+    await expect(overlay).toBeInTheDocument();
   },
 };

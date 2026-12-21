@@ -146,6 +146,7 @@ Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数�
   - 初回起動案内・翻訳バー・復元バー（電源断対策として起動前に `Preferences` の `exit_type` を `Normal` へ整える）・キーリング問い合わせ（`--password-store=basic`）・ピンチズーム等のキオスクに不要な表示・操作を抑止している。
 - **更新・再起動・電源断時のスプラッシュ**:
   - `plymouth-reboot.service`・`plymouth-poweroff.service`・`plymouth-halt.service` に `After=cage-tty1.service` を設定し、`cage` 終了後に Plymouth が画面を取る。またシステム全体の停止中（`systemctl is-system-running` が `stopping`）は、`vertfx.service` の `ExecStop` で `cage-tty1.service` の停止を待ってから `vertfx` を終了させ、Plymouth 表示前に「再接続中…」が一瞬出るのを防いでいる。
+  - UI が `poweroff.state === "shutting_down"` を受けると、`App.tsx` から起動画面ページへ `postMessage({ type: "vertfx-kiosk", status: "shutting_down" }, "*")` を送り、起動画面ページが `phase = "shutting_down"` に固定して「終了中…」を前面に出す。以後は `vertfx` 停止で接続が切れても「再接続中…」に戻さず、そのまま Plymouth の「終了中…」へつなぐ。
   - OTA 更新による再起動時は `vertfx ota-apply` が `/run/vertfx-system/updating` を置いてから `systemctl reboot` を呼び、`plymouth-reboot.service` がこれを見て `--updates` モード（「更新中…」）へ切り替える。通常の再起動では「再起動中…」、電源断では「終了中…」を表示する。
 - **tty2 の QR（`vertfx-tty.service`）**: `tty1` をキオスクに譲り、`vertfx-tty` は `tty2` に移している。キーボードで `Ctrl+Alt+F2` を押すと Wi-Fi 設定用の QR と状態を確認でき、`Ctrl+Alt+F1` でキオスクへ戻れる。
 
@@ -196,9 +197,19 @@ UI にログインは無いため、どの端末からでも「開発者設定�
 ### 更新の流れ
 
 1. **確認（「更新を確認」ボタン）**: 自動では確認しない。ボタンを押したときだけ `vertfx` が公開 Release API（`https://api.github.com/repos/k-wa-wa/vertfx/releases/tags/cache`、認証なし）を 1 回取得し、`channel-master-<commit>.json` と `channel-pr-<番号>-<commit>.json` のうち各チャンネル最新のものを読む。
-2. **確認画面と実行（「更新」ボタン）**: 更新対象と再起動の確認画面を挟んで実行すると、`vertfx` が `/var/lib/vertfx/update-request/request.json` を書き出し、root 権限の `vertfx-update.path` / `vertfx-update.service`（`vertfx ota-apply`）が起動する。
+2. **確認画面と実行（「更新」ボタン）**: 更新対象と再起動の確認画面を挟んで実行すると、`vertfx` が `/var/lib/vertfx/update-request/request.json` を書き出し、root 権限の `vertfx-update.path` / `vertfx-update.service`（`vertfx ota-apply`）が起動する。更新が `running` または `rebooting` のあいだはアプリ全体に最前面のロックオーバーレイを出し、設定画面を閉じても進捗を追跡して他の操作を遮断する。
 3. **起動区画の事前検査**: `vertfx ota-apply` は最初に `/boot/firmware` の automount を発動し、`vfat` としてマウント済みかつ書き込み可能であることを確かめる。付いていなければ何も変えずに失敗させる。
 4. **差分取得と世代切り替え**: `nix-store --realise` で `cache.nixos.org`・`nixos-raspberrypi.cachix.org`・Release `cache` から不足分だけを署名検証付きで取得し、`nix-env -p /nix/var/nix/profiles/system --set <toplevel>` と `<toplevel>/bin/switch-to-configuration boot` で `/boot/firmware/nixos/default` を書き換えたあと、`/var/lib/vertfx-ota/pending.json` を書いて再起動する。途中で失敗した場合は元のまま動き続ける。
+
+### 電源を切る操作
+
+本体画面（キオスク）と iPad などのブラウザーの双方から、設定画面の「本体」にある「電源を切る」で安全にシャットダウンできる。
+
+1. 誤操作を防ぐため、押すと確認ダイアログが開き、もう一度「電源を切る」を押したときだけ `POST /api/system/poweroff` を送る。
+2. `vertfx` は `/var/lib/vertfx/poweroff-request/request.json` を書き出し、root 権限の `vertfx-poweroff.path` / `vertfx-poweroff.service`（`vertfx system-poweroff`）を起動する。
+3. `vertfx system-poweroff` は `/run/vertfx-system/poweroff-status.json` に `shutting_down` を書き込んで要求ファイルを即削除し、`sync` と約 800ms の猶予待機を行ったあと `systemctl poweroff` を実行する（失敗時はエラーをログに残して状態を `idle` へ戻す）。
+4. 本体のキオスク画面は `shutting_down` 通知で黒背景＋「終了中…」に固定し、ブラウザー側も全画面オーバーレイ「終了中…（電源を入れ直すと再び起動します）」を出して操作を遮断する。再び使うときは電源を入れ直すと通常起動する。
+5. 開発機で `VERTFX_SYSTEM_FAKE=1`（`./scripts/dev.sh --system-fake`）を有効にした場合は `systemctl poweroff` を呼ばず、数秒間「終了中…」を出したあと自動で元の画面へ戻る。
 
 ### 自動で戻す仕組み（ロールバック）
 
