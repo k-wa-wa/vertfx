@@ -119,64 +119,50 @@ jobs:
 
           closure = [
               p
-              for p in subprocess.check_output(["nix", "path-info", "-r", toplevel], text=True).splitlines()
+              for p in subprocess.check_output(["nix-store", "-qR", toplevel], text=True).splitlines()
               if p.strip()
           ]
           not_in_release = [p for p in closure if f"{store_hash(p)}.narinfo" not in existing_assets]
 
-          delta_paths: list[str] = []
+          delta_set: set[str] = set()
           with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
               futures = {pool.submit(exists_in_public_cache, store_hash(p)): p for p in not_in_release}
               for fut in concurrent.futures.as_completed(futures):
                   p = futures[fut]
                   if not fut.result():
-                      delta_paths.append(p)
+                      delta_set.add(p)
 
+          delta_paths = [p for p in closure if p in delta_set]
+          public_paths = [p for p in closure if p not in delta_set]
           print(f"closure={len(closure)} not_in_release={len(not_in_release)} delta={len(delta_paths)}")
 
-          local_cache = Path("/tmp/local-cache")
-          shutil.rmtree(local_cache, ignore_errors=True)
-          local_cache.mkdir(parents=True)
-          (local_cache / "nix-cache-info").write_text(
-              "StoreDir: /nix/store\nWantMassQuery: 1\nPriority: 10\n",
+          out_dir = Path("/tmp/pi-cache-delta")
+          shutil.rmtree(out_dir, ignore_errors=True)
+          out_dir.mkdir(parents=True)
+          (out_dir / "public-paths.txt").write_text(
+              "\n".join(public_paths) + ("\n" if public_paths else ""),
               encoding="utf-8",
           )
 
           if delta_paths:
-              delta_hashes = {store_hash(p) for p in delta_paths}
-              dummy_hashes: set[str] = set()
-              for p in closure:
-                  h = store_hash(p)
-                  if h not in delta_hashes:
-                      dummy_hashes.add(h)
-                      (local_cache / f"{h}.narinfo").write_text(
-                          f"StorePath: {p}\n"
-                          f"URL: nar/dummy.nar.zst\n"
-                          f"Compression: zstd\n"
-                          f"NarHash: sha256:0000000000000000000000000000000000000000000000000000\n"
-                          f"NarSize: 1\n",
-                          encoding="utf-8",
-                      )
-              subprocess.check_call(
-                  [
-                      "nix",
-                      "copy",
-                      "--no-check-sigs",
-                      "--to",
-                      f"file://{local_cache}?compression=zstd",
-                      *delta_paths,
-                  ]
-              )
-              for h in dummy_hashes:
-                  (local_cache / f"{h}.narinfo").unlink(missing_ok=True)
+              export_proc = subprocess.Popen(["nix-store", "--export", *delta_paths], stdout=subprocess.PIPE)
+              try:
+                  subprocess.check_call(
+                      ["zstd", "-T0", "-3", "-o", str(out_dir / "delta.nar.zst")],
+                      stdin=export_proc.stdout,
+                  )
+              finally:
+                  if export_proc.stdout is not None:
+                      export_proc.stdout.close()
+              if export_proc.wait() != 0:
+                  raise RuntimeError("nix-store --export に失敗した")
           PY
-          tar -cf - -C /tmp/local-cache . | zstd -T0 -3 -o /tmp/pi-cache-delta.tar.zst
       - name: Upload closure delta artifact
         if: steps.meta.outputs.should_publish == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: pi-cache-delta
-          path: /tmp/pi-cache-delta.tar.zst
+          path: /tmp/pi-cache-delta
           retention-days: 1
       - name: Skip publish on fork PR
         if: steps.meta.outputs.should_publish != 'true'
@@ -214,12 +200,13 @@ jobs:
           TOPLEVEL: ${{ needs.build.outputs.toplevel }}
         run: |
           set -euo pipefail
-          mkdir -p /tmp/local-cache
-          zstd -d -c /tmp/pi-cache-artifact/pi-cache-delta.tar.zst | tar -xf - -C /tmp/local-cache
-          rm -f /tmp/pi-cache-artifact/pi-cache-delta.tar.zst
-          nix-store --realise "$TOPLEVEL" \
-            --option require-sigs false \
-            --option extra-substituters "file:///tmp/local-cache https://nixos-raspberrypi.cachix.org https://github.com/k-wa-wa/vertfx/releases/download/cache"
+          if [ -s /tmp/pi-cache-artifact/public-paths.txt ]; then
+            xargs -r nix-store --realise < /tmp/pi-cache-artifact/public-paths.txt >/dev/null
+          fi
+          if [ -f /tmp/pi-cache-artifact/delta.nar.zst ]; then
+            zstd -d -c /tmp/pi-cache-artifact/delta.nar.zst | sudo "$(command -v nix-store)" --import >/dev/null
+          fi
+          nix path-info "$TOPLEVEL" >/dev/null
       - name: Publish cache and channel metadata
         env:
           GH_TOKEN: ${{ github.token }}
