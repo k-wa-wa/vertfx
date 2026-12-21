@@ -1,5 +1,5 @@
 //! パッチ・シーン・曲順と演奏位置。配線はパッチで共有し、シーンには可変の値だけを持つ。
-use super::model::{BROWSER, GraphFile, INPUT, NodeDesc, OUTPUT, SWITCHER, WAV};
+use super::model::{GraphFile, INPUT, NodeDesc, OUTPUT, SWITCHER};
 use super::normalize::{initial, normalize};
 use crate::{assets::wav::Sample, nodes::Resources};
 use anyhow::{Result, anyhow, ensure};
@@ -14,14 +14,16 @@ use std::{
 type Id = u64;
 #[derive(Clone, Serialize, Deserialize)]
 struct Sound {
-    bypass: bool,
+    // 入出力の ON/OFF はパッチにだけ保存し、音量は他のつまみと同じくシーンに残す。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bypass: Option<bool>,
     params: BTreeMap<String, f64>,
 }
 
 impl From<&NodeDesc> for Sound {
     fn from(n: &NodeDesc) -> Self {
         Self {
-            bypass: n.bypass,
+            bypass: (!matches!(n.kind.as_str(), INPUT | OUTPUT)).then_some(n.bypass),
             params: n.params.clone(),
         }
     }
@@ -77,14 +79,14 @@ struct Song {
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Position {
     pub patch: Id,
-    scene: Id,
+    pub scene: Id,
     song: Option<Id>,
     step: usize,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Library {
-    pub patches: Vec<Patch>,
+    pub patches: Vec<Arc<Patch>>,
     setlists: Vec<Vec<Song>>,
     pub position: Position,
     next: Id,
@@ -133,7 +135,59 @@ pub struct Binding {
     long: Action,
     short_only: bool,
 }
+fn validate_color(color: &str) -> Result<()> {
+    ensure!(
+        matches!(color, "blue" | "green" | "orange" | "red" | "gray"),
+        "シーンの色を選び直してください"
+    );
+    Ok(())
+}
+
 impl Binding {
+    fn validate(&self, patch: Option<&Patch>) -> Result<()> {
+        ensure!(self.key.number < 128, "番号は 0〜127 です");
+        for action in [&self.short, &self.long] {
+            match action {
+                Action::Scene(id) => ensure!(
+                    patch.is_some_and(|p| p.scenes.iter().any(|s| s.id == *id)),
+                    "指定したパッチにシーンがありません"
+                ),
+                Action::Toggle(id) => {
+                    ensure!(
+                        patch.is_some_and(|p| p.graph.nodes.iter().any(|n| n.id == *id
+                            && !matches!(n.kind.as_str(), INPUT | OUTPUT | SWITCHER))),
+                        "指定したパッチに機材がありません"
+                    );
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_list(list: &[Self], patch: Option<&Patch>, common: &[Self]) -> Result<()> {
+        for (i, b) in list.iter().enumerate() {
+            ensure!(
+                !list[..i].iter().any(|other| other.key == b.key),
+                "スイッチが重複しています"
+            );
+            ensure!(
+                common.iter().any(|other| other.key == b.key),
+                "スイッチが登録されていません"
+            );
+            b.validate(patch)?;
+        }
+        Ok(())
+    }
+
+    fn clear_target(&mut self, target: &Action) {
+        for action in [&mut self.short, &mut self.long] {
+            if action == target {
+                *action = Action::None;
+            }
+        }
+    }
+
     fn new(key: Key) -> Self {
         Self {
             key,
@@ -191,11 +245,15 @@ fn name(s: &str) -> Result<String> {
 }
 
 impl Library {
-    pub fn read(text: &str, res: &Resources, samples: &[Arc<Sample>], demo: bool) -> Result<Self> {
-        let value: Value = serde_json::from_str(text)?;
+    pub fn read(
+        value: Value,
+        res: &Resources,
+        samples: &[Arc<Sample>],
+        demo: bool,
+    ) -> Result<Self> {
         if value.get("patches").is_none() {
             let mut graph = serde_json::from_value(value)?;
-            normalize(&mut graph, res, samples);
+            normalize(&mut graph, res, samples, false);
             return Ok(Self::new(graph));
         }
         let mut lib: Self = serde_json::from_value(value)?;
@@ -203,26 +261,30 @@ impl Library {
             !lib.setlists.is_empty() && !lib.patches.is_empty(),
             "パッチまたはセットリストが無い"
         );
+        Binding::validate_list(&lib.bindings, None, &lib.bindings)?;
         let mut ids = HashSet::new();
         for p in &mut lib.patches {
+            let p = Arc::make_mut(p);
             ensure!(
                 ids.insert(p.id) && !p.scenes.is_empty(),
                 "パッチが重複またはシーンが見つかりません"
             );
-            normalize(&mut p.graph, res, samples);
+            normalize(&mut p.graph, res, samples, demo);
+            Binding::validate_list(&p.overrides, Some(p), &lib.bindings)?;
             let mut scenes = HashSet::new();
             for s in &mut p.scenes {
+                validate_color(&s.color)?;
                 ensure!(scenes.insert(s.id), "シーンが重複している");
                 for n in &p.graph.nodes {
                     let v = s
                         .values
                         .get_mut(&n.id)
                         .ok_or_else(|| anyhow!("シーンの機材が見つかりません"))?;
-                    if n.kind == INPUT && n.port == WAV && !demo {
-                        v.bypass = true;
-                    }
-                    if n.kind == OUTPUT && n.port == BROWSER {
-                        v.bypass = false;
+                    if matches!(n.kind.as_str(), INPUT | OUTPUT) {
+                        // 以前の保存形式でシーン側にも残っている値は取り込まない。
+                        v.bypass = None;
+                    } else {
+                        ensure!(v.bypass.is_some(), "シーンに機材の ON/OFF がありません");
                     }
                     for spec in res.params_of(&n.kind).unwrap_or_default() {
                         let x = v.params.entry(spec.id.into()).or_insert(spec.default);
@@ -283,7 +345,7 @@ impl Library {
         bindings[1].long = Action::NextSong;
         Self {
             buffer_size: graph.buffer_size.take(),
-            patches: vec![Patch::new(1, graph)],
+            patches: vec![Arc::new(Patch::new(1, graph))],
             setlists: vec![vec![]],
             position: Position {
                 patch: 1,
@@ -303,6 +365,7 @@ impl Library {
         self.patches
             .iter()
             .find(|p| p.id == id)
+            .map(Arc::as_ref)
             .ok_or_else(|| anyhow!("パッチが見つかりません"))
     }
     fn active(&self) -> &Patch {
@@ -312,6 +375,7 @@ impl Library {
         self.patches
             .iter_mut()
             .find(|p| p.id == self.position.patch)
+            .map(Arc::make_mut)
             .expect("選択中のパッチ")
     }
     fn song_index(&self, id: Id) -> Result<usize> {
@@ -335,7 +399,7 @@ impl Library {
             let s = &self.setlists[0][self.song_index(id)?];
             ensure!(
                 s.patch == pos.patch && s.flow.get(pos.step) == Some(&pos.scene),
-                "曲の位置が不正である"
+                "曲の中の演奏位置が正しくありません"
             );
         }
         Ok(())
@@ -357,18 +421,23 @@ impl Library {
             for n in &file.nodes {
                 if s.id == id || !s.values.contains_key(&n.id) {
                     s.values.insert(n.id.clone(), Sound::from(n));
-                } else if n.kind == OUTPUT && n.port == BROWSER {
-                    s.values.get_mut(&n.id).unwrap().bypass = false;
                 }
             }
         }
-        p.overrides.retain(|b| {
-            [&b.short, &b.long]
-                .iter()
-                .all(|a| !matches!(a,Action::Toggle(key) if !file.nodes.iter().any(|n|&n.id==key)))
-        });
         p.graph = file.clone();
         p.graph.buffer_size = None;
+    }
+
+    pub fn remove_target(&mut self, id: &str, midi: &mut Midi) {
+        let target = Action::Toggle(id.to_string());
+        for b in &mut self.current().overrides {
+            b.clear_target(&target);
+        }
+        midi.held.retain(|p| {
+            p.position.patch != self.position.patch ||
+                (p.long != target && !matches!(&p.undo, Undo::Toggle(key) if key == id)
+                 && !matches!(&p.undo, Undo::Tap(_, values) if values.iter().any(|(key,_)| key == id)))
+        });
     }
 
     pub fn materialize(&self) -> GraphFile {
@@ -378,7 +447,9 @@ impl Library {
         let scene = &p.scenes[self.scene_index(self.position.scene).unwrap()];
         for n in &mut file.nodes {
             let v = &scene.values[&n.id];
-            n.bypass = v.bypass;
+            if let Some(bypass) = v.bypass {
+                n.bypass = bypass;
+            }
             n.params.clone_from(&v.params);
         }
         file
@@ -404,7 +475,7 @@ impl Library {
             "overrides": self.active().overrides,
             "boost": self.boost,
             "demo": demo,
-            "learning": r.learning,
+            "learning": r.learning.is_some(),
             "devices": r.devices,
         })
     }
@@ -487,11 +558,11 @@ impl Library {
                     p
                 } else {
                     let mut graph = initial(samples);
-                    normalize(&mut graph, res, samples);
+                    normalize(&mut graph, res, samples, false);
                     Patch::new(id, graph)
                 };
                 p.id = id;
-                self.patches.push(p);
+                self.patches.push(Arc::new(p));
                 self.select_patch(id)?;
                 if matches!(edit, CopyPatch) {
                     self.position.scene = pos.scene;
@@ -536,6 +607,7 @@ impl Library {
                 self.current().scenes[i].name = name(&s)?;
             }
             Color { id, color } => {
+                validate_color(&color)?;
                 let i = self.scene_index(id)?;
                 self.current().scenes[i].color = color;
             }
@@ -550,9 +622,9 @@ impl Library {
                 );
                 let i = self.scene_index(id)?;
                 self.current().scenes.remove(i);
-                self.current()
-                    .overrides
-                    .retain(|b| b.short != Action::Scene(id) && b.long != Action::Scene(id));
+                for b in &mut self.current().overrides {
+                    b.clear_target(&Action::Scene(id));
+                }
                 let first = self.active().scenes[0].id;
                 for song in self
                     .setlists
@@ -657,21 +729,7 @@ impl Library {
                     self.bindings.iter().any(|b| b.key == binding.key),
                     "スイッチが登録されていません"
                 );
-                for a in [&binding.short, &binding.long] {
-                    match a {
-                        Action::Scene(id) => {
-                            ensure!(local, "パッチごとの割り当てを選んでください");
-                            self.scene_index(*id)?;
-                        }
-                        Action::Toggle(id) => ensure!(
-                            local
-                                && self.active().graph.nodes.iter().any(|n| n.id == *id
-                                    && !matches!(n.kind.as_str(), INPUT | OUTPUT | SWITCHER)),
-                            "機材が見つかりません"
-                        ),
-                        _ => {}
-                    }
-                }
+                binding.validate(local.then(|| self.active()))?;
                 let list = if local {
                     &mut self.current().overrides
                 } else {
@@ -689,7 +747,7 @@ impl Library {
                 } else {
                     self.bindings.retain(|b| b.key != key);
                     for p in &mut self.patches {
-                        p.overrides.retain(|b| b.key != key);
+                        Arc::make_mut(p).overrides.retain(|b| b.key != key);
                     }
                 }
             }
@@ -701,7 +759,7 @@ impl Library {
 
 #[derive(Clone, Default)]
 pub(super) struct Midi {
-    learning: bool,
+    learning: Option<(u64, Instant)>,
     devices: Vec<String>,
     held: Vec<Press>,
 }
@@ -712,6 +770,7 @@ struct Press {
     long: Action,
     position: Position,
     back: Option<Position>,
+    moved: bool,
     undo: Undo,
 }
 
@@ -724,6 +783,7 @@ enum Undo {
 }
 
 pub enum Event {
+    Learn(u64, bool),
     Edit(Id, Edit),
     Signal(Key, bool),
     Tick,
@@ -731,13 +791,29 @@ pub enum Event {
 }
 
 impl Midi {
+    pub fn consume_failed(&mut self, event: &Event, now: Instant) {
+        let index = match event {
+            Event::Tick => self
+                .held
+                .iter()
+                .position(|p| now.duration_since(p.at) >= Duration::from_millis(500)),
+            Event::Signal(key, false) => self.held.iter().position(|p| p.key == *key),
+            _ => None,
+        };
+        if let Some(i) = index {
+            self.held.remove(i);
+        }
+    }
+
     pub fn same_devices(&self, devices: &[String]) -> bool {
         self.devices == devices
     }
     pub fn due(&self, now: Instant) -> bool {
-        self.held
-            .iter()
-            .any(|p| now.duration_since(p.at) >= Duration::from_millis(500))
+        self.learning.is_some_and(|(_, end)| now >= end)
+            || self
+                .held
+                .iter()
+                .any(|p| now.duration_since(p.at) >= Duration::from_millis(500))
     }
 }
 
@@ -754,9 +830,24 @@ impl Library {
         self.patches
             .iter_mut()
             .find(|p| p.id == pos.patch)
-            .and_then(|p| p.scenes.iter_mut().find(|s| s.id == pos.scene))
+            .and_then(|p| {
+                Arc::make_mut(p)
+                    .scenes
+                    .iter_mut()
+                    .find(|s| s.id == pos.scene)
+            })
             .and_then(|s| s.values.get_mut(id))
             .ok_or_else(|| anyhow!("対象の機材が見つかりません"))
+    }
+
+    fn toggle(&mut self, pos: Position, id: &str) -> Result<()> {
+        let bypass = self
+            .sound(pos, id)?
+            .bypass
+            .as_mut()
+            .ok_or_else(|| anyhow!("この機材の ON/OFF は切り替えられません"))?;
+        *bypass = !*bypass;
+        Ok(())
     }
 
     fn perform(&mut self, a: &Action, now: Instant) -> Result<Undo> {
@@ -800,8 +891,7 @@ impl Library {
                 return Ok(Undo::Boost);
             }
             Action::Toggle(id) => {
-                let v = self.sound(pos, id)?;
-                v.bypass = !v.bypass;
+                self.toggle(pos, id)?;
                 return Ok(Undo::Toggle(id.clone()));
             }
             Action::Tap => {
@@ -833,16 +923,16 @@ impl Library {
     }
 
     fn hold(&mut self, p: Press, now: Instant) -> Result<()> {
-        self.position = p.position;
-        self.back = p.back;
-        self.validate_position()?;
+        if p.moved {
+            self.position = p.position;
+            self.back = p.back;
+            self.validate_position()?;
+        }
         match p.undo {
             Undo::Nothing => {}
             Undo::Boost => self.boost = !self.boost,
-            Undo::Toggle(id) => {
-                let v = self.sound(p.position, &id)?;
-                v.bypass = !v.bypass;
-            }
+            Undo::Toggle(id) => self.toggle(p.position, &id)?,
+            Undo::Tap(..) if self.tap != Some(p.at) => {}
             Undo::Tap(prev, values) => {
                 self.tap = prev;
                 for (id, time) in values {
@@ -852,7 +942,11 @@ impl Library {
                 }
             }
         }
-        self.perform(&p.long, now)?;
+        if let Action::Toggle(id) = &p.long {
+            self.toggle(p.position, id)?;
+        } else if !matches!(p.long, Action::Scene(_)) || p.position.patch == self.position.patch {
+            self.perform(&p.long, now)?;
+        }
         Ok(())
     }
 
@@ -864,36 +958,71 @@ impl Library {
         samples: &[Arc<Sample>],
         res: &Resources,
     ) -> Result<bool> {
+        let before = self.position;
+        let mut pressed = None;
+        let expired = midi.learning.is_some_and(|(_, end)| now >= end);
+        if expired {
+            midi.learning = None;
+        }
         match event {
             Event::Devices(devices) => {
                 if devices == midi.devices {
-                    return Ok(false);
+                    return Ok(expired);
                 }
                 midi.devices = devices;
             }
-            Event::Edit(_, Edit::Learn { on }) => midi.learning = on,
+            Event::Learn(owner, on) => {
+                if on {
+                    ensure!(
+                        midi.learning.is_none_or(|(id, _)| id == owner),
+                        "別の端末で MIDI ラーンを使用中です"
+                    );
+                    midi.learning = Some((owner, now + Duration::from_secs(30)));
+                } else if midi.learning.is_some_and(|(id, _)| id == owner) {
+                    midi.learning = None;
+                } else {
+                    return Ok(expired);
+                }
+            }
+            Event::Edit(_, Edit::Learn { .. }) => anyhow::bail!("MIDI ラーンの開始端末が不明です"),
             Event::Edit(patch, e) => {
                 ensure!(patch == self.position.patch, "選択中のパッチが変わりました");
                 self.edit(e, samples, res)?;
-                midi.held.clear();
+                midi.held.retain_mut(|p| {
+                    let Ok(patch) = self.patch(p.position.patch) else { return false };
+                    if !patch.scenes.iter().any(|s| s.id == p.position.scene)
+                        || matches!(p.long, Action::Scene(id) if !patch.scenes.iter().any(|s| s.id == id)) {
+                        return false;
+                    }
+                    let valid = |pos: Position| {
+                        pos.song.is_none_or(|id| {
+                            self.setlists[0].iter().any(|s| {
+                                s.id == id && s.patch == pos.patch && s.flow.get(pos.step) == Some(&pos.scene)
+                            })
+                        })
+                    };
+                    p.moved &= valid(p.position);
+                    p.back = p.back.filter(|pos| valid(*pos));
+                    true
+                });
             }
             Event::Signal(key, true) => {
                 ensure!(key.number < 128, "番号は 0〜127 です");
-                if midi.learning {
-                    midi.learning = false;
+                if midi.learning.take().is_some() {
                     if self.resolve(key).is_none() {
                         self.bindings.push(Binding::new(key));
                     }
                 } else {
                     let Some(b) = self.resolve(key).cloned() else {
-                        return Ok(false);
+                        return Ok(expired);
                     };
                     let position = self.position;
                     let back = self.back;
                     let undo = self.perform(&b.short, now)?;
                     if !b.short_only && key.kind != MidiKind::Pc && b.long != Action::None {
                         midi.held.retain(|p| p.key != key);
-                        midi.held.push(Press {
+                        pressed = Some(Press {
+                            moved: self.position != position,
                             key,
                             at: now,
                             long: b.long,
@@ -906,22 +1035,35 @@ impl Library {
             }
             Event::Signal(key, false) => {
                 let Some(i) = midi.held.iter().position(|p| p.key == key) else {
-                    return Ok(false);
+                    return Ok(expired);
                 };
                 let p = midi.held.remove(i);
                 if now.duration_since(p.at) >= Duration::from_millis(500) {
                     self.hold(p, now)?;
                 } else {
-                    return Ok(false);
+                    return Ok(expired);
                 }
             }
             Event::Tick => {
-                while midi.due(now) {
-                    let p = midi.held.remove(0);
+                if let Some(i) = midi
+                    .held
+                    .iter()
+                    .position(|p| now.duration_since(p.at) >= Duration::from_millis(500))
+                {
+                    let p = midi.held.remove(i);
                     self.hold(p, now)?;
+                } else {
+                    return Ok(expired);
                 }
             }
         }
+        // 他の操作が位置を変えたら、それ以前の短押しで動いた位置は復元しない。
+        if self.position != before {
+            for p in &mut midi.held {
+                p.moved = false;
+            }
+        }
+        midi.held.extend(pressed);
         self.validate_position()?;
         Ok(true)
     }
@@ -966,7 +1108,7 @@ impl Library {
                     to_port: String::new(),
                 });
             }
-            normalize(&mut graph, res, samples);
+            normalize(&mut graph, res, samples, false);
             graph.nodes[0].bypass = false;
             graph.nodes[1]
                 .params
@@ -985,18 +1127,19 @@ impl Library {
                 base.id = i as u64 + 1;
                 base.name = name.into();
                 base.color = color.into();
-                base.values.get_mut("n3").unwrap().bypass = if parallel { i < 2 } else { i == 0 };
+                base.values.get_mut("n3").unwrap().bypass =
+                    Some(if parallel { i < 2 } else { i == 0 });
                 let delay = base.values.get_mut("n4").unwrap();
-                delay.bypass = i < 2 && !(parallel && i == 1);
+                delay.bypass = Some(i < 2 && !(parallel && i == 1));
                 delay.params.insert("mix".into(), 0.48);
                 let reverb = base.values.get_mut("n5").unwrap();
-                reverb.bypass = i == 1;
+                reverb.bypass = Some(i == 1);
                 reverb
                     .params
                     .insert("mix".into(), if parallel { 0.72 } else { 0.24 });
                 p.scenes.push(base.clone());
             }
-            lib.patches.push(p);
+            lib.patches.push(Arc::new(p));
         }
         lib.next = 4;
         lib.setlists[0] = vec![
@@ -1050,6 +1193,284 @@ mod tests {
             kind: MidiKind::Cc,
             number,
         }
+    }
+
+    fn demo_store() -> GraphStore {
+        GraphStore::load_live(None, Arc::new(resources()), Arc::new(samples()), 512, true).unwrap()
+    }
+
+    #[test]
+    fn scene_changes_keep_patch_ports_and_power_but_restore_levels() {
+        let g = GraphStore::load(None, Arc::new(resources()), Arc::new(samples()), 512).unwrap();
+        let select = |id| g.perform(Event::Edit(1, Edit::SelectScene { id })).unwrap();
+        g.perform(Event::Edit(1, Edit::NewScene)).unwrap();
+        g.set_bypass("n1", false).unwrap();
+        g.set_param("n1", "input_db", -6.).unwrap();
+        g.set_port("n2", "ch:1@usb").unwrap();
+        g.set_bypass("n2", true).unwrap();
+        select(1);
+        assert!(g.wav_on());
+        assert_eq!(g.view()["nodes"][0]["params"]["input_db"], 0.);
+        assert_eq!(g.view()["nodes"][1]["bypass"], true);
+        g.set_port("n1", "ch:2@usb").unwrap();
+        g.set_port("n2", "browser").unwrap();
+        select(2);
+        assert_eq!(g.view()["nodes"][0]["params"]["input_db"], -6.);
+        assert_eq!(g.view()["nodes"][0]["bypass"], false);
+        assert_eq!(g.view()["nodes"][1]["bypass"], false);
+        g.set_port("n1", "wav").unwrap();
+        select(1);
+        assert!(!g.wav_on());
+
+        let g = demo_store();
+        g.set_bypass("n1", true).unwrap();
+        g.perform(Event::Signal(cc(21), true)).unwrap();
+        assert!(!g.wav_on());
+    }
+
+    #[test]
+    fn reload_uses_patch_power_even_with_older_scene_values() {
+        let res = resources();
+        let samples = samples();
+        let lib = Library::demo(&res, &samples).unwrap();
+        let mut saved = serde_json::to_value(lib).unwrap();
+        let input = &mut saved["patches"][0]["scenes"][0]["values"]["n1"];
+        assert!(input.get("bypass").is_none());
+        input["bypass"] = json!(true);
+        for demo in [false, true] {
+            let loaded = Library::read(saved.clone(), &res, &samples, demo).unwrap();
+            assert_eq!(loaded.materialize().nodes[0].bypass, !demo);
+        }
+        saved["patches"][0]["scenes"][0]["values"]["n3"]["bypass"] = Value::Null;
+        assert!(Library::read(saved, &res, &samples, true).is_err());
+    }
+
+    #[test]
+    fn patch_switch_carries_the_last_frame_and_the_browser_ring() {
+        let g = demo_store();
+        let mut rig = g.build_rig(None);
+        rig.process(512, None);
+        g.perform(Event::Edit(1, Edit::SelectSong { id: 2 }))
+            .unwrap();
+        rig.process(512, None);
+        rig.process(512, None);
+        assert_eq!(g.take_meters()["n1"]["position"], 1536. / 48000.);
+        assert_eq!(g.taps()[0].ring.slots(), 1536);
+
+        g.perform(Event::Edit(2, Edit::SelectSong { id: 1 }))
+            .unwrap();
+        g.seek("n1", 0.25).unwrap();
+        rig.idle();
+        rig.process(512, None);
+        assert_eq!(g.take_meters()["n1"]["position"], 12512. / 48000.);
+    }
+
+    #[test]
+    fn deleting_repeated_scenes_tracks_the_selected_occurrence_and_refills_empty_songs() {
+        let g = demo_store();
+        let edit = |e| g.perform(Event::Edit(1, e)).unwrap();
+        edit(Edit::Step { song: 1, index: 3 });
+        edit(Edit::DeleteScene { id: 1 });
+        let live = &g.view()["live"];
+        assert_eq!(live["songs"][0]["flow"], json!([2, 2, 3]));
+        assert_eq!(live["songs"][2]["flow"], json!([2, 2, 3]));
+        assert_eq!(live["position"]["step"], 1);
+        assert_eq!(live["position"]["scene"], 2);
+        edit(Edit::DeleteStep { song: 1, index: 2 });
+        edit(Edit::DeleteScene { id: 2 });
+        let live = &g.view()["live"];
+        assert_eq!(live["songs"][0]["flow"], json!([3]));
+        assert_eq!(live["position"]["step"], 0);
+        assert_eq!(live["position"]["scene"], 3);
+    }
+
+    #[test]
+    fn editing_flow_tracks_both_sides_of_moves_and_restarts_on_song_patch_change() {
+        let g = demo_store();
+        let edit = |e| {
+            g.perform(Event::Edit(1, e)).unwrap();
+            let pos = &g.view()["live"]["position"];
+            (
+                pos["step"].as_u64().unwrap(),
+                pos["scene"].as_u64().unwrap(),
+            )
+        };
+        assert_eq!(
+            edit(Edit::MoveStep {
+                song: 1,
+                index: 0,
+                down: true
+            }),
+            (1, 1)
+        );
+        assert_eq!(
+            edit(Edit::MoveStep {
+                song: 1,
+                index: 2,
+                down: false
+            }),
+            (2, 1)
+        );
+        assert_eq!(edit(Edit::DeleteStep { song: 1, index: 0 }), (1, 1));
+        assert_eq!(edit(Edit::DeleteStep { song: 1, index: 1 }), (1, 2));
+        edit(Edit::Step { song: 1, index: 2 });
+        assert_eq!(edit(Edit::DeleteStep { song: 1, index: 2 }), (1, 2));
+        assert_eq!(edit(Edit::SongPatch { id: 3, patch: 2 }), (1, 2));
+        assert_eq!(edit(Edit::SongPatch { id: 1, patch: 2 }), (0, 1));
+        let live = &g.view()["live"];
+        assert_eq!(live["position"]["patch"], 2);
+        assert_eq!(live["songs"][0]["flow"], json!([1, 2, 3]));
+    }
+
+    #[test]
+    fn holds_survive_other_switches_and_edits_but_not_target_removal() {
+        let g = demo_store();
+        let start = Instant::now();
+        let run = |ms, event| {
+            g.perform_at(event, start + Duration::from_millis(ms))
+                .unwrap()
+        };
+        let bind = |short, long| {
+            Event::Edit(
+                1,
+                Edit::Bind {
+                    local: true,
+                    binding: Binding {
+                        key: cc(22),
+                        short,
+                        long,
+                        short_only: false,
+                    },
+                },
+            )
+        };
+        run(0, bind(Action::None, Action::Boost));
+        run(1, Event::Signal(cc(22), true));
+        run(20, Event::Signal(cc(21), true));
+        run(50, Event::Signal(cc(21), false));
+        run(
+            100,
+            Event::Edit(
+                1,
+                Edit::RenamePatch {
+                    name: "新しい名前".into(),
+                },
+            ),
+        );
+        run(501, Event::Tick);
+        assert_eq!(g.view()["live"]["boost"], true);
+        assert_eq!(g.view()["live"]["position"]["step"], 1);
+        run(510, bind(Action::PrevScene, Action::Toggle("n3".into())));
+        run(520, Event::Signal(cc(22), true));
+        g.remove_node("n3").unwrap();
+        assert!(!run(1020, Event::Tick));
+        let b = &g.view()["live"]["overrides"][0];
+        assert_eq!(b["short"], "prev_scene");
+        assert_eq!(b["long"], "none");
+    }
+
+    #[test]
+    fn learn_expires_and_note_release_uses_receive_time() {
+        let g = demo_store();
+        let now = Instant::now();
+        let run = |ms, event| {
+            g.perform_at(event, now + Duration::from_millis(ms))
+                .unwrap()
+        };
+        run(0, Event::Learn(1, true));
+        run(1, Event::Learn(2, false));
+        assert_eq!(g.view()["live"]["learning"], true);
+        run(30000, Event::Tick);
+        assert_eq!(g.view()["live"]["learning"], false);
+        let key = Key {
+            kind: MidiKind::Note,
+            number: 60,
+        };
+        run(30001, Event::Learn(1, true));
+        run(30002, Event::Signal(key, true));
+        run(30003, Event::Signal(key, false));
+        run(
+            30004,
+            Event::Edit(
+                1,
+                Edit::Bind {
+                    local: false,
+                    binding: Binding {
+                        key,
+                        short: Action::Tap,
+                        long: Action::Boost,
+                        short_only: false,
+                    },
+                },
+            ),
+        );
+        run(31000, Event::Signal(key, true));
+        run(31050, Event::Signal(key, false));
+        run(31375, Event::Signal(key, true));
+        assert_eq!(g.view()["nodes"][3]["params"]["time"], 375.);
+        run(31874, Event::Signal(key, false));
+        assert!(!run(32000, Event::Tick));
+        assert_eq!(g.view()["live"]["boost"], false);
+        run(33000, Event::Signal(key, true));
+        run(33500, Event::Signal(key, false));
+        assert_eq!(g.view()["live"]["boost"], true);
+        assert_eq!(g.view()["nodes"][3]["params"]["time"], 375.);
+    }
+
+    #[test]
+    fn boost_changes_output_by_three_db() {
+        let g = GraphStore::load(None, Arc::new(resources()), Arc::new(samples()), 512).unwrap();
+        g.connect("n1", "n2").unwrap();
+        g.set_bypass("n1", false).unwrap();
+        g.perform(Event::Edit(
+            1,
+            Edit::Bind {
+                local: false,
+                binding: Binding {
+                    key: cc(22),
+                    short: Action::Boost,
+                    ..Binding::new(cc(22))
+                },
+            },
+        ))
+        .unwrap();
+        let mut rig = g.build_rig(None);
+        let mut peak = || {
+            for _ in 0..20 {
+                rig.process(512, None);
+            }
+            g.take_meters();
+            rig.process(512, None);
+            g.take_meters()["n2"]["peak_db"].as_f64().unwrap()
+        };
+        let base = peak();
+        for delta in [3., 0.] {
+            g.perform(Event::Signal(cc(22), true)).unwrap();
+            assert!((peak() - base - delta).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn failed_save_remains_visible_until_explicit_save_succeeds() {
+        let dir = std::env::temp_dir().join(format!("vertfx-retry-{}", std::process::id()));
+        let path = dir.join("graph.json");
+        let load = || {
+            GraphStore::load(Some(&path), Arc::new(resources()), Arc::new(samples()), 512).unwrap()
+        };
+        let g = load();
+        g.defer_saves();
+        g.perform(Event::Edit(1, Edit::NewScene)).unwrap();
+        assert!(g.save_if_dirty());
+        assert_eq!(g.view()["live"]["save_failed"], true);
+        std::fs::create_dir(&dir).unwrap();
+        assert!(!g.save_if_dirty());
+        assert!(!path.exists());
+        g.retry_save();
+        assert!(g.save_if_dirty());
+        assert_eq!(g.view()["live"]["save_failed"], false);
+        assert_eq!(load().view()["live"]["position"]["scene"], 2);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]
@@ -1109,14 +1530,8 @@ mod tests {
             kind: MidiKind::Pc,
             number: 8,
         };
-        lib.update(
-            &mut midi,
-            Event::Edit(1, Edit::Learn { on: true }),
-            now,
-            &samples,
-            &res,
-        )
-        .unwrap();
+        lib.update(&mut midi, Event::Learn(1, true), now, &samples, &res)
+            .unwrap();
         lib.update(&mut midi, Event::Signal(key, true), now, &samples, &res)
             .unwrap();
         let b = Binding {
@@ -1169,6 +1584,7 @@ mod tests {
                 .len(),
             1
         );
+        let original = std::fs::read(&path).unwrap();
         let id = g.add_node("switcher", 0., 0.).unwrap();
         g.perform(Event::Edit(1, Edit::NewScene)).unwrap();
         let delay = g.add_node("delay", 0., 0.).unwrap();
@@ -1191,6 +1607,9 @@ mod tests {
             .unwrap();
         assert_eq!(g.view()["nodes"][2]["params"]["loop1"], 1.);
         assert_eq!(g.view()["nodes"].as_array().unwrap().len(), 3);
+        let backup = path.with_extension("json.legacy");
+        assert_eq!(std::fs::read(&backup).unwrap(), original);
+        std::fs::remove_file(backup).unwrap();
         std::fs::remove_file(path).unwrap();
     }
 }

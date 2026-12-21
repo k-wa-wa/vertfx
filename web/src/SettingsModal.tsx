@@ -256,7 +256,7 @@ export function SettingsModal({
   const renderCategoryContent = (cat: SettingsCategory) => {
     switch (cat) {
       case "midi":
-        return midi;
+        return !exiting && (isWide || mobileShowDetail) ? midi : null;
       case "audio":
         return (
           <div className="settings-stack">

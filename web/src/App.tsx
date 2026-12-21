@@ -21,6 +21,7 @@ import {
   Connection,
   fetchSystemState,
   normalizeSystemState,
+  type BoardTarget,
   type Graph,
   type GraphNode,
   type NodeLink,
@@ -181,6 +182,7 @@ export function FlowWorkspace({
   const isCaptiveLaunch = useMemo(() => new URLSearchParams(window.location.search).has("wifi"), []);
   const [screen, setScreen] = useState<"switch" | "edit" | "stage" | null>(null);
   const live = graph.live;
+  const boardKey = `${live?.position.patch}:${live?.position.scene}`;
   const performanceProps: LiveProps | undefined = live && {
     live, graph, catalog: state.catalog, send: onSend,
     edit: (edit) => onSend({ t: "live", patch: live.position.patch, edit }),
@@ -281,7 +283,17 @@ export function FlowWorkspace({
   // サーバーから新しい graph が届いたときは座標もサーバーを正として描き直す（ドラッグ中のみ手元を優先）
   useEffect(() => {
     const graphStructureOrServerChanged = lastServerGraphRef.current !== graph;
-    if (lastServerGraphRef.current?.live?.position.patch !== graph.live?.position.patch) {
+    const previous = lastServerGraphRef.current?.live?.position;
+    if (previous?.patch !== live?.position.patch || previous?.scene !== live?.position.scene) {
+      draggingNodeIdsRef.current.clear();
+      dragStartPosRef.current.clear();
+      reconnectingRef.current = null;
+      setReconnectingEdgeId(null);
+      setPendingDropLink(null);
+      setBrowserOpen(false);
+      setDraggingNodeId(null);
+      setInsertState(null);
+      setTrashHover(false);
       didFitViewRef.current = false;
       setSelectedNodeId(null);
       setSelectedEdgeId(null);
@@ -538,6 +550,7 @@ export function FlowWorkspace({
       setTrashHover(false);
       const start = dragStartPosRef.current.get(node.id);
       dragStartPosRef.current.delete(node.id);
+      if (!start) return;
       const insertEdgeId = insertTargetRef.current;
       dragCableSamplesRef.current = null;
       insertTargetRef.current = null;
@@ -705,7 +718,7 @@ export function FlowWorkspace({
       const rec = reconnectingRef.current;
       reconnectingRef.current = null;
       setReconnectingEdgeId(null);
-      if (rec?.succeeded) return;
+      if (!rec || rec.succeeded) return;
       if (!connectionState.toHandle) {
         onSend({ t: "disconnect", id: edge.id });
       }
@@ -779,6 +792,14 @@ export function FlowWorkspace({
 
   return (
     <>
+      {live?.save_failed && (
+        <div className="save-warning" role="alert">
+          {t("live.saveFailedText")}
+          <Button size="sm" variant="secondary" onClick={() => onSend({ t: "retry_save" })}>
+            {t("live.retrySaveLabel")}
+          </Button>
+        </div>
+      )}
       <TopBar
         state={state}
         graph={graph}
@@ -823,6 +844,7 @@ export function FlowWorkspace({
           <ConnectGuideContext.Provider value={connectGuide}>
             <PedalDefs />
             <ReactFlow
+              key={boardKey}
               nodes={rfNodes}
               edges={rfEdges}
               nodeTypes={NODE_TYPES}
@@ -959,6 +981,7 @@ export function FlowWorkspace({
         <Presence>
           {selectedNode && (
             <InspectorPanel
+              key={boardKey}
               node={selectedNode}
               product={selectedProduct}
               state={state}
@@ -1027,7 +1050,7 @@ export function FlowWorkspace({
       <Presence>
         {modNode && !modNode.missing && modProduct && modSchematic && (
           <ModifyModal
-            key={modNode.id}
+            key={boardKey + modNode.id}
             node={modNode}
             product={modProduct}
             schematic={modSchematic}
@@ -1074,7 +1097,7 @@ function AppContent() {
   const headerBytesRef = useRef<number>(4);
   const draggingNodeIdsRef = useRef<Set<string>>(new Set());
   const draggingParamsRef = useRef<Set<string>>(new Set());
-  const pendingParamsRef = useRef<Map<string, { id: string; param: string; v: number }>>(
+  const pendingParamsRef = useRef<Map<string, { id: string; param: string; v: number; target?: BoardTarget }>>(
     new Map(),
   );
   const rafRef = useRef<number | null>(null);
@@ -1216,14 +1239,21 @@ function AppContent() {
     }
   }, [isKiosk, shuttingDown, connected, synced, state, graph]);
 
+  // 送信の直前に表示位置を読み直すと、遅れた操作が切り替え先に届いてしまう。
+  const patch = graph?.live?.position.patch;
+  const scene = graph?.live?.position.scene;
+  const target = useMemo(() => patch !== undefined && scene !== undefined ? { patch, scene } : undefined, [patch, scene]);
+  useEffect(() => {
+    draggingParamsRef.current.clear();
+  }, [target]);
   const send = useCallback((cmd: Parameters<Connection["send"]>[0]) => {
-    conn.current?.send(cmd);
-  }, []);
+    conn.current?.send(cmd, target);
+  }, [target]);
 
   // つまみ操作は描画フレームごとにまとめて送る
   const handleChangeParam = useCallback((nodeId: string, paramId: string, v: number) => {
     setGraph((prev) => {
-      if (!prev) return prev;
+      if (!prev || prev.live?.position.patch !== target?.patch || prev.live?.position.scene !== target?.scene) return prev;
       return {
         ...prev,
         nodes: prev.nodes.map((n) =>
@@ -1231,17 +1261,17 @@ function AppContent() {
         ),
       };
     });
-    pendingParamsRef.current.set(`${nodeId}:${paramId}`, { id: nodeId, param: paramId, v });
+    pendingParamsRef.current.set(`${nodeId}:${paramId}`, { id: nodeId, param: paramId, v, target });
     if (rafRef.current === null) {
       rafRef.current = requestAnimationFrame(() => {
         rafRef.current = null;
         for (const item of pendingParamsRef.current.values()) {
-          conn.current?.send({ t: "node_param", id: item.id, param: item.param, v: item.v });
+          conn.current?.send({ t: "node_param", id: item.id, param: item.param, v: item.v }, item.target);
         }
         pendingParamsRef.current.clear();
       });
     }
-  }, []);
+  }, [target]);
 
   const handleDraggingParam = useCallback((nodeId: string, paramId: string, dragging: boolean) => {
     const key = `${nodeId}:${paramId}`;
@@ -1254,7 +1284,7 @@ function AppContent() {
 
   const handleApplyPreset = useCallback((nodeId: string, values: Record<string, number>) => {
     setGraph((prev) => {
-      if (!prev) return prev;
+      if (!prev || prev.live?.position.patch !== target?.patch || prev.live?.position.scene !== target?.scene) return prev;
       return {
         ...prev,
         nodes: prev.nodes.map((n) =>
@@ -1263,9 +1293,9 @@ function AppContent() {
       };
     });
     for (const [param, v] of Object.entries(values)) {
-      conn.current?.send({ t: "node_param", id: nodeId, param, v });
+      send({ t: "node_param", id: nodeId, param, v });
     }
-  }, []);
+  }, [send, target]);
 
   const startListen = useCallback(
     async (outId: string) => {

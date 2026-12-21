@@ -7,13 +7,37 @@ use std::{
 };
 
 pub fn start(app: Arc<App>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let demo = app.shared.graph.demo();
+    assert!(app.midi.set(tx.clone()).is_ok());
+    // 受信スレッドでは時刻を記録するだけにし、部品の構築やファイル同期を待たない。
     std::thread::spawn(move || {
-        let dispatch = |event| {
-            if let Err(e) = perform(&app, event) {
+        let apply = |event, at| {
+            if let Err(e) = perform(&app, event, at) {
                 tracing::warn!("MIDI 操作に失敗した: {e:#}");
                 let _ = app
                     .events_tx
                     .send(serde_json::json!({"t":"error","message":e.to_string()}).to_string());
+            }
+        };
+        loop {
+            match rx.recv_timeout(Duration::from_millis(5)) {
+                Ok((event, at)) => {
+                    // 受信が途切れない間も、次の操作の受信時刻までに成立した長押しを先に処理する。
+                    apply(Event::Tick, at);
+                    apply(event, at);
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    apply(Event::Tick, Instant::now());
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    });
+    std::thread::spawn(move || {
+        let dispatch = |event| {
+            if tx.send((event, Instant::now())).is_err() {
+                tracing::error!("MIDI 制御スレッドが停止した");
             }
         };
         let mut scan = Instant::now();
@@ -32,7 +56,7 @@ pub fn start(app: Arc<App>) {
                 };
                 #[cfg(not(target_os = "linux"))]
                 let mut devices = vec!["ALSA 非対応".into()];
-                if app.shared.graph.demo() {
+                if demo {
                     devices.insert(0, "デモスイッチ（接続中）".into());
                 }
                 dispatch(Event::Devices(devices));
@@ -45,7 +69,6 @@ pub fn start(app: Arc<App>) {
                 input = None;
                 dispatch(Event::Devices(vec![format!("MIDI 再接続待ち（{e}）")]));
             }
-            dispatch(Event::Tick);
             std::thread::sleep(Duration::from_millis(5));
         }
     });

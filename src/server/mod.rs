@@ -39,6 +39,9 @@ use crate::wifi::{self, ConnectRequest, UseSavedRequest, WifiConfig};
 struct Assets;
 
 pub struct App {
+    pub midi: std::sync::OnceLock<
+        std::sync::mpsc::Sender<(crate::control::live::Event, std::time::Instant)>,
+    >,
     pub commands: std::sync::Mutex<()>,
     pub shared: Arc<Shared>,
     pub audio: AudioManager,
@@ -69,6 +72,17 @@ pub fn register_system_listener(app: &Arc<App>) {
 
 pub async fn serve(app: Arc<App>, addr: SocketAddr, fail_rx: FailureRx) -> Result<()> {
     register_system_listener(&app);
+    app.shared.graph.defer_saves();
+    let save_app = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_millis(100));
+            if save_app.shared.graph.save_if_dirty() {
+                let _guard = save_app.commands.lock().unwrap();
+                commands::send_graph(&save_app);
+            }
+        }
+    });
     midi::start(app.clone());
     tokio::spawn(status_loop(app.clone()));
     tokio::spawn(device_watch_loop(app.clone(), fail_rx));
@@ -523,11 +537,13 @@ where
     // デバイスを開いている間は ALSA を再列挙しない（使用中の PCM を開いて一覧がちらついたりログが出たりするのを防ぐ）
     if app.audio.current() != NO_INTERFACE {
         if force_broadcast {
+            let _guard = app.commands.lock().unwrap();
             let _ = app.events_tx.send(state_json(app).to_string());
         }
         return;
     }
     let mut changed = refresh_devices_with(app, list_fn).await;
+    let _guard = app.commands.lock().unwrap();
     let want = app
         .shared
         .graph
@@ -592,14 +608,10 @@ async fn status_loop(app: Arc<App>) {
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut last_amp_failures = 0u64;
     let mut last_underruns = 0u64;
-    let mut tick_count = 0u64;
     loop {
         tick.tick().await;
-        tick_count += 1;
-        if tick_count.is_multiple_of(10) {
-            app.shared.graph.save_if_dirty();
-        }
         if app.events_tx.receiver_count() == 0 {
+            app.shared.graph.drain();
             continue;
         }
         let sh = &app.shared;
@@ -631,6 +643,14 @@ async fn ws_handler(ws: WebSocketUpgrade, State(app): State<Arc<App>>) -> Respon
     ws.on_upgrade(move |socket| handle_socket(socket, app))
 }
 
+fn subscribe(app: &App) -> (broadcast::Receiver<String>, Message) {
+    let _guard = app.commands.lock().unwrap();
+    (
+        app.events_tx.subscribe(),
+        Message::Text(state_json(app).to_string().into()),
+    )
+}
+
 async fn handle_socket(socket: WebSocket, app: Arc<App>) {
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<Message>(256);
@@ -645,11 +665,10 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
     });
 
     reconcile_devices(&app, false).await;
-    let mut events_rx = app.events_tx.subscribe();
-
-    let _ = out_tx
-        .send(Message::Text(state_json(&app).to_string().into()))
-        .await;
+    static OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let owner = OWNER.fetch_add(1, Ordering::Relaxed);
+    let (mut events_rx, state) = subscribe(&app);
+    let _ = out_tx.send(state).await;
 
     // 状態の配信
 
@@ -664,12 +683,9 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
                     }
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    events_rx = sync_app.events_tx.subscribe();
-                    if ev_tx
-                        .send(Message::Text(state_json(&sync_app).to_string().into()))
-                        .await
-                        .is_err()
-                    {
+                    let (rx, state) = subscribe(&sync_app);
+                    events_rx = rx;
+                    if ev_tx.send(state).await.is_err() {
                         break;
                     }
                 }
@@ -682,7 +698,7 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
 
     while let Some(Ok(msg)) = stream.next().await {
         let Message::Text(text) = msg else { continue };
-        let cmd: Command = match serde_json::from_str(&text) {
+        let request: protocol::Request = match serde_json::from_str(&text) {
             Ok(c) => c,
             Err(e) => {
                 let _ = out_tx
@@ -695,7 +711,7 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
                 continue;
             }
         };
-        match cmd {
+        match request.command {
             Command::Debug { msg } => tracing::info!("タップ: {msg}"),
             Command::Listen { on, out } => {
                 if let Some(t) = audio_task.take() {
@@ -725,7 +741,9 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
             }
             other => {
                 // ノードを作るのは重いことがある（回路モデルの空回し）ので、非同期の実行を止めないようにする
-                if let Err(e) = tokio::task::block_in_place(|| apply_command(&app, other)) {
+                if let Err(e) = tokio::task::block_in_place(|| {
+                    apply_command(&app, other, request.target.as_ref(), owner)
+                }) {
                     let _ = out_tx
                         .send(Message::Text(
                             json!({"t": "error", "message": e.to_string()})
@@ -740,6 +758,13 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
 
     if let Some(t) = audio_task {
         t.abort();
+    }
+    if let Err(e) = commands::perform(
+        &app,
+        crate::control::live::Event::Learn(owner, false),
+        std::time::Instant::now(),
+    ) {
+        tracing::warn!("MIDI ラーンを解除できない: {e}");
     }
     events_task.abort();
     drop(out_tx);
@@ -783,6 +808,7 @@ mod tests {
         let test_dir = std::env::temp_dir().join(format!("vertfx-srv-test-{}", std::process::id()));
         App {
             commands: Default::default(),
+            midi: Default::default(),
             shared,
             audio,
             audio_tx,
@@ -792,6 +818,30 @@ mod tests {
             system: SystemManager::for_test(&test_dir),
             listen_port: AtomicU16::new(8787),
         }
+    }
+
+    #[test]
+    fn delayed_board_edit_cannot_modify_another_scene_or_patch() {
+        use super::{commands::apply_command, protocol::Request};
+        use crate::control::live::{Edit, Event};
+        let app = test_app();
+        let g = &app.shared.graph;
+        let edit = |patch, scene| {
+            let req: Request = serde_json::from_value(serde_json::json!({
+                "t": "node_param", "id": "n1", "param": "input_db", "v": -7.,
+                "target": { "patch": patch, "scene": scene }
+            }))
+            .unwrap();
+            apply_command(&app, req.command, req.target.as_ref(), 1)
+        };
+        g.perform(Event::Edit(1, Edit::NewScene)).unwrap();
+        assert!(edit(1, 1).is_err());
+        assert_eq!(g.view()["nodes"][0]["params"]["input_db"], 0.);
+        edit(1, 2).unwrap();
+        assert_eq!(g.view()["nodes"][0]["params"]["input_db"], -7.);
+        g.perform(Event::Edit(1, Edit::NewPatch)).unwrap();
+        assert!(edit(1, 1).is_err());
+        assert_eq!(g.view()["nodes"][0]["params"]["input_db"], 0.);
     }
 
     #[tokio::test]

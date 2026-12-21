@@ -135,6 +135,8 @@
   "live.redLabel": "赤",
   "live.removeStepAriaLabel": "流れから削除",
   "live.restoreLabel": "共通に戻す",
+  "live.retrySaveLabel": "再保存",
+  "live.saveFailedText": "変更を保存できませんでした。空き容量と書き込み権限を確認してください。",
   "live.sceneHintNote": "選択中のシーンにボードのつまみと ON/OFF を保存します。",
   "live.sceneNameLabel": "シーン名",
   "live.sceneTitle": "シーン",

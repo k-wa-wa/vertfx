@@ -3400,7 +3400,28 @@ html.is-kiosk * {
 .live-fields select { max-width: 100%; }
 
 /* ライブの表示には計測値を混ぜない。足元のデモは専用の行に収める。 */
+.save-warning {
+  position: fixed;
+  z-index: 2000;
+  top: calc(var(--toolbar-height) + var(--safe-top) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--surface);
+  color: var(--warn);
+  width: max-content;
+  max-width: 95vw;
+}
 .live-stage {
+  margin: 0;
+  border: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
   padding: var(--safe-top) max(4vw, var(--safe-right)) max(8px,var(--safe-bottom)) max(4vw,var(--safe-left));
   color:var(--fg);
   user-select:none;
@@ -3415,7 +3436,7 @@ html.is-kiosk * {
 .live-close { color:var(--muted); gap:6px; font-size:13px; min-height:44px; touch-action:none; flex-shrink:0; }
 .live-close:active { color:var(--fg); }
 .live-main { display:grid; grid-template-columns: minmax(0,2fr) minmax(0,1fr); align-items:center; gap:4vw; flex:1.5; }
-.live-now { border-left:clamp(5px, .8vw,12px) solid; padding-left:2.7vw; min-width:0; }
+.live-now { container-type:inline-size; border-left:clamp(5px, .8vw,12px) solid; padding-left:2.7vw; min-width:0; }
 .live-now strong { display:block; line-height:1.1; letter-spacing:-.04em; }
 .live-next { display:grid; gap:2dvh; grid-template-columns:minmax(0,1fr); }
 .live-next b { display:block; font-size:clamp(22px,5dvh,52px); line-height:1.25; }

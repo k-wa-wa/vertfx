@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import type { Live } from "../api";
+import { useState } from "react";
+import { expect, userEvent, within } from "storybook/test";
 import { LiveStage } from "../LiveStage";
 import { MidiSettings, type LiveProps } from "../MidiSettings";
 import { Setlist, SwitchList } from "../Setlist";
@@ -7,6 +8,7 @@ import { SettingsModal } from "../SettingsModal";
 import { PedalDefs } from "../PedalNode";
 import {
   GRAPH_SERIAL,
+  MOCK_LIVE as live,
   GRAPH_PARALLEL_SWITCHER,
   makeServerState,
   SYSTEM_LATEST,
@@ -16,35 +18,6 @@ const meta = { title: "周辺画面/ライブ (Live)", parameters: { layout: "fu
 export default meta;
 type Story = StoryObj<typeof meta>;
 const noop = () => {};
-const live: Live = {
-  patches: [
-    {
-      id: 1,
-      name: "Club",
-      scenes: [
-        { id: 1, name: "Clean", color: "blue" },
-        { id: 2, name: "Drive", color: "orange" },
-        { id: 3, name: "Solo", color: "red" },
-      ],
-    },
-  ],
-  songs: [
-    { id: 1, name: "Opening", patch: 1, flow: [1, 2, 1, 3] },
-    { id: 2, name: "Encore", patch: 1, flow: [2, 1, 3] },
-  ],
-  position: { patch: 1, song: 1, step: 1, scene: 2 },
-  devices: ["デモスイッチ（接続中）"],
-  learning: false,
-  demo: true,
-  boost: false,
-  bindings: [
-    { key: { kind: "cc", number: 20 }, short: "prev_scene", long: "prev_song", short_only: false },
-    { key: { kind: "cc", number: 21 }, short: "next_scene", long: "next_song", short_only: false },
-    { key: { kind: "cc", number: 22 }, short: "boost", long: "none", short_only: false },
-    { key: { kind: "cc", number: 23 }, short: "tap", long: "none", short_only: false },
-  ],
-  overrides: [],
-};
 const props: LiveProps = {
   live,
   graph: GRAPH_SERIAL,
@@ -61,6 +34,48 @@ export const Stage: Story = {
     </>
   ),
 };
+function JapaneseStage() {
+  const [step, setStep] = useState(0);
+  const scenes = [
+    { id: 1, name: "ギターソロ前半", color: "blue" },
+    { id: 2, name: "ギターソロ後半", color: "orange" },
+  ];
+  return (
+    <>
+      <PedalDefs />
+      <LiveStage
+        props={{
+          ...props,
+          live: {
+            ...live,
+            patches: [{ ...live.patches[0], scenes }],
+            songs: [{ ...live.songs[0], flow: [1, 2] }],
+            position: { ...live.position, step, scene: scenes[step].id },
+          },
+          edit: (edit) => {
+            if (edit.op === "step") setStep(edit.index);
+          },
+        }}
+        close={noop}
+      />
+    </>
+  );
+}
+
+export const Japanese: Story = {
+  name: "日本語のシーン名・流れをタップして移動",
+  globals: { viewport: { value: "kiosk" } },
+  render: () => <JapaneseStage />,
+  play: async ({ canvasElement }) => {
+    const stage = within(canvasElement).getByRole("dialog");
+    await expect(stage.matches(":modal")).toBe(true);
+    await userEvent.click(within(stage).getByRole("button", { name: /ギターソロ後半/ }));
+    const current = stage.querySelector(".live-now strong")!;
+    await expect(current).toHaveTextContent("ギターソロ後半");
+    await expect(current.scrollWidth).toBeLessThanOrEqual(current.clientWidth);
+  },
+};
+
 export const End: Story = {
   name: "最終曲・ブースト・ループ",
   render: () => (

@@ -22,6 +22,7 @@ import {
   makeNode,
   makeServerState,
   MOCK_DEVICES,
+  MOCK_LIVE,
   STATUS_NORMAL,
   STATUS_WARN,
   SYSTEM_LATEST,
@@ -114,6 +115,7 @@ function WorkspaceHarness({
       }));
     } else if (cmd.t === "remove_node") {
       setGraph((prev) => ({
+        ...prev,
         nodes: prev.nodes.filter((node) => node.id !== cmd.id),
         cables: prev.cables.filter((cable) => cable.from !== cmd.id && cable.to !== cmd.id),
       }));
@@ -219,6 +221,36 @@ export const SerialBasic: Story = {
     initialGraph: GRAPH_SERIAL,
     status: STATUS_NORMAL,
     initialSystem: SYSTEM_LATEST,
+  },
+};
+
+const liveBoard = { ...GRAPH_SERIAL, live: MOCK_LIVE };
+
+export const LiveBoard: Story = {
+  name: "スマホの上部バー・パッチとシーン",
+  globals: { viewport: { value: "mobile" } },
+  args: {
+    initialState: makeServerState({ graph: liveBoard }),
+    initialGraph: liveBoard,
+  },
+  play: async ({ canvasElement }) => {
+    const bar = canvasElement.querySelector("header")!;
+    const header = within(bar);
+    await expect(header.getByRole("button", { name: /Club.*Drive/ })).toBeVisible();
+    await expect(header.getByRole("button", { name: "ライブ" })).toBeVisible();
+    await expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
+  },
+};
+
+export const SaveFailed: Story = {
+  name: "ライブの変更を保存できないとき",
+  args: {
+    initialGraph: { ...liveBoard, live: { ...MOCK_LIVE, save_failed: true } },
+    onSend: fn(),
+  },
+  play: async ({ canvasElement, args }) => {
+    await userEvent.click(within(canvasElement).getByRole("button", { name: "再保存" }));
+    await expect(args.onSend).toHaveBeenCalledWith({ t: "retry_save" });
   },
 };
 

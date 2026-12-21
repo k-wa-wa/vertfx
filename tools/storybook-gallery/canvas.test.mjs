@@ -381,3 +381,29 @@ test("通常の動きで面板の切り替え・閉じる途中の再選択・�
   await page.locator(".settings-overlay, .nui-modal-backdrop").first().waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
 });
+
+test("ライブ中の Tab と連続 Esc で背面のボードに戻らない", async t => {
+  const url = await startServer(t);
+  const { browser } = await launchResolvedChromium();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(5000);
+  await page.goto(url);
+  const open = page.getByRole("button", { name: "ライブ", exact: true });
+  await open.click();
+  const stage = page.locator("dialog:modal");
+  await stage.waitFor();
+  for (const key of ["Tab", "Tab", "Shift+Tab", "Escape", "Escape", "Escape", "Escape"]) {
+    await page.keyboard.press(key);
+    assert.ok(await stage.isVisible(), key);
+    assert.ok(await stage.evaluate(el => el.contains(document.activeElement)), key);
+  }
+  const close = page.getByRole("button", { name: "長押しで閉じる" });
+  await close.click();
+  assert.ok(await stage.isVisible());
+  await close.focus();
+  await page.keyboard.down("Enter");
+  await stage.waitFor({ state: "detached" });
+  await page.keyboard.up("Enter");
+  assert.ok(await open.evaluate(el => el === document.activeElement));
+});

@@ -114,6 +114,7 @@ pub fn serve(
     let wifi = WifiConfig::from_env()?;
     let system = SystemManager::load(SystemConfig::from_env(Some(graph_path)));
     let app = Arc::new(App {
+        midi: Default::default(),
         commands: Default::default(),
         shared,
         audio,

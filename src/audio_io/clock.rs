@@ -26,9 +26,10 @@ pub type AudioTx = broadcast::Sender<Arc<AudioPacket>>;
 pub fn distribute(shared: &Shared, tx: &AudioTx) {
     let mut taps = shared.graph.taps();
     let listening = tx.receiver_count() > 0;
-    for t in taps.iter_mut() {
-        while t.ring.slots() >= FRAME_SAMPLES {
-            let Ok(c) = t.ring.read_chunk(FRAME_SAMPLES) else {
+    taps.retain_mut(|t| {
+        let finished = t.retiring && t.ring.is_abandoned();
+        while t.ring.slots() >= FRAME_SAMPLES || (finished && !t.ring.is_empty()) {
+            let Ok(c) = t.ring.read_chunk(t.ring.slots().min(FRAME_SAMPLES)) else {
                 break;
             };
             if listening {
@@ -39,6 +40,7 @@ pub fn distribute(shared: &Shared, tx: &AudioTx) {
                     let v = (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
                     bytes.extend_from_slice(&v.to_le_bytes());
                 }
+                bytes.resize(4 + FRAME_SAMPLES * 2, 0);
                 let _ = tx.send(Arc::new(AudioPacket {
                     out: t.id.clone(),
                     bytes: Bytes::from(bytes),
@@ -47,7 +49,8 @@ pub fn distribute(shared: &Shared, tx: &AudioTx) {
             c.commit_all();
             t.seq = t.seq.wrapping_add(1);
         }
-    }
+        !finished
+    });
 }
 
 /// インターフェースなし: 実時間に合わせて 10ms ごとに音を作って配る
@@ -58,6 +61,8 @@ pub(super) fn clock_loop(shared: &Arc<Shared>, tx: &AudioTx, stop: &AtomicBool) 
     while !stop.load(Ordering::Relaxed) {
         if tx.receiver_count() == 0 && !shared.graph.wav_on() {
             // 聴いている人がいなくても、ON の WAV は流し続ける。鳴らすものも無ければ DSP を回さない
+            engine.idle();
+            distribute(shared, tx);
             std::thread::sleep(Duration::from_millis(20));
             deadline = Instant::now();
             continue;

@@ -99,4 +99,5 @@ pub struct Tap {
     pub id: String,
     pub ring: rtrb::Consumer<f32>,
     pub seq: u32,
+    pub(crate) retiring: bool,
 }

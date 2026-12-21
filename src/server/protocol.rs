@@ -10,8 +10,22 @@ use crate::control::{CableSpec, NodeLink};
 use crate::nodes::GENRES;
 
 #[derive(Deserialize)]
+pub(super) struct Request {
+    pub target: Option<Target>,
+    #[serde(flatten)]
+    pub command: Command,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Target {
+    pub patch: u64,
+    pub scene: u64,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub(super) enum Command {
+    RetrySave,
     Live {
         patch: u64,
         edit: crate::control::live::Edit,

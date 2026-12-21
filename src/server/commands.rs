@@ -2,26 +2,27 @@
 
 use anyhow::Result;
 use serde_json::json;
+use std::time::Instant;
 
 use super::App;
-use super::protocol::{Command, state_json};
+use super::protocol::{Command, Target, state_json};
 use crate::control::live::{Event, Key, MidiKind};
 use crate::control::{INPUT, NO_INTERFACE, parse_channel};
 use crate::realtime::MAX_BUFFER_SIZE;
 
-fn send_graph(app: &App) {
+pub(super) fn send_graph(app: &App) {
     let _ = app
         .events_tx
         .send(json!({"t": "graph", "graph": app.shared.graph.view()}).to_string());
 }
 
-pub(super) fn perform(app: &App, event: Event) -> Result<()> {
+pub(super) fn perform(app: &App, event: Event, at: Instant) -> Result<()> {
     let _guard = app.commands.lock().unwrap();
     let sync = matches!(
         event,
         Event::Edit(_, crate::control::live::Edit::DeletePatch { .. })
     );
-    if app.shared.graph.perform(event)? {
+    if app.shared.graph.perform_at(event, at)? {
         send_graph(app);
         if sync {
             sync_interface(app)?;
@@ -30,30 +31,55 @@ pub(super) fn perform(app: &App, event: Event) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn apply_command(app: &App, cmd: Command) -> Result<()> {
+pub(super) fn apply_command(
+    app: &App,
+    cmd: Command,
+    target: Option<&Target>,
+    owner: u64,
+) -> Result<()> {
     let sh = &app.shared;
     let cmd = match cmd {
-        Command::Live { patch, edit } => return perform(app, Event::Edit(patch, edit)),
+        Command::Live {
+            edit: crate::control::live::Edit::Learn { on },
+            ..
+        } => return perform(app, Event::Learn(owner, on), Instant::now()),
+        Command::Live { patch, edit } => {
+            return perform(app, Event::Edit(patch, edit), Instant::now());
+        }
         Command::Foot { number, down } => {
             anyhow::ensure!(
                 sh.graph.demo() && (20..24).contains(&number),
                 "デモスイッチを使用できません"
             );
-            return perform(
-                app,
-                Event::Signal(
-                    Key {
-                        kind: MidiKind::Cc,
-                        number,
-                    },
-                    down,
-                ),
-            );
+            let input = app
+                .midi
+                .get()
+                .ok_or_else(|| anyhow::anyhow!("MIDI 入力を開始していません"))?;
+            input
+                .send((
+                    Event::Signal(
+                        Key {
+                            kind: MidiKind::Cc,
+                            number,
+                        },
+                        down,
+                    ),
+                    Instant::now(),
+                ))
+                .map_err(|_| anyhow::anyhow!("MIDI 入力が停止しました"))?;
+            return Ok(());
         }
         other => other,
     };
     let _guard = app.commands.lock().unwrap();
+    if !matches!(cmd, Command::SetBufferSize { .. } | Command::RetrySave)
+        && !target.is_some_and(|t| sh.graph.matches_target(t.patch, t.scene))
+    {
+        send_graph(app);
+        anyhow::bail!("パッチまたはシーンが変わったため、操作を反映できませんでした");
+    }
     match cmd {
+        Command::RetrySave => sh.graph.retry_save(),
         Command::Live { .. } | Command::Foot { .. } => unreachable!(),
         Command::AddNode { kind, x, y, link } => {
             let r = sh.graph.add_node_with_link(&kind, x, y, link.as_ref());

@@ -1,6 +1,6 @@
 import { t } from "./i18n/t";
 import { Button, ListItem, ListSection, SelectField } from "@nuage/ui";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Binding, Catalog, Command, Edit, Graph, Live, MidiAction } from "./api";
 import { getGearDisplayName } from "./gearLooks";
 
@@ -92,6 +92,12 @@ export function Footswitches({ props, initial = false }: { props: LiveProps; ini
 export function MidiSettings(props: LiveProps) {
   const { live, graph, edit } = props;
   const patch = live.patches.find((p) => p.id === live.position.patch)!;
+  const cancelLearn = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancelLearn.current?.(), []);
+  const learn = () => {
+    cancelLearn.current = live.learning ? null : () => edit({ op: "learn", on: false });
+    edit({ op: "learn", on: !live.learning });
+  };
   const [local, setLocal] = useState(false);
   const choices: MidiAction[] = Object.keys(actions) as MidiAction[];
   if (local) {
@@ -119,7 +125,7 @@ export function MidiSettings(props: LiveProps) {
         <option value="global">{t("live.globalLabel")}</option>
         <option value="patch">{t("live.localLabel", { name: patch.name })}</option>
       </SelectField>
-      <Button variant="secondary" onClick={() => edit({ op: "learn", on: !live.learning })}>
+      <Button variant="secondary" onClick={learn}>
         {live.learning ? t("live.learningLabel") : t("live.learnLabel")}
       </Button>
       {live.demo && <Footswitches props={props} />}

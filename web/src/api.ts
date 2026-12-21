@@ -82,6 +82,7 @@ export interface Live {
   position:{patch:number;scene:number;song:number|null;step:number};
   demo:boolean;
   learning:boolean;
+  save_failed?: boolean;
   devices:string[];
   boost:boolean;
   bindings:Binding[];
@@ -181,7 +182,10 @@ export interface NodeLink {
   to_port?: string;
 }
 
+export type BoardTarget = { patch: number; scene: number };
+
 export type Command =
+  | { t: "retry_save" }
   | { t: "live"; patch: number; edit: Edit }
   | { t: "foot"; number: number; down: boolean }
   | { t: "add_node"; kind: string; x: number; y: number; link?: NodeLink }
@@ -548,9 +552,9 @@ export class Connection {
     this.ws = ws;
   }
 
-  send(cmd: Command) {
+  send(cmd: Command, target?: BoardTarget) {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(cmd));
+      this.ws.send(JSON.stringify({ ...cmd, target }));
     }
   }
 

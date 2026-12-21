@@ -2,6 +2,7 @@ import type {
   DeviceInfo,
   Graph,
   GraphNode,
+  Live,
   SampleInfo,
   ServerState,
   Status,
@@ -12,6 +13,36 @@ import type { PlayerStats } from "../audio";
 import { BUNDLED_CATALOG, defaultParamsFor } from "./catalog";
 
 export const FIXED_NOW_SEC = 1734326400;
+
+export const MOCK_LIVE: Live = {
+  patches: [
+    {
+      id: 1,
+      name: "Club",
+      scenes: [
+        { id: 1, name: "Clean", color: "blue" },
+        { id: 2, name: "Drive", color: "orange" },
+        { id: 3, name: "Solo", color: "red" },
+      ],
+    },
+  ],
+  songs: [
+    { id: 1, name: "Opening", patch: 1, flow: [1, 2, 1, 3] },
+    { id: 2, name: "Encore", patch: 1, flow: [2, 1, 3] },
+  ],
+  position: { patch: 1, song: 1, step: 1, scene: 2 },
+  devices: ["デモスイッチ（接続中）"],
+  learning: false,
+  demo: true,
+  boost: false,
+  bindings: [
+    { key: { kind: "cc", number: 20 }, short: "prev_scene", long: "prev_song", short_only: false },
+    { key: { kind: "cc", number: 21 }, short: "next_scene", long: "next_song", short_only: false },
+    { key: { kind: "cc", number: 22 }, short: "boost", long: "none", short_only: false },
+    { key: { kind: "cc", number: 23 }, short: "tap", long: "none", short_only: false },
+  ],
+  overrides: [],
+};
 
 export const MOCK_SAMPLES: SampleInfo[] = [
   { id: 1, name: "riff1.wav", duration: 11.55, source_rate: 48000, source_channels: 1 },

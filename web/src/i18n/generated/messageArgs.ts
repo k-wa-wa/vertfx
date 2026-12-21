@@ -137,6 +137,8 @@ export type MessageArgs = {
 	'live.redLabel': {}
 	'live.removeStepAriaLabel': {}
 	'live.restoreLabel': {}
+	'live.retrySaveLabel': {}
+	'live.saveFailedText': {}
 	'live.sceneHintNote': {}
 	'live.sceneNameLabel': {}
 	'live.sceneTitle': {}

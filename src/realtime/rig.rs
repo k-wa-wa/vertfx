@@ -283,9 +283,15 @@ impl Topo {
 
 pub type Slots = Vec<Option<Box<Slot>>>;
 
+pub struct PatchSlots {
+    pub slots: Slots,
+    /// 同じ入出力の再生位置・リングを絞り終えた時点で渡す（旧・新スロット番号）。
+    pub ports: Vec<(u16, u16)>,
+}
+
 pub enum Cmd {
     /// 出力を絞りきってからパッチの全部品をまとめて替える
-    Patch(Slots, Box<Topo>),
+    Patch(PatchSlots, Box<Topo>),
     /// 番号の場所にノードを置く（空いている場所に限る）
     Install(u16, Box<Slot>),
     /// 番号の場所のノードを外す
@@ -295,7 +301,7 @@ pub enum Cmd {
 }
 
 pub enum Trash {
-    Patch(Slots),
+    Patch(PatchSlots),
     Slot(Box<Slot>),
     Topo(Box<Topo>),
 }
@@ -330,7 +336,7 @@ pub struct Rig {
     slots: Vec<Option<Box<Slot>>>,
     topo: Box<Topo>,
     pending: Option<Box<Topo>>,
-    pending_slots: Option<Slots>,
+    pending_slots: Option<PatchSlots>,
     cmd: rtrb::Consumer<Cmd>,
     trash: rtrb::Producer<Trash>,
     samples: Arc<Vec<Arc<Sample>>>,
@@ -594,17 +600,56 @@ impl Rig {
         }
 
         // 絞りきったら順番を差し替える（次のブロックから戻していく）
-        if self.duck <= 0.0
-            && let Some(t) = self.pending.take()
-        {
-            if let Some(slots) = self.pending_slots.take() {
-                let old = std::mem::replace(&mut self.slots, slots);
-                self.throw(Trash::Patch(old));
+        if self.duck <= 0.0 {
+            self.switch();
+        }
+        m
+    }
+
+    /// 無音で時計を止めている間は、絞りを待たずに命令を反映する。
+    pub(crate) fn idle(&mut self) {
+        loop {
+            self.take_commands();
+            if self.pending.is_none() {
+                break;
+            }
+            self.duck = 0.0;
+            self.switch();
+        }
+    }
+
+    fn switch(&mut self) {
+        if let Some(t) = self.pending.take() {
+            if let Some(mut patch) = self.pending_slots.take() {
+                for &(from, to) in &patch.ports {
+                    if let (Some(old), Some(new)) = (
+                        &mut self.slots[from as usize],
+                        &mut patch.slots[to as usize],
+                    ) {
+                        match (&mut old.body, &mut new.body) {
+                            (Body::Output(a), Body::Output(b)) => {
+                                std::mem::swap(&mut a.browser, &mut b.browser);
+                            }
+                            (Body::Input(a), Body::Input(b)) if a.sample_idx == b.sample_idx => {
+                                // 絞り中に進んだ分も渡す。新しい入力へのシークは次のブロックで優先する。
+                                b.pos = a.pos;
+                                if new.shared.wav.seek.load(Ordering::Relaxed) < 0 {
+                                    new.shared
+                                        .wav
+                                        .position
+                                        .store(b.pos as u64, Ordering::Relaxed);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                std::mem::swap(&mut self.slots, &mut patch.slots);
+                self.throw(Trash::Patch(patch));
             }
             let old = std::mem::replace(&mut self.topo, t);
             self.throw(Trash::Topo(old));
         }
-        m
     }
 
     /// インターフェースの録音から n フレーム取り出す。足りなかったサンプル数を返す

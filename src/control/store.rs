@@ -24,7 +24,7 @@ use crate::assets::wav::Sample;
 use crate::nodes::{Missing, NodeDsp, Resources};
 use crate::realtime::MAX_BUFFER_SIZE;
 use crate::realtime::rig::{
-    BROWSER_RING, Capture, Cmd, Link, MAX_NODES, NodeShared, PORT_DEFAULT, Rig, Slot,
+    BROWSER_RING, Capture, Cmd, Link, MAX_NODES, NodeShared, PORT_DEFAULT, PatchSlots, Rig, Slot,
 };
 
 struct Live {
@@ -43,7 +43,9 @@ struct Inner {
 
 pub struct GraphStore {
     demo: bool,
-    saving: Mutex<()>,
+    saving: Mutex<Option<String>>,
+    deferred: AtomicBool,
+    save_failed: AtomicBool,
     inner: Mutex<Inner>,
     res: Arc<Resources>,
     samples: Arc<Vec<Arc<Sample>>>,
@@ -73,17 +75,23 @@ impl GraphStore {
         max_block: usize,
         demo: bool,
     ) -> Result<Self> {
+        let mut legacy = None;
         let library = match path {
             Some(p) if p.try_exists()? => {
                 let text = std::fs::read_to_string(p)
                     .with_context(|| format!("配線のファイルを読めない: {}", p.display()))?;
-                Library::read(&text, &res, &samples, demo)
+                let value: Value = serde_json::from_str(&text)
+                    .with_context(|| format!("配線のファイルを解釈できない: {}", p.display()))?;
+                if value.get("patches").is_none() {
+                    legacy = Some(text);
+                }
+                Library::read(value, &res, &samples, demo)
                     .with_context(|| format!("配線のファイルを解釈できない: {}", p.display()))?
             }
             _ if demo => Library::demo(&res, &samples)?,
             _ => {
                 let mut file = initial(&samples);
-                normalize(&mut file, &res, &samples);
+                normalize(&mut file, &res, &samples, false);
                 Library::new(file)
             }
         };
@@ -102,7 +110,9 @@ impl GraphStore {
         }
         Ok(Self {
             demo,
-            saving: Mutex::new(()),
+            saving: Mutex::new(legacy),
+            deferred: AtomicBool::new(false),
+            save_failed: AtomicBool::new(false),
             inner: Mutex::new(Inner {
                 library,
                 midi: Midi::default(),
@@ -171,6 +181,7 @@ impl GraphStore {
                         id: id.to_string(),
                         ring: cons,
                         seq: 0,
+                        retiring: false,
                     }),
                 )
             }
@@ -194,7 +205,13 @@ impl GraphStore {
         })
         .expect("配線は JSON にできる");
         view["live"] = g.library.view(&g.midi, self.demo);
+        view["live"]["save_failed"] = json!(self.save_failed.load(Ordering::Acquire));
         view
+    }
+
+    pub(crate) fn matches_target(&self, patch: u64, scene: u64) -> bool {
+        let pos = self.inner.lock().unwrap().library.position;
+        pos.patch == patch && pos.scene == scene
     }
 
     pub fn demo(&self) -> bool {
@@ -203,8 +220,11 @@ impl GraphStore {
 
     /// 演奏操作を検証してから反映する。同じパッチでは音声側の部品を作り直さない。
     pub fn perform(&self, event: Event) -> Result<bool> {
+        self.perform_at(event, std::time::Instant::now())
+    }
+
+    pub(crate) fn perform_at(&self, event: Event, now: std::time::Instant) -> Result<bool> {
         let mut g = self.inner.lock().unwrap();
-        let now = std::time::Instant::now();
         if matches!(event, Event::Tick) && !g.midi.due(now) {
             return Ok(false);
         }
@@ -213,13 +233,12 @@ impl GraphStore {
         {
             return Ok(false);
         }
-        let persist = !matches!(
-            event,
-            Event::Devices(_) | Event::Edit(_, super::live::Edit::Learn { .. })
-        );
+        let persist = !matches!(event, Event::Devices(_) | Event::Learn(..));
+        capture(&mut g);
         let mut library = g.library.clone();
-        library.capture(&g.file);
         let mut midi = g.midi.clone();
+        // 成立した押下は、以後の検証や音声命令の送信が失敗しても繰り返さない。
+        g.midi.consume_failed(&event, now);
         if !library.update(&mut midi, event, now, &self.samples, &self.res)? {
             g.midi = midi;
             return Ok(false);
@@ -230,22 +249,51 @@ impl GraphStore {
             let mut free: Vec<_> = (0..MAX_NODES as u16).rev().collect();
             let mut live = HashMap::new();
             let mut taps = vec![];
+            let mut ports = vec![];
             for n in &file.nodes {
-                let slot = free.pop().ok_or_else(|| anyhow!("ノードが多すぎる"))?;
+                let slot = free
+                    .pop()
+                    .ok_or_else(|| anyhow!("機材の数が上限の {MAX_NODES} 個を超えています"))?;
                 let shared = Arc::new(make_shared(&self.res, &self.samples, n));
                 shared.boost.store(library.boost, Ordering::Relaxed);
                 if g.link.is_some() {
                     let (boxed, tap) = self.make_slot(&n.kind, &n.id, shared.clone());
                     slots[slot as usize] = Some(boxed);
-                    taps.extend(tap);
+                    let carry = g.file.nodes.iter().any(|old| {
+                        old.id == n.id
+                            && old.kind == n.kind
+                            && (n.kind == OUTPUT
+                                || (n.kind == INPUT
+                                    && old.port == WAV
+                                    && n.port == WAV
+                                    && old.sample == n.sample))
+                    });
+                    if carry {
+                        ports.push((g.live[&n.id].slot, slot));
+                    } else {
+                        taps.extend(tap);
+                    }
                 }
                 live.insert(n.id.clone(), Live { slot, shared });
             }
             let topo = compile(&file.nodes, &file.cables, |id| live.get(id).map(|l| l.slot));
-            send(&mut g, Cmd::Patch(slots, Box::new(topo)))?;
+            send(
+                &mut g,
+                Cmd::Patch(PatchSlots { slots, ports }, Box::new(topo)),
+            )?;
             g.live = live;
             g.free = free;
-            *self.taps.lock().unwrap() = taps;
+            let mut active = self.taps.lock().unwrap();
+            for tap in active.iter_mut() {
+                if !file
+                    .nodes
+                    .iter()
+                    .any(|n| n.kind == OUTPUT && n.id == tap.id)
+                {
+                    tap.retiring = true;
+                }
+            }
+            active.extend(taps);
         } else {
             for n in &file.nodes {
                 let shared = &g.live[&n.id].shared;
@@ -424,6 +472,8 @@ impl GraphStore {
             .position(|n| n.id == id)
             .ok_or_else(|| anyhow!("対象の機材が見つかりません: {id}"))?;
         g.file.nodes.remove(pos);
+        let Inner { library, midi, .. } = &mut *g;
+        library.remove_target(id, midi);
         capture(&mut g);
         g.file.cables.retain(|c| c.from != id && c.to != id);
         let live = g.live.remove(id).expect("ノードがある");
@@ -433,7 +483,10 @@ impl GraphStore {
         let r = send(&mut g, Cmd::Topo(Box::new(topo)))
             .and_then(|_| send(&mut g, Cmd::Remove(live.slot)));
         g.free.push(live.slot);
-        self.taps.lock().unwrap().retain(|t| t.id != id);
+        self.taps
+            .lock()
+            .unwrap()
+            .retain(|t| t.retiring || t.id != id);
         drop(g);
         self.save();
         r
@@ -657,6 +710,12 @@ impl GraphStore {
         Ok(g.live[id].shared.clone())
     }
 
+    pub(crate) fn drain(&self) {
+        if let Some(link) = &mut self.inner.lock().unwrap().link {
+            link.drain();
+        }
+    }
+
     /// 各ノードの処理の重さ（直近の最大）を読んで 0 に戻す。0 のものは載せない
     pub fn take_loads(&self) -> BTreeMap<String, f32> {
         let mut g = self.inner.lock().unwrap();
@@ -699,29 +758,73 @@ impl GraphStore {
         out
     }
 
-    /// つまみの変更がたまっていればファイルに書く
-    pub fn save_if_dirty(&self) {
-        if self.dirty.swap(false, Ordering::Relaxed) {
-            self.save();
-        }
+    /// サーバーでは受信・演奏操作とファイルの同期を別のスレッドに分ける。
+    pub(crate) fn defer_saves(&self) {
+        self.deferred.store(true, Ordering::Release);
     }
 
     fn save(&self) {
-        let Some(path) = &self.path else { return };
-        let _saving = self.saving.lock().unwrap();
-        let text = {
+        self.dirty.store(true, Ordering::Release);
+        if !self.deferred.load(Ordering::Acquire) {
+            self.save_if_dirty();
+        }
+    }
+
+    pub(crate) fn retry_save(&self) {
+        self.save();
+    }
+
+    /// 未保存の変更をまとめる。失敗時は次の編集か明示的な再保存まで失敗表示を保つ。
+    pub fn save_if_dirty(&self) -> bool {
+        let Some(path) = &self.path else { return false };
+        let mut legacy = self.saving.lock().unwrap();
+        if !self.dirty.swap(false, Ordering::AcqRel) {
+            return false;
+        }
+        let snapshot = {
             let mut g = self.inner.lock().unwrap();
             capture(&mut g);
-            serde_json::to_string_pretty(&g.library).expect("配線は JSON にできる")
+            g.library.clone()
         };
-        if let Err(e) = write_atomic(path, &text) {
-            tracing::warn!("配線を保存できない（{}）: {e}", path.display());
+        let result = (|| -> Result<()> {
+            if let Some(old) = legacy.as_ref() {
+                backup(path, old)?;
+                *legacy = None;
+            }
+            write_atomic(path, &serde_json::to_string_pretty(&snapshot)?)?;
+            Ok(())
+        })();
+        if let Err(e) = &result {
+            tracing::warn!("配線を保存できない（{}）: {e:#}", path.display());
         }
+        let failed = result.is_err();
+        self.save_failed.swap(failed, Ordering::AcqRel) != failed || failed
     }
 }
 
 fn capture(g: &mut Inner) {
     g.library.capture(&g.file);
+}
+
+fn backup(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    for i in 0.. {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".legacy");
+        if i > 0 {
+            name.push(format!(".{i}"));
+        }
+        match std::fs::File::create_new(&name) {
+            Ok(mut file) => {
+                file.write_all(text.as_bytes())?;
+                file.sync_all()?;
+                return sync_parent(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!()
 }
 
 fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
@@ -733,6 +836,10 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
         f.sync_all()?;
     }
     std::fs::rename(&tmp, path)?;
+    sync_parent(path)
+}
+
+fn sync_parent(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         let dir = match path.parent() {

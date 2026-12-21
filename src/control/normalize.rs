@@ -95,7 +95,12 @@ pub(super) fn fill_node(n: &mut NodeDesc, res: &Resources, samples: &[Arc<Sample
 }
 
 /// 読み込んだ配線を整える: ノードを整え、知らないノードへのケーブル・ループを外す
-pub(super) fn normalize(file: &mut GraphFile, res: &Resources, samples: &[Arc<Sample>]) {
+pub(super) fn normalize(
+    file: &mut GraphFile,
+    res: &Resources,
+    samples: &[Arc<Sample>],
+    demo: bool,
+) {
     file.buffer_size = file.buffer_size.map(|v| v.min(MAX_BUFFER_SIZE));
     let mut seen = HashSet::new();
     file.nodes.retain(|n| {
@@ -110,7 +115,12 @@ pub(super) fn normalize(file: &mut GraphFile, res: &Resources, samples: &[Arc<Sa
         file.nodes.truncate(MAX_NODES);
     }
     for n in &mut file.nodes {
+        // 見本の再読み込みだけ、保存時に再生中だった WAV を ON に戻す。
+        let playing = demo && n.kind == INPUT && n.port == WAV && !n.bypass;
         fill_node(n, res, samples);
+        if playing {
+            n.bypass = false;
+        }
     }
     let kinds: HashMap<String, String> = file
         .nodes

@@ -105,16 +105,42 @@ export function LiveStage({ props, close }: { props: LiveProps; close: () => voi
   const cancel = () => clearTimeout(timer.current);
   useEffect(() => cancel, []);
   const current = useRef<HTMLButtonElement>(null);
+  const stage = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    // showModal で背面を inert にし、閉じるときに元のフォーカスへ戻す。
+    const dialog = stage.current!;
+    dialog.showModal();
+    current.current?.focus({ preventScroll: true });
+    return () => dialog.close();
+  }, []);
   useLayoutEffect(() => {
     current.current?.scrollIntoView({ block: "nearest", inline: "center", behavior: "instant" });
   }, [step, song?.id, patch.id]);
   return (
-    <div
+    <dialog
+      ref={stage}
+      closedby="none"
+      onCancel={(event) => event.preventDefault()}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          return;
+        }
+        if (event.key !== "Tab") return;
+        const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not([disabled]):not([inert] *)");
+        const first = buttons[0];
+        const last = buttons[buttons.length - 1];
+        if (event.target === (event.shiftKey ? first : last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      }}
       className="settings-overlay live-stage"
       role="dialog"
       aria-modal="true"
       aria-label={t("live.stageLabel")}
     >
+      {live.save_failed && <div role="alert">{t("live.saveFailedText")}</div>}
       <div className="live-top">
         <div className="live-title">
           <small>
@@ -155,7 +181,7 @@ export function LiveStage({ props, close }: { props: LiveProps; close: () => voi
           </small>
           <strong
             style={{
-              fontSize: "min(21dvh, " + Math.min(22, 110 / Math.max(1, [...scene.name].length)) + "vw)",
+              fontSize: "min(21dvh, " + Math.min(42, 98 / Math.max(1, [...scene.name].length)) + "cqw)",
             }}
           >
             {scene.name}
@@ -191,6 +217,6 @@ export function LiveStage({ props, close }: { props: LiveProps; close: () => voi
       </div>
       <Signal {...props} />
       <Footswitches props={props} initial />
-    </div>
+    </dialog>
   );
 }
