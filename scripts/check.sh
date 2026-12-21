@@ -24,6 +24,10 @@ echo "Storybook ギャラリーツールのテストを実行する..."
 npm --prefix tools/storybook-gallery ci
 npm --prefix tools/storybook-gallery test
 
+echo "CI スクリプトの構文・単体テストを実行する..."
+python3 -m py_compile scripts/ci_publish_cache.py scripts/ci_cleanup_cache.py scripts/test_ci_cache.py
+python3 -m unittest scripts/test_ci_cache.py
+
 # Chromium が開発環境に含まれる Linux（PR の CI を含む）で実行する。
 if [[ "$(uname -s)" == Linux ]]; then
   echo "配線画面のマウス・タッチ操作を検査する..."

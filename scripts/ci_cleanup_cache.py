@@ -11,6 +11,7 @@ import subprocess
 import sys
 import urllib.request
 from collections import deque
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 RELEASE_TAG = "cache"
@@ -18,6 +19,17 @@ KEEP_MASTER_CHANNELS = 3
 MAX_ASSETS_WARN = 800
 CHANNEL_MASTER_RE = re.compile(r"^channel-master-([0-9a-fA-F]{7,64})\.json$")
 CHANNEL_PR_RE = re.compile(r"^channel-pr-(\d+)-([0-9a-fA-F]{7,64})\.json$")
+
+
+@dataclass(frozen=True)
+class CleanupResult:
+    """片付け実行後の資産数の集計結果。"""
+
+    before_count: int
+    deleted_count: int
+    remaining_count: int
+    kept_channels_count: int
+    reachable_count: int
 
 
 def gh_api_json(path: str) -> object:
@@ -77,9 +89,9 @@ def parse_narinfo(text: str) -> tuple[str | None, list[str]]:
     return nar_file, refs
 
 
-def main() -> int:
-    repo = os.environ["GITHUB_REPOSITORY"]
-    now = datetime.now(timezone.utc)
+def cleanup_cache(repo: str, *, now: datetime | None = None) -> CleanupResult:
+    """閉じた PR のチャンネル資産と 1 日以上前の未参照キャッシュ資産を削除する。"""
+    now = now or datetime.now(timezone.utc)
     cutoff = now - timedelta(days=1)
 
     rel_check = subprocess.run(
@@ -90,7 +102,13 @@ def main() -> int:
     )
     if rel_check.returncode != 0:
         print(f"Release {RELEASE_TAG} がまだ存在しないため何もしない")
-        return 0
+        return CleanupResult(
+            before_count=0,
+            deleted_count=0,
+            remaining_count=0,
+            kept_channels_count=0,
+            reachable_count=0,
+        )
     release_id = int(json.loads(rel_check.stdout)["id"])
 
     assets = gh_api_paginated(f"/repos/{repo}/releases/{release_id}/assets?per_page=100")
@@ -147,7 +165,6 @@ def main() -> int:
             pool.submit(download_text, a["browser_download_url"]): a for a in kept_channels
         }
         for fut in concurrent.futures.as_completed(futures):
-            asset = futures[fut]
             body = json.loads(fut.result())
             toplevel = body["toplevel"]
             root_hashes.append(toplevel.rsplit("/", 1)[-1].split("-", 1)[0])
@@ -204,6 +221,18 @@ def main() -> int:
             f"警告: 残存資産数（{remaining}）が GitHub Release 上限 1000 に近づいている",
             file=sys.stderr,
         )
+    return CleanupResult(
+        before_count=len(assets),
+        deleted_count=len(to_delete),
+        remaining_count=remaining,
+        kept_channels_count=len(kept_channels),
+        reachable_count=len(reachable_names),
+    )
+
+
+def main() -> int:
+    repo = os.environ["GITHUB_REPOSITORY"]
+    cleanup_cache(repo)
     return 0
 
 
