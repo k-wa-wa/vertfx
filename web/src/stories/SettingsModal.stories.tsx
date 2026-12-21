@@ -243,7 +243,7 @@ export const WifiManualApFailed: Story = {
           scan_note: null,
           last_error: {
             ssid: "vertfx-ABCD",
-            reason: "nmcli connection up を実行できませんでした",
+            reason: "nmcli を実行できませんでした",
             at: 1,
             kind: "ap",
           },
@@ -255,7 +255,7 @@ export const WifiManualApFailed: Story = {
     const screen = within(document.body);
     await waitFor(() => expect(screen.getByText("AP を起動できませんでした")).toBeVisible());
     await expect(screen.queryByText(/に接続できませんでした/)).toBeNull();
-    await expect(screen.getByText("nmcli connection up を実行できませんでした")).toBeVisible();
+    await expect(screen.getByText("nmcli を実行できませんでした")).toBeVisible();
     await userEvent.click(await screen.findByRole("button", { name: "AP モードを解除" }));
     await waitFor(() => expect(screen.queryByText("AP モードを解除")).toBeNull());
     await expect(screen.getByText("AP を起動できませんでした")).toBeVisible();

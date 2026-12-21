@@ -102,46 +102,6 @@ pub fn check_nm_available(iface: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `nmcli` の引数から操作の種類（先頭のコマンド・サブコマンド 2 語）だけを抜き出す。
-fn nmcli_operation(args: &[&str]) -> String {
-    let mut words = Vec::with_capacity(2);
-    let mut skip_next = false;
-    for &arg in args {
-        if skip_next {
-            skip_next = false;
-            continue;
-        }
-        if matches!(
-            arg,
-            "-f" | "--fields"
-                | "-g"
-                | "--get-values"
-                | "-m"
-                | "--mode"
-                | "-w"
-                | "--wait"
-                | "-e"
-                | "--escape"
-                | "-c"
-                | "--colors"
-        ) {
-            skip_next = true;
-            continue;
-        }
-        if arg.starts_with('-') {
-            continue;
-        }
-        if is_secret_key(arg) {
-            break;
-        }
-        words.push(arg);
-        if words.len() == 2 {
-            break;
-        }
-    }
-    words.join(" ")
-}
-
 fn is_secret_key(arg: &str) -> bool {
     matches!(
         arg,
@@ -197,14 +157,11 @@ pub fn run_nmcli(args: &[&str]) -> Result<String> {
 }
 
 fn run_nmcli_with(program: &str, args: &[&str]) -> Result<String> {
-    let out = Command::new(program).args(args).output().with_context(|| {
-        let op = nmcli_operation(args);
-        if op.is_empty() {
-            "nmcli を実行できませんでした".to_string()
-        } else {
-            format!("nmcli {op} を実行できませんでした")
-        }
-    })?;
+    // 引数にはパスワードが入り得るため、エラー文に出さない。
+    let out = Command::new(program)
+        .args(args)
+        .output()
+        .context("nmcli を実行できませんでした")?;
     interpret_nmcli_output(args, &out)
 }
 
@@ -460,66 +417,14 @@ Station 11:22:33:44:55:66 (on wlan0)
         let secret = "SuperSecretPassphrase99";
         let err = run_nmcli_with(
             "/nonexistent/vertfx-nmcli-missing",
-            &[
-                "connection",
-                "add",
-                "type",
-                "wifi",
-                "ifname",
-                "wlan0",
-                "con-name",
-                "vertfx-Home",
-                "ssid",
-                "Home",
-                "wifi-sec.key-mgmt",
-                "wpa-psk",
-                "wifi-sec.psk",
-                secret,
-            ],
+            &["connection", "add", "wifi-sec.psk", secret],
         )
         .unwrap_err();
         let msg = format!("{err:#}");
+        assert!(msg.starts_with("nmcli を実行できませんでした"), "{msg}");
         assert!(
             !msg.contains(secret),
             "エラー文にパスワードが含まれている: {msg}"
-        );
-        assert!(
-            msg.contains("nmcli connection add を実行できませんでした"),
-            "{msg}"
-        );
-
-        let ap_secret = "ApSecretPassphrase88";
-        let err2 = run_nmcli_with(
-            "/nonexistent/vertfx-nmcli-missing",
-            &[
-                "connection",
-                "modify",
-                "uuid",
-                "u1",
-                "802-11-wireless-security.key-mgmt",
-                "wpa-psk",
-                "802-11-wireless-security.psk",
-                ap_secret,
-            ],
-        )
-        .unwrap_err();
-        let msg2 = format!("{err2:#}");
-        assert!(
-            !msg2.contains(ap_secret),
-            "エラー文にパスワードが含まれている: {msg2}"
-        );
-        assert!(
-            msg2.contains("nmcli connection modify を実行できませんでした"),
-            "{msg2}"
-        );
-
-        assert_eq!(
-            nmcli_operation(&["--wait", "25", "connection", "up", "uuid", "abc"]),
-            "connection up"
-        );
-        assert_eq!(
-            nmcli_operation(&["-t", "-f", "DEVICE,STATE", "device", "status"]),
-            "device status"
         );
     }
 
