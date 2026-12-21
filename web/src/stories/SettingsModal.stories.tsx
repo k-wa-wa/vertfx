@@ -253,7 +253,7 @@ export const WifiManualApFailed: Story = {
   },
   play: async () => {
     const screen = within(document.body);
-    await expect(await screen.findByText("AP を起動できませんでした")).toBeVisible();
+    await waitFor(() => expect(screen.getByText("AP を起動できませんでした")).toBeVisible());
     await expect(screen.queryByText(/に接続できませんでした/)).toBeNull();
     await expect(screen.getByText("nmcli connection up を実行できませんでした")).toBeVisible();
     await userEvent.click(await screen.findByRole("button", { name: "AP モードを解除" }));
@@ -291,7 +291,9 @@ export const WifiClientAndApFailed: Story = {
   },
   play: async () => {
     const screen = within(document.body);
-    await expect(await screen.findByText("「HomeStudio-5G」に接続できませんでした")).toBeVisible();
+    await waitFor(() =>
+      expect(screen.getByText("「HomeStudio-5G」に接続できませんでした")).toBeVisible(),
+    );
     await expect(
       screen.getByText(/AP を起動できませんでした: Connection activation failed/),
     ).toBeVisible();
@@ -432,9 +434,11 @@ export const WifiNetworkError: Story = {
   },
   play: async () => {
     const body = within(document.body);
-    await expect(
-      await body.findByText(/Wi-Fi の状態を取得できません: 本体と通信できません（Failed to fetch）/),
-    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        body.getByText(/Wi-Fi の状態を取得できません: 本体と通信できません（Failed to fetch）/),
+      ).toBeVisible(),
+    );
   },
 };
 
@@ -548,11 +552,14 @@ export const UpdateRollbackDismissError: Story = {
     const alert = rollbackTitle.closest('[role="alert"], .nui-alert') as HTMLElement | null;
     await expect(alert).not.toBeNull();
     const dismiss = await within(alert!).findByRole("button", { name: "閉じる" });
-    await waitFor(() => expect(dismiss).toBeEnabled());
+    await waitFor(() => {
+      expect(dismiss).toBeVisible();
+      expect(dismiss).toBeEnabled();
+    });
     await userEvent.click(dismiss);
-    await expect(
-      await body.findByText("サーバーがエラーを返しました（HTTP 502）"),
-    ).toBeVisible();
+    await waitFor(() =>
+      expect(body.getByText("サーバーがエラーを返しました（HTTP 502）")).toBeVisible(),
+    );
   },
 };
 
