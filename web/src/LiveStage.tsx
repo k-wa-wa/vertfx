@@ -3,7 +3,7 @@ import { Chip } from "@nuage/ui";
 import { X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Graph, GraphNode, Live } from "./api";
-import { signalEdges } from "./cableGeometry";
+import { portOf, signalEdges } from "./cableGeometry";
 import { GearPreview } from "./GearBrowser";
 import { Footswitches, type LiveProps } from "./MidiSettings";
 
@@ -28,7 +28,11 @@ export function selection(live: Live) {
 
 // 同じ段の機材を縦に並べる。スイッチャーは最初の段で一度だけ表示する。
 function columns(graph: Graph) {
-  const edges = signalEdges(graph);
+  const edges = signalEdges(graph, graph.cables.map(c => ({
+    ...c,
+    from_port: portOf(c.from_port),
+    to_port: portOf(c.to_port),
+  })));
   const incoming = new Map<string, number>();
   const gear = new Map(graph.nodes.map((n) => [n.id + ":0", n]));
   for (const id of gear.keys()) incoming.set(id, 0);

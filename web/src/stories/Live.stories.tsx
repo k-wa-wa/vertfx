@@ -40,6 +40,8 @@ const live: Live = {
   bindings: [
     { key: { kind: "cc", number: 20 }, short: "prev_scene", long: "prev_song", short_only: false },
     { key: { kind: "cc", number: 21 }, short: "next_scene", long: "next_song", short_only: false },
+    { key: { kind: "cc", number: 22 }, short: "boost", long: "none", short_only: false },
+    { key: { kind: "cc", number: 23 }, short: "tap", long: "none", short_only: false },
   ],
   overrides: [],
 };

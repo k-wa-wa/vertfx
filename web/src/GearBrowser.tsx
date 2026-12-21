@@ -72,7 +72,10 @@ export const GearPreview = memo(function GearPreview({
   stageH?: number;
   align?: "bottom" | "center";
 }) {
-  const { w, h } = previewRawSize(product);
+  // 簡易キャビの棚用寸法は横長だが、演奏表示では正方形の筐体全体を枠に収める。
+  const { w, h } = node && product.id === "cab_eq"
+    ? { w: 152, h: 152 }
+    : previewRawSize(product);
   const scale = Math.min(stageW / w, stageH / h);
   const scalerStyle =
     align === "bottom"
