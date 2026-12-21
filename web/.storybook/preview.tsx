@@ -14,6 +14,7 @@ import { isCommonAssetRequest } from "msw";
 import { setupWorker } from "msw/browser";
 import { mswLoader } from "msw-storybook-addon/csf3";
 import { useLayoutEffect, type ReactNode } from "react";
+import { I18nProvider } from "../src/i18n/I18nProvider";
 import { defaultHandlers } from "../src/mocks/handlers";
 
 function isCommonStorybookRequest(request: Request): boolean {
@@ -31,13 +32,15 @@ function StoryRootWrapper({ flowLayout, children }: { flowLayout: boolean; child
   }, [flowLayout]);
 
   return (
-    <NuageUIProvider>
-      <ToastProvider duration={60000}>
-        <div className="nui-app" data-theme="dark">
-          {children}
-        </div>
-      </ToastProvider>
-    </NuageUIProvider>
+    <I18nProvider>
+      <NuageUIProvider>
+        <ToastProvider duration={60000}>
+          <div className="nui-app" data-theme="dark">
+            {children}
+          </div>
+        </ToastProvider>
+      </NuageUIProvider>
+    </I18nProvider>
   );
 }
 

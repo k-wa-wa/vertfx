@@ -185,7 +185,7 @@ impl AudioManager {
         } else if let Some(dev) = id.strip_prefix(DEVICE_PREFIX) {
             self.start_device(dev, buffer_size, epoch).map(Some)
         } else {
-            Err(anyhow!("知らないインターフェース: {id}"))
+            Err(anyhow!("不明なインターフェースです: {id}"))
         };
         match r {
             Ok(Some((running, ch_in, ch_out))) => {
@@ -207,7 +207,7 @@ impl AudioManager {
                 Ok(())
             }
             Err(e) => {
-                let err = e.context(format!("インターフェース {id} を開けない。なしにした"));
+                let err = e.context(format!("インターフェース {id} を開けません"));
                 let msg = format!("{err:#}");
                 *st = self.clock_state(epoch, buffer_size, Some(msg));
                 Err(err)
@@ -284,7 +284,7 @@ impl AudioManager {
                 let _ = join.join();
                 return Err(e);
             }
-            Err(_) => bail!("出力デバイスのスレッドが応答しない"),
+            Err(_) => bail!("出力デバイスが応答していません"),
         };
         Ok((
             self.run_device(stop_tx, join, capture_stream)?,
@@ -336,13 +336,13 @@ fn open_output(
     let device = host
         .output_devices()?
         .find(|d| d.id().map(|id| id.to_string() == dev_id).unwrap_or(false))
-        .ok_or_else(|| anyhow!("出力デバイスが見つからない: {dev_id}"))?;
+        .ok_or_else(|| anyhow!("出力デバイスが見つかりません: {dev_id}"))?;
     let default = device
         .default_output_config()
-        .context("出力デバイスの既定設定を取れない")?;
+        .context("出力デバイスの既定設定を取得できません")?;
     let channels = default.channels() as usize;
     if channels == 0 || channels > MAX_CHANNELS {
-        bail!("出力のチャンネル数 {channels} は扱えない（1〜{MAX_CHANNELS}）");
+        bail!("出力のチャンネル数（{channels}）は 1〜{MAX_CHANNELS} までしか対応していません");
     }
     let resolved_buf = resolve_buffer_size(default.buffer_size(), buffer_size);
     let config = cpal::StreamConfig {
@@ -361,7 +361,7 @@ fn open_output(
         cpal::SampleFormat::I32 => {
             build::<i32>(&device, config, channels, engine, shared, epoch, fail_tx)?
         }
-        other => bail!("この出力デバイスのサンプル形式 {other} には対応していない"),
+        other => bail!("この出力デバイスの音声形式（{other}）には対応していません"),
     };
     stream.play()?;
     tracing::info!(
@@ -473,7 +473,7 @@ mod tests {
         let (audio, _fail_rx) = AudioManager::new(shared, tx, 128);
 
         let err = audio.select("device:missing-interface").unwrap_err();
-        assert!(err.to_string().contains("開けない"));
+        assert!(err.to_string().contains("開けません"));
         assert_eq!(audio.current(), "none");
         assert!(audio.last_error().is_some());
 

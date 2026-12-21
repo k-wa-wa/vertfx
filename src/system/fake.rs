@@ -109,18 +109,18 @@ impl FakeSystemState {
         {
             let mut guard = self.inner.lock().unwrap();
             if guard.poweroff_state == PoweroffPhaseState::ShuttingDown {
-                return Err((409, "終了処理を実行中のため更新できない".to_string()));
+                return Err((409, "電源を切っているため更新できません".to_string()));
             }
             if matches!(
                 guard.status.state,
                 UpdatePhaseState::Running | UpdatePhaseState::Rebooting
             ) {
-                return Err((409, "すでに更新を実行中である".to_string()));
+                return Err((409, "すでに更新を実行しています".to_string()));
             }
             guard.status = UpdateStatus {
                 state: UpdatePhaseState::Running,
                 stage: Some("checking_boot".to_string()),
-                message: Some("起動区画（/boot/firmware）を確認している...".to_string()),
+                message: Some("更新前の確認をしています…".to_string()),
                 error: None,
                 target_commit: Some(req.commit.clone()),
                 target_channel: Some(req.channel.clone()),
@@ -153,17 +153,17 @@ impl FakeSystemState {
                     (
                         UpdatePhaseState::Running,
                         "downloading",
-                        "キャッシュから新しい OS をダウンロードしている...",
+                        "新しいバージョンをダウンロードしています…",
                     ),
                     (
                         UpdatePhaseState::Running,
                         "switching",
-                        "新しい世代を起動設定へ反映している...",
+                        "新しいバージョンを適用しています…",
                     ),
                     (
                         UpdatePhaseState::Rebooting,
                         "rebooting",
-                        "更新を反映するため再起動している...",
+                        "更新を反映するため再起動しています…",
                     ),
                 ];
 
@@ -210,7 +210,7 @@ impl FakeSystemState {
         if let Err(e) = spawn_res {
             let mut guard = self.inner.lock().unwrap();
             guard.status = UpdateStatus::default();
-            return Err((500, format!("擬似更新スレッドの起動に失敗した: {e}")));
+            return Err((500, format!("擬似更新スレッドの起動に失敗しました: {e}")));
         }
 
         Ok(())
@@ -224,10 +224,13 @@ impl FakeSystemState {
                 guard.status.state,
                 UpdatePhaseState::Running | UpdatePhaseState::Rebooting
             ) {
-                return Err((409, "OS 更新を実行中のため電源を切れない".to_string()));
+                return Err((
+                    409,
+                    "ソフトウェアを更新中のため電源を切れません".to_string(),
+                ));
             }
             if guard.poweroff_state == PoweroffPhaseState::ShuttingDown {
-                return Err((409, "すでに終了処理を実行中である".to_string()));
+                return Err((409, "すでに電源を切っています".to_string()));
             }
             guard.poweroff_state = PoweroffPhaseState::ShuttingDown;
             #[cfg(test)]
@@ -266,7 +269,10 @@ impl FakeSystemState {
             let mut guard = self.inner.lock().unwrap();
             guard.poweroff_state = PoweroffPhaseState::Idle;
             self.notify();
-            return Err((500, format!("擬似電源オフスレッドの起動に失敗した: {e}")));
+            return Err((
+                500,
+                format!("擬似電源オフスレッドの起動に失敗しました: {e}"),
+            ));
         }
 
         Ok(())

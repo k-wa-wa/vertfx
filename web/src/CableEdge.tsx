@@ -8,6 +8,7 @@ import {
   type EdgeProps,
 } from "@xyflow/react";
 import { getPatchCablePath } from "./cableGeometry";
+import { useT } from "./i18n/t";
 
 export interface CableEdgeData extends Record<string, unknown> {
   /** 選んだときにタップした所（キャンバスの座標）。✕ をその少し上に出す */
@@ -32,6 +33,7 @@ function DeleteButton({
   y: number;
   onClick: () => void;
 }) {
+  const t = useT();
   const { zoom } = useViewport();
   return (
     <button
@@ -45,7 +47,7 @@ function DeleteButton({
         e.stopPropagation();
         onClick();
       }}
-      aria-label="ケーブルを外す"
+      aria-label={t("cable.deleteAriaLabel")}
     >
       ✕
     </button>

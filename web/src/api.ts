@@ -1,4 +1,5 @@
 // サーバーとの WebSocket 通信。状態（JSON）と音（バイナリ）を受け、操作（JSON）を送る。
+import { t } from "./i18n/t";
 
 export type Scale = "linear" | "log";
 export type DisplayMode = "dial" | "db" | "value" | "switch";
@@ -265,10 +266,13 @@ export interface SavedWifi {
   active: boolean;
 }
 
+export type WifiErrorKind = "client" | "ap";
+
 export interface WifiErrorInfo {
   ssid: string;
   reason: string;
   at: number;
+  kind?: WifiErrorKind;
 }
 
 export interface WifiState {
@@ -295,10 +299,21 @@ export interface WifiConnectResult {
   switching: boolean;
 }
 
+/** 通信失敗や例外を画面表示向けの日本語メッセージに整える（原文の詳細は後ろに残す）。 */
+export function formatApiError(e: unknown): string {
+  if (e instanceof TypeError) {
+    return t("common.networkErrorText", { detail: e.message });
+  }
+  return e instanceof Error ? e.message : String(e);
+}
+
 async function readJsonOrThrow<T>(res: Response): Promise<T> {
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const msg = typeof body?.error === "string" ? body.error : `HTTP ${res.status}`;
+    const msg =
+      typeof body?.error === "string"
+        ? body.error
+        : t("common.httpErrorText", { status: String(res.status) });
     throw new Error(msg);
   }
   return body as T;
@@ -359,7 +374,7 @@ export async function dismissWifiError(): Promise<void> {
 
 const LEGACY_POWEROFF_UNAVAILABLE: PoweroffState = {
   available: false,
-  unavailable_reason: "このバージョンでは電源を切る機能に対応していない",
+  unavailable_reason: t("api.poweroff.legacyUnavailableText"),
   state: "idle",
 };
 

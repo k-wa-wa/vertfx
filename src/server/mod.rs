@@ -223,8 +223,12 @@ async fn api_sample_original(State(app): State<Arc<App>>, Path(id): Path<usize>)
     let path = sample.path.clone();
     match tokio::task::spawn_blocking(move || std::fs::read(path)).await {
         Ok(Ok(bytes)) => ([(header::CONTENT_TYPE, "audio/wav")], bytes).into_response(),
-        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, format!("読めない: {e}")).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        Ok(Err(e)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("音源を読み込めませんでした: {e}"),
+        )
+            .into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, task_error_message(&e)).into_response(),
     }
 }
 
@@ -237,11 +241,19 @@ fn wifi_error_response(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, Json(json!({ "error": msg.into() }))).into_response()
 }
 
+fn task_error_message(e: &tokio::task::JoinError) -> String {
+    format!("処理中に問題が発生しました: {e}")
+}
+
+fn task_error_response(e: &tokio::task::JoinError) -> Response {
+    wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, task_error_message(e))
+}
+
 async fn api_wifi_state(State(app): State<Arc<App>>) -> Response {
     let cfg = app.wifi.clone();
     match tokio::task::spawn_blocking(move || wifi::get_state(&cfg, false)).await {
         Ok(state) => Json(state).into_response(),
-        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => task_error_response(&e),
     }
 }
 
@@ -255,12 +267,12 @@ async fn api_wifi_scan(State(app): State<Arc<App>>) -> Response {
     match res {
         Ok(Ok(state)) => Json(state).into_response(),
         Ok(Err(reason)) => wifi_error_response(StatusCode::NOT_IMPLEMENTED, reason),
-        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => task_error_response(&e),
     }
 }
 
 fn wifi_busy() -> Response {
-    wifi_error_response(StatusCode::CONFLICT, "Wi-Fi の切り替え中")
+    wifi_error_response(StatusCode::CONFLICT, "Wi-Fi を切り替え中です")
 }
 
 async fn api_wifi_ap(State(app): State<Arc<App>>) -> Response {
@@ -278,7 +290,7 @@ async fn api_wifi_ap(State(app): State<Arc<App>>) -> Response {
         }
     })
     .await
-    .unwrap_or_else(|e| wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+    .unwrap_or_else(|e| task_error_response(&e))
 }
 
 async fn api_wifi_cancel_ap(State(app): State<Arc<App>>) -> Response {
@@ -293,7 +305,7 @@ async fn api_wifi_cancel_ap(State(app): State<Arc<App>>) -> Response {
         }
     })
     .await
-    .unwrap_or_else(|e| wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+    .unwrap_or_else(|e| task_error_response(&e))
 }
 
 async fn api_wifi_connect(
@@ -340,25 +352,26 @@ async fn api_wifi_switch(
         Json(json!({ "ok": true, "ssid": ssid, "switching": true })).into_response()
     })
     .await
-    .unwrap_or_else(|e| wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+    .unwrap_or_else(|e| task_error_response(&e))
 }
 
 async fn api_wifi_delete(State(app): State<Arc<App>>, Path(uuid): Path<String>) -> Response {
     let cfg = app.wifi.clone();
-    if let Err(reason) = tokio::task::spawn_blocking({
+    match tokio::task::spawn_blocking({
         let cfg = cfg.clone();
         move || wifi::check_available(&cfg)
     })
     .await
-    .unwrap_or_else(|e| Err(e.to_string()))
     {
-        return wifi_error_response(StatusCode::NOT_IMPLEMENTED, reason);
+        Ok(Ok(())) => {}
+        Ok(Err(reason)) => return wifi_error_response(StatusCode::NOT_IMPLEMENTED, reason),
+        Err(e) => return task_error_response(&e),
     }
 
     match tokio::task::spawn_blocking(move || wifi::delete_saved_wifi(&cfg, &uuid)).await {
         Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
         Ok(Err(e)) => wifi_error_response(StatusCode::BAD_REQUEST, format!("{e:#}")),
-        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => task_error_response(&e),
     }
 }
 
@@ -378,7 +391,7 @@ async fn api_system_state(State(app): State<Arc<App>>) -> Response {
     let sys = app.system.clone();
     match tokio::task::spawn_blocking(move || sys.snapshot()).await {
         Ok(state) => Json(state).into_response(),
-        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => task_error_response(&e),
     }
 }
 
@@ -397,7 +410,7 @@ async fn api_system_settings(
             let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
             wifi_error_response(status, msg)
         }
-        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => task_error_response(&e),
     }
 }
 
@@ -410,7 +423,7 @@ async fn api_system_update_check(State(app): State<Arc<App>>) -> Response {
             Json(state).into_response()
         }
         Ok(Err(msg)) => wifi_error_response(StatusCode::BAD_GATEWAY, msg),
-        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => task_error_response(&e),
     }
 }
 
@@ -429,7 +442,7 @@ async fn api_system_update_apply(
             let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
             wifi_error_response(status, msg)
         }
-        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => task_error_response(&e),
     }
 }
 
@@ -442,7 +455,7 @@ async fn api_system_rollback_dismiss(State(app): State<Arc<App>>) -> Response {
             Json(json!({ "ok": true, "system": state })).into_response()
         }
         Ok(Err(e)) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
-        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => task_error_response(&e),
     }
 }
 
@@ -464,7 +477,7 @@ async fn api_system_poweroff(
             let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
             wifi_error_response(status, msg)
         }
-        Err(e) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => task_error_response(&e),
     }
 }
 
@@ -530,7 +543,7 @@ where
                 Err(e) => {
                     let msg = format!("{e:#}");
                     if prev_err.as_deref() != Some(msg.as_str()) {
-                        tracing::warn!("{msg}");
+                        tracing::warn!("インターフェース {want} を開けなかった: {msg}");
                         let _ = app
                             .events_tx
                             .send(json!({"t": "error", "message": e.to_string()}).to_string());
@@ -659,7 +672,7 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
             Err(e) => {
                 let _ = out_tx
                     .send(Message::Text(
-                        json!({"t": "error", "message": format!("操作を解釈できない: {e}")})
+                        json!({"t": "error", "message": format!("操作を解釈できませんでした: {e}")})
                             .to_string()
                             .into(),
                     ))
@@ -1019,5 +1032,21 @@ mod tests {
         assert_eq!(conflict.status(), StatusCode::CONFLICT);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn task_error_response_includes_japanese_prefix() {
+        use axum::body::to_bytes;
+
+        let join_err = tokio::task::spawn_blocking(|| panic!("simulated panic"))
+            .await
+            .unwrap_err();
+        let resp = super::task_error_response(&join_err);
+        assert_eq!(resp.status(), super::StatusCode::INTERNAL_SERVER_ERROR);
+        let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let err = json["error"].as_str().unwrap();
+        assert!(err.starts_with("処理中に問題が発生しました:"), "{err}");
+        assert!(err.contains("simulated panic"), "{err}");
     }
 }
