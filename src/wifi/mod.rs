@@ -190,13 +190,13 @@ pub fn escape_wifi_qr(value: &str) -> String {
 pub fn validate_ssid(ssid: &str) -> Result<String> {
     let trimmed = ssid.trim();
     if trimmed.is_empty() {
-        bail!("SSID を入力する");
+        bail!("SSID を入力してください");
     }
     if trimmed.len() > 32 {
-        bail!("SSID は 32 バイト以内にする");
+        bail!("SSID は 32 バイト以内で入力してください");
     }
     if trimmed.chars().any(char::is_control) {
-        bail!("SSID に制御文字は使えない");
+        bail!("SSID に制御文字は使えません");
     }
     Ok(trimmed.to_string())
 }
@@ -210,12 +210,12 @@ pub fn validate_password(password: &str) -> Result<()> {
         .chars()
         .any(|c| c == '\n' || c == '\r' || c == '\0')
     {
-        bail!("パスワードに改行や NULL 文字は使えない");
+        bail!("パスワードに改行や制御文字は使えません");
     }
     let len = password.len();
     let is_64_hex = len == 64 && password.chars().all(|c| c.is_ascii_hexdigit());
     if !(8..=63).contains(&len) && !is_64_hex {
-        bail!("パスワードは 8〜63 文字（空欄ならパスワード無し）で入力する");
+        bail!("パスワードは 8〜63 文字で入力してください（公開ネットワークの場合は空欄）");
     }
     Ok(())
 }
@@ -229,18 +229,19 @@ pub fn friendly_connect_error(raw: &str) -> String {
         || lower.contains("wrong password")
         || lower.contains("4-way handshake")
     {
-        return "パスワードが合っていない可能性がある（認証に失敗した）".into();
+        return "パスワードが合っていない可能性があります（認証に失敗しました）".into();
     }
     if lower.contains("no network with ssid") || lower.contains("ssid not found") {
-        return "指定した Wi-Fi（SSID）が見つからなかった".into();
+        return "指定した Wi-Fi（SSID）が見つかりませんでした".into();
     }
     if lower.contains("timeout") || lower.contains("expired") {
-        return "接続がタイムアウトした（電波が弱い、またはパスワードが違う可能性がある）".into();
+        return "接続がタイムアウトしました（電波が弱い、またはパスワードが違う可能性があります）"
+            .into();
     }
     if raw.trim().is_empty() {
-        return "接続に失敗した".into();
+        return "接続に失敗しました".into();
     }
-    format!("接続に失敗した: {}", raw.trim())
+    format!("接続に失敗しました: {}", raw.trim())
 }
 
 fn write_atomic_json<T: Serialize>(dir: &Path, file: &str, value: &T) -> Result<()> {
@@ -352,9 +353,10 @@ fn switching_to_at(run_dir: &Path, now: u64) -> Option<String> {
 }
 
 fn ap_passphrase() -> Result<String> {
-    let value = std::env::var("VERTFX_AP_PASSPHRASE").context("AP のパスフレーズが未設定")?;
+    let value =
+        std::env::var("VERTFX_AP_PASSPHRASE").context("AP のパスワードが設定されていません")?;
     if !(8..=63).contains(&value.len()) {
-        bail!("AP のパスフレーズ長が不正");
+        bail!("AP のパスワードの長さが正しくありません");
     }
     Ok(value)
 }
@@ -364,13 +366,13 @@ pub fn request_manual_ap(cfg: &WifiConfig) -> Result<()> {
     if let Some(fake) = &cfg.fake {
         let mut state = fake.lock().unwrap();
         if state.switching_to.is_some() {
-            bail!("Wi-Fi の切り替え中");
+            bail!("Wi-Fi を切り替え中です");
         }
         state.activate_ap();
         return Ok(());
     }
     if switching_to(&cfg.run_dir).is_some() {
-        bail!("Wi-Fi の切り替え中");
+        bail!("Wi-Fi を切り替え中です");
     }
     ap_passphrase()?;
     mark_manual_ap(&cfg.run_dir)
@@ -397,7 +399,8 @@ fn manual_ap_request(run_dir: &Path) -> Result<Option<u128>> {
 fn mark_manual_ap(run_dir: &Path) -> Result<()> {
     let _lock = lock_manual_ap(run_dir)?;
     let request = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    write_atomic_json(run_dir, MANUAL_AP_FILE, &request).context("AP の起動を依頼できない")?;
+    write_atomic_json(run_dir, MANUAL_AP_FILE, &request)
+        .context("AP の起動を依頼できませんでした")?;
     clear_error_info(run_dir);
     Ok(())
 }
@@ -428,7 +431,7 @@ fn remove_manual_ap(run_dir: &Path) -> Result<()> {
     match fs::remove_file(run_dir.join(MANUAL_AP_FILE)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e).context("手動 AP の解除に失敗"),
+        Err(e) => Err(e).context("AP モードを解除できませんでした"),
     }
 }
 
@@ -515,7 +518,7 @@ pub fn get_state(cfg: &WifiConfig, force_rescan: bool) -> WifiState {
     let switching_to = switching_to(&cfg.run_dir);
     let dev = match nmcli::device_status(&cfg.iface) {
         Ok(d) => d,
-        Err(e) => return unavailable_state(cfg, format!("Wi-Fi の状態を取得できない: {e}")),
+        Err(e) => return unavailable_state(cfg, format!("Wi-Fi の状態を取得できません: {e}")),
     };
 
     let (mode, active_ssid, ap_ssid) = match (dev.state.as_str(), dev.connection.as_deref()) {
@@ -595,7 +598,7 @@ fn resolve_scan_networks(
                 c.networks,
                 Some(c.scanned_at),
                 true,
-                Some("AP 動作中のため、AP 開始前に取得した一覧を表示している".into()),
+                Some("AP 動作中のため、AP 開始前に取得した一覧を表示しています".into()),
             );
         }
         if let Ok(list) = nmcli::scan_wifi_list(&cfg.iface, false)
@@ -608,7 +611,7 @@ fn resolve_scan_networks(
             Vec::new(),
             None,
             true,
-            Some("周辺の一覧を取得できなかった。SSID を手入力して接続できる".into()),
+            Some("周辺の一覧を取得できませんでした。SSID を手入力して接続できます。".into()),
         );
     }
 
@@ -627,9 +630,9 @@ fn resolve_scan_networks(
         Ok(_) | Err(_) if cached.is_some() => {
             let c = cached.unwrap();
             let note = if *mode == WifiMode::Ap {
-                "AP 動作中のため再スキャンできず、AP 開始前に取得した一覧を表示している"
+                "AP 動作中のため再スキャンできず、AP 開始前に取得した一覧を表示しています"
             } else {
-                "新しいスキャンが空だったため、直前に取得した一覧を表示している"
+                "周辺のネットワークが見つからなかったため、直前に取得した一覧を表示しています"
             };
             (c.networks, Some(c.scanned_at), true, Some(note.into()))
         }
@@ -640,7 +643,7 @@ fn resolve_scan_networks(
                 Vec::new(),
                 None,
                 false,
-                Some(format!("Wi-Fi のスキャンに失敗した: {e}")),
+                Some(format!("Wi-Fi のスキャンに失敗しました: {e}")),
             )
         }
     }
@@ -686,12 +689,12 @@ pub fn save_wifi_profile(cfg: &WifiConfig, req: &ConnectRequest) -> Result<(Stri
             &req.password,
         ]);
     }
-    nmcli::run_nmcli(&args).context("Wi-Fi 設定の保存に失敗")?;
+    nmcli::run_nmcli(&args).context("Wi-Fi 設定を保存できませんでした")?;
 
     let created = list_saved_wifi()?
         .into_iter()
         .find(|c| c.name == con_name || c.ssid == ssid)
-        .with_context(|| format!("保存した接続 '{ssid}' の UUID が見つからない"))?;
+        .with_context(|| format!("保存した接続「{ssid}」の情報を取得できませんでした"))?;
     Ok((created.uuid, ssid))
 }
 
@@ -715,7 +718,7 @@ fn reuse_wifi_profile(
             "802-11-wireless-security.psk",
             &req.password,
         ])
-        .context("保存済み Wi-Fi 設定の更新に失敗")?;
+        .context("保存済みの Wi-Fi 設定を更新できませんでした")?;
     }
     Ok((existing.uuid, existing.ssid))
 }
@@ -752,7 +755,7 @@ pub fn lookup_saved_wifi(cfg: &WifiConfig, uuid: &str) -> Result<(String, String
     let target = list_saved_wifi()?
         .into_iter()
         .find(|c| c.uuid == uuid)
-        .with_context(|| format!("保存済み Wi-Fi（{uuid}）が見つからない"))?;
+        .with_context(|| format!("保存済みの Wi-Fi 設定が見つかりません（{uuid}）"))?;
     Ok((target.uuid, target.ssid))
 }
 
@@ -764,9 +767,10 @@ pub fn delete_saved_wifi(cfg: &WifiConfig, uuid: &str) -> Result<()> {
     nmcli::check_nm_available(&cfg.iface).map_err(anyhow::Error::msg)?;
     let saved = list_saved_wifi()?;
     if !saved.iter().any(|c| c.uuid == uuid) {
-        bail!("指定した Wi-Fi 設定が見つからないか、削除できない項目である");
+        bail!("指定した Wi-Fi 設定が見つからないか、削除できません");
     }
-    nmcli::run_nmcli(&["connection", "delete", "uuid", uuid]).context("Wi-Fi 設定の削除に失敗")?;
+    nmcli::run_nmcli(&["connection", "delete", "uuid", uuid])
+        .context("Wi-Fi 設定を削除できませんでした")?;
     Ok(())
 }
 
@@ -837,7 +841,7 @@ mod tests {
         assert!(cfg.try_switch_lock().is_none());
         assert_eq!(
             request_manual_ap(&cfg).unwrap_err().to_string(),
-            "Wi-Fi の切り替え中"
+            "Wi-Fi を切り替え中です"
         );
         assert!(!dir.join(MANUAL_AP_FILE).exists());
         let (ts, _): (u64, String) = read_json_opt(&dir, SWITCHING_FILE).unwrap();
@@ -953,7 +957,7 @@ mod tests {
         );
         assert!(
             friendly_connect_error("Error: No network with SSID 'Foo' found.")
-                .contains("見つからなかった")
+                .contains("見つかりませんでした")
         );
         assert!(friendly_connect_error("Timeout 25 sec expired.").contains("タイムアウト"));
     }

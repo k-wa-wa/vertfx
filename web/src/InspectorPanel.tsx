@@ -285,10 +285,10 @@ export function InspectorPanel({
               {devUnavailable && (
                 <p className="note">
                   {state.interface_error
-                    ? t("inspector.input.unavailableWithReasonNote", {
+                    ? t("inspector.port.unavailableWithReasonNote", {
                         reason: state.interface_error,
                       })
-                    : t("inspector.input.unavailableNote")}
+                    : t("inspector.port.unavailableNote")}
                 </p>
               )}
               {!isWav && debug && !noInterface && underruns > 0 && (
@@ -360,10 +360,10 @@ export function InspectorPanel({
               {devUnavailable && (
                 <p className="note">
                   {state.interface_error
-                    ? t("inspector.output.unavailableWithReasonNote", {
+                    ? t("inspector.port.unavailableWithReasonNote", {
                         reason: state.interface_error,
                       })
-                    : t("inspector.output.unavailableNote")}
+                    : t("inspector.port.unavailableNote")}
                 </p>
               )}
             </section>

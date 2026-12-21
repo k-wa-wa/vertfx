@@ -223,7 +223,11 @@ async fn api_sample_original(State(app): State<Arc<App>>, Path(id): Path<usize>)
     let path = sample.path.clone();
     match tokio::task::spawn_blocking(move || std::fs::read(path)).await {
         Ok(Ok(bytes)) => ([(header::CONTENT_TYPE, "audio/wav")], bytes).into_response(),
-        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, format!("読めない: {e}")).into_response(),
+        Ok(Err(e)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("音源を読み込めませんでした: {e}"),
+        )
+            .into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
 }
@@ -260,7 +264,7 @@ async fn api_wifi_scan(State(app): State<Arc<App>>) -> Response {
 }
 
 fn wifi_busy() -> Response {
-    wifi_error_response(StatusCode::CONFLICT, "Wi-Fi の切り替え中")
+    wifi_error_response(StatusCode::CONFLICT, "Wi-Fi を切り替え中です")
 }
 
 async fn api_wifi_ap(State(app): State<Arc<App>>) -> Response {
@@ -659,7 +663,7 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
             Err(e) => {
                 let _ = out_tx
                     .send(Message::Text(
-                        json!({"t": "error", "message": format!("操作を解釈できない: {e}")})
+                        json!({"t": "error", "message": format!("操作を解釈できませんでした: {e}")})
                             .to_string()
                             .into(),
                     ))

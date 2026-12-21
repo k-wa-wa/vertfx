@@ -451,7 +451,11 @@ impl WatchMachine {
                 if let Some(request) = request {
                     // 手動指定は残し、クライアント接続の失敗とは別に記録する。
                     backend.mark_ap_active(false);
-                    backend.manual_ap_failed(request, &ap_ssid, &format!("AP の起動に失敗: {e:#}"));
+                    backend.manual_ap_failed(
+                        request,
+                        &ap_ssid,
+                        &format!("AP を起動できませんでした: {e:#}"),
+                    );
                     self.phase = WatchPhase::ManualApFailed {
                         since: now,
                         request,

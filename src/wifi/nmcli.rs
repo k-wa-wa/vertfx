@@ -58,33 +58,35 @@ pub fn check_nm_available(iface: &str) -> Result<(), String> {
     {
         Ok(o) => o,
         Err(e) if e.kind() == ErrorKind::NotFound => {
-            return Err("この環境では Wi-Fi の設定はできない（nmcli が見つからない）".into());
+            return Err("この環境では Wi-Fi を設定できません（nmcli が見つかりません）".into());
         }
         Err(e) => {
             return Err(format!(
-                "この環境では Wi-Fi の設定はできない（nmcli を実行できない: {e}）"
+                "この環境では Wi-Fi を設定できません（nmcli を実行できません: {e}）"
             ));
         }
     };
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(format!(
-            "この環境では Wi-Fi の設定はできない（NetworkManager が利用できない: {stderr}）"
+            "この環境では Wi-Fi を設定できません（NetworkManager を利用できません: {stderr}）"
         ));
     }
     let running = String::from_utf8_lossy(&out.stdout);
     if running.trim() != "running" {
         return Err(
-            "この環境では Wi-Fi の設定はできない（NetworkManager が稼働していない）".into(),
+            "この環境では Wi-Fi を設定できません（NetworkManager が動作していません）".into(),
         );
     }
     // 指定の Wi-Fi デバイスが存在するか確認する
     let dev_out = Command::new("nmcli")
         .args(["-t", "-f", "DEVICE,TYPE", "device", "status"])
         .output()
-        .map_err(|e| format!("NetworkManager のデバイス一覧を取得できない: {e}"))?;
+        .map_err(|e| {
+            format!("この環境では Wi-Fi を設定できません（デバイス一覧を取得できません: {e}）")
+        })?;
     if !dev_out.status.success() {
-        return Err("この環境では Wi-Fi の設定はできない（デバイス一覧を取得できない）".into());
+        return Err("この環境では Wi-Fi を設定できません（デバイス一覧を取得できません）".into());
     }
     let stdout = String::from_utf8_lossy(&dev_out.stdout);
     let has_iface = stdout.lines().any(|line| {
@@ -94,7 +96,7 @@ pub fn check_nm_available(iface: &str) -> Result<(), String> {
     });
     if !has_iface {
         return Err(format!(
-            "この環境では Wi-Fi の設定はできない（Wi-Fi デバイス {iface} が見つからない）"
+            "この環境では Wi-Fi を設定できません（Wi-Fi デバイス {iface} が見つかりません）"
         ));
     }
     Ok(())

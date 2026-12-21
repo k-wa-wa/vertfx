@@ -354,7 +354,7 @@ test("通常の動きで面板の切り替え・閉じる途中の再選択・�
   await page.getByRole("button", { name: "設定" }).click();
   await page.getByRole("button", { name: /^Wi-Fi/ }).click();
   await page.getByLabel("Wi-Fi モード").selectOption("ap");
-  await page.getByRole("dialog", { name: "アクセスポイントに切り替える？" }).waitFor();
+  await page.getByRole("dialog", { name: "アクセスポイントに切り替えますか？" }).waitFor();
   const result = await page.evaluate(async () => {
     const settings = document.querySelector(".settings-overlay");
     const wifi = document.querySelector('[data-elevated="true"]');

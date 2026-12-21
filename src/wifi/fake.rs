@@ -110,7 +110,7 @@ impl FakeWifiState {
                 scanned_at: Some(now),
                 scan_from_cache: true,
                 scan_note: Some(
-                    "AP 動作中のため、AP 開始前に取得した一覧を表示している（擬似モード）".into(),
+                    "AP 動作中のため、AP 開始前に取得した一覧を表示しています（擬似モード）".into(),
                 ),
                 saved,
                 last_error: None,
@@ -126,7 +126,7 @@ impl FakeWifiState {
                 networks,
                 scanned_at: Some(now),
                 scan_from_cache: false,
-                scan_note: Some("擬似モード（VERTFX_WIFI_FAKE=client）で動作している".into()),
+                scan_note: Some("擬似モード（VERTFX_WIFI_FAKE=client）で動作しています".into()),
                 saved,
                 last_error: None,
                 next_id: 4,
@@ -139,7 +139,7 @@ impl FakeWifiState {
         if force_rescan {
             self.scanned_at = Some(unix_now());
             self.scan_from_cache = false;
-            self.scan_note = Some("擬似モードで再スキャンした".into());
+            self.scan_note = Some("擬似モードで再スキャンしました".into());
         }
         WifiState {
             available: true,
@@ -184,7 +184,7 @@ impl FakeWifiState {
             .saved
             .iter()
             .find(|s| s.uuid == uuid)
-            .with_context(|| format!("保存済み Wi-Fi（{uuid}）が見つからない"))?;
+            .with_context(|| format!("保存済みの Wi-Fi 設定が見つかりません（{uuid}）"))?;
         Ok((target.uuid.clone(), target.ssid.clone()))
     }
 
@@ -210,7 +210,7 @@ impl FakeWifiState {
         self.ap_ssid = Some(FAKE_AP_SSID.into());
         self.ip = Some(AP_IP.into());
         self.scan_from_cache = true;
-        self.scan_note = Some("AP 開始前の一覧を表示している（擬似モード）".into());
+        self.scan_note = Some("AP 開始前の一覧を表示しています（擬似モード）".into());
         self.last_error = None;
         for s in &mut self.saved {
             s.active = false;
@@ -225,7 +225,7 @@ impl FakeWifiState {
         if ssid == "WrongNet" {
             self.last_error = Some(WifiErrorInfo {
                 ssid: ssid.into(),
-                reason: "認証に失敗した（擬似モード）".into(),
+                reason: "認証に失敗しました（擬似モード）".into(),
                 at: unix_now(),
             });
             return;
@@ -237,7 +237,7 @@ impl FakeWifiState {
         self.ip = Some(FAKE_CLIENT_IP.into());
         self.last_error = None;
         self.scan_from_cache = false;
-        self.scan_note = Some(format!("擬似モードで「{ssid}」に接続した"));
+        self.scan_note = Some(format!("擬似モードで「{ssid}」に接続しました"));
 
         for s in &mut self.saved {
             s.active = s.uuid == uuid;
@@ -255,7 +255,7 @@ impl FakeWifiState {
             .saved
             .iter()
             .position(|s| s.uuid == uuid)
-            .context("指定した Wi-Fi 設定が見つからないか、削除できない項目である")?;
+            .context("指定した Wi-Fi 設定が見つからないか、削除できません")?;
         let removed = self.saved.remove(idx);
         if removed.active {
             self.enter_ap();

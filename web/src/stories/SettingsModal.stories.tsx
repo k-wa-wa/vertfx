@@ -46,7 +46,7 @@ function SettingsHarness({
     window.fetch = (input, init) => {
       const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
       if (url.includes("/api/wifi")) {
-        return Promise.reject(new Error("NetworkManager D-Bus への接続に失敗した"));
+        return Promise.reject(new Error("NetworkManager D-Bus への接続に失敗しました"));
       }
       return origFetch(input, init);
     };
@@ -200,13 +200,13 @@ export const WifiKioskRetryAfterDisconnect: Story = {
     const mode = await screen.findByLabelText("Wi-Fi モード");
     await userEvent.selectOptions(mode, "client");
     await userEvent.click(await screen.findByText("WrongNet"));
-    await expect(await screen.findByText("認証に失敗した", {}, { timeout: 5000 })).toBeVisible();
+    await expect(await screen.findByText("認証に失敗しました", {}, { timeout: 5000 })).toBeVisible();
     // 未接続時には消える AP の注記が、次のポーリングで一覧に戻ることを確かめる。
-    const note = /AP モード中のため起動前の一覧を表示/;
+    const note = /AP 動作中のため、AP 開始前に取得した一覧を表示しています/;
     await expect(screen.queryByText(note)).toBeNull();
     await expect(await screen.findByText(note, {}, { timeout: 10000 })).toBeVisible();
     await expect(mode).toHaveValue("client");
-    await expect(screen.getByText("認証に失敗した")).toBeVisible();
+    await expect(screen.getByText("認証に失敗しました")).toBeVisible();
     await userEvent.click(screen.getByText("WrongNet"));
     await expect(await screen.findByLabelText("パスワード")).toBeEnabled();
   },
@@ -227,16 +227,16 @@ export const WifiManualApFailed: Story = {
           ip: null,
           scan_from_cache: false,
           scan_note: null,
-          last_error: { ssid: "vertfx-ABCD", reason: "AP の起動に失敗した", at: 1 },
+          last_error: { ssid: "vertfx-ABCD", reason: "AP を起動できませんでした", at: 1 },
         },
       }),
     },
   },
   play: async () => {
     const screen = within(document.body);
-    await userEvent.click(await screen.findByRole("button", { name: "手動 AP を解除" }));
-    await waitFor(() => expect(screen.queryByText("手動 AP を解除")).toBeNull());
-    await expect(screen.getByText("AP の起動に失敗した")).toBeVisible();
+    await userEvent.click(await screen.findByRole("button", { name: "AP モードを解除" }));
+    await waitFor(() => expect(screen.queryByText("AP モードを解除")).toBeNull());
+    await expect(screen.getByText("AP を起動できませんでした")).toBeVisible();
     await expect(screen.getByLabelText("Wi-Fi モード")).toBeEnabled();
   },
 };
@@ -257,7 +257,7 @@ export const WifiApCancelledWhileStarting: Story = {
     const screen = within(document.body);
     const mode = await screen.findByLabelText("Wi-Fi モード");
     await userEvent.selectOptions(mode, "ap");
-    await userEvent.click(await screen.findByRole("button", { name: "OK" }));
+    await userEvent.click(await screen.findByRole("button", { name: "切り替える" }));
     await expect(await screen.findByText("AP を起動中…")).toBeVisible();
     await waitFor(() => expect(mode).toBeEnabled(), { timeout: 5000 });
     await expect(mode).toHaveValue("client");
@@ -290,7 +290,7 @@ export const WifiRetryPassword: Story = {
   parameters: {
     msw: {
       handlers: createApiHandlers({
-        wifi: { ...WIFI_CLIENT, last_error: { ssid: "Studio-5G", reason: "認証に失敗した", at: 1 } },
+        wifi: { ...WIFI_CLIENT, last_error: { ssid: "Studio-5G", reason: "認証に失敗しました", at: 1 } },
       }),
     },
   },
@@ -543,7 +543,7 @@ export const PoweroffConfirmAvailable: Story = {
     const body = within(document.body);
     const item = await body.findByRole("button", { name: "電源を切る" });
     await userEvent.click(item);
-    const dialog = within(await body.findByRole("dialog", { name: "電源を切る？" }));
+    const dialog = within(await body.findByRole("dialog", { name: "電源を切りますか？" }));
     await waitFor(() => {
       expect(dialog.getByRole("button", { name: "キャンセル" })).toBeVisible();
       expect(dialog.getByRole("button", { name: "電源を切る" })).toBeEnabled();
@@ -566,10 +566,10 @@ export const PoweroffConfirmUnavailable: Story = {
     const body = within(document.body);
     const item = await body.findByRole("button", { name: /電源を切る/ });
     await userEvent.click(item);
-    const dialog = within(await body.findByRole("dialog", { name: "電源を切る？" }));
+    const dialog = within(await body.findByRole("dialog", { name: "電源を切りますか？" }));
     await waitFor(() => {
       expect(
-        dialog.getByText(/Raspberry Pi 5（NixOS）実機環境でのみ電源を切れる/),
+        dialog.getByText(/Raspberry Pi 5 実機環境でのみ電源を切れます/),
       ).toBeVisible();
       expect(dialog.getByRole("button", { name: "電源を切る" })).toBeDisabled();
     });

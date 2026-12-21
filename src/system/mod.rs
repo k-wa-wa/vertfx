@@ -503,7 +503,7 @@ impl SystemManager {
         } else {
             (
                 false,
-                Some("Raspberry Pi 5（NixOS）実機環境でのみ OS 更新を実行できる".to_string()),
+                Some("Raspberry Pi 5 実機環境でのみソフトウェアを更新できます".to_string()),
             )
         };
 
@@ -539,17 +539,17 @@ impl SystemManager {
         if let Some(ch) = patch.channel {
             let trimmed = ch.trim();
             if !is_valid_channel_id(trimmed) {
-                return Err((400, format!("更新チャンネルの指定が不正である: {trimmed}")));
+                return Err((
+                    400,
+                    format!("更新チャンネルの指定が正しくありません: {trimmed}"),
+                ));
             }
             next.channel = trimmed.to_string();
         }
         let mut ssh_changed_to: Option<bool> = None;
         if let Some(ssh) = patch.ssh_enabled {
             if ssh != next.ssh_enabled && !self.config.ssh_control_enabled && !self.config.fake {
-                return Err((
-                    501,
-                    "この環境では SSH の起動・停止を制御できない".to_string(),
-                ));
+                return Err((501, "この環境では SSH を切り替えられません".to_string()));
             }
             if !self.config.fake && (ssh != next.ssh_enabled || self.config.ssh_control_enabled) {
                 ssh_changed_to = Some(ssh);
@@ -558,7 +558,7 @@ impl SystemManager {
         }
 
         save_settings_to_disk(&self.config.state_dir, &next)
-            .map_err(|e| (500, format!("設定の保存に失敗した: {e:#}")))?;
+            .map_err(|e| (500, format!("設定を保存できませんでした: {e:#}")))?;
         *self.settings.write().unwrap() = next;
 
         if let Some(want_ssh) = ssh_changed_to
@@ -566,9 +566,9 @@ impl SystemManager {
             && !self.config.fake
         {
             write_ssh_desired_state(&self.config, want_ssh)
-                .map_err(|e| (500, format!("SSH 設定の反映に失敗した: {e:#}")))?;
+                .map_err(|e| (500, format!("SSH 設定を反映できませんでした: {e:#}")))?;
             wait_for_ssh_state(want_ssh, Duration::from_secs(5))
-                .map_err(|e| (500, format!("sshd の切り替えを確認できなかった: {e:#}")))?;
+                .map_err(|e| (500, format!("SSH の切り替えを確認できませんでした: {e:#}")))?;
         }
 
         Ok(self.snapshot())
@@ -607,19 +607,25 @@ impl SystemManager {
         if !self.config.ota_enabled && !self.config.fake {
             return Err((
                 501,
-                "この環境では OS 更新を実行できない（Raspberry Pi 5 実機専用）".to_string(),
+                "この環境ではソフトウェアを更新できません（Raspberry Pi 5 実機専用）".to_string(),
             ));
         }
         if !is_valid_channel_id(&req.channel) {
-            return Err((400, format!("チャンネル名が不正である: {}", req.channel)));
+            return Err((
+                400,
+                format!("チャンネル名が正しくありません: {}", req.channel),
+            ));
         }
         if !is_valid_commit(&req.commit) {
-            return Err((400, format!("commit が不正である: {}", req.commit)));
+            return Err((
+                400,
+                format!("commit の形式が正しくありません: {}", req.commit),
+            ));
         }
         if !is_valid_system_store_path(&req.toplevel) {
             return Err((
                 400,
-                format!("toplevel のパスが不正である: {}", req.toplevel),
+                format!("更新先のパスが正しくありません: {}", req.toplevel),
             ));
         }
 
@@ -630,18 +636,18 @@ impl SystemManager {
 
         let _guard = self.action_lock.lock().unwrap();
         if read_poweroff_phase(&self.config) == PoweroffPhaseState::ShuttingDown {
-            return Err((409, "終了処理を実行中のため更新できない".to_string()));
+            return Err((409, "電源を切っているため更新できません".to_string()));
         }
         let cur_status = read_update_status(&self.config);
         if matches!(
             cur_status.state,
             UpdatePhaseState::Running | UpdatePhaseState::Rebooting
         ) {
-            return Err((409, "すでに更新を実行中である".to_string()));
+            return Err((409, "すでに更新を実行しています".to_string()));
         }
 
         write_update_request(&self.config, req)
-            .map_err(|e| (500, format!("更新要求の書き出しに失敗した: {e:#}")))?;
+            .map_err(|e| (500, format!("更新を開始できませんでした: {e:#}")))?;
 
         Ok(self.snapshot())
     }
@@ -651,7 +657,7 @@ impl SystemManager {
         if !self.config.poweroff_enabled && !self.config.fake {
             return Err((
                 501,
-                "この環境では電源を切れない（Raspberry Pi 5 実機専用）".to_string(),
+                "この環境では電源を切れません（Raspberry Pi 5 実機専用）".to_string(),
             ));
         }
 
@@ -666,14 +672,17 @@ impl SystemManager {
             cur_status.state,
             UpdatePhaseState::Running | UpdatePhaseState::Rebooting
         ) {
-            return Err((409, "OS 更新を実行中のため電源を切れない".to_string()));
+            return Err((
+                409,
+                "ソフトウェアを更新中のため電源を切れません".to_string(),
+            ));
         }
         if read_poweroff_phase(&self.config) == PoweroffPhaseState::ShuttingDown {
-            return Err((409, "すでに終了処理を実行中である".to_string()));
+            return Err((409, "すでに電源を切っています".to_string()));
         }
 
         write_poweroff_request(&self.config)
-            .map_err(|e| (500, format!("電源オフ要求の書き出しに失敗した: {e:#}")))?;
+            .map_err(|e| (500, format!("電源を切る準備ができませんでした: {e:#}")))?;
 
         Ok(self.snapshot())
     }
@@ -884,7 +893,7 @@ fn read_ssh_state(config: &SystemConfig) -> SshState {
         return SshState {
             available: false,
             unavailable_reason: Some(
-                "Raspberry Pi 5 実機環境でのみ SSH 切り替えを利用できる".to_string(),
+                "Raspberry Pi 5 実機環境でのみ SSH 切り替えを利用できます".to_string(),
             ),
             active: false,
         };
@@ -935,7 +944,7 @@ fn read_update_status_at(config: &SystemConfig, now_secs: u64) -> UpdateStatus {
                 return UpdateStatus {
                     state: UpdatePhaseState::Running,
                     stage: Some("queued".to_string()),
-                    message: Some("更新の準備をしている...".to_string()),
+                    message: Some("更新の準備をしています…".to_string()),
                     error: None,
                     target_commit: Some(req.commit),
                     target_channel: Some(req.channel),
@@ -1002,9 +1011,7 @@ fn read_poweroff_state(config: &SystemConfig) -> PoweroffState {
     if !config.poweroff_enabled {
         return PoweroffState {
             available: false,
-            unavailable_reason: Some(
-                "Raspberry Pi 5（NixOS）実機環境でのみ電源を切れる".to_string(),
-            ),
+            unavailable_reason: Some("Raspberry Pi 5 実機環境でのみ電源を切れます".to_string()),
             state: PoweroffPhaseState::Idle,
         };
     }

@@ -145,7 +145,7 @@ export const InputHxStompUnplugged: Story = {
     node: makeNode("in1", "input", 0, 0, { port: `ch:1@${HX_STOMP}` }),
     state: makeServerState({
       devices: HX_STOMP_DEVICES,
-      interface_error: `インターフェース ${HX_STOMP} を開けない。なしにした: 入力デバイスが見つからない: alsa:hw:CARD=Stomp,DEV=0`,
+      interface_error: `インターフェース ${HX_STOMP} を開けません: 入力デバイスが見つかりません: alsa:hw:CARD=Stomp,DEV=0`,
     }),
   },
 };
@@ -156,7 +156,7 @@ export const InputInterfaceUnavailable: Story = {
     node: makeNode("in1", "input", 0, 0, { port: "ch:1@usb-audio", sample: "riff1.wav" }),
     state: makeServerState({
       interface: "none",
-      interface_error: "デバイスが見つからない（接続待ち）",
+      interface_error: "デバイスが見つかりません（接続待ち）",
       devices: MOCK_DEVICES,
     }),
     status: STATUS_NORMAL,

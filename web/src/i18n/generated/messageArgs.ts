@@ -58,8 +58,6 @@ export type MessageArgs = {
 	'inspector.input.sampleLabel': {}
 	'inspector.input.sampleOptionLabel': { duration: string; name: string }
 	'inspector.input.samplePlaceholder': {}
-	'inspector.input.unavailableNote': {}
-	'inspector.input.unavailableWithReasonNote': { reason: string }
 	'inspector.input.underrunsText': { count: string }
 	'inspector.missingEffectNote': {}
 	'inspector.missingProductSubtitle': {}
@@ -68,13 +66,13 @@ export type MessageArgs = {
 	'inspector.output.bufferStatsBufferingText': { bufferMs: string; underruns: string }
 	'inspector.output.bufferStatsText': { bufferMs: string; underruns: string }
 	'inspector.output.limiterWarningText': { db: string }
-	'inspector.output.unavailableNote': {}
-	'inspector.output.unavailableWithReasonNote': { reason: string }
 	'inspector.panelAriaLabel': { title: string }
 	'inspector.port.inputLabel': {}
 	'inspector.port.noInterfaceOptionLabel': {}
 	'inspector.port.outputLabel': {}
+	'inspector.port.unavailableNote': {}
 	'inspector.port.unavailableOptionLabel': { portLabel: string }
+	'inspector.port.unavailableWithReasonNote': { reason: string }
 	'inspector.port.wavOptionLabel': {}
 	'inspector.powerAriaLabel': { title: string }
 	'modifyModal.closeAriaLabel': {}
@@ -160,7 +158,6 @@ export type MessageArgs = {
 	'update.detail.unavailableText': {}
 	'update.masterLabel': {}
 	'update.prLabel': { number: string }
-	'update.rollback.confirmLabel': {}
 	'update.rollback.text': { fromChannel: string; fromCommit: string; toCommit: string }
 	'update.rollback.title': {}
 	'update.status.failedTitle': {}

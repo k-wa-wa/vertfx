@@ -245,7 +245,7 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
                 disabled={busy}
                 onClick={() => void handleDismissRollback()}
               >
-                {t("update.rollback.confirmLabel")}
+                {t("common.action.dismiss")}
               </Button>
             </div>
           </div>
