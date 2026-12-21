@@ -176,25 +176,27 @@ def estimate_new_asset_count(
     return count
 
 
+def _upload_sort_key(path: Path, channel_filename: str) -> tuple[int, str]:
+    name = path.name
+    if name == channel_filename:
+        return (3, name)
+    if name == "nix-cache-info":
+        return (2, name)
+    if name.endswith(".narinfo"):
+        return (1, name)
+    return (0, name)
+
+
 def collect_upload_files(
     upload_dir: Path,
     existing_assets: set[str],
     channel_filename: str,
 ) -> list[Path]:
-    """アップロード対象ファイルを並べる（channel ファイルは依存先の後に上げるため末尾）。"""
-    non_channel_files = sorted(
-        (
-            p
-            for p in upload_dir.iterdir()
-            if p.is_file() and p.name not in existing_assets and p.name != channel_filename
-        ),
-        key=lambda p: p.name,
+    """アップロード対象ファイルを並べる（.nar.zst -> .narinfo -> nix-cache-info -> channel の順）。"""
+    return sorted(
+        (p for p in upload_dir.iterdir() if p.is_file() and p.name not in existing_assets),
+        key=lambda p: _upload_sort_key(p, channel_filename),
     )
-    files = list(non_channel_files)
-    channel_file = upload_dir / channel_filename
-    if channel_file.is_file() and channel_filename not in existing_assets:
-        files.append(channel_file)
-    return files
 
 
 def stage_upload_files(

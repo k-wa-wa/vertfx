@@ -5,11 +5,6 @@ on:
     - cron: "15 4 * * *"
   workflow_dispatch:
 
-concurrency:
-  # 公開ワークフロー (pi-cache.yml) と同時に Release (cache) を操作しないよう直列化する
-  group: pi-cache
-  cancel-in-progress: false
-
 jobs:
   cleanup:
     runs-on: ubuntu-latest

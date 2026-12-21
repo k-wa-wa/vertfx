@@ -60,12 +60,13 @@ class UploadAssetTest(unittest.TestCase):
 
 
 class CollectUploadFilesTest(unittest.TestCase):
-    def test_collect_upload_files_places_channel_last(self) -> None:
+    def test_collect_upload_files_orders_nar_before_narinfo_and_channel_last(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             upload_dir = Path(tmp)
             channel_name = "channel-master-1234567.json"
             for name in (
-                "zzz.narinfo",
+                "000.narinfo",
+                "zzz.nar.zst",
                 channel_name,
                 "000.nar.zst",
                 "nix-cache-info",
@@ -80,7 +81,13 @@ class CollectUploadFilesTest(unittest.TestCase):
             )
             self.assertEqual(
                 [p.name for p in files],
-                ["000.nar.zst", "nix-cache-info", "zzz.narinfo", channel_name],
+                [
+                    "000.nar.zst",
+                    "zzz.nar.zst",
+                    "000.narinfo",
+                    "nix-cache-info",
+                    channel_name,
+                ],
             )
 
 
@@ -98,23 +105,18 @@ class PublishCacheTest(unittest.TestCase):
     ) -> list[Path]:
         out_dir = work_dir / "staged"
         out_dir.mkdir(exist_ok=True)
-        files: list[Path] = []
+        for existing in out_dir.iterdir():
+            existing.unlink()
         for p in to_upload_paths:
             h = ci_publish_cache.store_hash(p)
             for name in (f"{h}.narinfo", f"{h}.nar.zst"):
                 if name not in existing_assets:
-                    f = out_dir / name
-                    f.write_text("dummy", encoding="utf-8")
-                    files.append(f)
+                    (out_dir / name).write_text("dummy", encoding="utf-8")
         if "nix-cache-info" not in existing_assets:
-            f = out_dir / "nix-cache-info"
-            f.write_text("dummy", encoding="utf-8")
-            files.append(f)
+            (out_dir / "nix-cache-info").write_text("dummy", encoding="utf-8")
         if channel_filename not in existing_assets:
-            f = out_dir / channel_filename
-            f.write_text(json.dumps(channel_body), encoding="utf-8")
-            files.append(f)
-        return files
+            (out_dir / channel_filename).write_text(json.dumps(channel_body), encoding="utf-8")
+        return ci_publish_cache.collect_upload_files(out_dir, existing_assets, channel_filename)
 
     def test_publish_skips_cleanup_below_threshold(self) -> None:
         existing = {f"old-{i}.narinfo" for i in range(800)} | {"nix-cache-info"}
@@ -144,7 +146,7 @@ class PublishCacheTest(unittest.TestCase):
         self.assertEqual(cleanup_calls, [])
         self.assertEqual(
             uploaded,
-            ["aaa.narinfo", "aaa.nar.zst", "channel-master-deadbeef.json"],
+            ["aaa.nar.zst", "aaa.narinfo", "channel-master-deadbeef.json"],
         )
 
     def test_publish_runs_cleanup_and_recomputes_when_above_threshold(self) -> None:

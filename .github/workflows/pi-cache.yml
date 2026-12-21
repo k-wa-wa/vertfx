@@ -8,8 +8,7 @@ on:
   pull_request:
 
 concurrency:
-  # Release (cache) への公開・片付けが別ブランチや日次片付けと競合しないよう全体で直列化する
-  group: pi-cache
+  group: pi-cache-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:

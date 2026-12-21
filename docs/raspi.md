@@ -213,8 +213,8 @@ Pi 5 の `kernelboot` / `kernel` ブートローダーには起動時の世代�
 
 - **キャッシュの置き場所**: 公開リポジトリの Release（固定タグ `cache`）を Nix のバイナリキャッシュ（`https://github.com/k-wa-wa/vertfx/releases/download/cache`）として使う。
 - **平らな資産名**: GitHub Release の資産名にはスラッシュを含められないため、`.github/workflows/pi-cache.yml`（`scripts/ci_publish_cache.py`）が `narinfo` の `URL: nar/<file>` を `URL: <file>` へ書き換え、`.narinfo`・`.nar.zst`・`nix-cache-info` をすべて平らな資産として上げる（Nix は 302 リダイレクト越しでも取り込める）。
-- **差分ビルドと署名**: `master` への push と PR の更新のたびに `ubuntu-24.04-arm` ランナーで `vertfx-pi` の `toplevel` をビルドし、`cache.nixos.org` と `nixos-raspberrypi.cachix.org` に無いパスだけを `nix store sign`（`NIX_CACHE_SIGNING_KEY`）で署名して `cache` Release へ追加する（同名重複 `already_exists` のみ飛ばし、上限超過などのエラーは失敗にする）。公開と片付けの競合を防ぐため、`pi-cache` ワークフローと日次片付けは共通の `concurrency` グループ（`pi-cache`、`cancel-in-progress: false`）で直列化する。
-- **上限手前の片付けと事前停止**: アップロード前に既存数と新規予定数の合計が 900 件を超える場合は、先に `scripts/ci_cleanup_cache.py` の片付け処理を実行して資産一覧を再計算する。片付け後でも 1000 件を超える場合は中途半端に資産を残さないようアップロードを始めずに失敗させる。また `channel-*.json` は他の依存資産のあとにアップロードする。
+- **差分ビルドと署名**: `master` への push と PR の更新のたびに `ubuntu-24.04-arm` ランナーで `vertfx-pi` の `toplevel` をビルドし、`cache.nixos.org` と `nixos-raspberrypi.cachix.org` に無いパスだけを `nix store sign`（`NIX_CACHE_SIGNING_KEY`）で署名して `cache` Release へ追加する（同名重複 `already_exists` のみ飛ばし、上限超過などのエラーは失敗にする）。同一ブランチ・PR は `concurrency`（`cancel-in-progress: false`）で順番に動かす。
+- **上限手前の片付けと事前停止**: アップロード前に既存数と新規予定数の合計が 900 件を超える場合は、先に `scripts/ci_cleanup_cache.py` の片付け処理を実行して資産一覧を再計算する。片付け後でも 1000 件を超える場合は中途半端に資産を残さないようアップロードを始めずに失敗させる。アップロードは `.nar.zst` → `.narinfo` → `nix-cache-info` → `channel-*.json` の順に行う。
 - **チャンネル情報**: 共有インデックスは置かず、ビルドごとに `channel-master-<commit>.json` または `channel-pr-<番号>-<commit>.json`（チャンネル名・PR 番号・PR タイトル・commit・`toplevel`・作成日時）を置く。
 - **Secrets が無い場合と fork PR の扱い**:
   - `master` への push および同一リポジトリ内の PR で `NIX_CACHE_SIGNING_KEY` Secret が未設定のときは、公開ステップを明示的に失敗させる（黙って飛ばさない）。
