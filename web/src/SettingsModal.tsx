@@ -27,8 +27,8 @@ import {
 import { DeveloperSettings } from "./DeveloperSettings";
 import {
   UpdateSettings,
+  formatCurrentVersion,
   isSystemUpdateAvailable,
-  shortCommit,
 } from "./UpdateSettings";
 import { ListDetail } from "./ListDetail";
 import { WifiSettings } from "./WifiSettings";
@@ -164,7 +164,7 @@ export function SettingsModal({
 
   const audioSummary = summarizeAudio(bufferSize);
   const wifiSummary = summarizeWifi(wifi, wifiLoading, wifiError);
-  const commitSummary = system ? shortCommit(system.current_commit) : undefined;
+  const commitSummary = system ? formatCurrentVersion(system) : undefined;
   const poweroffAvailable = Boolean(system?.poweroff?.available);
   const poweroffSubtitle =
     system && !system.poweroff?.available

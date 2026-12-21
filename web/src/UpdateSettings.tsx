@@ -46,7 +46,17 @@ function isInstalled(system: SystemState, version: ChannelInfo): boolean {
 }
 
 function versionName(version: ChannelInfo): string {
-  return version.id.replace(/^pr-/, "PR ");
+  return version.id.replace(/^pr-/, "PR #");
+}
+
+export function installedVersion(system: SystemState): ChannelInfo | undefined {
+  return system.update.channels.find((v) => isInstalled(system, v));
+}
+
+export function formatCurrentVersion(system: SystemState): string {
+  const commit = shortCommit(system.current_commit);
+  const installed = installedVersion(system);
+  return installed ? `${commit} (${versionName(installed)})` : commit;
 }
 
 function buildInfo(version: ChannelInfo) {
@@ -137,7 +147,7 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
   }
 
   const channels = system.update.channels;
-  const installed = channels.find((v) => isInstalled(system, v));
+  const installed = installedVersion(system);
   const versions = channels.filter((v) => !isInstalled(system, v))
     .sort((a, b) => Number(b.id === "master") - Number(a.id === "master"));
   // 一覧の再取得で同じ PR のビルドが変わった場合は、再選択を求める。
@@ -216,8 +226,8 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
         <Alert tone="warn" title="前の世代へ自動復帰した">
           <div className="settings-alert-stack">
             <p>
-              更新後に起動を確認できなかったため、{shortCommit(rollback.from_commit)}（
-              {channelLabel(rollback.from_channel, channels)}）から{" "}
+              更新後に起動を確認できなかったため、{shortCommit(rollback.from_commit)} (
+              {channelLabel(rollback.from_channel, channels)}) から{" "}
               {shortCommit(rollback.to_commit)} へ自動復帰した。
             </p>
             <p>{rollback.reason}</p>
@@ -237,10 +247,15 @@ export function UpdateSettings({ system, systemError, onRetrySystem, onSystemCha
 
       <ListSection title="現在のバージョン">
         <ListItem
-          title={installed ? versionName(installed) : "vertfx"}
+          title="vertfx"
           subtitle={installed?.pr_title}
           htmlTitle={system.current_commit}
-          end={<code className="settings-commit">{shortCommit(system.current_commit)}</code>}
+          end={
+            <span className="settings-version">
+              <code className="settings-commit">{shortCommit(system.current_commit)}</code>
+              {installed && ` (${versionName(installed)})`}
+            </span>
+          }
         />
       </ListSection>
 

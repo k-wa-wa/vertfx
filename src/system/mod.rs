@@ -1171,7 +1171,7 @@ where
             bail!("{} の commit または toplevel が不正である", asset.name);
         }
         let label = match (body.pr_number, body.pr_title.as_deref()) {
-            (Some(num), Some(title)) if !title.trim().is_empty() => format!("#{num}: {title}"),
+            (Some(num), Some(title)) if !title.trim().is_empty() => format!("PR #{num}: {title}"),
             (Some(num), _) => format!("PR #{num}"),
             _ => channel_id.clone(),
         };
@@ -1299,7 +1299,7 @@ mod tests {
         assert_eq!(channels[0].id, "master");
         assert_eq!(channels[0].commit, "2222222");
         assert_eq!(channels[1].id, "pr-18");
-        assert_eq!(channels[1].label, "#18: Pi 更新対応");
+        assert_eq!(channels[1].label, "PR #18: Pi 更新対応");
     }
 
     #[test]

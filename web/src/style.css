@@ -2407,6 +2407,12 @@
   min-width: 0;
 }
 
+.settings-version {
+  font-size: var(--text-sm);
+  color: var(--fg);
+  white-space: nowrap;
+}
+
 .settings-commit {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
