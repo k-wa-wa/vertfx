@@ -26,15 +26,40 @@ class UploadAssetTest(unittest.TestCase):
         with mock.patch.object(ci_publish_cache, "run", return_value=ok):
             ci_publish_cache.upload_asset(Path("/tmp/example.narinfo"))
 
-    def test_upload_asset_skips_only_already_exists(self) -> None:
+    def test_upload_asset_skips_422_already_exists_output(self) -> None:
         dup = subprocess.CompletedProcess(
             ["gh"],
             1,
             stdout="",
-            stderr='HTTP 422: Validation Failed ({"errors":[{"code":"already_exists"}]})',
+            stderr=(
+                "HTTP 422: Validation Failed "
+                "(https://uploads.github.com/repos/k-wa-wa/vertfx/releases/481356500/assets?name=dup.narinfo)\n"
+                "ReleaseAsset.name already exists\n"
+            ),
         )
         with mock.patch.object(ci_publish_cache, "run", return_value=dup):
             ci_publish_cache.upload_asset(Path("/tmp/dup.narinfo"))
+
+    def test_upload_asset_skips_precheck_already_exists_output(self) -> None:
+        dup = subprocess.CompletedProcess(
+            ["gh"],
+            1,
+            stdout="",
+            stderr="asset under the same name already exists: [dup.narinfo]\n",
+        )
+        with mock.patch.object(ci_publish_cache, "run", return_value=dup):
+            ci_publish_cache.upload_asset(Path("/tmp/dup.narinfo"))
+
+    def test_upload_asset_fails_when_duplicate_name_differs(self) -> None:
+        other = subprocess.CompletedProcess(
+            ["gh"],
+            1,
+            stdout="",
+            stderr="asset under the same name already exists: [other.narinfo]\n",
+        )
+        with mock.patch.object(ci_publish_cache, "run", return_value=other):
+            with self.assertRaises(RuntimeError):
+                ci_publish_cache.upload_asset(Path("/tmp/dup.narinfo"))
 
     def test_upload_asset_fails_on_limit_exceeded_422(self) -> None:
         limit_err = subprocess.CompletedProcess(

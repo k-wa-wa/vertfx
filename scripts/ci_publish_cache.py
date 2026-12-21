@@ -121,13 +121,24 @@ def list_existing_assets(repo: str, release_id: int) -> set[str]:
     return names
 
 
+def is_duplicate_asset_error(stderr: str, filename: str) -> bool:
+    """gh release upload の stderr が対象ファイルの同名重複エラーかどうかを判定する。"""
+    if f"asset under the same name already exists: [{filename}]" in stderr:
+        return True
+    return (
+        "HTTP 422" in stderr
+        and "ReleaseAsset.name already exists" in stderr
+        and filename in stderr
+    )
+
+
 def upload_asset(file_path: Path) -> None:
     res = run(["gh", "release", "upload", RELEASE_TAG, str(file_path)], check=False)
     if res.returncode == 0:
         return
     # 別ブランチと同一の .narinfo / .nar.zst が同時に上がった場合は同名重複として無視する。
-    # GitHub API は上限 1000 件超過時も HTTP 422 を返すため、"422" 全体ではスキップしない。
-    if "already_exists" in res.stderr:
+    # GitHub API は上限 1000 件超過時も HTTP 422 を返すため、422 全体ではスキップしない。
+    if is_duplicate_asset_error(res.stderr, file_path.name):
         print(f"既に存在するため飛ばす: {file_path.name}")
         return
     raise RuntimeError(f"{file_path.name} のアップロードに失敗した: {res.stderr}")
