@@ -39,6 +39,7 @@ vertfx で作業するエージェント向けのルールである。
 | Storybook 用カタログ JSON 再生成 | `./scripts/gen_catalog.sh` |
 | Storybook 撮影・比較・ギャラリー生成 | `./scripts/storybook-gallery.sh`（`single` / `capture` / `compare` / `build-gallery`） |
 | ケースの図面の検査と STL の書き出し | `nix develop .#cad -c ./scripts/build_enclosure.sh` |
+| ケースの 3D ビューをブラウザーで見る | `nix develop .#cad -c ./scripts/view_enclosure.py` |
 | K8s マニフェスト検査 | `./k8s/lint.sh` |
 | テスト | `cargo test --release --workspace`（DSP のテストは release でないと遅い） |
 | 静的検査 | `cargo clippy --release --workspace --all-targets -- -D warnings` と `npm --prefix web run typecheck` |

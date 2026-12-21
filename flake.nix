@@ -112,7 +112,12 @@
           };
 
           # ケースの図面（hardware/enclosure）用。普段の開発と CI では使わないので分ける
-          cad = pkgs.mkShell { packages = [ pkgs.openscad-unstable ]; };
+          cad = pkgs.mkShell {
+            packages = [
+              pkgs.openscad-unstable
+              pkgs.python3 # scripts/view_enclosure.py が使う
+            ];
+          };
         }
       );
 

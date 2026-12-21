@@ -42,7 +42,7 @@ done
 [ "$fail" = 0 ] || exit 1
 
 rm -f "$out"/*.stl  # 名前が変わった部品の古い STL を、誤って発注しないようにする
-for p in shell floor button clampa clampb clampc clampd usbcap; do
+for p in shell floor button clampa clampb clampc clampd; do
   log=$(run -D "part=\"$p\"" -o "$out/$p.stl" "$src/scene.scad") || { echo "$log" >&2; exit 1; }
   if grep -qE "ERROR|WARNING" <<<"$log" || ! grep -q "Status: *NoError" <<<"$log"; then echo "$p の書き出しに問題がある: $log" >&2; exit 1; fi
   echo "書き出し  $out/$p.stl"

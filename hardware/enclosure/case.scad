@@ -101,7 +101,8 @@ module button_cap() translate([px(button_x), py(button_y), 0]) {
 
 // 画面の四隅の柱を本体へ留める金具。i は左右、j は前後
 module clamp(i, j) intersection() {
-  linear_extrude(case_h) outline(wall + 0.6, inner_cut);  // 柱の位置が変わっても壁に当たらないよう、壁の手前で切る
+  // 柱の位置が変わっても壁に当たらないよう、壁の手前で切る。天面と同じ高さまで伸ばすと、画面で色が透ける
+  linear_extrude(clamp_z + 0.5) outline(wall + 0.6, inner_cut);
   clamp_body(i, j);
 }
 module clamp_body(i, j) {
@@ -112,20 +113,6 @@ module clamp_body(i, j) {
     translate([f[0], f[1], -1]) cylinder(r = boss_r + 0.5, h = clamp_t + 2);
     translate([b[0], b[1], -1]) cylinder(d = 3.5, h = clamp_t + 2);
     translate([p[0], p[1], -1]) cylinder(d = 4.4, h = clamp_t + 2);  // 太さ 3 のネジなら柱の位置のずれを片側 0.7 まで吸収する。座金を挟む
-  }
-}
-
-// USB ケーブルを使わないときに通し口を塞ぐキャップ。底板を閉じる前に下から入れる
-module cap_slice(d, h, y) translate([0, y, 0]) hull() {
-  translate([0, 0, wall + 2.5]) rotate([90, 0, 0]) cylinder(d = d, h = h);
-  translate([-d / 2, -h, wall + 0.1]) cube([d, h, 0.1]);
-}
-module usb_cap() translate([usb_notch_x, 0, 0]) intersection() {
-  translate([-10, 0, wall + 0.1]) cube([20, case_d + 10, 20]);  // つばが底板に食い込まないよう、下を平らに切る
-  union() {
-  cap_slice(4.6, wall + 0.6, case_d + 0.3);
-  cap_slice(8, 1, case_d + 1.2);
-  cap_slice(8, 1, case_d - wall - 0.2);
   }
 }
 

@@ -17,13 +17,11 @@ if (t == "shell-display") intersection() { shell(); down() display(); }
 if (t == "shell-clamps") intersection() { shell(); down() clamps(); }
 if (t == "display-clamps") intersection() { display(); down() clamps(); }
 if (t == "shell-button") intersection() { shell(); button_cap(); }
-if (t == "shell-usb-cap") intersection() { shell(); usb_cap(); }
 if (t == "floor-boards") intersection() { down() floor_plate(); union() { boards_all(); cooler(); } }
 if (t == "knobs-nuts") intersection() { union() { knobs(); nuts(); } union() { shell(); floor_plate(); } }
 
 // 組み立ての途中: かたまりごと上からかぶせる
 if (t == "assemble") intersection() { upper(); for (z = [e : 1.5 : 50]) translate([0, 0, -z]) lower(); }
-if (t == "assemble-usb-cap") intersection() { usb_cap(); for (z = [e : 1.5 : 50]) translate([0, 0, -z]) { boards_all(); floor_plate(); } }
 if (t == "insert-display") intersection() { shell(); for (z = [e : 1.5 : 46]) translate([0, 0, -z]) display(); }
 
 // 配線した状態

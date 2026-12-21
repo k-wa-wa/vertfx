@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<title>vertfx ケースの仮モデル</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700;900&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#17130f);--ink:light-dark(#16130f,#f4ece2);--sub:light-dark(#5d5348,#b9aa98);--wood:light-dark(#d9a566,#5b3d20);--line:light-dark(#e2d6c7,#3a3027);--blue:light-dark(#0b57d0,#8ab4ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 "Zen Kaku Gothic New","Hiragino Sans",sans-serif;overflow-x:clip}
+.stage{background:var(--wood);min-height:100dvh;display:flex;flex-direction:column}
+header{padding:20px max(4vw,16px) 0}
+h1{font-size:clamp(28px,5vw,40px);line-height:1.15;font-weight:900;margin:0}
+header p{margin:6px 0 0;font-weight:700}
+#view{position:relative;flex:1;min-height:340px}
+canvas{position:absolute;inset:0;display:block;width:100%;height:100%;touch-action:none}
+#msg{position:absolute;inset:auto 16px 40%;text-align:center;font-weight:700;white-space:pre-wrap;overflow-wrap:anywhere;max-height:60%;overflow:auto}
+.tag{position:absolute;left:0;top:0;font-size:13px;line-height:1.3;font-weight:700;background:#16130f;color:#fff;padding:3px 8px;border-radius:4px;white-space:nowrap;pointer-events:none}
+nav{display:flex;flex-wrap:wrap;gap:8px;padding:0 max(4vw,16px) 20px}
+button{font:700 15px/1 inherit;font-family:inherit;min-height:44px;padding:0 16px;border:0;border-radius:22px;background:#fff;color:#16130f;cursor:pointer}
+button[aria-pressed=true]{background:#16130f;color:#fff}
+button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+</style></head><body>
+<div class="stage">
+<header><h1>ケースの仮モデル</h1><p>外形 <span id="size">…</span> mm（仮）。ドラッグで回し、ホイールか2本の指で拡大する</p></header>
+<div id="view"><div id="msg">読み込み中</div></div>
+<nav id="nav" aria-label="見え方"></nav>
+</div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","orbit":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/controls/OrbitControls.js"}}</script>
+<script type="module">
+const box=document.getElementById("view"),msg=document.getElementById("msg"),nav=document.getElementById("nav");
+try{
+const T=await import("three").catch(()=>{throw new Error("three.js を取得できない。ネットにつながっているか確かめる")}),{OrbitControls}=await import("orbit");
+// 部品ごとのざらつき・金属感。色は scene.scad から来る
+const feel={shell:[.85,.05],floor:[.85,.05],glass:[.15,.2],screen:[.35,0],metal:[.3,.8],cooler:[.35,.75],knobs:[.4,.5],button:[.5,.3],collar:[.3,.8],shafts:[.3,.8],velcro:[1,0],chocosw:[.25,.85],tunersw:[.25,.85],chocoled:[.2,0],tunerscreen:[.15,.1]};
+const clamps=["clampa","clampb","clampc","clampd"],inside=[...clamps,"boards","black","metal","cooler","collar","shafts","knobs","glass","screen","dispback","button"];
+const box2=["shell","floor",...inside],board=["nano","velcro","choco","chocosw","chocoled","tuner","tunersw","tunerscreen","plugs","midi"];
+// 名前・見せる部品・カメラの向き・札（文字と、labels.scad の名前）。up は「分解」で本体とボタンを持ち上げる高さ
+const views=[
+ {n:"ボードの上",on:[...box2,...board],d:[-.25,-.95,.95],tags:[["Chocolate Plus","choco"],["チューナー","tuner"]]},
+ {n:"ケースだけ",on:box2,d:[-.35,-.95,.9],tags:[["画面","screen"],["つまみ","knobs"],["ボタン","button"]]},
+ {n:"右側面",on:[...box2,"midi"],d:[1,.42,.22],tags:[["MIDI プラグ","midi"]]},
+ {n:"背面",on:box2,d:[.45,1,.45],tags:[["ギター入出力","jacks"],["電源 USB-C","usbc"],["底板を留めるネジ","screw"],["通気口","vents"],["USB の通し口","usb"]]},
+ {n:"画面の固定",on:["shell","glass","dispback","dsi",...clamps],d:[-.15,-.55,-1],tags:[["金具（4か所）","clamp"],["画面の裏","dispback"],["画面のケーブル","dsi"]]},
+ {n:"底",on:box2,d:[-.25,-.6,-1],tags:[["マジックテープを貼るくぼみ","tape"]]},
+ {n:"中身",on:["floor",...inside,"usbcable","dsi"],ghost:1,d:[.5,-.8,.9],tags:[["画面","screen"],["Pisound","pisound"],["クーラー","cooler"]]},
+ {n:"分解",on:box2,up:62,d:[-.4,-1,.55],tags:[["本体","shell"],["底板","floor"],["ボタン","button"]]}];
+const R=new T.WebGLRenderer({antialias:true,alpha:true});R.setPixelRatio(Math.min(devicePixelRatio,2));R.toneMapping=T.ACESFilmicToneMapping;R.toneMappingExposure=1.25;box.prepend(R.domElement);
+const S=new T.Scene(),cam=new T.PerspectiveCamera(32,1,5,3000);cam.up.set(0,0,1);
+S.add(new T.HemisphereLight(0xffffff,0x9a7a55,2.6));
+for(const[x,y,z,i]of[[-200,-250,400,3.2],[300,300,250,1.8],[0,-300,-200,.9]]){const l=new T.DirectionalLight(0xffffff,i);l.position.set(x,y,z);S.add(l)}
+// 金属に映り込む簡単な背景
+const pm=new T.PMREMGenerator(R),env=new T.Scene();env.background=new T.Color(0x8d8378);
+const lamp=new T.Mesh(new T.SphereGeometry(3,16,8),new T.MeshBasicMaterial({color:0xffffff}));lamp.position.set(-4,5,-6);env.add(lamp);S.environment=pm.fromScene(env).texture;S.environmentIntensity=.6;
+const O=new OrbitControls(cam,R.domElement);O.enablePan=false;O.minDistance=150;O.maxDistance=1500;
+const M={},L={};let cur=0,tags=[];
+const draw=()=>{R.render(S,cam);const w=box.clientWidth,h=box.clientHeight;for(const[e,p]of tags){const v=p.clone().project(cam),x=(v.x+1)/2*w-e.offsetWidth/2,y=(1-v.y)/2*h-e.offsetHeight-6;e.style.transform=`translate(${Math.max(4,Math.min(w-e.offsetWidth-4,x))}px,${Math.max(4,Math.min(h-e.offsetHeight-4,y))}px)`}};
+function show(i){cur=i;const v=views[i];
+ for(const k in M){const m=M[k];m.visible=v.on.includes(k)||(!!v.ghost&&k==="shell");m.position.z=v.up&&["shell","button"].includes(k)?v.up:0;
+  if(k==="shell"){m.material.transparent=!!v.ghost;m.material.opacity=v.ghost?.13:1;m.material.depthWrite=!v.ghost;m.material.needsUpdate=true}}
+ tags.forEach(([e])=>e.remove());tags=v.tags.map(([t,id])=>{if(!L[id])throw new Error("labels.scad に "+id+" が無い");const p=[...L[id]];if(v.up&&["shell","button"].includes(id))p[2]+=v.up;const e=document.createElement("div");e.className="tag";e.textContent=t;box.append(e);return[e,new T.Vector3(...p)]});
+ [...nav.children].forEach((b,j)=>b.setAttribute("aria-pressed",j===i));fit()}
+function fit(){const v=views[cur],w=box.clientWidth,h=box.clientHeight;R.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();
+ // 見えている部品の角がすべて画面に収まる距離まで寄せる
+ S.updateMatrixWorld();const B=new T.Box3();for(const k in M)if(M[k].visible)B.expandByObject(M[k]);
+ const q=[];for(const x of[B.min.x,B.max.x])for(const y of[B.min.y,B.max.y])for(const z of[B.min.z,B.max.z])q.push(new T.Vector3(x,y,z));
+ const dir=new T.Vector3(...v.d).normalize();B.getCenter(O.target);let dist=600;
+ for(let i=0;i<12;i++){cam.position.copy(O.target).addScaledVector(dir,dist);cam.lookAt(O.target);cam.updateMatrixWorld();dist*=Math.max(...q.map(p=>{const n=p.clone().project(cam);return Math.max(Math.abs(n.x)/.93,Math.abs(n.y)/.86)}))}
+ cam.position.copy(O.target).addScaledVector(dir,dist);O.update();draw()}
+const r=await fetch("models.json");if(!r.ok)throw new Error(await r.text());const D=await r.json();
+Object.assign(L,D.labels);document.getElementById("size").textContent=D.size.map(x=>+x.toFixed(1)).join(" × ");
+for(const k in D.parts){const p=D.parts[k],g=new T.BufferGeometry();g.setAttribute("position",new T.Float32BufferAttribute(p.v,3));g.setIndex(p.t);
+ const f=g.toNonIndexed();f.computeVertexNormals();const[ro,me]=feel[k]??[.6,.1];M[k]=new T.Mesh(f,new T.MeshStandardMaterial({color:p.color,roughness:ro,metalness:me,side:T.DoubleSide}));S.add(M[k])}
+for(const v of views)for(const k of v.on)if(!M[k])throw new Error("scene.scad に "+k+" が無い");
+views.forEach((v,i)=>{const b=document.createElement("button");b.textContent=v.n;b.onclick=()=>show(i);nav.append(b)});
+O.addEventListener("change",draw);
+msg.remove();show(0);new ResizeObserver(fit).observe(box);window.show=show}
+catch(e){msg.textContent="表示できなかった: "+e.message}
+</script></body></html>
