@@ -1,0 +1,669 @@
+/* 一列の表示・シーン・足元スイッチ・パッチと曲の一覧 */
+
+.scene-color-blue { --scene-color: var(--accent); }
+.scene-color-green { --scene-color: var(--success); }
+.scene-color-orange { --scene-color: var(--blocked); }
+.scene-color-red { --scene-color: var(--warn); }
+.scene-color-gray { --scene-color: var(--muted); }
+
+.scene-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--scene-color);
+  flex-shrink: 0;
+}
+
+/* ---------------------------------------------------------------- 上部バー */
+.topbar-left {
+  flex: 1 1 0;
+}
+
+.topbar-right {
+  flex: 1 1 0;
+}
+
+.topbar-center {
+  flex-shrink: 0;
+}
+
+.topbar-center .nui-segment {
+  min-height: 34px;
+  min-width: 52px;
+}
+
+.topbar-patch {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 2px 6px;
+  border-radius: 8px;
+  color: var(--fg);
+  text-align: left;
+}
+
+.topbar-patch > svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.topbar-patch-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.topbar-patch-name,
+.topbar-patch-scene-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-patch-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.topbar-patch-scene {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.topbar-patch-scene .scene-dot {
+  width: 7px;
+  height: 7px;
+}
+
+.topbar-right button[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+@media (max-width: 767px) {
+  .topbar-brand {
+    display: none;
+  }
+
+  .topbar-right {
+    flex: 0 0 auto;
+    gap: 0;
+  }
+}
+
+/* ---------------------------------------------------------------- 一列 */
+/* 箱を作らず、中の配置は今までどおり .canvas-wrap を基準にする */
+.wire-view {
+  display: contents;
+}
+
+.row-view {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(ellipse, #1b1c1e 20%, #141516);
+}
+
+.row-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 6px calc(12px + var(--safe-right)) 0 calc(16px + var(--safe-left));
+}
+
+.row-head-text {
+  display: flex;
+  align-items: baseline;
+  gap: 2px 16px;
+  flex: 1;
+  min-width: 0;
+}
+
+.row-head-song {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.row-head-song,
+.row-head-scene,
+.row-head-next {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-head-count {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.row-head-scene {
+  display: none;
+}
+
+.row-head-next {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* 出し入れせず、いつも置いておく（iOS でタップが効かなくなるのを防ぐ） */
+.row-boost {
+  visibility: hidden;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--blocked-emphasis);
+  color: var(--blocked);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.row-boost.on {
+  visibility: visible;
+}
+
+.row-unlock {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: var(--accent-emphasis);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  touch-action: none;
+  overflow: hidden;
+  transition: transform var(--duration-release) var(--ease-spring);
+}
+
+.row-unlock.is-holding {
+  transform: scale(var(--scale-button-active));
+  transition-duration: var(--duration-press);
+  transition-timing-function: var(--ease-snappy);
+}
+
+/* 演奏中は、曲名・次の曲・今のシーン名を遠くから読める大きさにする */
+.is-locked .row-head-text {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+}
+
+.is-locked .row-head-scene {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  font-size: clamp(26px, 5vw, 44px);
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.is-locked .row-head-scene .scene-dot {
+  width: 0.55em;
+  height: 0.55em;
+}
+
+.is-locked .row-head-scene-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.is-locked .row-head-song {
+  font-size: clamp(20px, 3.4vw, 30px);
+  line-height: 1.25;
+}
+
+.is-locked .row-head-next {
+  font-size: clamp(14px, 2vw, 18px);
+}
+
+.row-area {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.row-board {
+  position: relative;
+  flex-shrink: 0;
+  margin: auto;
+}
+
+.row-wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.row-wires path {
+  fill: none;
+  stroke: #6b7480;
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.row-tile {
+  position: absolute;
+}
+
+.row-tile.is-loose {
+  opacity: 0.55;
+}
+
+.row-tile-stage {
+  position: relative;
+}
+
+.row-tile-scaler {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+}
+
+.row-tile-name {
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* 一列の下に並ぶ、流れかシーンのボタン */
+.scene-row {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 6px calc(12px + var(--safe-right)) calc(12px + var(--safe-bottom, 0px))
+    calc(12px + var(--safe-left));
+}
+
+.scene-row::-webkit-scrollbar {
+  display: none;
+}
+
+.scene-slot {
+  display: flex;
+  flex: 1 0 104px;
+  max-width: 220px;
+}
+
+.scene-button {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  min-width: 0;
+  min-height: 64px;
+  padding: 7px 12px 9px;
+  border: 1px solid var(--line);
+  border-left: 5px solid var(--scene-color);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--fg);
+  text-align: left;
+  touch-action: manipulation;
+}
+
+.scene-button-mark {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.scene-button-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.scene-button.is-next {
+  border-color: var(--scene-color);
+}
+
+.scene-button.is-current {
+  border-color: var(--scene-color);
+  background: var(--scene-color);
+  color: var(--on-accent);
+}
+
+.scene-button.is-current .scene-button-mark {
+  color: inherit;
+}
+
+.scene-button.is-add {
+  --scene-color: var(--line);
+  flex: 0 0 64px;
+  align-items: center;
+  justify-content: center;
+  border-left-width: 1px;
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- シーンの編集 */
+.scene-colors {
+  display: flex;
+  gap: 12px;
+}
+
+.scene-color {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--scene-color);
+  color: var(--on-accent);
+}
+
+.scene-color[aria-pressed="true"] {
+  box-shadow: 0 0 0 3px var(--card), 0 0 0 5px var(--scene-color);
+}
+
+/* 面板の、変更が入るシーンの案内 */
+.inspector-scene {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.inspector-scene .note {
+  margin: 0;
+}
+
+.inspector-scene button {
+  flex-shrink: 0;
+}
+
+/* ---------------------------------------------------------------- パッチと曲の一覧 */
+/* 一覧と詳細を重ねるので、機材を追加する画面と同じく高さを決めて中で送る */
+.nui-modal:has(.library-body) {
+  height: min(85dvh, 760px);
+}
+
+@media (max-width: 768px) {
+  .nui-modal:has(.library-body) {
+    height: calc(100dvh - var(--safe-top) - var(--space-6));
+  }
+}
+
+.nui-modal:has(.library-body) .nui-modal-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.library-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.library-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  height: 100%;
+  overflow-y: auto;
+  padding: 4px 4px 16px;
+}
+
+.library-scroll > * {
+  flex-shrink: 0;
+}
+
+.library-row {
+  display: flex;
+  align-items: center;
+}
+
+.library-row > .nui-list-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.library-row-actions {
+  display: flex;
+  flex-shrink: 0;
+  padding-right: 6px;
+}
+
+.library-number {
+  min-width: 1.2em;
+  color: var(--muted);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.library-gear {
+  display: flex;
+  gap: 4px;
+  overflow: hidden;
+  padding-top: 4px;
+}
+
+.library-gear-item {
+  position: relative;
+  width: 40px;
+  height: 48px;
+  flex-shrink: 0;
+}
+
+.library-gear-item .gear-preview-stage {
+  height: 100%;
+}
+
+.library-gear-item .gear-preview-stage::after {
+  display: none;
+}
+
+/* ---------------------------------------------------------------- MIDI の設定 */
+.midi-switch {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--card);
+}
+
+.midi-switch-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.midi-switch-title {
+  font-weight: 600;
+}
+
+.midi-switch-head > button {
+  margin-left: auto;
+}
+
+.midi-switch .settings-muted-text {
+  margin: 0;
+}
+
+/* ---------------------------------------------------------------- 試すための足元スイッチ */
+.demo-pedals {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 8px calc(12px + var(--safe-right)) calc(8px + var(--safe-bottom, 0px))
+    calc(12px + var(--safe-left));
+  border-top: 1px solid var(--line);
+  background: #1c1d1f;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.demo-pedal {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 56px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--fg);
+  text-align: left;
+  touch-action: none;
+  transition: transform var(--duration-release) var(--ease-spring);
+}
+
+.demo-pedal.is-down {
+  border-color: var(--accent);
+  transform: scale(var(--scale-button-active));
+  transition-duration: var(--duration-press);
+  transition-timing-function: var(--ease-snappy);
+}
+
+.demo-pedal-cap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 32%, #f3f6f9, #9aa4af 60%, #727c88);
+  color: #14181d;
+  font-weight: 700;
+}
+
+.demo-pedal-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.demo-pedal-short,
+.demo-pedal-long {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.demo-pedal-short {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.demo-pedal-long {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.demo-sound {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 64px;
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.demo-sound.on {
+  color: var(--accent);
+}
+
+@media (max-width: 767px) and (orientation: portrait) {
+  .demo-pedals {
+    gap: 6px;
+  }
+
+  .demo-pedal {
+    flex-direction: column;
+    gap: 3px;
+    padding: 6px 4px;
+    text-align: center;
+  }
+
+  .demo-pedal-text {
+    width: 100%;
+  }
+
+  .demo-pedal-short {
+    font-size: 11px;
+  }
+
+  .demo-pedal-long {
+    font-size: 10px;
+  }
+
+  .demo-sound {
+    min-width: 52px;
+  }
+
+  .row-head-text {
+    flex-wrap: wrap;
+  }
+
+  .is-locked .row-head {
+    flex-wrap: wrap;
+  }
+
+  .is-locked .row-head-text {
+    flex-basis: 100%;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .is-locked .row-head-scene {
+    grid-column: 1;
+    grid-row: auto;
+  }
+
+  .is-locked .row-unlock {
+    margin-left: auto;
+  }
+}

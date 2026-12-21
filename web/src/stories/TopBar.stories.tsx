@@ -2,7 +2,9 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { TopBar } from "../TopBar";
 import {
   GRAPH_SERIAL,
+  liveInSong,
   makeServerState,
+  MOCK_LIVE,
   MOCK_DEVICES,
   STATUS_NORMAL,
   STATUS_WARN,
@@ -20,7 +22,14 @@ const meta = {
     connected: true,
     debug: false,
     hasRollback: false,
+    live: MOCK_LIVE,
+    view: "wire",
+    locked: false,
+    demoOpen: false,
     onOpenSettings: noop,
+    onChangeView: noop,
+    onOpenLibrary: noop,
+    onToggleDemo: noop,
   },
 } satisfies Meta<typeof TopBar>;
 
@@ -61,5 +70,31 @@ export const Disconnected: Story = {
   args: {
     connected: false,
     status: null,
+  },
+};
+
+export const RowViewInSong: Story = {
+  name: "一列を表示中（曲の途中のシーン名）",
+  args: {
+    view: "row",
+    live: liveInSong("g1", 2),
+  },
+};
+
+export const Locked: Story = {
+  name: "画面を固定中（パッチ名・切り替え・設定を押せない）",
+  args: {
+    view: "row",
+    locked: true,
+    live: liveInSong("g1", 5),
+  },
+};
+
+export const LiveDemo: Story = {
+  name: "試用モード（足元スイッチの開閉ボタン）",
+  args: {
+    view: "row",
+    demoOpen: true,
+    live: { ...MOCK_LIVE, demo: true },
   },
 };

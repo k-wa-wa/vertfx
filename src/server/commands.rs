@@ -3,15 +3,17 @@
 use anyhow::Result;
 use serde_json::json;
 
-use super::App;
+use super::foot::send_live;
 use super::protocol::{Command, state_json};
+use super::{App, publish};
 use crate::control::{INPUT, NO_INTERFACE, parse_channel};
 use crate::realtime::MAX_BUFFER_SIZE;
 
 fn send_graph(app: &App) {
-    let _ = app
-        .events_tx
-        .send(json!({"t": "graph", "graph": app.shared.graph.view()}).to_string());
+    publish(
+        app,
+        || json!({"t": "graph", "graph": app.shared.graph.view()}),
+    );
 }
 
 pub(super) fn apply_command(app: &App, cmd: Command) -> Result<()> {
@@ -19,12 +21,13 @@ pub(super) fn apply_command(app: &App, cmd: Command) -> Result<()> {
     match cmd {
         Command::AddNode { kind, x, y, link } => {
             let r = sh.graph.add_node_with_link(&kind, x, y, link.as_ref());
-            send_graph(app);
+            // 割り当てに選べる機材も変わる
+            send_live(app);
             r?;
         }
         Command::RemoveNode { id } => {
             let r = sh.graph.remove_node(&id);
-            send_graph(app);
+            send_live(app);
             r?;
             sync_interface(app)?;
         }
@@ -53,6 +56,8 @@ pub(super) fn apply_command(app: &App, cmd: Command) -> Result<()> {
             r?;
         }
         Command::NodeParam { id, param, v } => {
+            // 書いてから配るまでの間に、シーンの切り替えの知らせを割り込ませない
+            let _order = app.publishing.lock().unwrap();
             let v = sh.graph.set_param(&id, &param, v)?;
             let _ = app
                 .events_tx
@@ -79,10 +84,15 @@ pub(super) fn apply_command(app: &App, cmd: Command) -> Result<()> {
             }
             let size = sh.graph.set_buffer_size(size);
             let r = app.audio.set_buffer_size(size);
-            let _ = app.events_tx.send(state_json(app).to_string());
+            publish(app, || state_json(app));
             r?;
         }
-        Command::Listen { .. } | Command::Debug { .. } => unreachable!(),
+        Command::Live { op } => {
+            let r = sh.graph.live_op(op);
+            send_live(app);
+            r?;
+        }
+        Command::Listen { .. } | Command::Debug { .. } | Command::MidiSim { .. } => unreachable!(),
     }
     Ok(())
 }
@@ -116,6 +126,6 @@ fn sync_interface(app: &App) -> Result<()> {
         return Ok(());
     }
     let r = app.audio.select(&want);
-    let _ = app.events_tx.send(state_json(app).to_string());
+    publish(app, || state_json(app));
     r
 }

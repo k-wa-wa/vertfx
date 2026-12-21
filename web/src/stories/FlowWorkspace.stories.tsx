@@ -9,6 +9,7 @@ import {
   normalizeSystemState,
   type Connection,
   type Graph,
+  type Live,
   type ServerState,
   type Status,
   type SystemState,
@@ -19,9 +20,11 @@ import {
   GRAPH_PARALLEL_SWITCHER,
   GRAPH_SERIAL,
   GRAPH_WITH_MISSING,
+  liveInSong,
   makeNode,
   makeServerState,
   MOCK_DEVICES,
+  MOCK_LIVE,
   STATUS_NORMAL,
   STATUS_WARN,
   SYSTEM_LATEST,
@@ -33,8 +36,13 @@ import {
   WIFI_AP,
 } from "../mocks/fixtures";
 import { createApiHandlers } from "../mocks/handlers";
+import { applyLiveOp } from "../mocks/live";
+import type { BoardView } from "../TopBar";
 
 const noop = () => {};
+
+/** 見本のパッチの配線（パッチを替えたときに描き替える） */
+const PATCH_GRAPHS: Record<string, Graph> = { p1: GRAPH_SERIAL, p2: GRAPH_PARALLEL_SWITCHER };
 
 function WorkspaceHarness({
   initialState,
@@ -47,6 +55,9 @@ function WorkspaceHarness({
   onSend = noop,
   onListenOutput = noop,
   onDraggingParam = noop,
+  initialLive = MOCK_LIVE,
+  initialView = "wire",
+  demoOpen = true,
 }: {
   initialState: ServerState;
   initialGraph: Graph;
@@ -58,8 +69,17 @@ function WorkspaceHarness({
   onSend?: WorkspaceProps["onSend"];
   onListenOutput?: WorkspaceProps["onListenOutput"];
   onDraggingParam?: WorkspaceProps["onDraggingParam"];
+  initialLive?: Live;
+  initialView?: BoardView;
+  demoOpen?: boolean;
 }) {
+  // 表示の切り替えは端末ごとに覚えるので、ストーリーごとに決め直す（子より先に書く）
+  useState(() => {
+    localStorage.setItem("vertfx-view", initialView);
+    localStorage.setItem("vertfx-demo-pedals", demoOpen ? "open" : "closed");
+  });
   const [graph, setGraph] = useState(initialGraph);
+  const [live, setLive] = useState(initialLive);
   const [listening, setListening] = useState(listeningOutId);
   const draggingNodeIdsRef = useRef<Set<string>>(new Set());
   const [system, setSystem] = useState<SystemState | null>(() =>
@@ -107,7 +127,12 @@ function WorkspaceHarness({
 
   const handleSend: WorkspaceProps["onSend"] = (cmd: Parameters<Connection["send"]>[0]) => {
     onSend(cmd);
-    if (cmd.t === "node_bypass") {
+    if (cmd.t === "live") {
+      const next = applyLiveOp(live, cmd.op);
+      setLive(next);
+      const g = PATCH_GRAPHS[next.position.patch];
+      if (next.position.patch !== live.position.patch && g) setGraph(g);
+    } else if (cmd.t === "node_bypass") {
       setGraph((prev) => ({
         ...prev,
         nodes: prev.nodes.map((node) => (node.id === cmd.id ? { ...node, bypass: cmd.on } : node)),
@@ -137,6 +162,8 @@ function WorkspaceHarness({
           <FlowWorkspace
             state={initialState}
             graph={graph}
+            live={live}
+            midiSignal={null}
             status={status}
             system={system}
             connected={connected}
@@ -985,5 +1012,182 @@ export const LegacySystemResponseUnlocks: Story = {
         within(settings).getByText(/このバージョンでは電源を切る機能に対応していない/),
       ).toBeVisible();
     });
+  },
+};
+
+/** 一列の表示の中の、機材のマス */
+function rowTile(canvasElement: HTMLElement, id: string): HTMLElement {
+  const el = canvasElement.querySelector<HTMLElement>(`.row-view [data-node="${id}"]`);
+  if (!el) throw new Error(`一列に機材が無い: ${id}`);
+  return el;
+}
+
+export const ViewSwitch: Story = {
+  name: "一列 / 上部バーで配線と一列を切り替える（配線はそのまま残る）",
+  args: {
+    onSend: fn(),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByRole("button", { name: "TS808 ON/OFF" });
+    await userEvent.click(canvas.getByRole("tab", { name: "一列" }));
+    const row = await canvas.findByRole("region", { name: "一列" });
+    // 信号の順に、入力から出力まで同じ大きさで並ぶ
+    const order = [...row.querySelectorAll<HTMLElement>("[data-node]")].map((el) => el.dataset.node);
+    await expect(order).toEqual(["in1", "ts1", "amp1", "cab1", "rev1", "out1"]);
+    await expect(canvasElement.querySelector(".wire-view")).toHaveAttribute("inert");
+    await userEvent.click(canvas.getByRole("tab", { name: "配線" }));
+    await waitFor(() => expect(canvas.queryByRole("region", { name: "一列" })).toBeNull());
+    await expect(canvasElement.querySelector(".wire-view")).not.toHaveAttribute("inert");
+  },
+};
+
+export const RowScenes: Story = {
+  name: "一列 / 曲を開いていないときはシーンを並べ、タップで移る",
+  args: {
+    initialView: "row",
+    onSend: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const scenes = await canvas.findByRole("group", { name: "シーン" });
+    const now = within(scenes).getByRole("button", { name: /クリーン/ });
+    await expect(now).toHaveAttribute("aria-current", "step");
+    await expect(within(scenes).getByRole("button", { name: /クランチ/ })).toHaveTextContent("次");
+    await userEvent.click(within(scenes).getByRole("button", { name: /サビ/ }));
+    await expect(args.onSend).toHaveBeenCalledWith({ t: "live", op: { op: "goto_scene", scene: "s3" } });
+    await waitFor(() =>
+      expect(within(scenes).getByRole("button", { name: /サビ/ })).toHaveAttribute("aria-current", "step"),
+    );
+    await expect(canvas.getByRole("button", { name: "シーンを追加" })).toBeVisible();
+  },
+};
+
+export const RowSongFlow: Story = {
+  name: "一列 / 曲の流れ（同じシーンの繰り返し・今と次・次の曲）",
+  args: {
+    initialView: "row",
+    initialLive: liveInSong("g1", 2),
+    onSend: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const flow = await canvas.findByRole("group", { name: "流れ" });
+    const steps = within(flow).getAllByRole("button");
+    await expect(steps).toHaveLength(7);
+    await expect(steps[2]).toHaveAttribute("aria-current", "step");
+    await expect(steps[3]).toHaveTextContent("次");
+    // 同じ「サビ」でも、流れの別の場所は「今」にならない
+    await expect(steps[4]).not.toHaveAttribute("aria-current");
+    await expect(canvas.getByText("次の曲: 遠い灯")).toBeVisible();
+    await userEvent.click(steps[4]);
+    await expect(args.onSend).toHaveBeenCalledWith({ t: "live", op: { op: "goto_step", step: 4 } });
+    await waitFor(() => expect(within(flow).getAllByRole("button")[4]).toHaveAttribute("aria-current", "step"));
+  },
+};
+
+export const RowParallel: Story = {
+  name: "一列 / 並列は上下に分ける（スイッチャーのループ）",
+  args: {
+    initialState: makeServerState({ graph: GRAPH_PARALLEL_SWITCHER }),
+    initialGraph: GRAPH_PARALLEL_SWITCHER,
+    initialView: "row",
+    initialLive: liveInSong("g2", 1),
+  },
+};
+
+export const RowPowerAndPanel: Story = {
+  name: "一列 / 踏むと ON/OFF、長押しで面板（キャンバスと同じ）",
+  args: {
+    initialView: "row",
+    onSend: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByRole("region", { name: "一列" });
+    const ts = within(rowTile(canvasElement, "ts1"));
+    const foot = ts.getByRole("button", { name: "TS808 ON/OFF" });
+    await userEvent.click(foot);
+    await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "ts1", on: true });
+    await expect(foot).toHaveAttribute("aria-pressed", "false");
+
+    const user = userEvent.setup();
+    await user.pointer({ keys: "[MouseLeft>]", target: foot });
+    await expect(
+      await canvas.findByRole("complementary", { name: "TS808 の操作パネル" }),
+    ).toBeInTheDocument();
+    await user.pointer({ keys: "[/MouseLeft]", target: foot });
+    // シーンが複数あるので、変更が入るシーンを示す
+    await expect(canvas.getByText("変更は「クリーン」だけに保存される。")).toBeVisible();
+    await user.click(canvas.getByRole("button", { name: "全シーンに反映" }));
+    await expect(args.onSend).toHaveBeenCalledWith({ t: "live", op: { op: "scene_spread", node: "ts1" } });
+  },
+};
+
+export const RowLocked: Story = {
+  name: "一列 / 演奏中は錠で固定し、曲名・次の曲・シーン名を大きくする",
+  args: {
+    initialView: "row",
+    initialLive: liveInSong("g1", 5),
+    onSend: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole("button", { name: "画面を固定する" }));
+    const row = canvas.getByRole("region", { name: "一列" });
+    await expect(row).toHaveClass("is-locked");
+    await expect(row.querySelector(".scene-row")).toHaveAttribute("inert");
+    await expect(row.querySelector(".row-area")).toHaveAttribute("inert");
+    await expect(canvasElement.querySelector(".topbar-center")).toHaveAttribute("inert");
+    await expect(args.onSend).not.toHaveBeenCalled();
+  },
+};
+
+export const RowUnlock: Story = {
+  name: "一列 / 固定は長押しでだけ外れる",
+  args: {
+    initialView: "row",
+    initialLive: liveInSong("g1", 5),
+    onSend: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole("button", { name: "画面を固定する" }));
+    const row = canvas.getByRole("region", { name: "一列" });
+    // 短く押しただけでは外れない
+    const unlock = canvas.getByRole("button", { name: "長押しで解除" });
+    await userEvent.click(unlock);
+    await expect(row).toHaveClass("is-locked");
+    const user = userEvent.setup({ delay: null });
+    await user.pointer({ keys: "[MouseLeft>]", target: unlock });
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    await user.pointer({ keys: "[/MouseLeft]", target: unlock });
+    await waitFor(() => expect(canvas.getByRole("region", { name: "一列" })).not.toHaveClass("is-locked"));
+    await expect(args.onSend).not.toHaveBeenCalled();
+  },
+};
+
+export const LiveDemoPedals: Story = {
+  name: "試用 / 足元スイッチは MIDI と同じ番号を送る",
+  args: {
+    initialView: "row",
+    initialLive: { ...liveInSong("g1", 0), demo: true },
+    onSend: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const body = within(document.body);
+    const pedals = await body.findByRole("group", { name: "足元スイッチ（試用）" });
+    const sw2 = within(pedals).getByRole("button", { name: "スイッチ 2" });
+    await expect(sw2).toHaveTextContent("次のシーン");
+    await expect(sw2).toHaveTextContent("長 次の曲");
+    const user = userEvent.setup();
+    await user.pointer({ keys: "[MouseLeft>]", target: sw2 });
+    await expect(args.onSend).toHaveBeenCalledWith({ t: "midi_sim", bytes: [0xb0, 21, 127] });
+    await user.pointer({ keys: "[/MouseLeft]", target: sw2 });
+    await expect(args.onSend).toHaveBeenCalledWith({ t: "midi_sim", bytes: [0xb0, 21, 0] });
+    await expect(within(canvasElement).getByRole("button", { name: "足元スイッチ（試用）" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   },
 };

@@ -64,6 +64,7 @@ vertfx で作業するエージェント向けのルールである。
 ./scripts/dev.sh --wifi-fake ap     # Wi-Fi 設定画面を擬似 AP モードで確認する（ap / client）
 ./scripts/dev.sh --system-fake      # システム設定画面を擬似モードで確認する（SSH・OS 更新を擬似実行）
 ./scripts/dev.sh --audio-fake hxstomp # HX Stomp をつないだときの入出力の選択を擬似デバイスで確認する
+./scripts/dev.sh --live-demo        # 画面から踏む足元スイッチと、見本のパッチ・曲でライブ運用を試す（保存先は live-demo.patches.json）
 VERTFX_WIFI_FAKE=client VERTFX_SYSTEM_FAKE=1 ./scripts/dev.sh  # 環境変数でも指定できる
 ```
 
@@ -76,6 +77,7 @@ main.rs          CLI（clap）の定義と振り分けだけ
 app/             serve / render / bench の組み立て
 ├ server/        HTTP・WebSocket と、UI との取り決め
 ├ audio_io/      cpal（デバイス一覧・録音・再生・時計・バッファサイズ）
+├ midi/          ALSA の MIDI 入力（専用のスレッドで受け、番号と値だけを渡す）
 └ control/       配線の管理（制御スレッド）と Engine
    └ realtime/   音声スレッドで回す部分（ヒープ確保禁止）
       └ nodes/   NodeDsp・ParamSpec・カタログ・製品ごとのつなぎ
@@ -107,6 +109,9 @@ sync.rs          AtomicF32（どの層からも使う下回り）
   入れると更新のたびにケーブルの要素が作り直され、iOS の Safari がタップを押したことにしなくなる。
   計測値で要素を出し入れするのも同じ理由で避ける。確かめるときは、URL に `?debug` を付けて開くと、
   タップの前後に届いたイベントと画面の変化がサーバーのログ（`タップ:`）に出る。
+- パッチ・シーン・曲・足元のスイッチは `src/control/library.rs`（保存形式と位置の動き）・`live.rs`（適用）・`foot.rs`（短押し・長押し）に置く。
+  MIDI の受け取りと割り当ての実行は `src/server/foot.rs` のスレッドで行い、音声スレッドでは扱わない。保存形式を変えたら `LIBRARY_VERSION` と `docs/graph.md` を合わせて直す。
+  前の形式の `graph.json` を読めなくしない（`tests/live.rs`）。
 - `src/offline/chain.rs` と `src/offline/params.rs` は、`vertfx render` / `bench` と `tests/dsp.rs` が使う固定の連結である。サーバーは使わない。
 - 回路の定数や近似を変えたら、`resources/gear/<モデル>/model.md`（例: `resources/gear/bd2/model.md`・`resources/gear/deluxe/model.md`・`resources/gear/ts808/model.md`・`resources/gear/dm2/model.md`）を合わせて直す。参照した資料と、近似した理由を必ず残す。
 - 回路図からペダルを足すときは、スキル `.agents/skills/pedal-add/SKILL.md` の手順に従う。参照回路（`resources/gear/<モデル>/<id>.cir`）との突き合わせのテストを通すまでを一つの仕事とする。

@@ -31,6 +31,8 @@ interface SwitcherBoxProps {
   isDeleteTarget?: boolean;
   handleClass?: (handleId: string, handleType: "source" | "target") => string;
   preview?: boolean;
+  /** 端子を出すか（キャンバスの中でだけ出せる） */
+  handles?: boolean;
 }
 
 /**
@@ -45,6 +47,7 @@ function SwitcherBox({
   isDeleteTarget = false,
   handleClass,
   preview = false,
+  handles = !preview,
 }: SwitcherBoxProps) {
   const pointerHandlers = useLongPress(onLongPress && (() => onLongPress(node.id)));
 
@@ -53,7 +56,7 @@ function SwitcherBox({
       {...pointerHandlers}
       className={`switcher-node ${isDeleteTarget ? "is-delete-target" : ""} ${selected ? "is-selected" : ""}`}
     >
-      {!preview && (
+      {handles && (
         <>
           <Handle
             id="in"
@@ -159,6 +162,26 @@ export const SwitcherPreview = memo(function SwitcherPreview({ product }: { prod
     sample: "",
   };
   return <SwitcherBox node={node} preview />;
+});
+
+/** 一列の表示で使う、端子の無いスイッチャー */
+export const SwitcherTile = memo(function SwitcherTile({
+  data,
+  selected,
+}: {
+  data: SwitcherData;
+  selected: boolean;
+}) {
+  return (
+    <SwitcherBox
+      node={data.node}
+      returns={data.returns}
+      onParam={data.onParam}
+      onLongPress={data.onLongPress}
+      selected={selected}
+      handles={false}
+    />
+  );
 });
 
 /**

@@ -2,9 +2,13 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { http, HttpResponse } from "msw";
 import { useEffect, useState } from "react";
 import { expect, userEvent, waitFor, within } from "storybook/test";
-import type { SystemState } from "../api";
+import type { Live, SystemState } from "../api";
+import type { MidiSignal } from "../MidiSettings";
 import { SettingsModal, type SettingsCategory } from "../SettingsModal";
+import { BUNDLED_CATALOG } from "../mocks/catalog";
+import { applyLiveOp } from "../mocks/live";
 import {
+  MOCK_LIVE,
   SYSTEM_LATEST,
   SYSTEM_POWEROFF_UNAVAILABLE,
   SYSTEM_REBOOTING,
@@ -28,6 +32,8 @@ function SettingsHarness({
   wifiHostname = "vertfx.local",
   isKiosk = false,
   failWifiFetch = false,
+  initialLive = MOCK_LIVE,
+  midiSignal = null,
 }: {
   bufferSize?: number;
   initialSystem: SystemState | null;
@@ -35,7 +41,10 @@ function SettingsHarness({
   wifiHostname?: string;
   isKiosk?: boolean;
   failWifiFetch?: boolean;
+  initialLive?: Live;
+  midiSignal?: MidiSignal | null;
 }) {
+  const [live, setLive] = useState(initialLive);
   const [size, setSize] = useState(bufferSize);
   const [system, setSystem] = useState<SystemState | null>(initialSystem);
   const [fetchReady, setFetchReady] = useState(!failWifiFetch);
@@ -61,6 +70,10 @@ function SettingsHarness({
   return (
     <SettingsModal
       bufferSize={size}
+      live={live}
+      catalog={BUNDLED_CATALOG}
+      midiSignal={midiSignal}
+      onLiveOp={(op) => setLive((prev) => applyLiveOp(prev, op))}
       system={system}
       initialCategory={initialCategory}
       wifiHostname={wifiHostname}
@@ -96,6 +109,63 @@ export const Audio: Story = {
   args: {
     initialCategory: "audio",
     bufferSize: 128,
+  },
+};
+
+export const Midi: Story = {
+  name: "MIDI（機器・スイッチの割り当て）",
+  args: {
+    initialCategory: "midi",
+    midiSignal: { trigger: { kind: "cc", number: 21 }, value: 127 },
+  },
+  play: async () => {
+    const screen = within(document.body);
+    const sw1 = await screen.findByRole("region", { name: "スイッチ 1" });
+    await expect(within(sw1).getByLabelText("短押し")).toHaveDisplayValue("前のシーン");
+    await expect(within(sw1).getByLabelText("長押し")).toHaveDisplayValue("前の曲");
+    await expect(screen.getByText("CC 21 · 127")).toBeInTheDocument();
+  },
+};
+
+export const MidiPatchOverride: Story = {
+  name: "MIDI / パッチごとに上書き（シーン・機材を選べる）",
+  args: {
+    initialCategory: "midi",
+  },
+  play: async () => {
+    const screen = within(document.body);
+    await userEvent.selectOptions(await screen.findByLabelText("割り当ての範囲"), "p1");
+    const sw3 = await screen.findByRole("region", { name: "スイッチ 3" });
+    // 短押しは共通のまま、長押しはこのパッチだけソロへ
+    await expect(within(sw3).getByLabelText("短押し")).toHaveDisplayValue("共通のまま（ブースト（+3 dB））");
+    await expect(within(sw3).getByLabelText("長押し")).toHaveDisplayValue("ソロ");
+    const sw4 = screen.getByRole("region", { name: "スイッチ 4" });
+    await userEvent.selectOptions(within(sw4).getByLabelText("短押し"), "TS808");
+    await expect(within(sw4).getByLabelText("短押し")).toHaveDisplayValue("TS808");
+  },
+};
+
+export const MidiLearning: Story = {
+  name: "MIDI / スイッチの追加を待っている・機器なし",
+  args: {
+    initialCategory: "midi",
+    initialLive: {
+      ...MOCK_LIVE,
+      learning: true,
+      midi: { unavailable_reason: null, devices: [] },
+      switches: MOCK_LIVE.switches.map((w, i) => (i === 3 ? { ...w, trigger: { kind: "pc", number: 5 }, releases: false } : w)),
+    },
+  },
+};
+
+export const MidiUnavailable: Story = {
+  name: "MIDI / ALSA の MIDI を開けない",
+  args: {
+    initialCategory: "midi",
+    initialLive: {
+      ...MOCK_LIVE,
+      midi: { unavailable_reason: "ALSA のシーケンサーを開けない: No such file or directory", devices: [] },
+    },
   },
 };
 

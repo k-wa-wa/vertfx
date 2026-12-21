@@ -13,7 +13,7 @@ use vertfx_dsp::core::convolver::Ir;
 
 use crate::assets::{ir::load_ir, load_irs, load_nams, wav};
 use crate::audio_io::{AudioManager, DEFAULT_BUFFER_SIZE, fake, list_devices};
-use crate::control::{GraphStore, NO_INTERFACE, Shared};
+use crate::control::{GraphStore, NO_INTERFACE, Shared, demo};
 use crate::nodes::{GENRES, Resources};
 use crate::offline::chain::Chain;
 use crate::offline::params::{self, PARAMS, SharedParams};
@@ -55,6 +55,16 @@ fn fit_cab_type(params: &SharedParams, ir_count: usize) {
     }
 }
 
+/// 足元のスイッチが無くてもライブ運用を試せるモードか。知らない値はエラーにする
+fn live_demo() -> Result<bool> {
+    match std::env::var("VERTFX_LIVE_DEMO").as_deref() {
+        Ok("1") => Ok(true),
+        Ok("" | "0") | Err(std::env::VarError::NotPresent) => Ok(false),
+        Ok(v) => bail!("VERTFX_LIVE_DEMO の値が不正: {v}（1 を指定する）"),
+        Err(e) => bail!("VERTFX_LIVE_DEMO を読めない: {e}"),
+    }
+}
+
 pub fn serve(
     listen: SocketAddr,
     samples_dir: &Path,
@@ -89,7 +99,13 @@ pub fn serve(
         irs: irs.into_iter().map(Arc::new).collect(),
     });
     let samples = Arc::new(samples.into_iter().map(Arc::new).collect());
-    let graph = GraphStore::load(Some(graph_path), res, samples, MAX_BLOCK)?;
+    let live_demo = live_demo()?;
+    let graph = if live_demo {
+        tracing::info!("ライブ運用を試すモード（VERTFX_LIVE_DEMO）で起動する");
+        GraphStore::load_or(Some(graph_path), res, samples, MAX_BLOCK, demo::library())?
+    } else {
+        GraphStore::load(Some(graph_path), res, samples, MAX_BLOCK)?
+    };
     tracing::info!("配線: {}", graph_path.display());
     let devices = list_devices(graph.required_device().as_deref());
     let interface = graph
@@ -107,6 +123,7 @@ pub fn serve(
     }
     let wifi = WifiConfig::from_env()?;
     let system = SystemManager::load(SystemConfig::from_env(Some(graph_path)));
+    let (foot_tx, foot_rx) = std::sync::mpsc::channel();
     let app = Arc::new(App {
         shared,
         audio,
@@ -116,6 +133,10 @@ pub fn serve(
         wifi,
         system,
         listen_port: AtomicU16::new(listen.port()),
+        midi: Arc::default(),
+        foot_tx,
+        live_demo,
+        publishing: std::sync::Mutex::new(()),
     });
     // 開けなければ「なし」で回し、数秒ごとに再試行して見えたら開く（箱の選択は書き換えない）
     if let Err(e) = app.audio.select(&interface) {
@@ -125,7 +146,7 @@ pub fn serve(
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    rt.block_on(server::serve(app, listen, fail_rx))
+    rt.block_on(server::serve(app, listen, fail_rx, foot_rx))
 }
 
 pub fn render(

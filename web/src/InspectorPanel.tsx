@@ -43,6 +43,9 @@ interface Props {
   onListenOutput: (nodeId: string) => void;
   onChangeBufferMs: (ms: number) => void;
   onOpenMod: (nodeId: string) => void;
+  /** つまみの変更が入るシーン。シーンが 1 つだけなら渡さない */
+  sceneName?: string;
+  onSpreadScene: (nodeId: string) => void;
 }
 
 /** 入出力のポートの選択欄。既定（WAV・ブラウザ）と、インターフェースごとのチャンネルを並べる */
@@ -120,6 +123,8 @@ export function InspectorPanel({
   onListenOutput,
   onChangeBufferMs,
   onOpenMod,
+  sceneName,
+  onSpreadScene,
 }: Props) {
   const isInput = node.kind === "input";
   const isOutput = node.kind === "output";
@@ -431,6 +436,15 @@ export function InspectorPanel({
               </>
             )}
           </>
+        )}
+
+        {sceneName !== undefined && !node.missing && Boolean(product?.params.length) && (
+          <section className="inspector-section inspector-scene">
+            <p className="note">変更は「{sceneName}」だけに保存される。</p>
+            <Button size="sm" variant="secondary" onClick={() => onSpreadScene(node.id)}>
+              全シーンに反映
+            </Button>
+          </section>
         )}
 
         {/* 削除は取り消せないので、閉じるボタンから離して下端の右に置く */}

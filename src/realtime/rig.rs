@@ -20,8 +20,10 @@ use crate::assets::wav::Sample;
 use crate::nodes::NodeDsp;
 use crate::sync::AtomicF32;
 
-/// 置けるノード（入出力を含む）の数の上限
+/// 1 つのパッチに置けるノード（入出力を含む）の数の上限
 pub const MAX_NODES: usize = 64;
+/// 番号の場所の数。パッチを替えるときに、新旧の部品が同時に収まる分を持つ
+pub const SLOTS: usize = MAX_NODES * 2;
 /// ループスイッチャーのループの数
 pub const LOOPS: usize = 4;
 /// 命令・ごみの列の長さ
@@ -327,6 +329,8 @@ pub struct Rig {
     trash: rtrb::Producer<Trash>,
     samples: Arc<Vec<Arc<Sample>>>,
     capture: Option<Capture>,
+    /// 出力に掛ける音量ブースト（倍率。制御スレッドが書く）
+    boost: Arc<AtomicF32>,
     /// 録音から取り出したこのブロックの入力（フレームごとにチャンネルが並ぶ）
     dev_in: Vec<f32>,
     dev_in_channels: usize,
@@ -347,15 +351,16 @@ pub struct Rig {
 }
 
 impl Rig {
-    /// 制御スレッドで作る。slots は番号ごとのノード（MAX_NODES 個）
+    /// 制御スレッドで作る。slots は番号ごとのノード（SLOTS 個）。boost は出力に掛ける倍率
     pub fn new(
         slots: Vec<Option<Box<Slot>>>,
         topo: Box<Topo>,
         samples: Arc<Vec<Arc<Sample>>>,
         capture: Option<Capture>,
+        boost: Arc<AtomicF32>,
         max_block: usize,
     ) -> (Self, Link) {
-        assert_eq!(slots.len(), MAX_NODES);
+        assert_eq!(slots.len(), SLOTS);
         let (cmd_tx, cmd_rx) = rtrb::RingBuffer::new(QUEUE_LEN);
         let (trash_tx, trash_rx) = rtrb::RingBuffer::new(QUEUE_LEN);
         let fs = BASE_RATE as f64;
@@ -367,6 +372,7 @@ impl Rig {
             trash: trash_tx,
             samples,
             capture,
+            boost,
             dev_in: vec![0.0; max_block * MAX_CHANNELS],
             dev_in_channels: 0,
             capture_primed: false,
@@ -424,6 +430,17 @@ impl Rig {
                 }
                 Cmd::Topo(t) => self.pending = Some(t),
             }
+        }
+    }
+
+    /// 音を作っていない間に、たまった命令を絞りを待たずに反映する。
+    /// 呼ばないと、聴いている人がいない間の配線やパッチの切り替えで命令の列が詰まる
+    pub fn settle(&mut self) {
+        loop {
+            self.take_commands();
+            let Some(t) = self.pending.take() else { break };
+            let old = std::mem::replace(&mut self.topo, t);
+            self.throw(Trash::Topo(old));
         }
     }
 
@@ -526,7 +543,8 @@ impl Rig {
                 }
                 Body::Output(rt) => {
                     let port = slot.shared.port.load(Ordering::Relaxed);
-                    let master_target = db_to_lin(slot.shared.get(0));
+                    let master_target =
+                        db_to_lin(slot.shared.get(0)) * f64::from(self.boost.load());
                     let on_target = power_target(&slot.shared);
                     let mut peak = 0f32;
                     let mut lim = 1f32;

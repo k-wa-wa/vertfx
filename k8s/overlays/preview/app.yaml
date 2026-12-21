@@ -50,6 +50,9 @@ spec:
               value: "ap"
             - name: VERTFX_SYSTEM_FAKE
               value: "1"
+            # 足元スイッチを画面から踏めるようにし、見本のパッチと曲で始める
+            - name: VERTFX_LIVE_DEMO
+              value: "1"
           readinessProbe:
             httpGet:
               path: /api/state

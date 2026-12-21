@@ -1,10 +1,20 @@
-import { Chip, IconButton } from "@nuage/ui";
-import { Settings } from "lucide-react";
-import type { Graph, ServerState, Status } from "./api";
+import { Chip, IconButton, Segmented } from "@nuage/ui";
+import { ChevronDown, Footprints, Settings } from "lucide-react";
+import type { Graph, Live, ServerState, Status } from "./api";
+import { currentScene, patchOf, sceneColorClass } from "./live";
+import "./live.css";
+
+/** 配線（キャンバス）か、一列に並べた表示か */
+export type BoardView = "wire" | "row";
 
 interface Props {
   state: ServerState;
   graph: Graph;
+  live: Live;
+  view: BoardView;
+  /** 画面を固定している間は、足元スイッチの開閉のほかは押せない */
+  locked: boolean;
+  demoOpen: boolean;
   status: Status | null;
   connected: boolean;
   /** 計測表示。真のときだけ計測値を出す */
@@ -12,16 +22,26 @@ interface Props {
   /** 更新後に自動ロールバックした通知があるか */
   hasRollback?: boolean;
   onOpenSettings: () => void;
+  onChangeView: (view: BoardView) => void;
+  onOpenLibrary: () => void;
+  onToggleDemo: () => void;
 }
 
 export function TopBar({
   state,
   graph,
+  live,
+  view,
+  locked,
+  demoOpen,
   status,
   connected,
   debug,
   hasRollback = false,
   onOpenSettings,
+  onChangeView,
+  onOpenLibrary,
+  onToggleDemo,
 }: Props) {
   // 入出力の音量は、それぞれの箱のメーターで見る。ここではリミッターだけを集める
   let limiterMin: number | undefined;
@@ -51,6 +71,8 @@ export function TopBar({
   const dspPct = status ? Math.round(status.dsp_load * 100) : 0;
   const limiting = limiterMin !== undefined && limiterMin < -0.1;
 
+  const scene = currentScene(live);
+
   // 計測値はヘッダーの下の別の行に出す（値の長さでヘッダーが 2 行に折り返さないように）
   return (
     <>
@@ -61,10 +83,46 @@ export function TopBar({
             title={connected ? "サーバーに接続中" : "接続待ち"}
           />
           <strong className="topbar-brand">vertfx</strong>
+          <button
+            type="button"
+            className="topbar-patch nui-pressable"
+            aria-label="パッチと曲"
+            inert={locked}
+            onClick={onOpenLibrary}
+          >
+            <span className="topbar-patch-text">
+              <span className="topbar-patch-name">{patchOf(live)?.name}</span>
+              <span className={`topbar-patch-scene ${sceneColorClass(scene?.color)}`}>
+                <span className="scene-dot" aria-hidden="true" />
+                <span className="topbar-patch-scene-name">{scene?.name}</span>
+              </span>
+            </span>
+            <ChevronDown size={16} aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="topbar-center" inert={locked}>
+          <Segmented
+            label="表示の切り替え"
+            value={view}
+            options={[
+              { value: "wire", label: "配線" },
+              { value: "row", label: "一列" },
+            ]}
+            onChange={onChangeView}
+          />
         </div>
 
         <div className="topbar-right">
-          <div className="topbar-settings-wrap">
+          {live.demo && (
+            <IconButton
+              label="足元スイッチ（試用）"
+              icon={<Footprints size={20} aria-hidden="true" />}
+              aria-pressed={demoOpen}
+              onClick={onToggleDemo}
+            />
+          )}
+          <div className="topbar-settings-wrap" inert={locked}>
             <IconButton
               label="設定"
               icon={<Settings size={20} aria-hidden="true" />}

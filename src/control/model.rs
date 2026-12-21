@@ -75,7 +75,7 @@ pub struct Cable {
     pub to_port: String,
 }
 
-/// 保存する形
+/// パッチを持つ前の保存の形（`graph.json`）。1 つのパッチ・1 つのシーンとして読み込む
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct GraphFile {
     pub nodes: Vec<NodeDesc>,
@@ -99,4 +99,8 @@ pub struct Tap {
     pub id: String,
     pub ring: rtrb::Consumer<f32>,
     pub seq: u32,
+    /// 作ったときのパッチの世代
+    pub epoch: u64,
+    /// パッチを切り替えて使わなくなった時刻
+    pub retired: Option<std::time::Instant>,
 }

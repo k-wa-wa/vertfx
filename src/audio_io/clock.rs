@@ -13,10 +13,15 @@ use crate::control::engine::{Engine, Shared};
 /// ブラウザへ送る1フレームのサンプル数（10ms）
 pub const FRAME_SAMPLES: usize = 480;
 
+/// パッチを切り替えた後も、前のブラウザ出力から配り続ける時間
+const TAP_LINGER: Duration = Duration::from_millis(200);
+
 /// ブラウザ出力 1 つの 10ms 分の音
 pub struct AudioPacket {
     /// 出力ノードの id
     pub out: String,
+    /// 出力ノードを作ったときのパッチの世代（パッチを切り替えるたびに増える）
+    pub epoch: u64,
     pub bytes: Bytes,
 }
 
@@ -41,6 +46,7 @@ pub fn distribute(shared: &Shared, tx: &AudioTx) {
                 }
                 let _ = tx.send(Arc::new(AudioPacket {
                     out: t.id.clone(),
+                    epoch: t.epoch,
                     bytes: Bytes::from(bytes),
                 }));
             }
@@ -48,6 +54,8 @@ pub fn distribute(shared: &Shared, tx: &AudioTx) {
             t.seq = t.seq.wrapping_add(1);
         }
     }
+    // 前のパッチの出力は、絞り終わりまで配ってから外す
+    taps.retain(|t| t.retired.is_none_or(|at| at.elapsed() < TAP_LINGER));
 }
 
 /// インターフェースなし: 実時間に合わせて 10ms ごとに音を作って配る
@@ -58,6 +66,7 @@ pub(super) fn clock_loop(shared: &Arc<Shared>, tx: &AudioTx, stop: &AtomicBool) 
     while !stop.load(Ordering::Relaxed) {
         if tx.receiver_count() == 0 && !shared.graph.wav_on() {
             // 聴いている人がいなくても、ON の WAV は流し続ける。鳴らすものも無ければ DSP を回さない
+            engine.settle();
             std::thread::sleep(Duration::from_millis(20));
             deadline = Instant::now();
             continue;

@@ -43,6 +43,10 @@ tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
 vertfx-dsp = { workspace = true }
 
+# MIDI 入力。cpal が使うものと同じ版にそろえる
+[target.'cfg(target_os = "linux")'.dependencies]
+alsa = "0.11.0"
+
 [build-dependencies]
 serde = { workspace = true }
 toml = "1.2.3"

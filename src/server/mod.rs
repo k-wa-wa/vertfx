@@ -5,12 +5,13 @@
 //!   ブラウザからは操作（JSON テキスト）を受ける
 
 pub mod commands;
+mod foot;
 pub mod protocol;
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU16, Ordering};
-use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock, mpsc};
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use axum::Router;
@@ -30,6 +31,7 @@ use self::protocol::{Command, state_json};
 use crate::audio_io::{AudioManager, AudioPacket, DeviceInfo, FailureRx, list_devices};
 use crate::control::NO_INTERFACE;
 use crate::control::engine::Shared;
+use crate::midi;
 use crate::system::{ApplyUpdateRequest, DeveloperSettingsPatch, SystemManager};
 use crate::wifi::{self, ConnectRequest, UseSavedRequest, WifiConfig};
 
@@ -48,6 +50,20 @@ pub struct App {
     pub wifi: WifiConfig,
     pub system: Arc<SystemManager>,
     pub listen_port: AtomicU16,
+    /// MIDI 入力の状態
+    pub midi: Arc<midi::Status>,
+    /// 足元のスイッチの信号を、`foot` のスレッドへ渡す
+    pub foot_tx: midi::Sink,
+    /// 画面から踏む擬似スイッチを使えるようにする（`VERTFX_LIVE_DEMO=1`）
+    pub live_demo: bool,
+    /// 状態を読んで配るまでを 1 つずつ行う（古い状態が後から届かないようにする）
+    pub publishing: Mutex<()>,
+}
+
+/// 今の状態を作って全クライアントへ配る
+fn publish(app: &App, make: impl FnOnce() -> Value) {
+    let _order = app.publishing.lock().unwrap();
+    let _ = app.events_tx.send(make().to_string());
 }
 
 impl App {
@@ -65,8 +81,18 @@ pub fn register_system_listener(app: &Arc<App>) {
     });
 }
 
-pub async fn serve(app: Arc<App>, addr: SocketAddr, fail_rx: FailureRx) -> Result<()> {
+pub async fn serve(
+    app: Arc<App>,
+    addr: SocketAddr,
+    fail_rx: FailureRx,
+    foot_rx: mpsc::Receiver<midi::Input>,
+) -> Result<()> {
     register_system_listener(&app);
+    let foot_app = app.clone();
+    std::thread::Builder::new()
+        .name("foot".into())
+        .spawn(move || foot::run(&foot_app, &foot_rx))?;
+    midi::spawn(app.midi.clone(), app.foot_tx.clone())?;
     tokio::spawn(status_loop(app.clone()));
     tokio::spawn(device_watch_loop(app.clone(), fail_rx));
     let router = build_router(app.clone());
@@ -507,7 +533,7 @@ where
     // デバイスを開いている間は ALSA を再列挙しない（使用中の PCM を開いて一覧がちらついたりログが出たりするのを防ぐ）
     if app.audio.current() != NO_INTERFACE {
         if force_broadcast {
-            let _ = app.events_tx.send(state_json(app).to_string());
+            publish(app, || state_json(app));
         }
         return;
     }
@@ -541,7 +567,7 @@ where
         }
     }
     if force_broadcast || changed {
-        let _ = app.events_tx.send(state_json(app).to_string());
+        publish(app, || state_json(app));
     }
 }
 
@@ -579,6 +605,11 @@ async fn status_loop(app: Arc<App>) {
     let mut tick_count = 0u64;
     loop {
         tick.tick().await;
+        // 画面を開いていなくても、足元のスイッチで動いた位置を保存する
+        tick_count += 1;
+        if tick_count.is_multiple_of(10) {
+            app.shared.graph.save_if_dirty();
+        }
         if app.events_tx.receiver_count() == 0 {
             continue;
         }
@@ -593,10 +624,6 @@ async fn status_loop(app: Arc<App>) {
         last_underruns = underruns;
         let node_loads = sh.graph.take_loads();
         let node_meters = sh.graph.take_meters();
-        tick_count += 1;
-        if tick_count.is_multiple_of(10) {
-            sh.graph.save_if_dirty();
-        }
         let msg = json!({
             "t": "status",
             "dsp_load": m.dsp_load.take(0.0),
@@ -614,6 +641,9 @@ async fn ws_handler(ws: WebSocketUpgrade, State(app): State<Arc<App>>) -> Respon
     ws.on_upgrade(move |socket| handle_socket(socket, app))
 }
 
+/// 擬似スイッチの送り手の番号（端末ごと）。MIDI の機器の番号と重ならないようにする
+static NEXT_SIM_SOURCE: AtomicU64 = AtomicU64::new(1 << 32);
+
 async fn handle_socket(socket: WebSocket, app: Arc<App>) {
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<Message>(256);
@@ -629,12 +659,15 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
 
     reconcile_devices(&app, false).await;
 
-    let _ = out_tx
-        .send(Message::Text(state_json(&app).to_string().into()))
-        .await;
+    // 最初の状態を作ってから受け取り始めるまでの変化を、取りこぼさないようにする
+    let (first, mut events_rx) = {
+        let _order = app.publishing.lock().unwrap();
+        (state_json(&app).to_string(), app.events_tx.subscribe())
+    };
+    let _ = out_tx.send(Message::Text(first.into())).await;
 
     // 状態の配信
-    let mut events_rx = app.events_tx.subscribe();
+    let ev_app = app.clone();
     let ev_tx = out_tx.clone();
     let events_task = tokio::spawn(async move {
         loop {
@@ -644,12 +677,24 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
                         break;
                     }
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    // 落とした分に位置や配線の変化が入っていたかもしれないので、全部送り直す
+                    let all = {
+                        let _order = ev_app.publishing.lock().unwrap();
+                        events_rx = events_rx.resubscribe();
+                        state_json(&ev_app).to_string()
+                    };
+                    if ev_tx.send(Message::Text(all.into())).await.is_err() {
+                        break;
+                    }
+                }
                 Err(_) => break,
             }
         }
     });
 
+    let sim_source = NEXT_SIM_SOURCE.fetch_add(1, Ordering::Relaxed);
+    let mut sim = midi::Parser::default();
     let mut audio_task: Option<tokio::task::JoinHandle<()>> = None;
 
     while let Some(Ok(msg)) = stream.next().await {
@@ -668,18 +713,45 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
             }
         };
         match cmd {
+            Command::MidiSim { bytes } => {
+                if app.live_demo {
+                    let at = Instant::now();
+                    for msg in bytes.into_iter().filter_map(|b| sim.push(b)) {
+                        let _ = app.foot_tx.send(midi::Input::Message {
+                            source: sim_source,
+                            msg,
+                            at,
+                        });
+                    }
+                }
+            }
             Command::Debug { msg } => tracing::info!("タップ: {msg}"),
             Command::Listen { on, out } => {
                 if let Some(t) = audio_task.take() {
                     t.abort();
                 }
                 let out = out.or_else(|| app.shared.graph.browser_outputs().into_iter().next());
-                if on && let Some(out) = out {
+                if on && let Some(mut out) = out {
                     let mut rx = app.audio_tx.subscribe();
+                    let app = app.clone();
+                    let mut epoch = 0;
                     let tx = out_tx.clone();
                     audio_task = Some(tokio::spawn(async move {
                         loop {
-                            match rx.recv().await {
+                            let p = rx.recv().await;
+                            // パッチが替わったら、替えた先の最初のブラウザ出力を続けて聴く
+                            if let Ok(p) = &p
+                                && p.epoch > epoch
+                            {
+                                epoch = p.epoch;
+                                let outs = app.shared.graph.browser_outputs();
+                                if !outs.contains(&out)
+                                    && let Some(first) = outs.into_iter().next()
+                                {
+                                    out = first;
+                                }
+                            }
+                            match p {
                                 Ok(p) if p.out == out => {
                                     // 送信が詰まっているときは捨てる（ブラウザ側でアンダーランとして数える）
                                     if let Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) =
@@ -710,6 +782,7 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
         }
     }
 
+    let _ = app.foot_tx.send(midi::Input::Gone { source: sim_source });
     if let Some(t) = audio_task {
         t.abort();
     }
@@ -762,6 +835,10 @@ mod tests {
             wifi: WifiConfig::default(),
             system: SystemManager::for_test(&test_dir),
             listen_port: AtomicU16::new(8787),
+            midi: Arc::default(),
+            foot_tx: std::sync::mpsc::channel().0,
+            live_demo: true,
+            publishing: std::sync::Mutex::new(()),
         }
     }
 

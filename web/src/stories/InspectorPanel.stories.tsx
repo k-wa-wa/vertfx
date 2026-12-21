@@ -23,6 +23,7 @@ function InspectorHarness({
   bufferMs = 150,
   stats = null,
   debug = false,
+  sceneName,
 }: {
   node: GraphNode;
   state: ServerState;
@@ -31,6 +32,7 @@ function InspectorHarness({
   bufferMs?: number;
   stats?: PlayerStats | null;
   debug?: boolean;
+  sceneName?: string;
 }) {
   const product = findProduct(node.kind, state.catalog);
 
@@ -58,6 +60,8 @@ function InspectorHarness({
         onListenOutput={noop}
         onChangeBufferMs={noop}
         onOpenMod={noop}
+        sceneName={sceneName}
+        onSpreadScene={noop}
       />
     </div>
   );
@@ -82,6 +86,19 @@ export const Bd2Modified: Story = {
       bypass: false,
       params: { gain: 0.65, tone: 0.52, level: 0.58, tone_cap_nf: 86 },
     }),
+  },
+};
+
+export const Bd2InScene: Story = {
+  name: "シーンが複数あるパッチ（変更は今のシーンだけ・全シーンに反映）",
+  args: {
+    ...Bd2Modified.args,
+    sceneName: "サビ",
+  },
+  play: async ({ canvasElement }) => {
+    const panel = within(canvasElement);
+    await expect(panel.getByText("変更は「サビ」だけに保存される。")).toBeVisible();
+    await expect(panel.getByRole("button", { name: "全シーンに反映" })).toBeVisible();
   },
 };
 

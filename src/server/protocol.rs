@@ -6,7 +6,8 @@ use vertfx_dsp::core::BASE_RATE;
 
 use super::App;
 use crate::audio_io::FRAME_SAMPLES;
-use crate::control::{CableSpec, NodeLink};
+use crate::control::{CableSpec, LiveOp, NodeLink};
+use crate::midi;
 use crate::nodes::GENRES;
 
 #[derive(Deserialize)]
@@ -75,10 +76,29 @@ pub(super) enum Command {
         on: bool,
         out: Option<String>,
     },
+    /// パッチ・シーン・曲・スイッチの操作
+    Live {
+        op: LiveOp,
+    },
+    /// 試すための擬似スイッチ（`VERTFX_LIVE_DEMO=1` のときだけ）。bytes は MIDI のメッセージそのもの
+    MidiSim {
+        bytes: Vec<u8>,
+    },
     /// オーディオインターフェースのバッファサイズを変える（サンプル数。0 でデバイスの既定値）
     SetBufferSize {
         size: u32,
     },
+}
+
+/// パッチ・シーン・曲・位置と、MIDI の受け口の状態
+pub(super) fn live_json(app: &App) -> Value {
+    let mut v = app.shared.graph.live_view();
+    v["midi"] = json!({
+        "unavailable_reason": midi::unavailable_reason(),
+        "devices": app.midi.devices(),
+    });
+    v["demo"] = json!(app.live_demo);
+    v
 }
 
 pub(super) fn state_json(app: &App) -> Value {
@@ -106,6 +126,7 @@ pub(super) fn state_json(app: &App) -> Value {
             "products": sh.graph.resources().catalog(),
         },
         "graph": sh.graph.view(),
+        "live": live_json(app),
         "samples": samples,
         "devices": devices,
         "interface": app.audio.current(),

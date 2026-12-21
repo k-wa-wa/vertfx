@@ -91,10 +91,121 @@ export interface SampleInfo {
   source_channels: number;
 }
 
+export type SceneColor = "blue" | "green" | "orange" | "red" | "gray";
+
+export interface Scene {
+  id: string;
+  name: string;
+  color: SceneColor;
+}
+
+/** スイッチの番号（チャンネルは見分けない） */
+export interface Trigger {
+  kind: "cc" | "pc" | "note";
+  number: number;
+}
+
+/** スイッチに割り当てる機能。scene と node は、パッチごとの割り当てでだけ選べる */
+export type SwitchAction =
+  | { do: "none" }
+  | { do: "prev_scene" }
+  | { do: "next_scene" }
+  | { do: "prev_song" }
+  | { do: "next_song" }
+  | { do: "scene"; scene: string }
+  /** param はスイッチャーのループ（loop1..loop4）。無ければ機材そのものの ON / OFF */
+  | { do: "node"; node: string; param?: string }
+  | { do: "boost" }
+  | { do: "tap" };
+
+export type Press = "short" | "long";
+
+export interface PatchInfo {
+  id: string;
+  name: string;
+  scenes: Scene[];
+  /** ON / OFF を割り当てられる機材 */
+  nodes: { id: string; kind: string }[];
+  /** 全パッチ共通の割り当ての上書き（スイッチの id → 押し方ごとの機能） */
+  assigns: Record<string, Partial<Record<Press, SwitchAction>>>;
+}
+
+export interface Song {
+  id: string;
+  name: string;
+  patch: string;
+  /** シーンの id の並び（同じシーンが何度も出てよい） */
+  flow: string[];
+}
+
+export interface FootSwitch {
+  id: string;
+  trigger: Trigger;
+  short: SwitchAction;
+  long: SwitchAction;
+  /** 離した信号を送ってくるか。送らなければ長押しは効かない */
+  releases: boolean;
+}
+
+export interface MidiDevice {
+  name: string;
+  connected: boolean;
+  error?: string;
+}
+
+/** パッチ・シーン・曲と、全端末で共通の位置 */
+export interface Live {
+  patches: PatchInfo[];
+  /** 曲順に並ぶ */
+  songs: Song[];
+  switches: FootSwitch[];
+  position: {
+    patch: string;
+    scene: string;
+    /** 開いている曲。無ければパッチを直に開いている */
+    song: string | null;
+    /** 流れの何番目か（0 始まり） */
+    step: number;
+  };
+  boost: boolean;
+  /** 足すスイッチが踏まれるのを待っている */
+  learning: boolean;
+  midi: { unavailable_reason: string | null; devices: MidiDevice[] };
+  /** 擬似スイッチを使える（VERTFX_LIVE_DEMO=1） */
+  demo: boolean;
+}
+
+export type LiveOp =
+  | { op: "goto_patch"; patch: string }
+  | { op: "goto_scene"; scene: string }
+  | { op: "goto_song"; song: string }
+  | { op: "goto_step"; step: number }
+  | { op: "close_song" }
+  | { op: "patch_add"; name: string; from?: string }
+  | { op: "patch_rename"; id: string; name: string }
+  | { op: "patch_remove"; id: string; with_songs?: boolean }
+  | { op: "scene_add"; patch: string }
+  | { op: "scene_update"; id: string; name?: string; color?: SceneColor }
+  | { op: "scene_move"; id: string; to: number }
+  | { op: "scene_remove"; id: string }
+  | { op: "scene_spread"; node: string }
+  | { op: "song_add"; name: string; patch: string }
+  | { op: "song_update"; id: string; name?: string; patch?: string }
+  | { op: "song_move"; id: string; to: number }
+  | { op: "song_remove"; id: string }
+  | { op: "flow_add"; song: string; scene: string }
+  | { op: "flow_move"; song: string; from: number; to: number }
+  | { op: "flow_remove"; song: string; at: number }
+  /** patch があればそのパッチだけの割り当て。その action を省くと「全パッチ共通」に戻す */
+  | { op: "switch_assign"; id: string; press: Press; action?: SwitchAction; patch?: string }
+  | { op: "switch_remove"; id: string }
+  | { op: "learn"; on: boolean };
+
 export interface ServerState {
   t: "state";
   catalog: Catalog;
   graph: Graph;
+  live: Live;
   samples: SampleInfo[];
   devices: DeviceInfo[];
   /** 今開いているインターフェース（入出力の箱が選んだチャンネルから決まる。使っていなければ none） */
@@ -160,12 +271,19 @@ export type Command =
   | { t: "seek"; id: string; pos: number }
   | { t: "listen"; on: boolean; out?: string }
   | { t: "set_buffer_size"; size: number }
+  | { t: "live"; op: LiveOp }
+  /** 擬似スイッチを踏む・離す（MIDI のメッセージそのもの） */
+  | { t: "midi_sim"; bytes: number[] }
   /** タップの記録（?debug のときだけ送る） */
   | { t: "debug"; msg: string };
 
 export interface Handlers {
   onState: (s: ServerState) => void;
   onGraph: (g: Graph) => void;
+  /** パッチ・シーン・曲・位置が変わった。g はその位置での配線とつまみ */
+  onLive: (live: Live, g: Graph) => void;
+  /** 足元のスイッチの信号が届いた */
+  onMidiIn: (trigger: Trigger, value: number) => void;
   onNodeParam: (id: string, param: string, v: number) => void;
   onStatus: (s: Status) => void;
   onSystem?: (s: SystemState) => void;
@@ -473,6 +591,12 @@ export class Connection {
         case "graph":
           this.h.onGraph(msg.graph as Graph);
           break;
+        case "live":
+          this.h.onLive(msg.live as Live, msg.graph as Graph);
+          break;
+        case "midi_in":
+          this.h.onMidiIn(msg.trigger as Trigger, msg.value);
+          break;
         case "node_param":
           this.h.onNodeParam(msg.id, msg.param, msg.v);
           break;
@@ -507,6 +631,11 @@ export class Connection {
     this.listening = on;
     this.listeningOut = on ? out : undefined;
     this.send(on && out ? { t: "listen", on: true, out } : { t: "listen", on });
+  }
+
+  /** サーバーがパッチの切り替えに合わせて聴かせる出力を替えたので、つなぎ直すときの相手だけを替える */
+  followListen(out: string) {
+    this.listeningOut = out;
   }
 
   close() {

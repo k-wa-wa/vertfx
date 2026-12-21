@@ -38,6 +38,11 @@ impl Engine {
         Self { shared, rig }
     }
 
+    /// 音を作らない間に、制御スレッドからの命令だけを反映する
+    pub fn settle(&mut self) {
+        self.rig.settle();
+    }
+
     /// n フレームを 48kHz で処理する。ブラウザ出力の音は各出力ノードのリングバッファへ書く。
     /// dev_out はインターフェースへ出す音（フレームごとに channels 個が並ぶ。呼ぶ側で 0 にしておく）
     pub fn render(&mut self, n: usize, mut dev_out: Option<(&mut [f32], usize)>) {

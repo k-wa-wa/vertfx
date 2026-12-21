@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use vertfx::assets::nam::load_nam;
 use vertfx::assets::wav::Sample;
-use vertfx::control::{Engine, GraphStore, Shared};
+use vertfx::control::library::Action;
+use vertfx::control::{Engine, GraphStore, LiveOp, Shared, demo};
 use vertfx::nodes::Resources;
 use vertfx::realtime::MAX_BLOCK;
 use vertfx::realtime::rig::Capture;
@@ -288,4 +289,56 @@ fn render_does_not_allocate() {
     assert!(buf.iter().all(|v| v.is_finite()));
     assert!(heard > 0.1, "インターフェースへ音が出ていない");
     assert!(browser_peak > -60.0, "ブラウザ出力に音が出ていない");
+}
+
+#[test]
+fn switching_scenes_and_patches_does_not_allocate() {
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+    });
+    let samples = ["riff1", "riff3"].map(|n| Arc::new(sample(n, 48000)));
+    let samples = Arc::new(samples.to_vec());
+    let graph = GraphStore::load_or(None, res, samples, MAX_BLOCK, demo::library()).unwrap();
+    let shared = Arc::new(Shared::new(graph));
+    let mut engine = Engine::new(shared.clone(), None);
+    let g = &shared.graph;
+    g.live_op(LiveOp::GotoSong { song: "g33".into() }).unwrap();
+    g.set_bypass("n1", false).unwrap();
+    let mut heard = [0f32; 3];
+    for i in 0..240 {
+        let now = std::time::Instant::now();
+        // 流れを 1 つずつ進め、終わりまで来たら次の曲（別のパッチ）へ替える
+        let moved = g.run_action(&Action::NextScene, None, now).unwrap();
+        if i % 8 == 7 {
+            assert!(moved.is_none(), "流れの終わりで止まる");
+            let to = ["g34", "g35", "g33"][(i / 8) % 3];
+            g.live_op(LiveOp::GotoSong { song: to.into() }).unwrap();
+        }
+        if i % 5 == 0 {
+            g.run_action(&Action::Boost, None, now).unwrap();
+        }
+        for _ in 0..4 {
+            COUNTING.with(|c| c.set(true));
+            engine.render(480, None);
+            COUNTING.with(|c| c.set(false));
+        }
+        for t in g.taps().iter_mut() {
+            let c = t.ring.read_chunk(t.ring.slots()).unwrap();
+            let (a, b) = c.as_slices();
+            let peak = a.iter().chain(b).fold(0f32, |m, v| m.max(v.abs()));
+            let song = (i / 8) % 3;
+            heard[song] = heard[song].max(peak);
+            c.commit_all();
+        }
+    }
+    assert_eq!(
+        ALLOCS.load(Ordering::Relaxed),
+        0,
+        "Engine::render がヒープを確保・解放した"
+    );
+    assert!(
+        heard.iter().all(|p| *p > 0.01),
+        "鳴らない曲がある: {heard:?}"
+    );
 }

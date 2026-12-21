@@ -23,6 +23,8 @@ import {
   normalizeSystemState,
   type Graph,
   type GraphNode,
+  type Live,
+  type LiveOp,
   type NodeLink,
   type Product,
   type ServerState,
@@ -42,6 +44,12 @@ import {
 import { GearBrowser } from "./GearBrowser";
 import { InspectorPanel } from "./InspectorPanel";
 import { ModifyModal } from "./ModifyModal";
+import { DemoPedals } from "./DemoPedals";
+import { LibraryModal } from "./LibraryModal";
+import { currentScene, patchOf } from "./live";
+import type { MidiSignal } from "./MidiSettings";
+import { RowView } from "./RowView";
+import { SceneEditor } from "./SceneEditor";
 import { getSchematic } from "./schematics";
 import {
   ConnectGuideContext,
@@ -55,7 +63,7 @@ import {
   type PedalNodeData,
 } from "./PedalNode";
 import { LOOPS, SwitcherNode, type SwitcherData } from "./SwitcherNode";
-import { TopBar } from "./TopBar";
+import { TopBar, type BoardView } from "./TopBar";
 import { SettingsModal, type SettingsCategory } from "./SettingsModal";
 import { SystemOverlay, resolveSystemOverlayMode } from "./SystemOverlay";
 import {
@@ -71,6 +79,10 @@ const AnyNode = memo(function AnyNode(props: NodeProps<PedalFlowNode>) {
 
 const NODE_TYPES = { pedal: AnyNode };
 const EDGE_TYPES = { cable: CableEdge };
+
+/** 端末ごとに覚える、画面の開き方 */
+const VIEW_KEY = "vertfx-view";
+const DEMO_KEY = "vertfx-demo-pedals";
 
 interface PendingDropLink {
   x: number;
@@ -109,6 +121,8 @@ export interface WorkspaceProps {
   isKiosk?: boolean;
   state: ServerState;
   graph: Graph;
+  live: Live;
+  midiSignal: MidiSignal | null;
   status: Status | null;
   system: SystemState | null;
   connected: boolean;
@@ -129,6 +143,8 @@ export function FlowWorkspace({
   isKiosk = false,
   state,
   graph,
+  live,
+  midiSignal,
   status,
   system,
   connected,
@@ -146,13 +162,15 @@ export function FlowWorkspace({
 }: WorkspaceProps) {
   const reducedMotion = usePrefersReducedMotion();
   const reactFlow = useReactFlow<PedalFlowNode, CableFlowEdge>();
+  const toast = useToast();
 
   const toggleBypass = (id: string, bypass: boolean) => {
     onSend({ t: "node_bypass", id, on: bypass });
   };
 
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
-  const didFitViewRef = useRef(false);
+  /** 全体が入るように合わせたパッチ */
+  const fittedPatchRef = useRef<string | null>(null);
   const dragStartPosRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const lastServerGraphRef = useRef<Graph | null>(null);
   const reconnectingRef = useRef<{ edgeId: string; succeeded: boolean } | null>(null);
@@ -177,6 +195,13 @@ export function FlowWorkspace({
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory | undefined>(
     isCaptiveLaunch ? "wifi" : undefined,
   );
+  const [view, setView] = useState<BoardView>(() =>
+    localStorage.getItem(VIEW_KEY) === "row" ? "row" : "wire",
+  );
+  const [locked, setLocked] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [editSceneId, setEditSceneId] = useState<string | null>(null);
+  const [demoOpen, setDemoOpen] = useState(() => localStorage.getItem(DEMO_KEY) !== "closed");
   const [modNodeId, setModNodeId] = useState<string | null>(null);
   const metricsDebug = useMemo(
     () => Boolean(system?.developer.metrics) || hasDebugQueryParam(),
@@ -264,6 +289,8 @@ export function FlowWorkspace({
     [listeningOutId, metricsDebug, state.devices, state.interface, status],
   );
 
+  const patchId = live.position.patch;
+
   // サーバーから新しい graph が届いたときは座標もサーバーを正として描き直す（ドラッグ中のみ手元を優先）
   useEffect(() => {
     const graphStructureOrServerChanged = lastServerGraphRef.current !== graph;
@@ -288,14 +315,14 @@ export function FlowWorkspace({
       });
     });
 
-    if (!didFitViewRef.current && graph.nodes.length > 0) {
-      didFitViewRef.current = true;
+    if (fittedPatchRef.current !== patchId && graph.nodes.length > 0) {
+      fittedPatchRef.current = patchId;
       requestAnimationFrame(() => {
         // 箱が少ないときに大きくなりすぎないよう、等倍までにする
         void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: 0 });
       });
     }
-  }, [graph, makeNodeData, selectedNodeId, draggingNodeIdsRef, reactFlow]);
+  }, [graph, makeNodeData, selectedNodeId, draggingNodeIdsRef, reactFlow, patchId]);
 
   // 消されたノード・ケーブルの選択状態を整理する
   useEffect(() => {
@@ -309,6 +336,45 @@ export function FlowWorkspace({
       setSelectedEdgeId(null);
     }
   }, [graph, selectedNodeId, modNodeId, selectedEdgeId]);
+
+  // 他の端末で消されたシーンの編集は閉じる
+  useEffect(() => {
+    if (editSceneId && !live.patches.some((p) => p.scenes.some((s) => s.id === editSceneId))) {
+      setEditSceneId(null);
+    }
+  }, [live, editSceneId]);
+
+  const sendLive = useCallback((op: LiveOp) => onSend({ t: "live", op }), [onSend]);
+
+  const changeView = (next: BoardView) => {
+    localStorage.setItem(VIEW_KEY, next);
+    setView(next);
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    setPlacing(false);
+    updateConnectionClickStart(null);
+  };
+
+  /** 踏む。ブラウザ出力の ON / OFF は、この端末で聴くかどうか */
+  const pressPower = (n: GraphNode) => {
+    if (n.kind === "output" && n.port === "browser") onListenOutput(n.id);
+    else toggleBypass(n.id, !n.bypass);
+  };
+
+  /** 足元スイッチを試す音。この端末で聴き、止めてある WAV も鳴らす */
+  const toggleSound = () => {
+    const out = listeningOutId ?? graph.nodes.find((n) => n.kind === "output" && n.port === "browser")?.id;
+    if (!out) {
+      toast("このパッチにブラウザの出力が無い", "warn");
+      return;
+    }
+    if (!listeningOutId) {
+      for (const n of graph.nodes) {
+        if (n.kind === "input" && n.port === "wav" && n.bypass) toggleBypass(n.id, false);
+      }
+    }
+    onListenOutput(out);
+  };
 
   const handleDisconnect = useCallback(
     (id: string) => {
@@ -762,6 +828,10 @@ export function FlowWorkspace({
       <TopBar
         state={state}
         graph={graph}
+        live={live}
+        view={view}
+        locked={locked}
+        demoOpen={demoOpen}
         status={status}
         connected={connected}
         debug={metricsDebug}
@@ -770,10 +840,21 @@ export function FlowWorkspace({
           setSettingsCategory(system?.update.rollback ? "update" : undefined);
           setSettingsOpen(true);
         }}
+        onChangeView={changeView}
+        onOpenLibrary={() => {
+          setSelectedNodeId(null);
+          setLibraryOpen(true);
+        }}
+        onToggleDemo={() => {
+          localStorage.setItem(DEMO_KEY, demoOpen ? "closed" : "open");
+          setDemoOpen(!demoOpen);
+        }}
       />
 
       <div className="canvas-wrap" ref={canvasWrapRef}>
         <NodeLiveContext.Provider value={nodeLive}>
+          {/* 一列を出している間も、キャンバスの拡大と位置を残すために下に置いたままにする */}
+          <div className="wire-view" inert={view === "row"}>
           <ConnectGuideContext.Provider value={connectGuide}>
             <PedalDefs />
             <ReactFlow
@@ -793,12 +874,7 @@ export function FlowWorkspace({
                   return;
                 }
                 // タップで動くのはスイッチ（ペダルの踏む部分・アンプ・キャビ・入出力のランプ）だけ。面板は長押しで開く
-                if ((e.target as Element).closest("[data-power]")) {
-                  // ブラウザ出力の ON / OFF は、この端末で聴くかどうか
-                  const n = node.data.node;
-                  if (n.kind === "output" && n.port === "browser") onListenOutput(node.id);
-                  else toggleBypass(node.id, !n.bypass);
-                }
+                if ((e.target as Element).closest("[data-power]")) pressPower(node.data.node);
               }}
               onEdgeClick={(e, edge) => {
                 if (clickStartHandle) updateConnectionClickStart(null);
@@ -833,7 +909,6 @@ export function FlowWorkspace({
               proOptions={{ hideAttribution: true }}
             />
           </ConnectGuideContext.Provider>
-        </NodeLiveContext.Provider>
 
         {clickStartHandle && (
           <div className="tap-connect-hint" role="status">
@@ -909,6 +984,27 @@ export function FlowWorkspace({
         >
           ＋
         </button>
+          </div>
+
+          {view === "row" && (
+            <RowView
+              graph={graph}
+              live={live}
+              catalog={state.catalog}
+              selectedNodeId={selectedNodeId}
+              locked={locked}
+              makeData={makeNodeData}
+              onPower={pressPower}
+              onDeselect={() => setSelectedNodeId(null)}
+              onLock={(on) => {
+                setSelectedNodeId(null);
+                setLocked(on);
+              }}
+              onOp={sendLive}
+              onEditScene={setEditSceneId}
+            />
+          )}
+        </NodeLiveContext.Provider>
 
         <Presence>
           {selectedNode && (
@@ -937,10 +1033,51 @@ export function FlowWorkspace({
               onListenOutput={onListenOutput}
               onChangeBufferMs={onChangeBufferMs}
               onOpenMod={setModNodeId}
+              sceneName={
+                (patchOf(live)?.scenes.length ?? 0) > 1 ? currentScene(live)?.name : undefined
+              }
+              onSpreadScene={(id) => {
+                sendLive({ op: "scene_spread", node: id });
+                toast("全シーンに反映した");
+              }}
             />
           )}
         </Presence>
       </div>
+
+      {live.demo && demoOpen && (
+        <DemoPedals
+          live={live}
+          catalog={state.catalog}
+          sounding={listeningOutId !== null}
+          onSound={toggleSound}
+          onSend={onSend}
+        />
+      )}
+
+      <Presence>
+        {libraryOpen && (
+          <LibraryModal
+            live={live}
+            catalog={state.catalog}
+            onOp={sendLive}
+            onEditScene={setEditSceneId}
+            onClose={() => setLibraryOpen(false)}
+          />
+        )}
+      </Presence>
+
+      <Presence>
+        {editSceneId && (
+          <SceneEditor
+            key={editSceneId}
+            live={live}
+            sceneId={editSceneId}
+            onOp={sendLive}
+            onClose={() => setEditSceneId(null)}
+          />
+        )}
+      </Presence>
 
       <Presence>
         {browserOpen && (
@@ -967,6 +1104,10 @@ export function FlowWorkspace({
           <SettingsModal
             key={settingsCategory ?? "top"}
             bufferSize={state.buffer_size}
+            live={live}
+            catalog={state.catalog}
+            midiSignal={midiSignal}
+            onLiveOp={sendLive}
             system={system}
             initialCategory={settingsCategory}
             isKiosk={isKiosk}
@@ -1004,6 +1145,8 @@ function AppContent() {
   );
   const [state, setState] = useState<ServerState | null>(null);
   const [graph, setGraph] = useState<Graph | null>(null);
+  const [live, setLive] = useState<Live | null>(null);
+  const [midiSignal, setMidiSignal] = useState<MidiSignal | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [systemState, setSystemState] = useState<SystemState | null>(null);
   const [connected, setConnected] = useState(false);
@@ -1051,6 +1194,7 @@ function AppContent() {
       onState: (s) => {
         headerBytesRef.current = s.audio?.header_bytes ?? 4;
         setState(s);
+        setLive(s.live);
         setGraph((prev) =>
           mergeGraphWithDraggingParams(s.graph, prev, draggingParamsRef.current),
         );
@@ -1061,6 +1205,13 @@ function AppContent() {
           mergeGraphWithDraggingParams(g, prev, draggingParamsRef.current),
         );
       },
+      onLive: (next, g) => {
+        setLive(next);
+        setGraph((prev) =>
+          mergeGraphWithDraggingParams(g, prev, draggingParamsRef.current),
+        );
+      },
+      onMidiIn: (trigger, value) => setMidiSignal({ trigger, value }),
       onNodeParam: (id, param, v) => {
         if (draggingParamsRef.current.has(`${id}:${param}`)) return;
         setGraph((prev) => {
@@ -1250,16 +1401,27 @@ function AppContent() {
     [listeningOutId, startListen, stopListen],
   );
 
+  const heardPatchRef = useRef<string | null>(null);
   // 聴いている出力ノードが消えたりブラウザ出力でなくなったりしたら聴取を止める
   useEffect(() => {
-    if (!listeningOutId || !graph) return;
+    if (!graph || !live) return;
+    const switched = heardPatchRef.current !== live.position.patch;
+    heardPatchRef.current = live.position.patch;
+    if (!listeningOutId) return;
     const target = graph.nodes.find((n) => n.id === listeningOutId);
     if (!target || target.kind !== "output" || target.port !== "browser") {
+      // パッチが替わったら、サーバーと同じ決まりで、最初のブラウザ出力を続けて聴く
+      const next = graph.nodes.find((n) => n.kind === "output" && n.port === "browser");
+      if (switched && next) {
+        conn.current?.followListen(next.id);
+        setListeningOutId(next.id);
+        return;
+      }
       conn.current?.listen(false);
       void player.current.suspend();
       setListeningOutId(null);
     }
-  }, [graph, listeningOutId]);
+  }, [graph, live, listeningOutId]);
 
   const handleChangeBufferMs = useCallback((ms: number) => {
     setBufferMs(ms);
@@ -1271,7 +1433,7 @@ function AppContent() {
   return (
     <div className="nui-app" data-theme="dark">
       <div className="app-shell" inert={systemLocked || undefined}>
-        {!state || !graph ? (
+        {!state || !graph || !live ? (
           <LoadingState
             fill
             message={connected ? "読み込み中…" : "サーバーに接続しています…"}
@@ -1282,6 +1444,8 @@ function AppContent() {
               isKiosk={isKiosk}
               state={state}
               graph={graph}
+              live={live}
+              midiSignal={midiSignal}
               status={status}
               system={systemState}
               connected={connected}
