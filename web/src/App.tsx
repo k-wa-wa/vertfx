@@ -261,7 +261,8 @@ export function FlowWorkspace({
         product: catalogMap.get(gNode.kind),
         onLongPress: locked ? undefined : openInspector,
         onParam: locked ? undefined : onChangeParam,
-        onDraggingParam: locked ? undefined : onDraggingParam,
+        // 配置・ライブモードへ切り替えたときに、ドラッグ中のつまみから終了通知を受け取るため常に渡す
+        onDraggingParam,
       };
       if (gNode.kind === "switcher") {
         data.returns = Array.from({ length: LOOPS }, (_, l) =>
