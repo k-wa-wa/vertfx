@@ -7,16 +7,20 @@ on:
       - master
   pull_request:
 
-concurrency:
-  group: pi-cache-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  build-and-publish:
+  build:
+    name: Build Raspberry Pi 5 toplevel
     runs-on: ubuntu-24.04-arm
     permissions:
-      contents: write
+      contents: read
       pull-requests: read
+    concurrency:
+      group: pi-cache-build-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    outputs:
+      toplevel: ${{ steps.meta.outputs.toplevel }}
+      commit: ${{ steps.meta.outputs.commit }}
+      should_publish: ${{ steps.meta.outputs.should_publish }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -27,12 +31,196 @@ jobs:
           extra-conf: |
             extra-substituters = https://nixos-raspberrypi.cachix.org https://github.com/k-wa-wa/vertfx/releases/download/cache
             extra-trusted-public-keys = nixos-raspberrypi.cachix.org-1:4iMO9LXa8BqhU+Rpg6LQKiGa2lsNh/j2oiYLNOQ5sPI= vertfx-cache-1:V4aFBZSMBSpXe953mM8iPvgJEzxWb79flKvS+pcLUpg=
-      - uses: DeterminateSystems/magic-nix-cache-action@v15
       - name: Build Raspberry Pi 5 toplevel
         run: |
           nix build --accept-flake-config -o result-toplevel .#nixosConfigurations.vertfx-pi.config.system.build.toplevel
+      - name: Resolve build metadata
+        id: meta
+        run: |
+          set -euo pipefail
+          TOPLEVEL=$(readlink -f result-toplevel)
+          COMMIT=$(git rev-parse HEAD)
+          if [ "${{ github.event_name }}" != "pull_request" ] || [ "${{ github.event.pull_request.head.repo.full_name }}" = "${{ github.repository }}" ]; then
+            SHOULD_PUBLISH=true
+          else
+            SHOULD_PUBLISH=false
+          fi
+          {
+            echo "toplevel=${TOPLEVEL}"
+            echo "commit=${COMMIT}"
+            echo "should_publish=${SHOULD_PUBLISH}"
+          } >> "$GITHUB_OUTPUT"
+      - name: Export uncached closure delta for publish job
+        if: steps.meta.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TOPLEVEL: ${{ steps.meta.outputs.toplevel }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import concurrent.futures
+          import json
+          import os
+          import shutil
+          import subprocess
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          PUBLIC_CACHES = (
+              "https://cache.nixos.org",
+              "https://nixos-raspberrypi.cachix.org",
+          )
+
+          def store_hash(path: str) -> str:
+              return Path(path).name.split("-", 1)[0]
+
+          def exists_in_public_cache(path_hash: str) -> bool:
+              for base in PUBLIC_CACHES:
+                  url = f"{base}/{path_hash}.narinfo"
+                  req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "vertfx-ci"})
+                  try:
+                      with urllib.request.urlopen(req, timeout=10) as resp:
+                          if 200 <= resp.status < 300:
+                              return True
+                  except urllib.error.HTTPError as e:
+                      if e.code == 404:
+                          continue
+                  except Exception:
+                      continue
+              return False
+
+          repo = os.environ["REPO"]
+          toplevel = os.environ["TOPLEVEL"]
+
+          existing_assets: set[str] = set()
+          rel = subprocess.run(
+              ["gh", "api", f"/repos/{repo}/releases/tags/cache"],
+              text=True,
+              capture_output=True,
+              check=False,
+          )
+          if rel.returncode == 0:
+              release_id = json.loads(rel.stdout)["id"]
+              pages_raw = subprocess.check_output(
+                  [
+                      "gh",
+                      "api",
+                      "--paginate",
+                      "--slurp",
+                      f"/repos/{repo}/releases/{release_id}/assets?per_page=100",
+                  ],
+                  text=True,
+              )
+              for page in json.loads(pages_raw):
+                  for asset in page:
+                      existing_assets.add(asset["name"])
+
+          closure = [
+              p
+              for p in subprocess.check_output(["nix", "path-info", "-r", toplevel], text=True).splitlines()
+              if p.strip()
+          ]
+          not_in_release = [p for p in closure if f"{store_hash(p)}.narinfo" not in existing_assets]
+
+          delta_paths: list[str] = []
+          with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+              futures = {pool.submit(exists_in_public_cache, store_hash(p)): p for p in not_in_release}
+              for fut in concurrent.futures.as_completed(futures):
+                  p = futures[fut]
+                  if not fut.result():
+                      delta_paths.append(p)
+
+          print(f"closure={len(closure)} not_in_release={len(not_in_release)} delta={len(delta_paths)}")
+
+          local_cache = Path("/tmp/local-cache")
+          shutil.rmtree(local_cache, ignore_errors=True)
+          local_cache.mkdir(parents=True)
+          (local_cache / "nix-cache-info").write_text(
+              "StoreDir: /nix/store\nWantMassQuery: 1\nPriority: 10\n",
+              encoding="utf-8",
+          )
+
+          if delta_paths:
+              delta_hashes = {store_hash(p) for p in delta_paths}
+              dummy_hashes: set[str] = set()
+              for p in closure:
+                  h = store_hash(p)
+                  if h not in delta_hashes:
+                      dummy_hashes.add(h)
+                      (local_cache / f"{h}.narinfo").write_text(
+                          f"StorePath: {p}\n"
+                          f"URL: nar/dummy.nar.zst\n"
+                          f"Compression: zstd\n"
+                          f"NarHash: sha256:0000000000000000000000000000000000000000000000000000\n"
+                          f"NarSize: 1\n",
+                          encoding="utf-8",
+                      )
+              subprocess.check_call(
+                  [
+                      "nix",
+                      "copy",
+                      "--no-check-sigs",
+                      "--to",
+                      f"file://{local_cache}?compression=zstd",
+                      *delta_paths,
+                  ]
+              )
+              for h in dummy_hashes:
+                  (local_cache / f"{h}.narinfo").unlink(missing_ok=True)
+          PY
+          tar -cf - -C /tmp/local-cache . | zstd -T0 -3 -o /tmp/pi-cache-delta.tar.zst
+      - name: Upload closure delta artifact
+        if: steps.meta.outputs.should_publish == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pi-cache-delta
+          path: /tmp/pi-cache-delta.tar.zst
+          retention-days: 1
+      - name: Skip publish on fork PR
+        if: steps.meta.outputs.should_publish != 'true'
+        run: |
+          echo "Fork からの PR では NIX_CACHE_SIGNING_KEY Secret が渡らないため、toplevel のビルド検証のみ行いキャッシュ公開は行わない"
+
+  publish:
+    name: Publish cache and channel metadata
+    needs: build
+    if: needs.build.outputs.should_publish == 'true'
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+      pull-requests: read
+    # 公開（Release へのアップロード）の途中で止めないよう、ビルドジョブとは concurrency を分ける
+    concurrency:
+      group: pi-cache-publish-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+      - uses: DeterminateSystems/nix-installer-action@v23
+        with:
+          extra-conf: |
+            extra-substituters = https://nixos-raspberrypi.cachix.org https://github.com/k-wa-wa/vertfx/releases/download/cache
+            extra-trusted-public-keys = nixos-raspberrypi.cachix.org-1:4iMO9LXa8BqhU+Rpg6LQKiGa2lsNh/j2oiYLNOQ5sPI= vertfx-cache-1:V4aFBZSMBSpXe953mM8iPvgJEzxWb79flKvS+pcLUpg=
+      - name: Download closure delta artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: pi-cache-delta
+          path: /tmp/pi-cache-artifact
+      - name: Realise Raspberry Pi 5 toplevel from delta and caches
+        env:
+          TOPLEVEL: ${{ needs.build.outputs.toplevel }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/local-cache
+          zstd -d -c /tmp/pi-cache-artifact/pi-cache-delta.tar.zst | tar -xf - -C /tmp/local-cache
+          rm -f /tmp/pi-cache-artifact/pi-cache-delta.tar.zst
+          nix-store --realise "$TOPLEVEL" \
+            --option require-sigs false \
+            --option extra-substituters "file:///tmp/local-cache https://nixos-raspberrypi.cachix.org https://github.com/k-wa-wa/vertfx/releases/download/cache"
       - name: Publish cache and channel metadata
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
           NIX_CACHE_SIGNING_KEY: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
@@ -40,11 +228,6 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          TOPLEVEL=$(readlink -f result-toplevel)
-          COMMIT=$(git rev-parse HEAD)
-          TOPLEVEL="$TOPLEVEL" COMMIT="$COMMIT" python3 scripts/ci_publish_cache.py
-      - name: Skip publish on fork PR
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
-        run: |
-          echo "Fork からの PR では NIX_CACHE_SIGNING_KEY Secret が渡らないため、toplevel のビルド検証のみ行いキャッシュ公開は行わない"
+          TOPLEVEL: ${{ needs.build.outputs.toplevel }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+        run: python3 scripts/ci_publish_cache.py

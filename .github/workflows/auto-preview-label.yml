@@ -9,7 +9,7 @@ permissions:
 
 concurrency:
   group: auto-preview-label-${{ github.event.pull_request.number }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   manage-preview-label:

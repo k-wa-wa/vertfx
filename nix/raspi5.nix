@@ -139,10 +139,17 @@ in
   };
   environment.defaultPackages = [ ];
   system.disableInstallerTools = true;
-  systemd.package = pkgs.systemd.override {
-    withImportd = false;
-    withSysupdate = false;
-  };
+  systemd.package =
+    (pkgs.systemd.override {
+      withImportd = false;
+      withSysupdate = false;
+    }).overrideAttrs
+      (old: {
+        # Release キャッシュに man 出力は無いため、system-path / udev-path から man を要求させない
+        meta = (old.meta or { }) // {
+          outputsToInstall = [ "out" ];
+        };
+      });
 
   # パスワードログイン・自動ログインは無効にし、OpenSSH の公開鍵認証だけを設定する。
   # "!" は OpenSSH の allowed_user() がロック済みアカウントとして公開鍵認証まで拒むため "*" を使う。
