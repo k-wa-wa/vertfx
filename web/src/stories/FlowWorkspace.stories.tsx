@@ -1,10 +1,20 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ReactFlowProvider } from "@xyflow/react";
-import { useRef, useState } from "react";
+import { http, HttpResponse } from "msw";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
-import type { Connection, Graph, ServerState, Status, SystemState } from "../api";
+import {
+  fetchSystemState,
+  normalizeSystemState,
+  type Connection,
+  type Graph,
+  type ServerState,
+  type Status,
+  type SystemState,
+} from "../api";
 import { FlowWorkspace, type WorkspaceProps } from "../App";
+import { resolveSystemOverlayMode, SystemOverlay } from "../SystemOverlay";
 import {
   GRAPH_PARALLEL_SWITCHER,
   GRAPH_SERIAL,
@@ -15,7 +25,14 @@ import {
   STATUS_NORMAL,
   STATUS_WARN,
   SYSTEM_LATEST,
+  SYSTEM_REBOOTING,
+  SYSTEM_ROLLBACK_FAILED,
+  SYSTEM_RUNNING,
+  SYSTEM_SHUTTING_DOWN,
+  SYSTEM_UPDATE_AVAILABLE,
+  WIFI_AP,
 } from "../mocks/fixtures";
+import { createApiHandlers } from "../mocks/handlers";
 
 const noop = () => {};
 
@@ -26,6 +43,7 @@ function WorkspaceHarness({
   initialSystem,
   connected = true,
   listeningOutId = null,
+  pollSystem = false,
   onSend = noop,
   onListenOutput = noop,
   onDraggingParam = noop,
@@ -36,6 +54,7 @@ function WorkspaceHarness({
   initialSystem: SystemState;
   connected?: boolean;
   listeningOutId?: string | null;
+  pollSystem?: boolean;
   onSend?: WorkspaceProps["onSend"];
   onListenOutput?: WorkspaceProps["onListenOutput"];
   onDraggingParam?: WorkspaceProps["onDraggingParam"];
@@ -43,7 +62,48 @@ function WorkspaceHarness({
   const [graph, setGraph] = useState(initialGraph);
   const [listening, setListening] = useState(listeningOutId);
   const draggingNodeIdsRef = useRef<Set<string>>(new Set());
-  const [system, setSystem] = useState<SystemState | null>(initialSystem);
+  const [system, setSystem] = useState<SystemState | null>(() =>
+    normalizeSystemState(initialSystem),
+  );
+  const [shuttingDown, setShuttingDown] = useState(
+    () => normalizeSystemState(initialSystem).poweroff.state === "shutting_down",
+  );
+
+  const applySystem = useCallback((next: SystemState) => {
+    const normalized = normalizeSystemState(next);
+    setSystem(normalized);
+    setShuttingDown(normalized.poweroff.state === "shutting_down");
+  }, []);
+
+  const updatePhase = system?.update.status.state ?? "idle";
+  const isUpdating = updatePhase === "running" || updatePhase === "rebooting";
+
+  useEffect(() => {
+    if (!pollSystem || (!isUpdating && !shuttingDown) || !connected) return;
+    let cancelled = false;
+    let timerId: number | null = null;
+    const poll = async () => {
+      try {
+        const next = await fetchSystemState();
+        if (!cancelled) applySystem(next);
+      } catch {
+        // ストーリー内の擬似通信エラーは無視する
+      } finally {
+        if (!cancelled) {
+          timerId = window.setTimeout(() => {
+            void poll();
+          }, 300);
+        }
+      }
+    };
+    timerId = window.setTimeout(() => {
+      void poll();
+    }, 300);
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [pollSystem, isUpdating, shuttingDown, connected, applySystem]);
 
   const handleSend: WorkspaceProps["onSend"] = (cmd: Parameters<Connection["send"]>[0]) => {
     onSend(cmd);
@@ -68,41 +128,46 @@ function WorkspaceHarness({
     }
   };
 
+  const systemLocked = resolveSystemOverlayMode(system, shuttingDown) !== null;
+
   return (
     <div className="story-workspace-frame">
-      <ReactFlowProvider>
-        <FlowWorkspace
-          state={initialState}
-          graph={graph}
-          status={status}
-          system={system}
-          connected={connected}
-          listeningOutId={listening}
-          bufferMs={150}
-          stats={null}
-          draggingNodeIdsRef={draggingNodeIdsRef}
-          onSend={handleSend}
-          onSystemChange={setSystem}
-          onChangeParam={(id, param, value) => setGraph((prev) => ({
-            ...prev,
-            nodes: prev.nodes.map((node) => node.id === id
-              ? { ...node, params: { ...node.params, [param]: value } }
-              : node),
-          }))}
-          onDraggingParam={onDraggingParam}
-          onApplyPreset={(id, values) => setGraph((prev) => ({
-            ...prev,
-            nodes: prev.nodes.map((node) => node.id === id
-              ? { ...node, params: { ...node.params, ...values } }
-              : node),
-          }))}
-          onListenOutput={(id) => {
-            onListenOutput(id);
-            setListening((prev) => (prev === id ? null : id));
-          }}
-          onChangeBufferMs={noop}
-        />
-      </ReactFlowProvider>
+      <div className="app-shell" inert={systemLocked || undefined}>
+        <ReactFlowProvider>
+          <FlowWorkspace
+            state={initialState}
+            graph={graph}
+            status={status}
+            system={system}
+            connected={connected}
+            listeningOutId={listening}
+            bufferMs={150}
+            stats={null}
+            draggingNodeIdsRef={draggingNodeIdsRef}
+            onSend={handleSend}
+            onSystemChange={applySystem}
+            onChangeParam={(id, param, value) => setGraph((prev) => ({
+              ...prev,
+              nodes: prev.nodes.map((node) => node.id === id
+                ? { ...node, params: { ...node.params, [param]: value } }
+                : node),
+            }))}
+            onDraggingParam={onDraggingParam}
+            onApplyPreset={(id, values) => setGraph((prev) => ({
+              ...prev,
+              nodes: prev.nodes.map((node) => node.id === id
+                ? { ...node, params: { ...node.params, ...values } }
+                : node),
+            }))}
+            onListenOutput={(id) => {
+              onListenOutput(id);
+              setListening((prev) => (prev === id ? null : id));
+            }}
+            onChangeBufferMs={noop}
+          />
+        </ReactFlowProvider>
+      </div>
+      <SystemOverlay system={system} shuttingDown={shuttingDown} />
     </div>
   );
 }
@@ -682,6 +747,243 @@ export const SettingsNavigation: Story = {
     await waitFor(() => {
       expect(wifi).not.toBeInTheDocument();
       expect(settings).not.toBeInTheDocument();
+    });
+  },
+};
+
+export const UpdateRunningLock: Story = {
+  name: "アップデート / 更新中（全画面ロック）",
+  args: {
+    initialSystem: SYSTEM_RUNNING,
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(document.body);
+    const lock = await body.findByRole("dialog", { name: "インストール中…" });
+    await waitFor(() => {
+      expect(lock).toBeVisible();
+      expect(
+        within(lock).getByText("新しい世代を取得して切り替えている…"),
+      ).toBeVisible();
+    });
+    await expect(canvasElement.querySelector(".app-shell")).toHaveAttribute("inert");
+
+    const esc = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    window.dispatchEvent(esc);
+    await expect(esc.defaultPrevented).toBe(true);
+    await expect(lock).toBeInTheDocument();
+  },
+};
+
+export const UpdateRebootingLock: Story = {
+  name: "アップデート / 再起動中（全画面ロック）",
+  args: {
+    initialSystem: SYSTEM_REBOOTING,
+  },
+  play: async () => {
+    const body = within(document.body);
+    const lock = await body.findByRole("dialog", { name: "再起動中…" });
+    await waitFor(() => {
+      expect(lock).toBeVisible();
+      expect(
+        within(lock).getByText("再起動を実行した。新しい世代の応答を待っている…"),
+      ).toBeVisible();
+    });
+  },
+};
+
+export const ShuttingDownOverlay: Story = {
+  name: "電源オフ / 終了中オーバーレイ",
+  args: {
+    // 更新中と重なっても終了中が優先されることも合わせて確認する
+    initialSystem: {
+      ...SYSTEM_RUNNING,
+      poweroff: SYSTEM_SHUTTING_DOWN.poweroff,
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(document.body);
+    const overlay = await body.findByRole("dialog", { name: "終了中…" });
+    await waitFor(() => {
+      expect(overlay).toBeVisible();
+      expect(within(overlay).getByText("電源を入れ直すと再び起動します")).toBeVisible();
+    });
+    await expect(body.queryByText("インストール中…")).toBeNull();
+    await expect(canvasElement.querySelector(".app-shell")).toHaveAttribute("inert");
+
+    const esc = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    window.dispatchEvent(esc);
+    await expect(esc.defaultPrevented).toBe(true);
+    await expect(overlay).toBeInTheDocument();
+  },
+};
+
+export const PoweroffUserFlow: Story = {
+  name: "電源オフ / 確認・キャンセル・実行・自動復帰の一連操作",
+  args: {
+    initialSystem: SYSTEM_LATEST,
+    pollSystem: true,
+  },
+  parameters: {
+    msw: {
+      handlers: (() => {
+        let current = SYSTEM_LATEST;
+        let poweroffCalls = 0;
+        return [
+          http.get("/api/system", () => HttpResponse.json(current)),
+          http.post("/api/system/poweroff", () => {
+            poweroffCalls += 1;
+            current = {
+              ...SYSTEM_LATEST,
+              poweroff: { ...SYSTEM_LATEST.poweroff, state: "shutting_down" },
+            };
+            window.setTimeout(() => {
+              current = SYSTEM_LATEST;
+            }, 400);
+            return HttpResponse.json({ ok: true, system: current, calls: poweroffCalls });
+          }),
+          ...createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_AP }),
+        ];
+      })(),
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(document.body);
+    await userEvent.click(await within(canvasElement).findByRole("button", { name: "設定" }));
+    const settings = await body.findByRole("dialog", { name: "設定" });
+
+    // 1. キャンセルでは終了要求を送らず、ロックも出ない
+    await userEvent.click(await within(settings).findByRole("button", { name: "電源を切る" }));
+    const confirmCancel = within(await body.findByRole("dialog", { name: "電源を切る？" }));
+    await userEvent.click(confirmCancel.getByRole("button", { name: "キャンセル" }));
+    await waitFor(() => expect(body.queryByRole("dialog", { name: "電源を切る？" })).toBeNull());
+    await expect(body.queryByRole("dialog", { name: "終了中…" })).toBeNull();
+
+    // 2. もう一度開いて「電源を切る」を実行すると終了中オーバーレイへ移り、フォーカスと Escape を捕捉する
+    await userEvent.click(await within(settings).findByRole("button", { name: "電源を切る" }));
+    const confirmRun = within(await body.findByRole("dialog", { name: "電源を切る？" }));
+    await userEvent.click(confirmRun.getByRole("button", { name: "電源を切る" }));
+
+    const overlay = await body.findByRole("dialog", { name: "終了中…" });
+    await waitFor(() => {
+      expect(overlay).toBeVisible();
+      expect(document.activeElement).toBe(overlay);
+    });
+    await expect(canvasElement.querySelector(".app-shell")).toHaveAttribute("inert");
+
+    const esc = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    window.dispatchEvent(esc);
+    await expect(esc.defaultPrevented).toBe(true);
+    await expect(overlay).toBeInTheDocument();
+
+    // 3. サーバーが idle へ戻ると自動でロックが解除され、設定画面が操作可能に戻る
+    await waitFor(() => expect(body.queryByRole("dialog", { name: "終了中…" })).toBeNull(), {
+      timeout: 4000,
+    });
+    await expect(canvasElement.querySelector(".app-shell")).not.toHaveAttribute("inert");
+  },
+};
+
+export const UpdateLockWhileSettingsOpen: Story = {
+  name: "アップデート / 設定画面を開いたまま更新開始と失敗復帰",
+  args: {
+    initialSystem: SYSTEM_UPDATE_AVAILABLE,
+    pollSystem: true,
+  },
+  parameters: {
+    msw: {
+      handlers: (() => {
+        let current = SYSTEM_UPDATE_AVAILABLE;
+        return [
+          http.get("/api/system", () => HttpResponse.json(current)),
+          http.post("/api/system/update/check", () => {
+            current = SYSTEM_UPDATE_AVAILABLE;
+            return HttpResponse.json(current);
+          }),
+          http.post("/api/system/update/apply", () => {
+            current = SYSTEM_RUNNING;
+            window.setTimeout(() => {
+              current = {
+                ...SYSTEM_UPDATE_AVAILABLE,
+                update: {
+                  ...SYSTEM_UPDATE_AVAILABLE.update,
+                  status: SYSTEM_ROLLBACK_FAILED.update.status,
+                },
+              };
+            }, 400);
+            return HttpResponse.json({ ok: true, system: current });
+          }),
+          ...createApiHandlers({ system: SYSTEM_UPDATE_AVAILABLE, wifi: WIFI_AP }),
+        ];
+      })(),
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(document.body);
+    await userEvent.click(await within(canvasElement).findByRole("button", { name: "設定" }));
+    const settings = await body.findByRole("dialog", { name: "設定" });
+
+    await userEvent.click(
+      await within(settings).findByRole("button", { name: /ソフトウェア・アップデート/ }),
+    );
+    const version = await within(settings).findByRole("button", { name: /master/ });
+    await waitFor(() => expect(version).toBeEnabled());
+    await userEvent.click(version);
+
+    const detail = within(await body.findByRole("dialog", { name: "バージョンの詳細" }));
+    await userEvent.click(detail.getByRole("button", { name: "インストールして再起動" }));
+
+    // 設定画面を開いたまま全画面ロックが出現し、フォーカス移動と Escape 遮断が行われる
+    const lock = await body.findByRole("dialog", { name: "インストール中…" });
+    await waitFor(() => {
+      expect(lock).toBeVisible();
+      expect(document.activeElement).toBe(lock);
+    });
+    const esc = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    window.dispatchEvent(esc);
+    await expect(esc.defaultPrevented).toBe(true);
+    await expect(settings).toBeInTheDocument();
+
+    // failed に戻るとロックが解除され、設定画面上に失敗詳細が表示される
+    await waitFor(() => expect(body.queryByRole("dialog", { name: "インストール中…" })).toBeNull(), {
+      timeout: 4000,
+    });
+    await expect(
+      await within(settings).findByText("更新に失敗した（現在の環境のまま動作を続ける）"),
+    ).toBeVisible();
+  },
+};
+
+export const LegacySystemResponseUnlocks: Story = {
+  name: "アップデート / poweroff 未対応版へ戻ってもロック解除",
+  args: {
+    initialSystem: SYSTEM_REBOOTING,
+    pollSystem: true,
+  },
+  parameters: {
+    msw: {
+      handlers: (() => {
+        const { poweroff: _omitted, ...legacySystem } = SYSTEM_LATEST;
+        return [
+          http.get("/api/system", () => HttpResponse.json(legacySystem)),
+          ...createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_AP }),
+        ];
+      })(),
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(document.body);
+    await waitFor(() => expect(body.queryByRole("dialog", { name: "再起動中…" })).toBeNull(), {
+      timeout: 4000,
+    });
+    await expect(canvasElement.querySelector(".app-shell")).not.toHaveAttribute("inert");
+
+    // そのまま設定画面を開いても例外にならず、非対応の理由が表示される
+    await userEvent.click(await within(canvasElement).findByRole("button", { name: "設定" }));
+    const settings = await body.findByRole("dialog", { name: "設定" });
+    await waitFor(() => {
+      expect(
+        within(settings).getByText(/このバージョンでは電源を切る機能に対応していない/),
+      ).toBeVisible();
     });
   },
 };

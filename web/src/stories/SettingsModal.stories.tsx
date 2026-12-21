@@ -6,6 +6,7 @@ import type { SystemState } from "../api";
 import { SettingsModal, type SettingsCategory } from "../SettingsModal";
 import {
   SYSTEM_LATEST,
+  SYSTEM_POWEROFF_UNAVAILABLE,
   SYSTEM_REBOOTING,
   SYSTEM_ROLLBACK_FAILED,
   SYSTEM_RUNNING,
@@ -515,5 +516,53 @@ export const DeveloperKiosk: Story = {
   args: {
     initialCategory: "developer",
     isKiosk: true,
+  },
+};
+
+export const PoweroffConfirmAvailable: Story = {
+  name: "電源を切る / 確認ダイアログ（利用可）",
+  args: {
+    initialCategory: undefined,
+    initialSystem: SYSTEM_LATEST,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_AP }),
+    },
+  },
+  play: async () => {
+    const body = within(document.body);
+    const item = await body.findByRole("button", { name: "電源を切る" });
+    await userEvent.click(item);
+    const dialog = within(await body.findByRole("dialog", { name: "電源を切る？" }));
+    await waitFor(() => {
+      expect(dialog.getByRole("button", { name: "キャンセル" })).toBeVisible();
+      expect(dialog.getByRole("button", { name: "電源を切る" })).toBeEnabled();
+    });
+  },
+};
+
+export const PoweroffConfirmUnavailable: Story = {
+  name: "電源を切る / 確認ダイアログ（利用不可）",
+  args: {
+    initialCategory: undefined,
+    initialSystem: SYSTEM_POWEROFF_UNAVAILABLE,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_POWEROFF_UNAVAILABLE, wifi: WIFI_AP }),
+    },
+  },
+  play: async () => {
+    const body = within(document.body);
+    const item = await body.findByRole("button", { name: /電源を切る/ });
+    await userEvent.click(item);
+    const dialog = within(await body.findByRole("dialog", { name: "電源を切る？" }));
+    await waitFor(() => {
+      expect(
+        dialog.getByText(/Raspberry Pi 5（NixOS）実機環境でのみ電源を切れる/),
+      ).toBeVisible();
+      expect(dialog.getByRole("button", { name: "電源を切る" })).toBeDisabled();
+    });
   },
 };

@@ -409,14 +409,17 @@ pkgs.testers.runNixOSTest {
       assert channels["master"]["commit"] == "${commitGen2}", channels
       assert channels["pr-18"]["label"] == "#18: 壊れたテスト PR", channels
 
-      pi.succeed(
-          "curl -fsS -X POST -H 'Content-Type: application/json' "
-          "-d " + repr(json.dumps({
-              "channel": "master",
-              "commit": "${commitGen2}",
-              "toplevel": "${gen2Toplevel}",
-          })) + " http://127.0.0.1:8787/api/system/update/apply >/dev/null"
+      apply_res = json.loads(
+          pi.succeed(
+              "curl -fsS -X POST -H 'Content-Type: application/json' "
+              "-d " + repr(json.dumps({
+                  "channel": "master",
+                  "commit": "${commitGen2}",
+                  "toplevel": "${gen2Toplevel}",
+              })) + " http://127.0.0.1:8787/api/system/update/apply"
+          )
       )
+      assert apply_res["system"]["update"]["status"]["state"] == "running", apply_res
       pi.wait_until_succeeds(
           "curl -fsS http://127.0.0.1:8787/api/system | jq -e '.update.status.state == \"failed\"'",
           timeout=30,
@@ -432,14 +435,17 @@ pkgs.testers.runNixOSTest {
       pi.succeed("systemctl restart boot-firmware.automount")
       pi.succeed("ls /boot/firmware >/dev/null && findmnt -n -M /boot/firmware -o FSTYPE | grep -q vfat")
 
-      pi.succeed(
-          "curl -fsS -X POST -H 'Content-Type: application/json' "
-          "-d " + repr(json.dumps({
-              "channel": "master",
-              "commit": "${commitGen2}",
-              "toplevel": "${gen2Toplevel}",
-          })) + " http://127.0.0.1:8787/api/system/update/apply >/dev/null"
+      apply_res = json.loads(
+          pi.succeed(
+              "curl -fsS -X POST -H 'Content-Type: application/json' "
+              "-d " + repr(json.dumps({
+                  "channel": "master",
+                  "commit": "${commitGen2}",
+                  "toplevel": "${gen2Toplevel}",
+              })) + " http://127.0.0.1:8787/api/system/update/apply"
+          )
       )
+      assert apply_res["system"]["update"]["status"]["state"] == "running", apply_res
       wait_for_pi_reboot()
       pi.wait_for_unit("vertfx.service")
       pi.wait_for_open_port(8787)
@@ -485,5 +491,29 @@ pkgs.testers.runNixOSTest {
       pi.succeed("curl -fsS -X POST http://127.0.0.1:8787/api/system/rollback/dismiss >/dev/null")
       sys_after = json.loads(pi.succeed("curl -fsS http://127.0.0.1:8787/api/system"))
       assert sys_after["update"]["rollback"] is None, sys_after
+
+      # 7. 電源オフ API から systemd.paths 経由でシャットダウンし、再起動後は idle に戻ることを確かめる
+      pi.wait_for_unit("vertfx-poweroff.path")
+      pwr_res = json.loads(
+          pi.succeed(
+              "curl -fsS -X POST -H 'Content-Type: application/json' "
+              "-d '{}' http://127.0.0.1:8787/api/system/poweroff"
+          )
+      )
+      assert pwr_res["ok"] is True, pwr_res
+      assert pwr_res["system"]["poweroff"]["available"] is True, pwr_res
+      assert pwr_res["system"]["poweroff"]["state"] == "shutting_down", pwr_res
+
+      pi.wait_for_shutdown()
+
+      pi.start(allow_reboot=True)
+      pi.wait_for_unit("vertfx.service")
+      pi.wait_for_open_port(8787)
+
+      pi.fail("test -e /var/lib/vertfx/poweroff-request/request.json")
+      pi.fail("test -e /run/vertfx-system/poweroff-status.json")
+      sys_booted = json.loads(pi.succeed("curl -fsS http://127.0.0.1:8787/api/system"))
+      assert sys_booted["poweroff"]["available"] is True, sys_booted
+      assert sys_booted["poweroff"]["state"] == "idle", sys_booted
     '';
 }

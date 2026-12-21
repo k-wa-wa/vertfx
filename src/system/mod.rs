@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
@@ -35,10 +35,15 @@ const SSH_STATE_DIR: &str = "ssh-state";
 const SSH_ENABLED_FILE: &str = "enabled";
 const UPDATE_REQUEST_DIR: &str = "update-request";
 const UPDATE_REQUEST_FILE: &str = "request.json";
+const POWEROFF_REQUEST_DIR: &str = "poweroff-request";
+const POWEROFF_REQUEST_FILE: &str = "request.json";
 const OTA_DIR: &str = "ota";
 const ROLLBACK_FILE: &str = "rollback.json";
 const UPDATE_STATUS_FILE: &str = "update-status.json";
+const POWEROFF_STATUS_FILE: &str = "poweroff-status.json";
 const PENDING_FILE: &str = "pending.json";
+const UPDATE_REQUEST_TIMEOUT_SECS: u64 = 30;
+const POWEROFF_REQUEST_TIMEOUT_SECS: u64 = 15;
 
 #[derive(Clone, Debug)]
 pub struct SystemConfig {
@@ -54,6 +59,7 @@ pub struct SystemConfig {
     pub ota_public_key: Option<String>,
     pub ota_enabled: bool,
     pub ssh_control_enabled: bool,
+    pub poweroff_enabled: bool,
     pub fake: bool,
 }
 
@@ -85,6 +91,7 @@ impl SystemConfig {
         let ota_public_key = env_str("VERTFX_OTA_PUBLIC_KEY");
         let ota_enabled = env_bool("VERTFX_OTA_ENABLED");
         let ssh_control_enabled = env_bool("VERTFX_SSH_CONTROL_ENABLED");
+        let poweroff_enabled = env_bool("VERTFX_POWEROFF_ENABLED");
         let fake = env_str("VERTFX_SYSTEM_FAKE").is_some_and(|raw| parse_fake_flag(&raw));
 
         Self {
@@ -100,6 +107,7 @@ impl SystemConfig {
             ota_public_key,
             ota_enabled,
             ssh_control_enabled,
+            poweroff_enabled,
             fake,
         }
     }
@@ -114,12 +122,22 @@ impl SystemConfig {
             .join(UPDATE_REQUEST_FILE)
     }
 
+    pub fn poweroff_request_path(&self) -> PathBuf {
+        self.state_dir
+            .join(POWEROFF_REQUEST_DIR)
+            .join(POWEROFF_REQUEST_FILE)
+    }
+
     pub fn rollback_path(&self) -> PathBuf {
         self.state_dir.join(OTA_DIR).join(ROLLBACK_FILE)
     }
 
     pub fn update_status_path(&self) -> PathBuf {
         self.run_dir.join(UPDATE_STATUS_FILE)
+    }
+
+    pub fn poweroff_status_path(&self) -> PathBuf {
+        self.run_dir.join(POWEROFF_STATUS_FILE)
     }
 
     pub fn pending_path(&self) -> PathBuf {
@@ -260,6 +278,20 @@ pub struct UpdateState {
     pub rollback: Option<RollbackInfo>,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PoweroffPhaseState {
+    Idle,
+    ShuttingDown,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PoweroffState {
+    pub available: bool,
+    pub unavailable_reason: Option<String>,
+    pub state: PoweroffPhaseState,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SystemState {
     pub current_commit: String,
@@ -267,6 +299,7 @@ pub struct SystemState {
     pub developer: DeveloperSettings,
     pub ssh: SshState,
     pub update: UpdateState,
+    pub poweroff: PoweroffState,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -295,19 +328,31 @@ struct CheckCache {
     channels: Vec<ChannelInfo>,
 }
 
+type SystemChangeListener = Arc<dyn Fn(SystemState) + Send + Sync>;
+
 pub struct SystemManager {
     pub config: SystemConfig,
     settings: RwLock<DeveloperSettings>,
     check_cache: RwLock<CheckCache>,
     fake: Option<fake::FakeSystemState>,
+    on_change: RwLock<Option<SystemChangeListener>>,
+    action_lock: Mutex<()>,
 }
 
 impl SystemManager {
     pub fn load(config: SystemConfig) -> Arc<Self> {
-        Self::load_with_fake_step(config, fake::DEFAULT_FAKE_STEP_DURATION)
+        Self::load_with_fake_durations(
+            config,
+            fake::DEFAULT_FAKE_STEP_DURATION,
+            fake::DEFAULT_FAKE_POWEROFF_DURATION,
+        )
     }
 
-    fn load_with_fake_step(config: SystemConfig, fake_step_duration: Duration) -> Arc<Self> {
+    fn load_with_fake_durations(
+        config: SystemConfig,
+        fake_step_duration: Duration,
+        fake_poweroff_duration: Duration,
+    ) -> Arc<Self> {
         let settings = load_settings_from_disk(&config.state_dir);
         let fake = if config.fake {
             tracing::info!("システム設定の擬似モード（VERTFX_SYSTEM_FAKE）で起動する");
@@ -315,16 +360,42 @@ impl SystemManager {
                 read_current_commit(&config.version_file),
                 read_current_toplevel(),
                 fake_step_duration,
+                fake_poweroff_duration,
             ))
         } else {
             None
         };
-        Arc::new(Self {
+        let mgr = Arc::new(Self {
             config,
             settings: RwLock::new(settings),
             check_cache: RwLock::new(CheckCache::default()),
             fake,
-        })
+            on_change: RwLock::new(None),
+            action_lock: Mutex::new(()),
+        });
+        if let Some(fake_state) = &mgr.fake {
+            let weak = Arc::downgrade(&mgr);
+            fake_state.set_notifier(Arc::new(move || {
+                if let Some(m) = weak.upgrade() {
+                    m.notify_change();
+                }
+            }));
+        }
+        mgr
+    }
+
+    pub fn set_change_listener<F>(&self, listener: F)
+    where
+        F: Fn(SystemState) + Send + Sync + 'static,
+    {
+        *self.on_change.write().unwrap() = Some(Arc::new(listener));
+    }
+
+    fn notify_change(&self) {
+        let listener = self.on_change.read().unwrap().clone();
+        if let Some(cb) = listener {
+            cb(self.snapshot());
+        }
     }
 
     pub fn for_test(dir: &Path) -> Arc<Self> {
@@ -333,9 +404,22 @@ impl SystemManager {
     }
 
     #[cfg(test)]
+    pub fn for_poweroff_test(dir: &Path) -> Arc<Self> {
+        let mut cfg = Self::test_config(dir, false);
+        cfg.poweroff_enabled = true;
+        Self::load(cfg)
+    }
+
+    #[cfg(test)]
     pub fn for_fake_test(dir: &Path, step_duration: Duration) -> Arc<Self> {
         let cfg = Self::test_config(dir, true);
-        Self::load_with_fake_step(cfg, step_duration)
+        Self::load_with_fake_durations(cfg, step_duration, Duration::from_millis(80))
+    }
+
+    #[cfg(test)]
+    pub fn for_fake_poweroff_test(dir: &Path, poweroff_duration: Duration) -> Arc<Self> {
+        let cfg = Self::test_config(dir, true);
+        Self::load_with_fake_durations(cfg, Duration::from_millis(20), poweroff_duration)
     }
 
     #[cfg(test)]
@@ -343,6 +427,14 @@ impl SystemManager {
         self.fake
             .as_ref()
             .map(fake::FakeSystemState::history)
+            .unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    fn fake_poweroff_history(&self) -> Vec<PoweroffPhaseState> {
+        self.fake
+            .as_ref()
+            .map(fake::FakeSystemState::poweroff_history)
             .unwrap_or_default()
     }
 
@@ -360,17 +452,18 @@ impl SystemManager {
             ota_public_key: None,
             ota_enabled: false,
             ssh_control_enabled: false,
+            poweroff_enabled: false,
             fake,
         }
     }
 
-    /// 現在の設定・SSH 状態・更新状態・ロールバック通知を組み立てる。
+    /// 現在の設定・SSH 状態・更新状態・ロールバック通知・電源オフ状態を組み立てる。
     pub fn snapshot(&self) -> SystemState {
         let developer = self.settings.read().unwrap().clone();
         let cache = self.check_cache.read().unwrap();
 
         if let Some(fake) = &self.fake {
-            let (current_commit, current_toplevel, status) = fake.snapshot();
+            let (current_commit, current_toplevel, status, poweroff_state) = fake.snapshot();
             return SystemState {
                 current_commit,
                 current_toplevel,
@@ -390,6 +483,11 @@ impl SystemManager {
                     status,
                     rollback: None,
                 },
+                poweroff: PoweroffState {
+                    available: true,
+                    unavailable_reason: None,
+                    state: poweroff_state,
+                },
             };
         }
 
@@ -398,6 +496,7 @@ impl SystemManager {
         let ssh = read_ssh_state(&self.config);
         let status = read_update_status(&self.config);
         let rollback = read_rollback_info(&self.config);
+        let poweroff = read_poweroff_state(&self.config);
 
         let (ota_available, ota_reason) = if self.config.ota_enabled {
             (true, None)
@@ -423,6 +522,7 @@ impl SystemManager {
                 status,
                 rollback,
             },
+            poweroff,
         }
     }
 
@@ -528,6 +628,10 @@ impl SystemManager {
             return Ok(self.snapshot());
         }
 
+        let _guard = self.action_lock.lock().unwrap();
+        if read_poweroff_phase(&self.config) == PoweroffPhaseState::ShuttingDown {
+            return Err((409, "終了処理を実行中のため更新できない".to_string()));
+        }
         let cur_status = read_update_status(&self.config);
         if matches!(
             cur_status.state,
@@ -536,19 +640,40 @@ impl SystemManager {
             return Err((409, "すでに更新を実行中である".to_string()));
         }
 
-        // 初期表示で古い失敗が残らないよう開始前に状態を初期化する
-        let initial_status = UpdateStatus {
-            state: UpdatePhaseState::Running,
-            stage: Some("queued".to_string()),
-            message: Some("更新の準備をしている...".to_string()),
-            error: None,
-            target_commit: Some(req.commit.clone()),
-            target_channel: Some(req.channel.clone()),
-        };
-        let _ = write_update_status(&self.config, &initial_status);
-
         write_update_request(&self.config, req)
             .map_err(|e| (500, format!("更新要求の書き出しに失敗した: {e:#}")))?;
+
+        Ok(self.snapshot())
+    }
+
+    /// root の `vertfx-poweroff.service` へ電源オフ要求ファイルを書き出す（擬似モード時はメモリ上で状態遷移する）。
+    pub fn request_poweroff(&self) -> Result<SystemState, (u16, String)> {
+        if !self.config.poweroff_enabled && !self.config.fake {
+            return Err((
+                501,
+                "この環境では電源を切れない（Raspberry Pi 5 実機専用）".to_string(),
+            ));
+        }
+
+        if let Some(fake) = &self.fake {
+            fake.start_poweroff()?;
+            return Ok(self.snapshot());
+        }
+
+        let _guard = self.action_lock.lock().unwrap();
+        let cur_status = read_update_status(&self.config);
+        if matches!(
+            cur_status.state,
+            UpdatePhaseState::Running | UpdatePhaseState::Rebooting
+        ) {
+            return Err((409, "OS 更新を実行中のため電源を切れない".to_string()));
+        }
+        if read_poweroff_phase(&self.config) == PoweroffPhaseState::ShuttingDown {
+            return Err((409, "すでに終了処理を実行中である".to_string()));
+        }
+
+        write_poweroff_request(&self.config)
+            .map_err(|e| (500, format!("電源オフ要求の書き出しに失敗した: {e:#}")))?;
 
         Ok(self.snapshot())
     }
@@ -657,11 +782,56 @@ fn write_update_request(config: &SystemConfig, req: &ApplyUpdateRequest) -> Resu
     )
 }
 
+fn write_poweroff_request(config: &SystemConfig) -> Result<()> {
+    let body = serde_json::to_vec_pretty(&serde_json::json!({
+        "requested_at": unix_now(),
+    }))?;
+    write_atomic_bytes(
+        &config.state_dir,
+        &config.poweroff_request_path(),
+        &body,
+        0o644,
+    )
+}
+
 pub fn write_update_status(config: &SystemConfig, status: &UpdateStatus) -> Result<()> {
     write_atomic_bytes(
         &config.run_dir,
         &config.update_status_path(),
         &serde_json::to_vec_pretty(status)?,
+        0o644,
+    )
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct UpdateRequestFile {
+    pub channel: String,
+    pub commit: String,
+    pub toplevel: String,
+    #[serde(default)]
+    pub requested_at: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct PoweroffRequestFile {
+    pub requested_at: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PoweroffStatusFile {
+    state: PoweroffPhaseState,
+    updated_at: u64,
+}
+
+pub fn write_poweroff_status(config: &SystemConfig, state: PoweroffPhaseState) -> Result<()> {
+    let body = serde_json::to_vec_pretty(&PoweroffStatusFile {
+        state,
+        updated_at: unix_now(),
+    })?;
+    write_atomic_bytes(
+        &config.run_dir,
+        &config.poweroff_status_path(),
+        &body,
         0o644,
     )
 }
@@ -751,10 +921,98 @@ fn wait_for_ssh_state(want_active: bool, timeout: Duration) -> Result<()> {
 }
 
 fn read_update_status(config: &SystemConfig) -> UpdateStatus {
+    read_update_status_at(config, unix_now())
+}
+
+fn read_update_status_at(config: &SystemConfig, now_secs: u64) -> UpdateStatus {
+    let req_path = config.update_request_path();
+    if let Ok(raw) = fs::read(&req_path) {
+        match serde_json::from_slice::<UpdateRequestFile>(&raw) {
+            Ok(req)
+                if req.requested_at == 0
+                    || now_secs.saturating_sub(req.requested_at) < UPDATE_REQUEST_TIMEOUT_SECS =>
+            {
+                return UpdateStatus {
+                    state: UpdatePhaseState::Running,
+                    stage: Some("queued".to_string()),
+                    message: Some("更新の準備をしている...".to_string()),
+                    error: None,
+                    target_commit: Some(req.commit),
+                    target_channel: Some(req.channel),
+                };
+            }
+            Ok(req) => {
+                tracing::error!(
+                    "更新要求（{}）が {} 秒経過しても処理されなかったため破棄する",
+                    req.commit,
+                    now_secs.saturating_sub(req.requested_at)
+                );
+                let _ = fs::remove_file(&req_path);
+            }
+            Err(e) => {
+                tracing::error!("更新要求ファイルが破損しているため破棄する: {e:#}");
+                let _ = fs::remove_file(&req_path);
+            }
+        }
+    }
     let Ok(bytes) = fs::read(config.update_status_path()) else {
         return UpdateStatus::default();
     };
     serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+fn read_poweroff_phase(config: &SystemConfig) -> PoweroffPhaseState {
+    read_poweroff_phase_at(config, unix_now())
+}
+
+fn read_poweroff_phase_at(config: &SystemConfig, now_secs: u64) -> PoweroffPhaseState {
+    let req_path = config.poweroff_request_path();
+    if let Ok(raw) = fs::read(&req_path) {
+        match serde_json::from_slice::<PoweroffRequestFile>(&raw) {
+            Ok(req)
+                if req.requested_at > 0
+                    && now_secs.saturating_sub(req.requested_at)
+                        < POWEROFF_REQUEST_TIMEOUT_SECS =>
+            {
+                return PoweroffPhaseState::ShuttingDown;
+            }
+            Ok(req) => {
+                tracing::error!(
+                    "電源オフ要求がタイムアウト（requested_at={}, 経過={}秒）または不正なため破棄する",
+                    req.requested_at,
+                    now_secs.saturating_sub(req.requested_at)
+                );
+                let _ = fs::remove_file(&req_path);
+            }
+            Err(e) => {
+                tracing::error!("電源オフ要求ファイルが破損しているため破棄する: {e:#}");
+                let _ = fs::remove_file(&req_path);
+            }
+        }
+    }
+    let Ok(bytes) = fs::read(config.poweroff_status_path()) else {
+        return PoweroffPhaseState::Idle;
+    };
+    serde_json::from_slice::<PoweroffStatusFile>(&bytes)
+        .map(|s| s.state)
+        .unwrap_or(PoweroffPhaseState::Idle)
+}
+
+fn read_poweroff_state(config: &SystemConfig) -> PoweroffState {
+    if !config.poweroff_enabled {
+        return PoweroffState {
+            available: false,
+            unavailable_reason: Some(
+                "Raspberry Pi 5（NixOS）実機環境でのみ電源を切れる".to_string(),
+            ),
+            state: PoweroffPhaseState::Idle,
+        };
+    }
+    PoweroffState {
+        available: true,
+        unavailable_reason: None,
+        state: read_poweroff_phase(config),
+    }
 }
 
 fn read_rollback_info(config: &SystemConfig) -> Option<RollbackInfo> {
@@ -1249,5 +1507,170 @@ mod tests {
         for falsy in ["", "0", "false", "no", "off", "invalid"] {
             assert!(!parse_fake_flag(falsy), "{falsy:?} は false になるべき");
         }
+    }
+
+    #[test]
+    fn poweroff_rejects_unavailable_and_handles_real_request_conflict() {
+        let dir = std::env::temp_dir().join(format!("vertfx-sys-pwr-real-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let unavail = SystemManager::for_test(&dir);
+        let snap = unavail.snapshot();
+        assert!(!snap.poweroff.available);
+        assert!(snap.poweroff.unavailable_reason.is_some());
+        assert_eq!(snap.poweroff.state, PoweroffPhaseState::Idle);
+        let err = unavail.request_poweroff().unwrap_err();
+        assert_eq!(err.0, 501);
+
+        let mgr = SystemManager::for_poweroff_test(&dir);
+        let snap2 = mgr.snapshot();
+        assert!(snap2.poweroff.available);
+        assert!(snap2.poweroff.unavailable_reason.is_none());
+        assert_eq!(snap2.poweroff.state, PoweroffPhaseState::Idle);
+
+        let started = mgr.request_poweroff().unwrap();
+        assert_eq!(started.poweroff.state, PoweroffPhaseState::ShuttingDown);
+        assert!(mgr.config.poweroff_request_path().is_file());
+
+        // 二重実行は 409 を返す
+        let conflict = mgr.request_poweroff().unwrap_err();
+        assert_eq!(conflict.0, 409);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fake_mode_poweroff_transitions_and_recovers_to_idle() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = std::env::temp_dir().join(format!("vertfx-sys-pwr-fake-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mgr = SystemManager::for_fake_poweroff_test(&dir, Duration::from_millis(60));
+        let notified = Arc::new(AtomicUsize::new(0));
+        let notified_cb = notified.clone();
+        mgr.set_change_listener(move |st| {
+            if st.poweroff.state == PoweroffPhaseState::Idle {
+                notified_cb.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+
+        let started = mgr.request_poweroff().unwrap();
+        assert!(started.poweroff.available);
+        assert_eq!(started.poweroff.state, PoweroffPhaseState::ShuttingDown);
+        assert!(!mgr.config.poweroff_request_path().exists());
+
+        let conflict = mgr.request_poweroff().unwrap_err();
+        assert_eq!(conflict.0, 409);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            if mgr.snapshot().poweroff.state == PoweroffPhaseState::Idle {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "擬似電源オフが期限内に idle へ戻らなかった"
+            );
+            std::thread::sleep(Duration::from_millis(15));
+        }
+
+        assert_eq!(
+            mgr.fake_poweroff_history(),
+            vec![PoweroffPhaseState::ShuttingDown, PoweroffPhaseState::Idle]
+        );
+        assert_eq!(notified.load(Ordering::SeqCst), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_and_poweroff_are_mutually_exclusive_and_apply_reports_running() {
+        let dir = std::env::temp_dir().join(format!("vertfx-sys-mutex-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut cfg = SystemManager::test_config(&dir, false);
+        cfg.ota_enabled = true;
+        cfg.poweroff_enabled = true;
+        let mgr = SystemManager::load(cfg);
+
+        // 古い failed 状態があっても、update_request 書き出し直後は queued/running を返す
+        write_update_status(
+            &mgr.config,
+            &UpdateStatus {
+                state: UpdatePhaseState::Failed,
+                stage: Some("checking_boot".into()),
+                message: None,
+                error: Some("old failure".into()),
+                target_commit: None,
+                target_channel: None,
+            },
+        )
+        .unwrap();
+
+        let req = ApplyUpdateRequest {
+            channel: "master".to_string(),
+            commit: "0123456789abcdef".to_string(),
+            toplevel: "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nixos-system-vertfx-1"
+                .to_string(),
+        };
+        let started = mgr.request_update(&req).unwrap();
+        assert_eq!(started.update.status.state, UpdatePhaseState::Running);
+        assert_eq!(started.update.status.stage.as_deref(), Some("queued"));
+
+        // 更新中に電源オフは 409 で拒否される
+        let pwr_err = mgr.request_poweroff().unwrap_err();
+        assert_eq!(pwr_err.0, 409);
+
+        // 要求ファイルを消してアイドルに戻したあと、電源オフ中は更新を 409 で拒否する
+        fs::remove_file(mgr.config.update_request_path()).unwrap();
+        write_update_status(&mgr.config, &UpdateStatus::default()).unwrap();
+        mgr.request_poweroff().unwrap();
+        let upd_err = mgr.request_update(&req).unwrap_err();
+        assert_eq!(upd_err.0, 409);
+
+        // 擬似モードでも相互排他される
+        let fake = SystemManager::for_fake_test(&dir.join("fake"), Duration::from_millis(80));
+        fake.request_update(&req).unwrap();
+        assert_eq!(fake.request_poweroff().unwrap_err().0, 409);
+
+        let fake2 =
+            SystemManager::for_fake_poweroff_test(&dir.join("fake2"), Duration::from_millis(80));
+        fake2.request_poweroff().unwrap();
+        assert_eq!(fake2.request_update(&req).unwrap_err().0, 409);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn expired_poweroff_request_is_discarded_and_allows_retry() {
+        let dir = std::env::temp_dir().join(format!("vertfx-sys-pwr-exp-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mgr = SystemManager::for_poweroff_test(&dir);
+        let old_ts = unix_now().saturating_sub(POWEROFF_REQUEST_TIMEOUT_SECS + 5);
+        write_atomic_bytes(
+            &mgr.config.state_dir,
+            &mgr.config.poweroff_request_path(),
+            serde_json::to_string(&serde_json::json!({ "requested_at": old_ts }))
+                .unwrap()
+                .as_bytes(),
+            0o644,
+        )
+        .unwrap();
+
+        let snap = mgr.snapshot();
+        assert_eq!(snap.poweroff.state, PoweroffPhaseState::Idle);
+        assert!(!mgr.config.poweroff_request_path().exists());
+
+        // 破棄後は再要求が通る
+        let retried = mgr.request_poweroff().unwrap();
+        assert_eq!(retried.poweroff.state, PoweroffPhaseState::ShuttingDown);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

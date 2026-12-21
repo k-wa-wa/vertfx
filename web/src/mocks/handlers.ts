@@ -77,6 +77,25 @@ export function createApiHandlers({
         },
       }),
     ),
+    http.post("/api/system/poweroff", () => {
+      if (!system.poweroff.available) {
+        return HttpResponse.json(
+          { error: system.poweroff.unavailable_reason ?? "この環境では電源を切れない" },
+          { status: 501 },
+        );
+      }
+      if (system.poweroff.state === "shutting_down") {
+        return HttpResponse.json(
+          { error: "すでに終了処理を実行中である" },
+          { status: 409 },
+        );
+      }
+      system = {
+        ...system,
+        poweroff: { ...system.poweroff, state: "shutting_down" },
+      };
+      return HttpResponse.json({ ok: true, system });
+    }),
     http.get("/api/wifi", () => {
       if (wifiErrorStatus) {
         return HttpResponse.json(

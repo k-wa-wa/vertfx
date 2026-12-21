@@ -232,12 +232,21 @@ export interface UpdateState {
   rollback?: RollbackInfo | null;
 }
 
+export type PoweroffPhaseState = "idle" | "shutting_down";
+
+export interface PoweroffState {
+  available: boolean;
+  unavailable_reason?: string | null;
+  state: PoweroffPhaseState;
+}
+
 export interface SystemState {
   current_commit: string;
   current_toplevel?: string | null;
   developer: DeveloperSettings;
   ssh: SshState;
   update: UpdateState;
+  poweroff: PoweroffState;
 }
 
 export type WifiMode = "ap" | "client" | "disconnected" | "unavailable";
@@ -348,25 +357,47 @@ export async function dismissWifiError(): Promise<void> {
   );
 }
 
-export async function fetchSystemState(): Promise<SystemState> {
-  return readJsonOrThrow<SystemState>(await fetch("/api/system", { cache: "no-store" }));
+const LEGACY_POWEROFF_UNAVAILABLE: PoweroffState = {
+  available: false,
+  unavailable_reason: "このバージョンでは電源を切る機能に対応していない",
+  state: "idle",
+};
+
+/** `poweroff` フィールドを持たない旧版サーバーの応答を安全な既定値で補う。 */
+export function normalizeSystemState(raw: SystemState): SystemState {
+  if (raw.poweroff) return raw;
+  return { ...raw, poweroff: LEGACY_POWEROFF_UNAVAILABLE };
+}
+
+export async function fetchSystemState(options?: {
+  signal?: AbortSignal;
+}): Promise<SystemState> {
+  return normalizeSystemState(
+    await readJsonOrThrow<SystemState>(
+      await fetch("/api/system", { cache: "no-store", signal: options?.signal }),
+    ),
+  );
 }
 
 export async function updateDeveloperSettings(
   patch: DeveloperSettingsPatch,
 ): Promise<SystemState> {
-  return readJsonOrThrow<SystemState>(
-    await fetch("/api/system/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    }),
+  return normalizeSystemState(
+    await readJsonOrThrow<SystemState>(
+      await fetch("/api/system/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      }),
+    ),
   );
 }
 
 export async function checkSystemUpdates(): Promise<SystemState> {
-  return readJsonOrThrow<SystemState>(
-    await fetch("/api/system/update/check", { method: "POST" }),
+  return normalizeSystemState(
+    await readJsonOrThrow<SystemState>(
+      await fetch("/api/system/update/check", { method: "POST" }),
+    ),
   );
 }
 
@@ -375,19 +406,32 @@ export async function applySystemUpdate(req: {
   commit: string;
   toplevel: string;
 }): Promise<{ ok: boolean; system: SystemState }> {
-  return readJsonOrThrow<{ ok: boolean; system: SystemState }>(
+  const res = await readJsonOrThrow<{ ok: boolean; system: SystemState }>(
     await fetch("/api/system/update/apply", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(req),
     }),
   );
+  return { ...res, system: normalizeSystemState(res.system) };
 }
 
 export async function dismissSystemRollback(): Promise<{ ok: boolean; system: SystemState }> {
-  return readJsonOrThrow<{ ok: boolean; system: SystemState }>(
+  const res = await readJsonOrThrow<{ ok: boolean; system: SystemState }>(
     await fetch("/api/system/rollback/dismiss", { method: "POST" }),
   );
+  return { ...res, system: normalizeSystemState(res.system) };
+}
+
+export async function requestPoweroff(): Promise<{ ok: boolean; system: SystemState }> {
+  const res = await readJsonOrThrow<{ ok: boolean; system: SystemState }>(
+    await fetch("/api/system/poweroff", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }),
+  );
+  return { ...res, system: normalizeSystemState(res.system) };
 }
 
 export class Connection {
@@ -436,7 +480,7 @@ export class Connection {
           this.h.onStatus(msg as Status);
           break;
         case "system":
-          this.h.onSystem?.(msg.system as SystemState);
+          this.h.onSystem?.(normalizeSystemState(msg.system as SystemState));
           break;
         case "error":
           this.h.onError(msg.message);
