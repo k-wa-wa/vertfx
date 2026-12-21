@@ -15,6 +15,7 @@ import { ChevronDown, ChevronUp, Pencil, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Catalog, Live, LiveOp, PatchInfo, Song } from "./api";
 import { GearPreview } from "./GearBrowser";
+import { useT } from "./i18n/t";
 import { ListDetail } from "./ListDetail";
 import { sceneColorClass } from "./live";
 import { NameField } from "./NameField";
@@ -40,10 +41,10 @@ interface Confirm {
 }
 
 /** 「N」が付いた、まだ使っていない名前 */
-function newName(base: string, used: string[]): string {
+function newName(format: (n: number) => string, used: string[]): string {
   let n = used.length + 1;
-  while (used.includes(`${base} ${n}`)) n++;
-  return `${base} ${n}`;
+  while (used.includes(format(n))) n++;
+  return format(n);
 }
 
 /** 行と、その右に並ぶ操作 */
@@ -67,16 +68,17 @@ function MoveButtons({
   count: number;
   onMove: (to: number) => void;
 }) {
+  const t = useT();
   return (
     <>
       <IconButton
-        label={`${name} を前へ`}
+        label={t("library.moveUpAriaLabel", { name })}
         icon={<ChevronUp size={18} aria-hidden="true" />}
         disabled={at === 0}
         onClick={() => onMove(at - 1)}
       />
       <IconButton
-        label={`${name} を後へ`}
+        label={t("library.moveDownAriaLabel", { name })}
         icon={<ChevronDown size={18} aria-hidden="true" />}
         disabled={at === count - 1}
         onClick={() => onMove(at + 1)}
@@ -114,28 +116,29 @@ function SongDetail({
   onOpen: () => void;
   onConfirm: (c: Confirm) => void;
 }) {
+  const t = useT();
   const patch = live.patches.find((p) => p.id === song.patch);
   const sceneOf = (id: string) => patch?.scenes.find((s) => s.id === id);
   return (
     <div className="settings-stack">
       <Button block onClick={onOpen}>
-        この曲を開く
+        {t("library.song.openLabel")}
       </Button>
       <NameField
-        label="曲名"
+        label={t("library.song.nameLabel")}
         value={song.name}
         onCommit={(name) => onOp({ op: "song_update", id: song.id, name })}
       />
       <SelectField
-        label="パッチ"
+        label={t("library.song.patchLabel")}
         value={song.patch}
         onChange={(e) => {
           const to = live.patches.find((p) => p.id === e.target.value);
           if (!to) return;
           onConfirm({
-            title: "パッチを替える？",
-            text: `流れは「${to.name}」のシーンを順に並べたものに置き換わる。`,
-            action: "替える",
+            title: t("library.song.changePatch.title"),
+            text: t("library.song.changePatch.text", { patch: to.name }),
+            action: t("library.song.changePatch.submitLabel"),
             op: { op: "song_update", id: song.id, patch: to.id },
             back: false,
           });
@@ -147,10 +150,14 @@ function SongDetail({
           </option>
         ))}
       </SelectField>
-      <ListSection title="流れ" footer={song.flow.length === 0 ? "流れが空のときは、パッチのシーンを順に使う。" : undefined}>
+      <ListSection
+        title={t("library.song.flowTitle")}
+        footer={song.flow.length === 0 ? t("library.song.flowEmptyNote") : undefined}
+      >
         {song.flow.map((id, i) => {
           const s = sceneOf(id);
-          const name = `${i + 1} 番目の ${s?.name ?? id}`;
+          const scene = s?.name ?? id;
+          const name = t("library.song.flowItemNameText", { number: String(i + 1), scene });
           return (
             <Row
               key={`${i}:${id}`}
@@ -163,7 +170,7 @@ function SongDetail({
                     onMove={(to) => onOp({ op: "flow_move", song: song.id, from: i, to })}
                   />
                   <IconButton
-                    label={`${name} を外す`}
+                    label={t("library.song.flowRemoveAriaLabel", { name })}
                     icon={<X size={18} aria-hidden="true" />}
                     onClick={() => onOp({ op: "flow_remove", song: song.id, at: i })}
                   />
@@ -172,14 +179,14 @@ function SongDetail({
             >
               <ListItem
                 start={<span className={`scene-dot ${sceneColorClass(s?.color)}`} />}
-                title={`${i + 1}. ${s?.name ?? id}`}
+                title={t("library.song.flowItemTitle", { number: String(i + 1), scene })}
               />
             </Row>
           );
         })}
       </ListSection>
       <div>
-        <div className="section-caption">流れの最後に足す</div>
+        <div className="section-caption">{t("library.song.flowAddTitle")}</div>
         <div className="inspector-chips">
           {patch?.scenes.map((s) => (
             <Button
@@ -198,29 +205,35 @@ function SongDetail({
         <Row
           actions={
             <MoveButtons
-              name="曲"
+              name={t("library.song.moveNameText")}
               at={at}
               count={live.songs.length}
               onMove={(to) => onOp({ op: "song_move", id: song.id, to })}
             />
           }
         >
-          <ListItem title="曲順" end={`${at + 1} / ${live.songs.length}`} />
+          <ListItem
+            title={t("library.song.orderTitle")}
+            end={t("library.song.orderText", {
+              number: String(at + 1),
+              count: String(live.songs.length),
+            })}
+          />
         </Row>
       </ListSection>
       <Button
         variant="danger"
         onClick={() =>
           onConfirm({
-            title: "曲を削除する？",
-            text: `「${song.name}」を削除する。パッチとシーンは残る。`,
-            action: "削除する",
+            title: t("library.song.remove.title"),
+            text: t("library.song.remove.text", { name: song.name }),
+            action: t("library.song.remove.submitLabel"),
             op: { op: "song_remove", id: song.id },
             back: true,
           })
         }
       >
-        曲を削除
+        {t("library.song.removeLabel")}
       </Button>
     </div>
   );
@@ -243,18 +256,19 @@ function PatchDetail({
   onEditScene: (id: string) => void;
   onConfirm: (c: Confirm) => void;
 }) {
+  const t = useT();
   const songs = live.songs.filter((s) => s.patch === patch.id);
   return (
     <div className="settings-stack">
       <Button block onClick={onOpen}>
-        このパッチを開く
+        {t("library.patch.openLabel")}
       </Button>
       <NameField
-        label="パッチ名"
+        label={t("library.patch.nameLabel")}
         value={patch.name}
         onCommit={(name) => onOp({ op: "patch_rename", id: patch.id, name })}
       />
-      <ListSection title="シーン">
+      <ListSection title={t("library.patch.scenesTitle")}>
         {patch.scenes.map((s, i) => (
           <Row
             key={s.id}
@@ -276,31 +290,34 @@ function PatchDetail({
         ))}
         <ListItem
           start={<Plus size={18} aria-hidden="true" />}
-          title="シーンを追加"
+          title={t("library.patch.addSceneLabel")}
           onClick={() => onOp({ op: "scene_add", patch: patch.id })}
         />
       </ListSection>
       <Stack direction="row" gap="sm" wrap>
         <Button variant="secondary" onClick={onCopy}>
-          パッチを複製
+          {t("library.patch.copyLabel")}
         </Button>
         <Button
           variant="danger"
           disabled={live.patches.length === 1}
           onClick={() =>
             onConfirm({
-              title: "パッチを削除する？",
+              title: t("library.patch.remove.title"),
               text:
                 songs.length > 0
-                  ? `「${patch.name}」は曲で使っている。次の曲も一緒に削除される: ${songs.map((s) => s.name).join("、")}`
-                  : `「${patch.name}」を、配線とシーンごと削除する。`,
-              action: "削除する",
+                  ? t("library.patch.remove.usedText", {
+                      name: patch.name,
+                      songs: songs.map((s) => s.name).join("、"),
+                    })
+                  : t("library.patch.remove.text", { name: patch.name }),
+              action: t("library.patch.remove.submitLabel"),
               op: { op: "patch_remove", id: patch.id, with_songs: songs.length > 0 },
               back: true,
             })
           }
         >
-          パッチを削除
+          {t("library.patch.removeLabel")}
         </Button>
       </Stack>
     </div>
@@ -309,6 +326,7 @@ function PatchDetail({
 
 /** パッチと曲の一覧・編集 */
 export function LibraryModal({ live, catalog, onOp, onEditScene, onClose }: Props) {
+  const t = useT();
   const [tab, setTab] = useState<Tab>(live.position.song ? "songs" : "patches");
   const [detail, setDetail] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
@@ -343,7 +361,7 @@ export function LibraryModal({ live, catalog, onOp, onEditScene, onClose }: Prop
 
   const songList = (
     <>
-      <ListSection title="セットリスト">
+      <ListSection title={t("library.setlistTitle")}>
         {live.songs.map((s, i) => {
           const current = s.id === live.position.song;
           return (
@@ -351,7 +369,7 @@ export function LibraryModal({ live, catalog, onOp, onEditScene, onClose }: Prop
               key={s.id}
               actions={
                 <IconButton
-                  label={`${s.name} を編集`}
+                  label={t("library.editAriaLabel", { name: s.name })}
                   icon={<Pencil size={18} aria-hidden="true" />}
                   onClick={() => setDetail(s.id)}
                 />
@@ -361,7 +379,7 @@ export function LibraryModal({ live, catalog, onOp, onEditScene, onClose }: Prop
                 start={<span className="library-number">{i + 1}</span>}
                 title={s.name}
                 subtitle={patchName(s.patch)}
-                end={current ? <Chip tone="accent">今</Chip> : undefined}
+                end={current ? <Chip tone="accent">{t("library.currentText")}</Chip> : undefined}
                 onClick={() => open({ op: "goto_song", song: s.id })}
               />
             </Row>
@@ -369,35 +387,38 @@ export function LibraryModal({ live, catalog, onOp, onEditScene, onClose }: Prop
         })}
         <ListItem
           start={<Plus size={18} aria-hidden="true" />}
-          title="曲を追加"
+          title={t("library.addSongLabel")}
           onClick={() =>
             create("songs", {
               op: "song_add",
-              name: newName("曲", live.songs.map((s) => s.name)),
+              name: newName(
+                (n) => t("library.newSongNameText", { number: String(n) }),
+                live.songs.map((s) => s.name),
+              ),
               patch: live.position.patch,
             })
           }
         />
       </ListSection>
       {live.songs.length === 0 && (
-        <EmptyState>曲を作ると、シーンの流れを順に踏んで進められる。</EmptyState>
+        <EmptyState>{t("library.songsEmpty")}</EmptyState>
       )}
       {live.position.song && (
         <Button variant="secondary" onClick={() => open({ op: "close_song" })}>
-          曲を閉じて、シーンを並べる
+          {t("library.closeSongLabel")}
         </Button>
       )}
     </>
   );
 
   const patchList = (
-    <ListSection title="パッチ">
+    <ListSection title={t("library.patchesTitle")}>
       {live.patches.map((p) => (
         <Row
           key={p.id}
           actions={
             <IconButton
-              label={`${p.name} を編集`}
+              label={t("library.editAriaLabel", { name: p.name })}
               icon={<Pencil size={18} aria-hidden="true" />}
               onClick={() => setDetail(p.id)}
             />
@@ -408,9 +429,9 @@ export function LibraryModal({ live, catalog, onOp, onEditScene, onClose }: Prop
             subtitle={<PatchGear patch={p} catalog={catalog} />}
             end={
               p.id === live.position.patch ? (
-                <Chip tone="accent">今</Chip>
+                <Chip tone="accent">{t("library.currentText")}</Chip>
               ) : (
-                `シーン ${p.scenes.length}`
+                t("library.sceneCountText", { count: String(p.scenes.length) })
               )
             }
             onClick={() => open({ op: "goto_patch", patch: p.id })}
@@ -419,11 +440,14 @@ export function LibraryModal({ live, catalog, onOp, onEditScene, onClose }: Prop
       ))}
       <ListItem
         start={<Plus size={18} aria-hidden="true" />}
-        title="パッチを追加"
+        title={t("library.addPatchLabel")}
         onClick={() =>
           create("patches", {
             op: "patch_add",
-            name: newName("パッチ", live.patches.map((p) => p.name)),
+            name: newName(
+              (n) => t("library.newPatchNameText", { number: String(n) }),
+              live.patches.map((p) => p.name),
+            ),
           })
         }
       />
@@ -443,7 +467,7 @@ export function LibraryModal({ live, catalog, onOp, onEditScene, onClose }: Prop
               <span>{shown.name}</span>
             </span>
           ) : (
-            "パッチと曲"
+            t("library.title")
           )
         }
       >
@@ -452,11 +476,11 @@ export function LibraryModal({ live, catalog, onOp, onEditScene, onClose }: Prop
             list={
               <div className="library-scroll nui-scroll">
                 <Segmented
-                  label="一覧の切り替え"
+                  label={t("library.tabsAriaLabel")}
                   value={tab}
                   options={[
-                    { value: "songs", label: "曲" },
-                    { value: "patches", label: "パッチ" },
+                    { value: "songs", label: t("library.songsTabLabel") },
+                    { value: "patches", label: t("library.patchesTabLabel") },
                   ]}
                   onChange={setTab}
                 />
@@ -485,7 +509,7 @@ export function LibraryModal({ live, catalog, onOp, onEditScene, onClose }: Prop
                       onCopy={() =>
                         create("patches", {
                           op: "patch_add",
-                          name: `${patch.name} のコピー`,
+                          name: t("library.patch.copyNameText", { name: patch.name }),
                           from: patch.id,
                         })
                       }
@@ -508,7 +532,7 @@ export function LibraryModal({ live, catalog, onOp, onEditScene, onClose }: Prop
         footer={
           <>
             <Button variant="secondary" onClick={() => setConfirm(null)}>
-              キャンセル
+              {t("common.action.cancel")}
             </Button>
             <Button
               variant={confirm?.back ? "danger" : "primary"}

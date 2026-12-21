@@ -1,5 +1,6 @@
 // WAV の再生位置。押すか、左右にドラッグして動かす。指を離した位置へ移る。
 import { useEffect, useRef, useState } from "react";
+import { useT } from "./i18n/t";
 
 interface Props {
   /** 再生位置（秒） */
@@ -14,6 +15,7 @@ const HOLD_MS = 300;
 const KEY_STEP_SEC = 1;
 
 export function SeekBar({ position, duration, onSeek }: Props) {
+  const t = useT();
   const [held, setHeld] = useState<number | null>(null);
   const dragging = useRef(false);
   const timer = useRef<number | undefined>(undefined);
@@ -38,11 +40,11 @@ export function SeekBar({ position, duration, onSeek }: Props) {
       className="seek-bar"
       role="slider"
       tabIndex={0}
-      aria-label="再生位置"
+      aria-label={t("seekBar.ariaLabel")}
       aria-valuemin={0}
       aria-valuemax={Number(duration.toFixed(1))}
       aria-valuenow={Number(pos.toFixed(1))}
-      aria-valuetext={`${pos.toFixed(1)} 秒`}
+      aria-valuetext={t("seekBar.valueText", { seconds: pos.toFixed(1) })}
       onPointerDown={(e) => {
         if (!e.isPrimary || e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);

@@ -6,7 +6,9 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 
 use super::compile::{edges, reaches};
-use super::library::{COLORS, LIBRARY_VERSION, Library, Position, Scene, Setlist, scene_node};
+use super::library::{
+    Action, COLORS, LIBRARY_VERSION, Library, Position, Scene, Setlist, scene_node,
+};
 use super::model::{BROWSER, Cable, GraphFile, INPUT, NodeDesc, OUTPUT, SWITCHER, WAV};
 use super::ports::{in_port, out_port, parse_channel, port_value};
 use crate::assets::wav::Sample;
@@ -211,6 +213,14 @@ pub(super) fn normalize_library(
                 s.nodes.insert(n.id.clone(), v);
             }
         }
+        // 無い機材・シーンを指す割り当ては外す（複製のときに id を付け直せない）
+        let nodes: HashSet<String> = p.nodes.iter().map(|n| n.id.clone()).collect();
+        let scenes: HashSet<String> = p.scenes.iter().map(|s| s.id.clone()).collect();
+        p.drop_assigns(|a| match a {
+            Action::Scene { scene } => !scenes.contains(scene),
+            Action::Node { node, .. } => !nodes.contains(node),
+            _ => false,
+        });
     }
 
     let known: HashSet<(String, String)> = lib

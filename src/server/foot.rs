@@ -116,3 +116,161 @@ pub(super) fn send_live(app: &App) {
         || json!({"t": "live", "live": live_json(app), "graph": app.shared.graph.view()}),
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::{Arc, mpsc};
+    use std::time::{Duration, Instant};
+
+    use serde_json::{Value, json};
+
+    use super::run;
+    use crate::assets::wav::Sample;
+    use crate::control::foot::Msg;
+    use crate::control::library::{Trigger, TriggerKind};
+    use crate::control::{GraphStore, LiveOp, demo};
+    use crate::midi::Input;
+    use crate::nodes::Resources;
+    use crate::realtime::MAX_BLOCK;
+    use crate::server::App;
+    use crate::server::tests::test_app_with;
+
+    /// 見本（夜明けの道の 1 番目）で始める
+    fn app() -> Arc<App> {
+        let res = Arc::new(Resources {
+            nams: vec![],
+            irs: vec![],
+        });
+        let samples = ["riff1", "riff3"]
+            .iter()
+            .map(|name| {
+                Arc::new(Sample {
+                    name: name.to_string(),
+                    path: PathBuf::from(name),
+                    frames: vec![0.0; 4800],
+                    source_rate: 48000,
+                    source_channels: 1,
+                })
+            })
+            .collect();
+        let graph =
+            GraphStore::load_or(None, res, Arc::new(samples), MAX_BLOCK, demo::library()).unwrap();
+        Arc::new(test_app_with(graph))
+    }
+
+    fn op(app: &App, v: Value) {
+        app.shared
+            .graph
+            .live_op(serde_json::from_value::<LiveOp>(v).unwrap())
+            .unwrap();
+    }
+
+    fn cc(number: u8, value: u8, at: Instant) -> Input {
+        Input::Message {
+            source: 1,
+            msg: Msg {
+                trigger: Trigger {
+                    kind: TriggerKind::Cc,
+                    number,
+                },
+                value,
+            },
+            at,
+        }
+    }
+
+    /// 受け取りのスレッドを回し、届いた順に処理させる。終わったら（送り手を閉じたら）戻る
+    fn play(app: &Arc<App>, inputs: impl FnOnce(&mpsc::Sender<Input>)) {
+        let (tx, rx) = mpsc::channel();
+        let worker = {
+            let app = app.clone();
+            std::thread::spawn(move || run(&app, &rx))
+        };
+        inputs(&tx);
+        drop(tx);
+        worker.join().unwrap();
+    }
+
+    fn place(app: &App) -> (Value, Value) {
+        let pos = app.shared.graph.live_view()["position"].clone();
+        (pos["song"].clone(), pos["step"].clone())
+    }
+
+    #[test]
+    fn holding_a_switch_turns_its_short_press_into_the_long_one() {
+        let app = app();
+        play(&app, |tx| {
+            tx.send(cc(21, 127, Instant::now())).unwrap();
+            // 離した信号が来ないまま 0.5 秒過ぎたら、待っている間に長押しにする
+            std::thread::sleep(Duration::from_millis(800));
+            tx.send(cc(21, 0, Instant::now())).unwrap();
+        });
+        assert_eq!(place(&app), (json!("g34"), json!(0)));
+    }
+
+    #[test]
+    fn a_release_judged_by_its_arrival_time_is_not_a_long_press() {
+        let app = app();
+        // 処理が遅れて、0.5 秒を過ぎてから届いた分を読んでも、離した時刻で比べる
+        let t0 = Instant::now().checked_sub(Duration::from_secs(5)).unwrap();
+        play(&app, |tx| {
+            tx.send(cc(21, 127, t0)).unwrap();
+            tx.send(cc(21, 0, t0 + Duration::from_millis(300))).unwrap();
+        });
+        assert_eq!(place(&app), (json!("g33"), json!(1)));
+    }
+
+    #[test]
+    fn a_long_press_with_nothing_assigned_keeps_the_short_press() {
+        let app = app();
+        op(
+            &app,
+            json!({"op": "switch_assign", "id": "w2", "press": "long", "action": {"do": "none"}}),
+        );
+        let t0 = Instant::now().checked_sub(Duration::from_secs(5)).unwrap();
+        play(&app, |tx| {
+            tx.send(cc(21, 127, t0)).unwrap();
+            tx.send(cc(21, 0, t0 + Duration::from_millis(900))).unwrap();
+        });
+        assert_eq!(place(&app), (json!("g33"), json!(1)));
+    }
+
+    #[test]
+    fn learning_adds_the_switch_and_notices_that_it_sends_releases() {
+        let app = app();
+        op(&app, json!({"op": "learn", "on": true}));
+        let t0 = Instant::now().checked_sub(Duration::from_secs(5)).unwrap();
+        play(&app, |tx| {
+            tx.send(cc(30, 127, t0)).unwrap();
+            tx.send(cc(30, 0, t0 + Duration::from_millis(100))).unwrap();
+        });
+        let live = app.shared.graph.live_view();
+        let added = live["switches"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!(
+            (&added["trigger"], &added["releases"], &live["learning"]),
+            (
+                &json!({"kind": "cc", "number": 30}),
+                &json!(true),
+                &json!(false)
+            )
+        );
+        // 覚えるための踏みでは、位置を動かさない
+        assert_eq!(place(&app), (json!("g33"), json!(0)));
+    }
+
+    #[test]
+    fn stepping_on_a_known_switch_while_learning_does_nothing() {
+        let app = app();
+        op(&app, json!({"op": "learn", "on": true}));
+        let before = app.shared.graph.live_view()["switches"].clone();
+        let t0 = Instant::now().checked_sub(Duration::from_secs(5)).unwrap();
+        play(&app, |tx| {
+            tx.send(cc(21, 127, t0)).unwrap();
+            tx.send(cc(21, 0, t0 + Duration::from_millis(900))).unwrap();
+        });
+        assert_eq!(app.shared.graph.live_view()["switches"], before);
+        // 短押しも長押しも効かせない
+        assert_eq!(place(&app), (json!("g33"), json!(0)));
+    }
+}

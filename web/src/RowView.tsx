@@ -3,6 +3,7 @@ import { Lock, LockOpen, Plus } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Catalog, Graph, GraphNode, Live, LiveOp, Product } from "./api";
 import { previewRawSize } from "./GearBrowser";
+import { useT } from "./i18n/t";
 import { gearName, patchOf, sceneColorClass, songOf, stepsOf, currentScene } from "./live";
 import { PedalTile, type PedalNodeData } from "./PedalNode";
 import { CAPTION_H, layoutRow, TILE_H, type RowTile } from "./rowLayout";
@@ -49,6 +50,7 @@ function Tile({
   name: string;
   onPower: (node: GraphNode) => void;
 }) {
+  const t = useT();
   const { node } = tile;
   const raw = rawSize(data.product);
   const fit = Math.min(tile.w / raw.w, TILE_H / raw.h, 1) * scale;
@@ -76,7 +78,7 @@ function Tile({
           )}
         </div>
       </div>
-      <div className="row-tile-name">{tile.loose ? `${name}（未接続）` : name}</div>
+      <div className="row-tile-name">{tile.loose ? t("rowView.looseNameText", { name }) : name}</div>
     </div>
   );
 }
@@ -108,6 +110,7 @@ function SceneButton({
   onSelect: () => void;
   onEdit: () => void;
 }) {
+  const t = useT();
   const longPress = useLongPress(onEdit);
   return (
     <div className="scene-slot" data-current={current} {...longPress}>
@@ -117,7 +120,7 @@ function SceneButton({
         aria-current={current ? "step" : undefined}
         onClick={onSelect}
       >
-        <span className="scene-button-mark">{current ? "今" : next ? "次" : "\u00a0"}</span>
+        <span className="scene-button-mark">{current ? t("rowView.currentText") : next ? t("rowView.nextText") : "\u00a0"}</span>
         <span className="scene-button-name">{name}</span>
       </button>
     </div>
@@ -125,6 +128,7 @@ function SceneButton({
 }
 
 function LockButton({ locked, onLock }: { locked: boolean; onLock: (v: boolean) => void }) {
+  const t = useT();
   const [holding, setHolding] = useState(false);
   const timer = useRef<number | null>(null);
   const release = () => {
@@ -136,7 +140,7 @@ function LockButton({ locked, onLock }: { locked: boolean; onLock: (v: boolean) 
   if (!locked) {
     return (
       <IconButton
-        label="画面を固定する"
+        label={t("rowView.lockAriaLabel")}
         icon={<LockOpen size={20} aria-hidden="true" />}
         onClick={() => onLock(true)}
       />
@@ -168,7 +172,7 @@ function LockButton({ locked, onLock }: { locked: boolean; onLock: (v: boolean) 
       onBlur={release}
     >
       <Lock size={18} aria-hidden="true" />
-      長押しで解除
+      {t("rowView.unlockLabel")}
     </button>
   );
 }
@@ -190,6 +194,7 @@ export function RowView({
   onOp,
   onEditScene,
 }: Props) {
+  const t = useT();
   const reducedMotion = usePrefersReducedMotion();
   const areaRef = useRef<HTMLDivElement | null>(null);
   const stepsRef = useRef<HTMLDivElement | null>(null);
@@ -228,7 +233,7 @@ export function RowView({
   }, [patch, step, sceneId, song?.id, steps.length, reducedMotion]);
 
   return (
-    <section className={`row-view ${locked ? "is-locked" : ""}`} aria-label="一列">
+    <section className={`row-view ${locked ? "is-locked" : ""}`} aria-label={t("rowView.ariaLabel")}>
       <div className="row-head">
         <div className="row-head-text">
           <div className="row-head-song">
@@ -240,7 +245,11 @@ export function RowView({
             <span className="row-head-scene-name">{scene?.name}</span>
           </div>
           <div className="row-head-next">
-            {song ? (nextSong ? `次の曲: ${nextSong.name}` : "最後の曲") : ""}
+            {song
+              ? nextSong
+                ? t("rowView.nextSongText", { name: nextSong.name })
+                : t("rowView.lastSongText")
+              : ""}
           </div>
         </div>
         <span className={`row-boost ${live.boost ? "on" : ""}`} aria-hidden={!live.boost}>
@@ -268,19 +277,19 @@ export function RowView({
               <path key={w.id} d={wirePath(w.points)} />
             ))}
           </svg>
-          {layout.tiles.map((t) => (
+          {layout.tiles.map((tile) => (
             <Tile
-              key={t.node.id}
-              tile={t}
+              key={tile.node.id}
+              tile={tile}
               scale={scale}
-              data={makeData(t.node)}
-              selected={t.node.id === selectedNodeId}
+              data={makeData(tile.node)}
+              selected={tile.node.id === selectedNodeId}
               name={
-                t.node.kind === "input"
-                  ? "入力"
-                  : t.node.kind === "output"
-                    ? "出力"
-                    : gearName(catalog, t.node.kind)
+                tile.node.kind === "input"
+                  ? t("rowView.inputText")
+                  : tile.node.kind === "output"
+                    ? t("rowView.outputText")
+                    : gearName(catalog, tile.node.kind)
               }
               onPower={onPower}
             />
@@ -293,7 +302,7 @@ export function RowView({
         ref={stepsRef}
         inert={locked}
         role="group"
-        aria-label={inFlow ? "流れ" : "シーン"}
+        aria-label={inFlow ? t("rowView.flowAriaLabel") : t("rowView.scenesAriaLabel")}
       >
         {steps.map((s, i) => (
           <SceneButton
@@ -312,7 +321,7 @@ export function RowView({
           <button
             type="button"
             className="scene-button is-add nui-pressable"
-            aria-label="シーンを追加"
+            aria-label={t("rowView.addSceneAriaLabel")}
             onClick={() => onOp({ op: "scene_add", patch: live.position.patch })}
           >
             <Plus size={22} aria-hidden="true" />

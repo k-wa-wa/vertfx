@@ -80,7 +80,9 @@ pub(super) fn apply_command(app: &App, cmd: Command) -> Result<()> {
         Command::Seek { id, pos } => sh.graph.seek(&id, pos)?,
         Command::SetBufferSize { size } => {
             if size > MAX_BUFFER_SIZE {
-                anyhow::bail!("バッファサイズは 0〜{MAX_BUFFER_SIZE}（{size} を選んだ）");
+                anyhow::bail!(
+                    "バッファサイズは 0〜{MAX_BUFFER_SIZE} の範囲で指定してください（指定値: {size}）"
+                );
             }
             let size = sh.graph.set_buffer_size(size);
             let r = app.audio.set_buffer_size(size);
@@ -106,11 +108,14 @@ fn check_port(app: &App, id: &str, port: &str) -> Result<()> {
     let d = devices
         .iter()
         .find(|d| d.id == dev)
-        .ok_or_else(|| anyhow::anyhow!("知らないインターフェース: {dev}"))?;
+        .ok_or_else(|| anyhow::anyhow!("インターフェースが見つかりません: {dev}"))?;
     let is_input = app.shared.graph.kind_of(id).as_deref() == Some(INPUT);
     let max = if is_input { d.inputs } else { d.outputs };
     if ch == 0 || ch > max {
-        anyhow::bail!("{} のチャンネルは 1〜{max}（{ch} を選んだ）", d.label);
+        anyhow::bail!(
+            "{} のチャンネルは 1〜{max} の範囲で指定してください（指定値: {ch}）",
+            d.label
+        );
     }
     Ok(())
 }

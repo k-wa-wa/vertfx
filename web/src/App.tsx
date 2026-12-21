@@ -42,6 +42,8 @@ import {
   type CableSample,
 } from "./cableGeometry";
 import { GearBrowser } from "./GearBrowser";
+import { I18nProvider } from "./i18n/I18nProvider";
+import { useT } from "./i18n/t";
 import { InspectorPanel } from "./InspectorPanel";
 import { ModifyModal } from "./ModifyModal";
 import { DemoPedals } from "./DemoPedals";
@@ -160,6 +162,7 @@ export function FlowWorkspace({
   onListenOutput,
   onChangeBufferMs,
 }: WorkspaceProps) {
+  const t = useT();
   const reducedMotion = usePrefersReducedMotion();
   const reactFlow = useReactFlow<PedalFlowNode, CableFlowEdge>();
   const toast = useToast();
@@ -365,7 +368,7 @@ export function FlowWorkspace({
   const toggleSound = () => {
     const out = listeningOutId ?? graph.nodes.find((n) => n.kind === "output" && n.port === "browser")?.id;
     if (!out) {
-      toast("このパッチにブラウザの出力が無い", "warn");
+      toast(t("app.live.noBrowserOutputToast"), "warn");
       return;
     }
     if (!listeningOutId) {
@@ -912,13 +915,13 @@ export function FlowWorkspace({
 
         {clickStartHandle && (
           <div className="tap-connect-hint" role="status">
-            <span>つなぐ先の端子をタップ（同じ端子・空白で取消）</span>
+            <span>{t("app.tapConnect.hintText")}</span>
             <button
               type="button"
               className="tap-connect-cancel"
               onClick={() => updateConnectionClickStart(null)}
             >
-              取消
+              {t("app.tapConnect.cancelLabel")}
             </button>
           </div>
         )}
@@ -926,7 +929,7 @@ export function FlowWorkspace({
         <button
           type="button"
           className="placement-button"
-          aria-label="配置モード"
+          aria-label={t("app.controls.placementAriaLabel")}
           aria-pressed={placing}
           onClick={() => {
             setSelectedNodeId(null);
@@ -942,8 +945,8 @@ export function FlowWorkspace({
           onClick={() =>
             void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: reducedMotion ? 0 : 250 })
           }
-          aria-label="全体を表示"
-          title="全体を表示"
+          aria-label={t("app.controls.fitViewAriaLabel")}
+          title={t("app.controls.fitViewAriaLabel")}
         >
           <svg
             viewBox="0 0 24 24"
@@ -980,7 +983,7 @@ export function FlowWorkspace({
             setPendingDropLink(null);
             setBrowserOpen(true);
           }}
-          aria-label="機材を追加"
+          aria-label={t("app.controls.addGearAriaLabel")}
         >
           ＋
         </button>
@@ -1038,7 +1041,7 @@ export function FlowWorkspace({
               }
               onSpreadScene={(id) => {
                 sendLive({ op: "scene_spread", node: id });
-                toast("全シーンに反映した");
+                toast(t("app.live.spreadToast"));
               }}
             />
           )}
@@ -1138,6 +1141,7 @@ export function FlowWorkspace({
 }
 
 function AppContent() {
+  const t = useT();
   const toast = useToast();
   const isKiosk = useMemo(
     () => new URLSearchParams(window.location.search).has("kiosk") && window.parent !== window,
@@ -1378,10 +1382,10 @@ function AppContent() {
         conn.current?.listen(true, outId);
         setListeningOutId(outId);
       } catch (e) {
-        showError(`音を出せない: ${e}`);
+        showError(t("app.audio.playErrorToast", { error: String(e) }));
       }
     },
-    [bufferMs, showError],
+    [bufferMs, showError, t],
   );
 
   const stopListen = useCallback(async () => {
@@ -1436,7 +1440,7 @@ function AppContent() {
         {!state || !graph || !live ? (
           <LoadingState
             fill
-            message={connected ? "読み込み中…" : "サーバーに接続しています…"}
+            message={t(connected ? "app.loading.loadingText" : "app.loading.connectingText")}
           />
         ) : (
           <ReactFlowProvider>
@@ -1471,10 +1475,12 @@ function AppContent() {
 
 export default function App() {
   return (
-    <NuageUIProvider>
-      <ToastProvider duration={5000}>
-        <AppContent />
-      </ToastProvider>
-    </NuageUIProvider>
+    <I18nProvider>
+      <NuageUIProvider>
+        <ToastProvider duration={5000}>
+          <AppContent />
+        </ToastProvider>
+      </NuageUIProvider>
+    </I18nProvider>
   );
 }

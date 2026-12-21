@@ -159,7 +159,7 @@ pub(crate) fn consume_ota_request(cfg: &SystemConfig) -> Result<Option<UpdateReq
                     state: UpdatePhaseState::Failed,
                     stage: Some("validate".to_string()),
                     message: None,
-                    error: Some("更新要求 JSON の解析に失敗した".to_string()),
+                    error: Some("更新データの読み込みに失敗しました".to_string()),
                     target_commit: None,
                     target_channel: None,
                 },
@@ -170,20 +170,23 @@ pub(crate) fn consume_ota_request(cfg: &SystemConfig) -> Result<Option<UpdateReq
     };
 
     if !is_valid_commit(&req.commit) || !is_valid_system_store_path(&req.toplevel) {
-        let msg = "更新要求の commit または toplevel の形式が不正である";
         let _ = write_update_status(
             cfg,
             &UpdateStatus {
                 state: UpdatePhaseState::Failed,
                 stage: Some("validate".to_string()),
                 message: None,
-                error: Some(msg.to_string()),
+                error: Some("更新データの形式が正しくありません".to_string()),
                 target_commit: Some(req.commit.clone()),
                 target_channel: Some(req.channel.clone()),
             },
         );
         let _ = fs::remove_file(&req_path);
-        bail!("{msg}");
+        bail!(
+            "更新要求の commit ({}) または toplevel ({}) の形式が不正である",
+            req.commit,
+            req.toplevel
+        );
     }
 
     // 状態ファイルを先に書き出してから要求ファイルを消すことで、監視側の状態が一瞬でも idle に戻らないようにする
@@ -192,7 +195,7 @@ pub(crate) fn consume_ota_request(cfg: &SystemConfig) -> Result<Option<UpdateReq
         &UpdateStatus {
             state: UpdatePhaseState::Running,
             stage: Some("checking_boot".to_string()),
-            message: Some("起動区画（/boot/firmware）を確認している...".to_string()),
+            message: Some("更新前の確認をしています…".to_string()),
             error: None,
             target_commit: Some(req.commit.clone()),
             target_channel: Some(req.channel.clone()),
@@ -242,12 +245,12 @@ pub fn run_ota_apply(cfg: &SystemConfig) -> Result<()> {
     set_status(
         UpdatePhaseState::Running,
         "downloading",
-        Some("キャッシュから新しい OS をダウンロードしている..."),
+        Some("新しいバージョンをダウンロードしています…"),
         None,
     );
     if let Err(e) = fetch_and_verify_toplevel(cfg, &req.toplevel) {
-        let msg = format!("OS の取得に失敗した: {e:#}");
-        tracing::error!("{msg}");
+        tracing::error!("OS の取得に失敗した: {e:#}");
+        let msg = format!("新しいバージョンを取得できませんでした: {e:#}");
         set_status(UpdatePhaseState::Failed, "downloading", None, Some(&msg));
         return Err(e);
     }
@@ -255,12 +258,12 @@ pub fn run_ota_apply(cfg: &SystemConfig) -> Result<()> {
     set_status(
         UpdatePhaseState::Running,
         "switching",
-        Some("新しい世代を起動設定へ反映している..."),
+        Some("新しいバージョンを適用しています…"),
         None,
     );
     if let Err(e) = activate_boot_generation(&req.toplevel, &previous_system, previous_gen) {
-        let msg = format!("起動世代の切り替えに失敗した: {e:#}");
-        tracing::error!("{msg}");
+        tracing::error!("起動世代の切り替えに失敗した: {e:#}");
+        let msg = format!("新しいバージョンの適用に失敗しました: {e:#}");
         set_status(UpdatePhaseState::Failed, "switching", None, Some(&msg));
         return Err(e);
     }
@@ -280,7 +283,8 @@ pub fn run_ota_apply(cfg: &SystemConfig) -> Result<()> {
         &serde_json::to_vec_pretty(&pending)?,
         0o600,
     ) {
-        let msg = format!("ロールバック情報の保存に失敗した: {e:#}");
+        tracing::error!("ロールバック情報の保存に失敗した: {e:#}");
+        let msg = format!("更新の記録を保存できませんでした: {e:#}");
         set_status(UpdatePhaseState::Failed, "switching", None, Some(&msg));
         return Err(e);
     }
@@ -291,7 +295,7 @@ pub fn run_ota_apply(cfg: &SystemConfig) -> Result<()> {
     set_status(
         UpdatePhaseState::Rebooting,
         "rebooting",
-        Some("更新を反映するため再起動している..."),
+        Some("更新を反映するため再起動しています…"),
         None,
     );
     run_sync();
@@ -414,7 +418,7 @@ pub fn run_ota_boot_guard(cfg: &SystemConfig) -> Result<()> {
         from_channel: pending.target_channel,
         to_commit: pending.previous_commit,
         reason: format!(
-            "更新後の起動で {} 秒以内に vertfx の HTTP が応答しなかったため、前の世代へ戻した",
+            "更新後の起動で {} 秒以内に本体が応答しませんでした。",
             timeout.as_secs()
         ),
         at: unix_now(),
@@ -498,12 +502,14 @@ pub fn verify_firmware_mount(firmware_path: &Path) -> Result<()> {
     // まず /proc/mounts と /etc/fstab（平文）だけで実体デバイスの有無を確かめる
     if !proc_mounts_has_vfat(&target) {
         let Some(src) = fstab_source_for(&target) else {
-            bail!("{target}（FAT 区画）がマウントされていないため更新できない");
+            bail!(
+                "更新に必要な領域を準備できないため更新できません（{target} がマウントされていません）"
+            );
         };
         if let Some(dev_path) = resolve_fstab_device(&src)
             && !dev_path.exists()
         {
-            bail!("{target}（FAT 区画: {src}）が見つからないため更新できない");
+            bail!("更新に必要な領域が見つからないため更新できません（{target}: {src}）");
         }
     }
 
@@ -515,10 +521,10 @@ pub fn verify_firmware_mount(firmware_path: &Path) -> Result<()> {
         .arg(firmware_path)
         .args(["-o", "FSTYPE"])
         .output()
-        .context("findmnt の実行に失敗した")?;
+        .context("更新に必要な領域を確認できませんでした（findmnt の実行に失敗しました）")?;
     if !out.status.success() {
         bail!(
-            "{}（FAT 区画）がマウントされていないため更新できない",
+            "更新に必要な領域を準備できないため更新できません（{} がマウントされていません）",
             firmware_path.display()
         );
     }
@@ -526,7 +532,7 @@ pub fn verify_firmware_mount(firmware_path: &Path) -> Result<()> {
     let has_vfat = fstypes.lines().any(|line| line.trim() == "vfat");
     if !has_vfat {
         bail!(
-            "{} のファイルシステムが vfat ではない（{}）ため更新できない",
+            "更新に必要な領域の形式が対応していないため更新できません（{}: {}）",
             firmware_path.display(),
             fstypes.trim()
         );
@@ -535,7 +541,7 @@ pub fn verify_firmware_mount(firmware_path: &Path) -> Result<()> {
     let probe = firmware_path.join(format!(".vertfx-ota-probe-{}", std::process::id()));
     fs::write(&probe, b"ok").with_context(|| {
         format!(
-            "{} に書き込めない（読み取り専用または権限不足）ため更新できない",
+            "更新に必要な領域に書き込めないため更新できません（{} が読み取り専用または権限不足です）",
             firmware_path.display()
         )
     })?;
@@ -554,7 +560,7 @@ fn fetch_and_verify_toplevel(cfg: &SystemConfig, toplevel: &str) -> Result<()> {
     }
     let out = cmd
         .output()
-        .context("nix-store --realise の起動に失敗した")?;
+        .context("nix-store --realise を起動できませんでした")?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         bail!("{}", stderr.trim());
@@ -573,16 +579,16 @@ fn fetch_and_verify_toplevel(cfg: &SystemConfig, toplevel: &str) -> Result<()> {
                 toplevel,
             ])
             .output()
-            .context("nix store verify の起動に失敗した")?;
+            .context("nix store verify を起動できませんでした")?;
         if !verify_out.status.success() {
             let stderr = String::from_utf8_lossy(&verify_out.stderr);
-            bail!("署名の検証に失敗した: {}", stderr.trim());
+            bail!("署名の検証に失敗しました: {}", stderr.trim());
         }
     }
 
     let switch_bin = Path::new(toplevel).join("bin/switch-to-configuration");
     if !switch_bin.exists() {
-        bail!("{toplevel} に switch-to-configuration が無い");
+        bail!("{toplevel} に switch-to-configuration がありません");
     }
     Ok(())
 }
@@ -652,10 +658,10 @@ fn run_cmd(bin: &str, args: &[&str]) -> Result<()> {
     let out = Command::new(bin)
         .args(args)
         .output()
-        .with_context(|| format!("{bin} の起動に失敗した"))?;
+        .with_context(|| format!("{bin} を起動できませんでした"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
-        bail!("{bin} {} が失敗した: {}", args.join(" "), stderr.trim());
+        bail!("{bin} {} が失敗しました: {}", args.join(" "), stderr.trim());
     }
     Ok(())
 }
@@ -664,11 +670,11 @@ fn run_cmd_path(bin: &Path, args: &[&str]) -> Result<()> {
     let out = Command::new(bin)
         .args(args)
         .output()
-        .with_context(|| format!("{} の起動に失敗した", bin.display()))?;
+        .with_context(|| format!("{} を起動できませんでした", bin.display()))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         bail!(
-            "{} {} が失敗した: {}",
+            "{} {} が失敗しました: {}",
             bin.display(),
             args.join(" "),
             stderr.trim()

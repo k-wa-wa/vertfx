@@ -58,7 +58,8 @@
 
 動き:
 
-- シーンを選んでいる間のつまみ・ON / OFF の変更は、今のシーンだけに入る。面板の「全シーンに反映」（`scene_spread`）で、その機材の今の値を全シーンへ写す。
+- シーンを選んでいる間のつまみ・ON / OFF の変更は、今のシーンだけに入る。面板の「つまみを全シーンに反映」（`scene_spread`）で、その機材の今のつまみを全シーンへ写す。
+  ON / OFF とスイッチャーのループ（`display: "switch"` のつまみ）はシーンの組み立てそのものなので写さない。
 - 機材を足すと全シーンに同じ初期値で入り、消すと全シーンから消える。シーンを足すと、今のシーンの複製になる。
 - 同じパッチの中のシーンの切り替えは、つまみと ON / OFF の原子変数を書き換えるだけで行う（既存の 10ms のクロスフェードで混ざる。配線は組み直さない）。
 - 別のパッチへの切り替えは、新しい部品を先に作ってから、配線の変更と同じ短い絞り（約 10ms）で差し替える。部品を作っている間も前のパッチは鳴り続ける。
@@ -241,9 +242,9 @@ Live:
 | `patch_rename` / `patch_remove` | `id`、`name` / `with_songs`（曲で使っているパッチは、true のときだけ曲ごと消す。最後のパッチは消せない） |
 | `scene_add` | `patch`。今のシーン（他のパッチなら最後のシーン）の複製を足す |
 | `scene_update` / `scene_move` / `scene_remove` | `id`、`name?`・`color?` / `to` / —（最後のシーンは消せない。流れからも外す） |
-| `scene_spread` | `node`。機材の今の値を、今のパッチの全シーンに写す |
+| `scene_spread` | `node`。機材の今のつまみ（ON / OFF と `switch` のつまみを除く）を、今のパッチの全シーンに写す |
 | `song_add` / `song_update` / `song_move` / `song_remove` | `name`・`patch` / `id`・`name?`・`patch?`（パッチを替えると流れはそのパッチのシーンを順に並べたもの） / `id`・`to` / `id` |
-| `flow_add` / `flow_move` / `flow_remove` | `song`、`scene` / `from`・`to` / `at` |
+| `flow_add` / `flow_move` / `flow_remove` | `song`、`scene` / `from`・`to` / `at`（今いる項目を外すと、詰めた後のその場所のシーンへ移る） |
 | `switch_assign` | `id`、`press`（`short` / `long`）、`action?`、`patch?`。`patch` があればそのパッチだけの上書きで、`action` を省くと共通に戻す |
 | `switch_remove` | `id` |
 | `learn` | `on`。次に踏まれた番号をスイッチとして覚える（30 秒で諦める） |
@@ -294,15 +295,15 @@ Live:
 
 切り替え要求の応答は受付を表す。画面は `GET /api/wifi` で結果を追う。
 
-- `switching_to` はクライアント接続の処理中だけ対象 SSID、それ以外は `null` である。成功時は `mode: "client"` と `active_ssid`、失敗時は `last_error` の `ssid`・`reason`・`at` を確認する。AP 復帰前に `mode: "disconnected"` を受け取っても、失敗理由と接続先の一覧を表示し続ける。
+- `switching_to` はクライアント接続の処理中だけ対象 SSID、それ以外は `null` である。成功時は `mode: "client"` と `active_ssid`、失敗時は `last_error` の `ssid`・`reason`・`at`・`kind`（`"client"` または `"ap"`、省略時は `"client"`）を確認する。AP 復帰前に `mode: "disconnected"` を受け取っても、失敗理由と接続先の一覧を表示し続ける。
 - AP 起動後は `mode: "ap"` となる。`ap_ssid` と `ap_passphrase`（公開の設定用パスフレーズ）を使い、Web 側で接続用 QR を生成する。AP 以外では両方とも `null` である。クライアントのパスワードは返さない。
-- `manual_ap` は手動指定（`/run/vertfx-wifi/manual-ap`）の有無を示す。起動待ちや無線を利用できない間も指定を取り消せる。クライアントへの切り替え中は監視を休止し、成功時に手動指定を解除する。失敗時は指定を残して AP を再開する。AP 自体の起動失敗は接続失敗と別に記録する。未接続なら 30 秒後に再試行し、Wi-Fi に戻れたら失敗理由を残して手動指定を解除する。待機と自動解除は失敗した依頼だけに適用する。`POST /api/wifi/ap` を再度受け付けたら次の監視で起動を試みる。画面は `manual_ap: false` でも起動待ちを終える。両方が失敗した場合は接続先の `last_error.reason` に両方の理由を表示し、AP 起動後は接続失敗の理由だけを残す。
+- `manual_ap` は手動指定（`/run/vertfx-wifi/manual-ap`）の有無を示す。起動待ちや無線を利用できない間も指定を取り消せる。クライアントへの切り替え中は監視を休止し、成功時に手動指定を解除する。失敗時は指定を残して AP を再開する。AP 自体の起動失敗は接続失敗と別に記録する。未接続なら 30 秒後に再試行し、Wi-Fi に戻れたら失敗理由を残して手動指定を解除する。待機と自動解除は失敗した依頼だけに適用する。`POST /api/wifi/ap` を再度受け付けたら次の監視で起動を試みる。画面は `manual_ap: false` でも起動待ちを終える。AP の起動失敗だけがあるときは `kind: "ap"`・`reason` に原因詳細だけを返し、画面は「AP を起動できませんでした」を見出しにする。両方が失敗した場合は `kind: "client"` として接続先の `last_error.reason` に「AP を起動できませんでした: …」を連結して表示し、AP 起動後は接続失敗の理由だけを残す。
 
 AP 動作中（`/run/vertfx-wifi/ap-active` が存在するとき）および各 OS の captive portal 判定パス（`/hotspot-detect.html`, `/generate_204` 等）へのリクエストは、`http://192.168.4.1:8787/?wifi=1` へ `302 Found`（`Cache-Control: no-store`）で転送し、画面は設定画面の「Wi-Fi」を最初から開く。
 
 ## システム更新・開発者設定・電源制御（HTTP API・WebSocket 通知）
 
-設定画面の「開発者設定」「ソフトウェア・アップデート」「電源を切る」から `src/system/` 経由で、開発者設定・SSH 制御・OS（toplevel）更新・ロールバック確認・電源オフを行う。設定は `/var/lib/vertfx/system-settings.json` 等に保存され、再起動後も残る。
+設定画面の「開発者設定」「ソフトウェア更新」「電源を切る」から `src/system/` 経由で、開発者設定・SSH 制御・OS（toplevel）更新・ロールバック確認・電源オフを行う。設定は `/var/lib/vertfx/system-settings.json` 等に保存され、再起動後も残る。
 
 | メソッド・パス | 役割 | 返すもの |
 | :-- | :-- | :-- |

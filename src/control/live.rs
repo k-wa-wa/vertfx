@@ -19,6 +19,7 @@ use super::library::{
 };
 use super::model::{BROWSER, INPUT, NodeDesc, OUTPUT, SWITCHER, WAV};
 use super::store::{GraphStore, Inner, Live, make_shared, send};
+use crate::nodes::Display;
 use crate::realtime::rig::{Cmd, Slot};
 
 /// 音量ブーストの量
@@ -179,14 +180,14 @@ impl GraphStore {
             LiveOp::GotoScene { scene } => {
                 let mut nav = self.inner().nav.clone();
                 if !self.inner().lib.goto_scene(&mut nav, &scene) {
-                    bail!("知らないシーン: {scene}");
+                    bail!("指定したシーンが見つかりません: {scene}");
                 }
                 self.go(nav)?;
             }
             LiveOp::GotoSong { song } => self.open_song(&song, 0)?,
             LiveOp::GotoStep { step } => {
                 let song = self.inner().nav.pos.song.clone();
-                let song = song.ok_or_else(|| anyhow!("曲を開いていない"))?;
+                let song = song.ok_or_else(|| anyhow!("曲を開いていません"))?;
                 self.open_song(&song, step)?;
             }
             LiveOp::CloseSong => {
@@ -204,6 +205,40 @@ impl GraphStore {
             LiveOp::PatchRemove { id, with_songs } => self.remove_patch(&id, with_songs)?,
             LiveOp::SceneRemove { id } => self.remove_scene(&id)?,
             LiveOp::SongUpdate { id, name, patch } => self.update_song(&id, name, patch)?,
+            LiveOp::FlowRemove { song, at } => {
+                let target = {
+                    let mut g = self.inner();
+                    let here = g.nav.pos.song.as_ref() == Some(&song) && g.nav.pos.step == at;
+                    edit(
+                        &mut g,
+                        LiveOp::FlowRemove {
+                            song: song.clone(),
+                            at,
+                        },
+                    )?;
+                    // 今いる項目を外したら、詰めた後のその場所のシーンへ移る（寄り道のまま残さない）
+                    here.then(|| g.lib.song_at(&song, g.nav.pos.step)).flatten()
+                };
+                if let Some(pos) = target {
+                    self.go(Nav::at(pos))?;
+                }
+            }
+            LiveOp::SceneSpread { node } => {
+                let mut g = self.inner();
+                let kind = g.patch().nodes.iter().find(|n| n.id == node);
+                let kind = kind.map(|n| n.kind.clone());
+                let kind = kind.ok_or_else(|| anyhow!("対象の機材が見つかりません: {node}"))?;
+                // ON / OFF（スイッチャーのループを含む）はシーンの組み立てそのものなので写さない
+                let knobs: Vec<&str> = self
+                    .res
+                    .params_of(&kind)
+                    .unwrap_or(&[])
+                    .iter()
+                    .filter(|s| s.display != Display::Switch)
+                    .map(|s| s.id)
+                    .collect();
+                g.patch_mut().spread_params(&node, &knobs);
+            }
             LiveOp::SongRemove { id } => {
                 let mut g = self.inner();
                 find(&mut g.lib.songs, |s| s.id == id, "曲")?;
@@ -237,7 +272,7 @@ impl GraphStore {
         let p = g
             .lib
             .patch(patch)
-            .ok_or_else(|| anyhow!("知らないパッチ: {patch}"))?;
+            .ok_or_else(|| anyhow!("指定したパッチが見つかりません: {patch}"))?;
         Ok(Nav::at(Position {
             patch: p.id.clone(),
             scene: p.scenes[0].id.clone(),
@@ -247,7 +282,8 @@ impl GraphStore {
 
     fn open_song(&self, song: &str, step: usize) -> Result<()> {
         let pos = self.inner().lib.song_at(song, step);
-        let pos = pos.ok_or_else(|| anyhow!("曲か、流れのその場所が無い: {song} の {step}"))?;
+        let pos =
+            pos.ok_or_else(|| anyhow!("曲か、流れのその場所が見つかりません: {song} の {step}"))?;
         self.go(Nav::at(pos))
     }
 
@@ -256,7 +292,7 @@ impl GraphStore {
         let same_patch = {
             let mut g = self.inner();
             if !g.lib.is_valid(&nav.pos) {
-                bail!("無い場所へは移れない");
+                bail!("存在しない場所へは移れません");
             }
             let same = g.nav.pos.patch == nav.pos.patch;
             if same {
@@ -370,7 +406,8 @@ impl GraphStore {
         let mut p = match from {
             Some(id) => {
                 let p = g.lib.patch(id);
-                p.ok_or_else(|| anyhow!("知らないパッチ: {id}"))?.clone()
+                p.ok_or_else(|| anyhow!("指定したパッチが見つかりません: {id}"))?
+                    .clone()
             }
             None => {
                 // 入出力の選び方は、今のパッチから引き継ぐ
@@ -402,9 +439,9 @@ impl GraphStore {
         let next = {
             let g = self.inner();
             let i = g.lib.patches.iter().position(|p| p.id == id);
-            let i = i.ok_or_else(|| anyhow!("知らないパッチ: {id}"))?;
+            let i = i.ok_or_else(|| anyhow!("指定したパッチが見つかりません: {id}"))?;
             if g.lib.patches.len() == 1 {
-                bail!("最後のパッチは消せない");
+                bail!("最後のパッチは削除できません");
             }
             let used: Vec<&str> = g
                 .lib
@@ -414,7 +451,7 @@ impl GraphStore {
                 .map(|s| s.name.as_str())
                 .collect();
             if !with_songs && !used.is_empty() {
-                bail!("曲で使っているパッチである: {}", used.join("、"));
+                bail!("曲で使っているパッチです: {}", used.join("、"));
             }
             (g.nav.pos.patch == id).then(|| {
                 let near = if i == 0 { 1 } else { i - 1 };
@@ -439,9 +476,9 @@ impl GraphStore {
         let move_to = {
             let mut g = self.inner();
             let p = g.lib.patch_of_scene(id);
-            let p = p.ok_or_else(|| anyhow!("知らないシーン: {id}"))?;
+            let p = p.ok_or_else(|| anyhow!("指定したシーンが見つかりません: {id}"))?;
             if p.scenes.len() == 1 {
-                bail!("最後のシーンは消せない");
+                bail!("最後のシーンは削除できません");
             }
             let i = p.scenes.iter().position(|s| s.id == id).expect("ある");
             let near = p.scenes[if i == 0 { 1 } else { i - 1 }].id.clone();
@@ -569,10 +606,10 @@ impl GraphStore {
     fn toggle_node(&self, id: &str, param: &str) -> Result<Undo> {
         let mut g = self.inner();
         let n = g.patch().nodes.iter().find(|n| n.id == id);
-        let n = n.ok_or_else(|| anyhow!("割り当てた機材が今のパッチに無い"))?;
+        let n = n.ok_or_else(|| anyhow!("割り当てた機材が今のパッチにありません"))?;
         if !param.is_empty() {
             let v = n.params.get(param).copied();
-            let v = v.ok_or_else(|| anyhow!("{} に {param} は無い", n.kind))?;
+            let v = v.ok_or_else(|| anyhow!("{} にパラメータ {param} がありません", n.kind))?;
             self.write_param(&mut g, id, param, if v >= 0.5 { 0.0 } else { 1.0 });
             return Ok(Undo::Param {
                 node: id.to_string(),
@@ -581,7 +618,7 @@ impl GraphStore {
             });
         }
         if n.kind == SWITCHER || (n.kind == OUTPUT && n.port == BROWSER) {
-            bail!("ON / OFF を持たない機材である");
+            bail!("この機材は ON / OFF を切り替えられません");
         }
         let bypass = n.bypass;
         set_power(&mut g, id, !bypass);
@@ -667,7 +704,7 @@ impl GraphStore {
                 return Learned::Idle;
             }
             if let Some(i) = g.lib.switches.iter().position(|w| w.trigger == trigger) {
-                return Learned::Known(format!("{trigger} はスイッチ {} に登録してある", i + 1));
+                return Learned::Known(format!("{trigger} はスイッチ {} に登録済みです", i + 1));
             }
             let id = g.lib.new_id("w");
             g.lib.switches.push(Switch {
@@ -754,28 +791,22 @@ fn edit(g: &mut Inner, op: LiveOp) -> Result<()> {
         LiveOp::SceneUpdate { id, name, color } => {
             let scenes = g.lib.patches.iter_mut().flat_map(|p| &mut p.scenes);
             let s = scenes.into_iter().find(|s| s.id == id);
-            let s = s.ok_or_else(|| anyhow!("知らないシーン: {id}"))?;
+            let s = s.ok_or_else(|| anyhow!("指定したシーンが見つかりません: {id}"))?;
             if let Some(name) = name {
                 s.name = clean_name(&name)?;
             }
             if let Some(color) = color {
                 if !COLORS.contains(&color.as_str()) {
-                    bail!("知らない色: {color}");
+                    bail!("対応していない色です: {color}");
                 }
                 s.color = color;
             }
         }
         LiveOp::SceneMove { id, to } => {
             let p = g.lib.patches.iter_mut().find(|p| p.scene(&id).is_some());
-            let p = p.ok_or_else(|| anyhow!("知らないシーン: {id}"))?;
+            let p = p.ok_or_else(|| anyhow!("指定したシーンが見つかりません: {id}"))?;
             let from = p.scenes.iter().position(|s| s.id == id).expect("ある");
             move_item(&mut p.scenes, from, to)?;
-        }
-        LiveOp::SceneSpread { node } => {
-            if !g.patch().nodes.iter().any(|n| n.id == node) {
-                bail!("知らないノード: {node}");
-            }
-            g.patch_mut().spread_node(&node);
         }
         LiveOp::SongAdd { name, patch } => {
             let name = clean_name(&name)?;
@@ -792,14 +823,18 @@ fn edit(g: &mut Inner, op: LiveOp) -> Result<()> {
         LiveOp::SongMove { id, to } => {
             let list = &mut g.lib.setlists[0].songs;
             let from = list.iter().position(|s| *s == id);
-            move_item(list, from.ok_or_else(|| anyhow!("知らない曲: {id}"))?, to)?;
+            move_item(
+                list,
+                from.ok_or_else(|| anyhow!("指定した曲が見つかりません: {id}"))?,
+                to,
+            )?;
             g.nav = Nav::at(g.nav.pos.clone());
         }
         LiveOp::FlowAdd { song, scene } => {
             let patch = g.lib.patch_of_scene(&scene).map(|p| p.id.clone());
             let s = find(&mut g.lib.songs, |s| s.id == song, "曲")?;
             if patch.as_ref() != Some(&s.patch) {
-                bail!("曲のパッチに無いシーン: {scene}");
+                bail!("曲のパッチに無いシーンです: {scene}");
             }
             s.flow.push(scene);
         }
@@ -822,7 +857,7 @@ fn edit(g: &mut Inner, op: LiveOp) -> Result<()> {
         LiveOp::FlowRemove { song, at } => {
             let s = find(&mut g.lib.songs, |s| s.id == song, "曲")?;
             if at >= s.flow.len() {
-                bail!("流れのその場所が無い: {at}");
+                bail!("流れのその場所が見つかりません: {at}");
             }
             s.flow.remove(at);
             let last = s.flow.len().saturating_sub(1);
@@ -846,7 +881,7 @@ fn edit(g: &mut Inner, op: LiveOp) -> Result<()> {
                 None => {
                     let action = action.unwrap_or_default();
                     if action.is_patch_only() {
-                        bail!("シーンと機材は、パッチごとの割り当てでだけ選べる");
+                        bail!("シーンと機材は、パッチごとの割り当てでだけ選べます");
                     }
                     match press {
                         Press::Short => w.short = action,
@@ -861,7 +896,7 @@ fn edit(g: &mut Inner, op: LiveOp) -> Result<()> {
                         _ => true,
                     };
                     if !known {
-                        bail!("このパッチに無いものは割り当てられない");
+                        bail!("このパッチに無いものは割り当てられません");
                     }
                     *p.assigns.entry(id).or_default().slot(press) = action;
                     p.drop_assigns(|_| false);
@@ -912,44 +947,55 @@ fn delay_param(kind: &str, beat: f64) -> Option<(&'static str, f64)> {
 
 fn all_scenes(g: &Inner, patch: &str) -> Result<Vec<String>> {
     let p = g.lib.patch(patch);
-    let p = p.ok_or_else(|| anyhow!("知らないパッチ: {patch}"))?;
+    let p = p.ok_or_else(|| anyhow!("指定したパッチが見つかりません: {patch}"))?;
     Ok(p.scenes.iter().map(|s| s.id.clone()).collect())
 }
 
-/// パッチの中の id を全部付け直す（どのパッチの id とも重ならないようにする）
+/// パッチの中の id を全部付け直す（どのパッチの id とも重ならないようにする）。
+/// 知らない id を指すもの（手で直したファイルなど）は、落とさずに捨てる
 fn renumber(p: &mut Patch, mut new_id: impl FnMut(&str) -> String) {
     p.id = new_id("p");
-    let mut ids: HashMap<String, String> = HashMap::new();
+    let mut nodes: HashMap<String, String> = HashMap::new();
     for n in &mut p.nodes {
         let id = new_id("n");
-        ids.insert(std::mem::replace(&mut n.id, id.clone()), id);
+        nodes.insert(std::mem::replace(&mut n.id, id.clone()), id);
     }
+    p.cables
+        .retain(|c| nodes.contains_key(&c.from) && nodes.contains_key(&c.to));
     for c in &mut p.cables {
         c.id = new_id("c");
-        c.from.clone_from(&ids[&c.from]);
-        c.to.clone_from(&ids[&c.to]);
+        c.from.clone_from(&nodes[&c.from]);
+        c.to.clone_from(&nodes[&c.to]);
     }
+    let mut scenes: HashMap<String, String> = HashMap::new();
     for s in &mut p.scenes {
         let id = new_id("s");
-        ids.insert(std::mem::replace(&mut s.id, id.clone()), id);
+        scenes.insert(std::mem::replace(&mut s.id, id.clone()), id);
         s.nodes = std::mem::take(&mut s.nodes)
             .into_iter()
-            .map(|(n, v)| (ids[&n].clone(), v))
+            .filter_map(|(n, v)| Some((nodes.get(&n)?.clone(), v)))
             .collect::<BTreeMap<_, _>>();
     }
     for a in p.assigns.values_mut() {
         for slot in [&mut a.short, &mut a.long] {
-            if let Some(Action::Scene { scene: id } | Action::Node { node: id, .. }) = slot {
-                id.clone_from(&ids[id.as_str()]);
+            let (old, map) = match slot {
+                Some(Action::Scene { scene }) => (scene, &scenes),
+                Some(Action::Node { node, .. }) => (node, &nodes),
+                _ => continue,
+            };
+            match map.get(old.as_str()) {
+                Some(id) => old.clone_from(id),
+                None => *slot = None,
             }
         }
     }
+    p.drop_assigns(|_| false);
 }
 
 fn clean_name(name: &str) -> Result<String> {
     let name: String = name.trim().chars().take(MAX_NAME).collect();
     if name.is_empty() {
-        bail!("名前が空である");
+        bail!("名前を入力してください");
     }
     Ok(name)
 }
@@ -957,14 +1003,100 @@ fn clean_name(name: &str) -> Result<String> {
 fn find<'a, T>(list: &'a mut [T], f: impl Fn(&T) -> bool, what: &str) -> Result<&'a mut T> {
     list.iter_mut()
         .find(|x| f(x))
-        .ok_or_else(|| anyhow!("{what}が見つからない（別の端末で消された）"))
+        .ok_or_else(|| anyhow!("{what}が見つかりません（別の端末で削除された可能性があります）"))
 }
 
 fn move_item<T>(list: &mut Vec<T>, from: usize, to: usize) -> Result<()> {
     if from >= list.len() || to >= list.len() {
-        bail!("並べ替えの場所が範囲の外である");
+        bail!("並べ替えの場所が範囲の外です");
     }
     let item = list.remove(from);
     list.insert(to, item);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control::library::{Assign, SceneNode};
+    use crate::control::model::Cable;
+
+    #[test]
+    fn renumber_drops_what_points_nowhere_instead_of_panicking() {
+        let desc = |id: &str| NodeDesc {
+            id: id.into(),
+            kind: "bd2".into(),
+            x: 0.0,
+            y: 0.0,
+            bypass: false,
+            params: BTreeMap::new(),
+            port: String::new(),
+            sample: String::new(),
+            missing: false,
+        };
+        let cable = |from: &str, to: &str| Cable {
+            id: "c".into(),
+            from: from.into(),
+            to: to.into(),
+            from_port: String::new(),
+            to_port: String::new(),
+        };
+        let mut p = Patch {
+            id: "p1".into(),
+            name: "p".into(),
+            nodes: vec![desc("n1"), desc("n2")],
+            cables: vec![cable("n1", "n2"), cable("n1", "n9")],
+            scenes: vec![Scene {
+                id: "s1".into(),
+                name: "s".into(),
+                color: "blue".into(),
+                nodes: BTreeMap::from([
+                    ("n1".into(), SceneNode::default()),
+                    ("n9".into(), SceneNode::default()),
+                ]),
+            }],
+            assigns: BTreeMap::from([
+                (
+                    "w1".into(),
+                    Assign {
+                        short: Some(Action::Scene { scene: "s9".into() }),
+                        long: Some(Action::Node {
+                            node: "n2".into(),
+                            param: String::new(),
+                        }),
+                    },
+                ),
+                (
+                    "w2".into(),
+                    Assign {
+                        short: Some(Action::Node {
+                            node: "n9".into(),
+                            param: String::new(),
+                        }),
+                        long: None,
+                    },
+                ),
+            ]),
+        };
+        let mut next = 10;
+        renumber(&mut p, |prefix| {
+            next += 1;
+            format!("{prefix}{next}")
+        });
+        // n1 → n12、n2 → n13、s1 → s16
+        assert_eq!(p.cables.len(), 1);
+        assert_eq!(
+            (p.cables[0].from.as_str(), p.cables[0].to.as_str()),
+            ("n12", "n13")
+        );
+        assert_eq!(p.scenes[0].nodes.keys().collect::<Vec<_>>(), ["n12"]);
+        let w1 = Assign {
+            short: None,
+            long: Some(Action::Node {
+                node: "n13".into(),
+                param: String::new(),
+            }),
+        };
+        assert_eq!(p.assigns, BTreeMap::from([("w1".to_string(), w1)]));
+    }
 }

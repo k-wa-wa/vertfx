@@ -201,12 +201,13 @@ fn edits_stay_in_their_scene_until_spread() {
         (&n["params"]["gain"], &n["bypass"]),
         (&json!(0.9), &json!(true))
     );
+    // 全シーンに写すのはつまみだけで、シーンごとの ON / OFF は残す
     op(&g, json!({"op": "scene_spread", "node": bd2})).unwrap();
     op(&g, json!({"op": "goto_scene", "scene": first})).unwrap();
     let n = node(&g, &bd2);
     assert_eq!(
         (&n["params"]["gain"], &n["bypass"]),
-        (&json!(0.9), &json!(true))
+        (&json!(0.9), &json!(false))
     );
 
     // 後から足した機材は、別のシーンでも同じ値で始まる。消せばどのシーンからも消える
@@ -399,4 +400,77 @@ fn sound_follows_scenes_patches_and_boost() {
     let there = rms(&run(&g, &mut rig, &out, 0.3)[4800..]);
     assert!((there / base - 1.0).abs() < 0.01, "{there}");
     assert!(run(&g, &mut rig, "n2", 0.1).iter().all(|x| x.abs() < 1e-6));
+}
+
+#[test]
+fn spreading_a_switcher_keeps_each_scenes_loops() {
+    let g = store(None);
+    let sw = g.add_node("switcher", 0.0, 0.0).unwrap();
+    let first = scene(&g);
+    op(&g, json!({"op": "scene_add", "patch": "p1"})).unwrap();
+    let second = patch(&g, 0)["scenes"][1]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    op(&g, json!({"op": "goto_scene", "scene": second})).unwrap();
+    g.set_param(&sw, "loop1", 1.0).unwrap();
+    op(&g, json!({"op": "scene_spread", "node": sw})).unwrap();
+    op(&g, json!({"op": "goto_scene", "scene": first})).unwrap();
+    // ループの ON / OFF はシーンの組み立てなので、全シーンへは写らない
+    assert_eq!(node(&g, &sw)["params"]["loop1"], json!(0.0));
+}
+
+#[test]
+fn removing_the_current_step_moves_to_what_takes_its_place() {
+    let g = demo_store(None);
+    // 夜明けの道: クリーン・クランチ・サビ・クランチ・サビ・ソロ・サビ
+    op(&g, json!({"op": "goto_step", "step": 5})).unwrap();
+    assert_eq!(scene(&g), "s24");
+    op(&g, json!({"op": "flow_remove", "song": "g33", "at": 5})).unwrap();
+    // 詰めた後の 6 番目（サビ）を鳴らし、寄り道のまま残さない
+    assert_eq!((&pos(&g)["step"], scene(&g).as_str()), (&json!(5), "s23"));
+    // ソロでだけ ON の TS808 が OFF に戻る
+    assert_eq!(node(&g, "n2")["bypass"], json!(true));
+    // 最後の項目を外すと、新しい最後へ移る
+    op(&g, json!({"op": "flow_remove", "song": "g33", "at": 5})).unwrap();
+    assert_eq!((&pos(&g)["step"], scene(&g).as_str()), (&json!(4), "s23"));
+    // 前の項目を外しても、今の項目にとどまる
+    op(&g, json!({"op": "flow_remove", "song": "g33", "at": 0})).unwrap();
+    assert_eq!((&pos(&g)["step"], scene(&g).as_str()), (&json!(3), "s23"));
+    let now = Instant::now();
+    g.run_action(&Action::PrevScene, None, now).unwrap();
+    assert_eq!((&pos(&g)["step"], scene(&g).as_str()), (&json!(2), "s22"));
+}
+
+#[test]
+fn copying_a_patch_with_assignments_to_missing_things_does_not_break() {
+    let dir = Dir::new("dangling");
+    let g = demo_store(Some(&dir.graph()));
+    // 何か操作すると保存される
+    op(
+        &g,
+        json!({"op": "patch_rename", "id": "p31", "name": "歪み"}),
+    )
+    .unwrap();
+    drop(g);
+    // 手で直したファイル: 割り当てが無いシーンと機材を指している
+    let lib_path = dir.0.join("graph.patches.json");
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&lib_path).unwrap()).unwrap();
+    v["patches"][0]["assigns"] = json!({
+        "w3": { "short": { "do": "scene", "scene": "s999" }, "long": { "do": "boost" } },
+        "w4": { "short": { "do": "node", "node": "n999" } },
+    });
+    std::fs::write(&lib_path, v.to_string()).unwrap();
+
+    let g = demo_store(Some(&dir.graph()));
+    let assigns = patch(&g, 0)["assigns"].clone();
+    assert_eq!(assigns, json!({ "w3": { "long": { "do": "boost" } } }));
+    op(
+        &g,
+        json!({"op": "patch_add", "name": "コピー", "from": "p31"}),
+    )
+    .unwrap();
+    // 落ちずに、次の操作も受け付ける
+    assert_eq!(patch(&g, 2)["assigns"], assigns);
+    op(&g, json!({"op": "goto_patch", "patch": "p31"})).unwrap();
 }

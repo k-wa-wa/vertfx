@@ -97,9 +97,9 @@ export const RemoveUsedPatch: Story = {
     const body = within(document.body);
     await userEvent.click(await body.findByRole("button", { name: "広がり（並列） を編集" }));
     await userEvent.click(await body.findByRole("button", { name: "パッチを削除" }));
-    const confirm = await body.findByRole("dialog", { name: "パッチを削除する？" });
+    const confirm = await body.findByRole("dialog", { name: "パッチを削除しますか？" });
     // 開く動きが終わるまでは透明である
-    await waitFor(() => expect(within(confirm).getByText(/次の曲も一緒に削除される: 遠い灯/)).toBeVisible());
+    await waitFor(() => expect(within(confirm).getByText(/次の曲も一緒に削除されます: 遠い灯/)).toBeVisible());
     await userEvent.click(within(confirm).getByRole("button", { name: "削除する" }));
     await expect(args.onOp).toHaveBeenCalledWith({ op: "patch_remove", id: "p2", with_songs: true });
   },

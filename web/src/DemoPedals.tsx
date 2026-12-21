@@ -1,6 +1,7 @@
 import { Headphones, HeadphoneOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Catalog, Command, Live } from "./api";
+import { useT } from "./i18n/t";
 import { actionLabel, patchOf, resolveAction } from "./live";
 import "./live.css";
 
@@ -26,6 +27,7 @@ export function DemoPedals({
   onSound: () => void;
   onSend: (cmd: Command) => void;
 }) {
+  const t = useT();
   const [down, setDown] = useState<ReadonlySet<number>>(new Set());
   const downRef = useRef(new Set<number>());
 
@@ -48,19 +50,19 @@ export function DemoPedals({
 
   const patch = patchOf(live);
   return (
-    <div className="demo-pedals" role="group" aria-label="足元スイッチ（試用）">
+    <div className="demo-pedals" role="group" aria-label={t("demoPedals.ariaLabel")}>
       {PADS.map((i) => {
         const sw = live.switches.find(
           (s) => s.trigger.kind === "cc" && s.trigger.number === FIRST_CC + i,
         );
         const label = (p: "short" | "long") =>
-          sw ? actionLabel(resolveAction(live, sw, p), patch, catalog) : "未登録";
+          sw ? actionLabel(resolveAction(live, sw, p), patch, catalog) : t("demoPedals.unregisteredText");
         return (
           <button
             key={i}
             type="button"
             className={`demo-pedal ${down.has(i) ? "is-down" : ""}`}
-            aria-label={`スイッチ ${i + 1}`}
+            aria-label={t("demoPedals.switchAriaLabel", { number: String(i + 1) })}
             onPointerDown={(e) => {
               if (e.button !== 0) return;
               try {
@@ -85,7 +87,9 @@ export function DemoPedals({
             <span className="demo-pedal-cap" aria-hidden="true">{i + 1}</span>
             <span className="demo-pedal-text">
               <span className="demo-pedal-short">{label("short")}</span>
-              <span className="demo-pedal-long">長 {label("long")}</span>
+              <span className="demo-pedal-long">
+                {t("demoPedals.longText", { action: label("long") })}
+              </span>
             </span>
           </button>
         );
@@ -101,7 +105,7 @@ export function DemoPedals({
         ) : (
           <HeadphoneOff size={20} aria-hidden="true" />
         )}
-        <span>{sounding ? "音を止める" : "音を出す"}</span>
+        <span>{sounding ? t("demoPedals.soundOffLabel") : t("demoPedals.soundOnLabel")}</span>
       </button>
     </div>
   );

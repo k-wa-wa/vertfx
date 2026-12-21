@@ -1,6 +1,7 @@
 import { Chip, IconButton, Segmented } from "@nuage/ui";
 import { ChevronDown, Footprints, Settings } from "lucide-react";
 import type { Graph, Live, ServerState, Status } from "./api";
+import { useT } from "./i18n/t";
 import { currentScene, patchOf, sceneColorClass } from "./live";
 import "./live.css";
 
@@ -43,6 +44,7 @@ export function TopBar({
   onOpenLibrary,
   onToggleDemo,
 }: Props) {
+  const t = useT();
   // 入出力の音量は、それぞれの箱のメーターで見る。ここではリミッターだけを集める
   let limiterMin: number | undefined;
 
@@ -80,13 +82,17 @@ export function TopBar({
         <div className="topbar-left">
           <span
             className={`dot ${connected ? "on" : ""}`}
-            title={connected ? "サーバーに接続中" : "接続待ち"}
+            title={
+              connected
+                ? t("topBar.connection.connectedAriaLabel")
+                : t("topBar.connection.connectingAriaLabel")
+            }
           />
           <strong className="topbar-brand">vertfx</strong>
           <button
             type="button"
             className="topbar-patch nui-pressable"
-            aria-label="パッチと曲"
+            aria-label={t("topBar.patch.ariaLabel")}
             inert={locked}
             onClick={onOpenLibrary}
           >
@@ -103,11 +109,11 @@ export function TopBar({
 
         <div className="topbar-center" inert={locked}>
           <Segmented
-            label="表示の切り替え"
+            label={t("topBar.view.ariaLabel")}
             value={view}
             options={[
-              { value: "wire", label: "配線" },
-              { value: "row", label: "一列" },
+              { value: "wire", label: t("topBar.view.wireLabel") },
+              { value: "row", label: t("topBar.view.rowLabel") },
             ]}
             onChange={onChangeView}
           />
@@ -116,7 +122,7 @@ export function TopBar({
         <div className="topbar-right">
           {live.demo && (
             <IconButton
-              label="足元スイッチ（試用）"
+              label={t("topBar.demoPedalsAriaLabel")}
               icon={<Footprints size={20} aria-hidden="true" />}
               aria-pressed={demoOpen}
               onClick={onToggleDemo}
@@ -124,30 +130,35 @@ export function TopBar({
           )}
           <div className="topbar-settings-wrap" inert={locked}>
             <IconButton
-              label="設定"
+              label={t("settings.title")}
               icon={<Settings size={20} aria-hidden="true" />}
               onClick={onOpenSettings}
             />
-            {hasRollback && <span className="topbar-settings-dot" aria-label="更新の通知あり" />}
+            {hasRollback && (
+              <span
+                className="topbar-settings-dot"
+                aria-label={t("topBar.settings.rollbackDotAriaLabel")}
+              />
+            )}
           </div>
         </div>
       </header>
       {debug && (
-        <div className="debug-bar" aria-label="計測値">
+        <div className="debug-bar" aria-label={t("topBar.metrics.ariaLabel")}>
           <Chip tone={limiting ? "blocked" : "neutral"} className="debug-chip">
-            LIM {limiting ? `${limiterMin!.toFixed(1)}` : "0"}
+            {t("common.limiterValue", { value: limiting ? `${limiterMin!.toFixed(1)}` : "0" })}
           </Chip>
           <Chip tone={dspPct >= 80 ? "warn" : "neutral"} className="debug-chip">
-            DSP {dspPct}%
+            {t("topBar.metrics.dspText", { pct: String(dspPct) })}
           </Chip>
           {showAmpFailures && (
             <Chip tone={ampFailures > 0 ? "warn" : "neutral"} className="debug-chip">
-              未収束 {ampFailures}
+              {t("topBar.metrics.ampFailuresText", { count: String(ampFailures) })}
             </Chip>
           )}
           {showUnderruns && (
             <Chip tone={underruns > 0 ? "warn" : "neutral"} className="debug-chip">
-              入力途切 {underruns}
+              {t("topBar.metrics.underrunsText", { count: String(underruns) })}
             </Chip>
           )}
         </div>

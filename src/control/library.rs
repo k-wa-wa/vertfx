@@ -278,6 +278,24 @@ impl Patch {
         }
     }
 
+    /// 機材の今のつまみのうち keys だけを、全部のシーンに写す（ON / OFF は写さない）
+    pub fn spread_params(&mut self, id: &str, keys: &[&str]) {
+        let Some(n) = self.nodes.iter().find(|n| n.id == id) else {
+            return;
+        };
+        let values: Vec<(String, f64)> = keys
+            .iter()
+            .filter_map(|k| Some((k.to_string(), *n.params.get(*k)?)))
+            .collect();
+        for s in &mut self.scenes {
+            let v = s
+                .nodes
+                .entry(id.to_string())
+                .or_insert_with(|| scene_node(n));
+            v.params.extend(values.iter().cloned());
+        }
+    }
+
     /// 無くなった機材・シーンを指す割り当てを外す（共通の割り当てに戻る）
     pub fn drop_assigns(&mut self, gone: impl Fn(&Action) -> bool) {
         for a in self.assigns.values_mut() {

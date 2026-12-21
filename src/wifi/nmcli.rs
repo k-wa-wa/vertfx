@@ -58,33 +58,35 @@ pub fn check_nm_available(iface: &str) -> Result<(), String> {
     {
         Ok(o) => o,
         Err(e) if e.kind() == ErrorKind::NotFound => {
-            return Err("この環境では Wi-Fi の設定はできない（nmcli が見つからない）".into());
+            return Err("この環境では Wi-Fi を設定できません（nmcli が見つかりません）".into());
         }
         Err(e) => {
             return Err(format!(
-                "この環境では Wi-Fi の設定はできない（nmcli を実行できない: {e}）"
+                "この環境では Wi-Fi を設定できません（nmcli を実行できません: {e}）"
             ));
         }
     };
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(format!(
-            "この環境では Wi-Fi の設定はできない（NetworkManager が利用できない: {stderr}）"
+            "この環境では Wi-Fi を設定できません（NetworkManager を利用できません: {stderr}）"
         ));
     }
     let running = String::from_utf8_lossy(&out.stdout);
     if running.trim() != "running" {
         return Err(
-            "この環境では Wi-Fi の設定はできない（NetworkManager が稼働していない）".into(),
+            "この環境では Wi-Fi を設定できません（NetworkManager が動作していません）".into(),
         );
     }
     // 指定の Wi-Fi デバイスが存在するか確認する
     let dev_out = Command::new("nmcli")
         .args(["-t", "-f", "DEVICE,TYPE", "device", "status"])
         .output()
-        .map_err(|e| format!("NetworkManager のデバイス一覧を取得できない: {e}"))?;
+        .map_err(|e| {
+            format!("この環境では Wi-Fi を設定できません（デバイス一覧を取得できません: {e}）")
+        })?;
     if !dev_out.status.success() {
-        return Err("この環境では Wi-Fi の設定はできない（デバイス一覧を取得できない）".into());
+        return Err("この環境では Wi-Fi を設定できません（デバイス一覧を取得できません）".into());
     }
     let stdout = String::from_utf8_lossy(&dev_out.stdout);
     let has_iface = stdout.lines().any(|line| {
@@ -94,25 +96,73 @@ pub fn check_nm_available(iface: &str) -> Result<(), String> {
     });
     if !has_iface {
         return Err(format!(
-            "この環境では Wi-Fi の設定はできない（Wi-Fi デバイス {iface} が見つからない）"
+            "この環境では Wi-Fi を設定できません（Wi-Fi デバイス {iface} が見つかりません）"
         ));
     }
     Ok(())
 }
 
-/// `nmcli` を実行し、失敗時は stderr を含めてエラーにする。
-pub fn run_nmcli(args: &[&str]) -> Result<String> {
-    let out = Command::new("nmcli")
-        .args(args)
-        .output()
-        .with_context(|| format!("nmcli {} の実行に失敗", args.join(" ")))?;
+fn is_secret_key(arg: &str) -> bool {
+    matches!(
+        arg,
+        "wifi-sec.psk" | "802-11-wireless-security.psk" | "psk" | "password"
+    )
+}
+
+fn secret_values<'a>(args: &'a [&'a str]) -> Vec<&'a str> {
+    let mut secrets = Vec::new();
+    let mut iter = args.iter().copied();
+    while let Some(arg) = iter.next() {
+        if is_secret_key(arg)
+            && let Some(val) = iter.next()
+            && !val.is_empty()
+        {
+            secrets.push(val);
+        }
+    }
+    secrets
+}
+
+fn mask_secrets(text: &str, secrets: &[&str]) -> String {
+    let mut masked = text.to_string();
+    for secret in secrets {
+        masked = masked.replace(secret, "***");
+    }
+    masked
+}
+
+fn interpret_nmcli_output(args: &[&str], out: &std::process::Output) -> Result<String> {
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        let detail = if !stderr.is_empty() { stderr } else { stdout };
+        let raw_detail = if !stderr.is_empty() {
+            stderr
+        } else if !stdout.is_empty() {
+            stdout
+        } else if let Some(code) = out.status.code() {
+            format!("nmcli が終了コード {code} で終了しました")
+        } else {
+            "nmcli が異常終了しました".to_string()
+        };
+        let secrets = secret_values(args);
+        let detail = mask_secrets(&raw_detail, &secrets);
         bail!("{detail}");
     }
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+/// `nmcli` を実行し、失敗時は stderr を含めてエラーにする。
+pub fn run_nmcli(args: &[&str]) -> Result<String> {
+    run_nmcli_with("nmcli", args)
+}
+
+fn run_nmcli_with(program: &str, args: &[&str]) -> Result<String> {
+    // 引数にはパスワードが入り得るため、エラー文に出さない。
+    let out = Command::new(program)
+        .args(args)
+        .output()
+        .context("nmcli を実行できませんでした")?;
+    interpret_nmcli_output(args, &out)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,7 +189,7 @@ pub fn device_status(iface: &str) -> Result<DeviceStatus> {
             });
         }
     }
-    bail!("デバイス {iface} が NetworkManager に見つからない")
+    bail!("デバイス {iface} が NetworkManager に見つかりません")
 }
 
 /// 指定インターフェースの IPv4 アドレス（プレフィックス無し）を返す。
@@ -360,5 +410,58 @@ Station 11:22:33:44:55:66 (on wlan0)
 ";
         assert_eq!(parse_station_count(dump), 2);
         assert_eq!(parse_station_count(""), 0);
+    }
+
+    #[test]
+    fn run_nmcli_does_not_leak_psk_in_error() {
+        let secret = "SuperSecretPassphrase99";
+        let err = run_nmcli_with(
+            "/nonexistent/vertfx-nmcli-missing",
+            &["connection", "add", "wifi-sec.psk", secret],
+        )
+        .unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.starts_with("nmcli を実行できませんでした"), "{msg}");
+        assert!(
+            !msg.contains(secret),
+            "エラー文にパスワードが含まれている: {msg}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn interpret_nmcli_output_masks_psk_in_stderr() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::{ExitStatus, Output};
+
+        let secret = "MyWifiSecret42";
+        let err = interpret_nmcli_output(
+            &["connection", "add", "wifi-sec.psk", secret],
+            &Output {
+                status: ExitStatus::from_raw(1 << 8),
+                stdout: Vec::new(),
+                stderr: format!("Error: invalid psk '{secret}'").into_bytes(),
+            },
+        )
+        .unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(
+            !msg.contains(secret),
+            "stderr 経由でパスワードが漏れている: {msg}"
+        );
+        assert!(msg.contains("***"), "{msg}");
+
+        let empty_err = interpret_nmcli_output(
+            &["connection", "up", "uuid", "u1"],
+            &Output {
+                status: ExitStatus::from_raw(4 << 8),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            },
+        )
+        .unwrap_err();
+        let empty_msg = format!("{empty_err:#}");
+        assert_eq!(empty_msg, "nmcli が終了コード 4 で終了しました");
+        assert!(!empty_msg.contains("exit status"), "{empty_msg}");
     }
 }

@@ -2,6 +2,7 @@ import { Button, Modal, Stack } from "@nuage/ui";
 import { Check } from "lucide-react";
 import { useState } from "react";
 import type { Live, LiveOp } from "./api";
+import { useT } from "./i18n/t";
 import { SCENE_COLORS, sceneColorClass } from "./live";
 import { NameField } from "./NameField";
 import "./live.css";
@@ -18,6 +19,7 @@ export function SceneEditor({
   onOp: (op: LiveOp) => void;
   onClose: () => void;
 }) {
+  const t = useT();
   const [confirming, setConfirming] = useState(false);
   const patch = live.patches.find((p) => p.scenes.some((s) => s.id === sceneId));
   const scene = patch?.scenes.find((s) => s.id === sceneId);
@@ -28,13 +30,13 @@ export function SceneEditor({
       open
       elevated
       size="sm"
-      title="シーンを編集"
+      title={t("sceneEditor.title")}
       onClose={onClose}
       footer={
         confirming ? (
           <>
             <Button variant="secondary" onClick={() => setConfirming(false)}>
-              キャンセル
+              {t("common.action.cancel")}
             </Button>
             <Button
               variant="danger"
@@ -43,7 +45,7 @@ export function SceneEditor({
                 onClose();
               }}
             >
-              削除する
+              {t("sceneEditor.confirm.submitLabel")}
             </Button>
           </>
         ) : (
@@ -53,26 +55,27 @@ export function SceneEditor({
               disabled={patch.scenes.length === 1}
               onClick={() => setConfirming(true)}
             >
-              削除
+              {t("sceneEditor.deleteLabel")}
             </Button>
-            <Button onClick={onClose}>完了</Button>
+            <Button onClick={onClose}>{t("sceneEditor.doneLabel")}</Button>
           </>
         )
       }
     >
       {confirming ? (
         <p className="settings-confirm-text">
-          「{scene.name}」を削除する。
-          {songs.length > 0 && `曲の流れからも外れる: ${songs.map((s) => s.name).join("、")}`}
+          {t("sceneEditor.confirm.text", { name: scene.name })}
+          {songs.length > 0 &&
+            t("sceneEditor.confirm.songsText", { songs: songs.map((s) => s.name).join("、") })}
         </p>
       ) : (
         <Stack gap="md">
           <NameField
-            label="名前"
+            label={t("sceneEditor.nameLabel")}
             value={scene.name}
             onCommit={(name) => onOp({ op: "scene_update", id: sceneId, name })}
           />
-          <div className="scene-colors" role="group" aria-label="色">
+          <div className="scene-colors" role="group" aria-label={t("sceneEditor.colorAriaLabel")}>
             {SCENE_COLORS.map((c) => (
               <button
                 key={c.id}

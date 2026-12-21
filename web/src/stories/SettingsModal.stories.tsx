@@ -34,6 +34,8 @@ function SettingsHarness({
   failWifiFetch = false,
   initialLive = MOCK_LIVE,
   midiSignal = null,
+  failWifiNetwork = false,
+  failRollbackDismiss = false,
 }: {
   bufferSize?: number;
   initialSystem: SystemState | null;
@@ -43,19 +45,31 @@ function SettingsHarness({
   failWifiFetch?: boolean;
   initialLive?: Live;
   midiSignal?: MidiSignal | null;
+  failWifiNetwork?: boolean;
+  failRollbackDismiss?: boolean;
 }) {
   const [live, setLive] = useState(initialLive);
   const [size, setSize] = useState(bufferSize);
   const [system, setSystem] = useState<SystemState | null>(initialSystem);
-  const [fetchReady, setFetchReady] = useState(!failWifiFetch);
+  const needsFetchMock = failWifiFetch || failWifiNetwork || failRollbackDismiss;
+  const [fetchReady, setFetchReady] = useState(!needsFetchMock);
 
   useEffect(() => {
-    if (!failWifiFetch) return;
+    if (!needsFetchMock) return;
     const origFetch = window.fetch.bind(window);
     window.fetch = (input, init) => {
       const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
-      if (url.includes("/api/wifi")) {
-        return Promise.reject(new Error("NetworkManager D-Bus への接続に失敗した"));
+      if ((failWifiFetch || failWifiNetwork) && url.includes("/api/wifi")) {
+        return Promise.reject(
+          failWifiNetwork
+            ? new TypeError("Failed to fetch")
+            : new Error("NetworkManager D-Bus への接続に失敗しました"),
+        );
+      }
+      if (failRollbackDismiss && url.includes("/api/system/rollback/dismiss")) {
+        return Promise.resolve(
+          new Response("<html>502 Bad Gateway</html>", { status: 502 }),
+        );
       }
       return origFetch(input, init);
     };
@@ -63,7 +77,7 @@ function SettingsHarness({
     return () => {
       window.fetch = origFetch;
     };
-  }, [failWifiFetch]);
+  }, [needsFetchMock, failWifiFetch, failWifiNetwork, failRollbackDismiss]);
 
   if (!fetchReady) return null;
 
@@ -164,7 +178,7 @@ export const MidiUnavailable: Story = {
     initialCategory: "midi",
     initialLive: {
       ...MOCK_LIVE,
-      midi: { unavailable_reason: "ALSA のシーケンサーを開けない: No such file or directory", devices: [] },
+      midi: { unavailable_reason: "ALSA のシーケンサーを開けません: No such file or directory", devices: [] },
     },
   },
 };
@@ -270,13 +284,13 @@ export const WifiKioskRetryAfterDisconnect: Story = {
     const mode = await screen.findByLabelText("Wi-Fi モード");
     await userEvent.selectOptions(mode, "client");
     await userEvent.click(await screen.findByText("WrongNet"));
-    await expect(await screen.findByText("認証に失敗した", {}, { timeout: 5000 })).toBeVisible();
+    await expect(await screen.findByText("認証に失敗しました", {}, { timeout: 5000 })).toBeVisible();
     // 未接続時には消える AP の注記が、次のポーリングで一覧に戻ることを確かめる。
-    const note = /AP モード中のため起動前の一覧を表示/;
+    const note = /AP 動作中のため、AP 開始前に取得した一覧を表示しています/;
     await expect(screen.queryByText(note)).toBeNull();
     await expect(await screen.findByText(note, {}, { timeout: 10000 })).toBeVisible();
     await expect(mode).toHaveValue("client");
-    await expect(screen.getByText("認証に失敗した")).toBeVisible();
+    await expect(screen.getByText("認証に失敗しました")).toBeVisible();
     await userEvent.click(screen.getByText("WrongNet"));
     await expect(await screen.findByLabelText("パスワード")).toBeEnabled();
   },
@@ -297,17 +311,62 @@ export const WifiManualApFailed: Story = {
           ip: null,
           scan_from_cache: false,
           scan_note: null,
-          last_error: { ssid: "vertfx-ABCD", reason: "AP の起動に失敗した", at: 1 },
+          last_error: {
+            ssid: "vertfx-ABCD",
+            reason: "nmcli を実行できませんでした",
+            at: 1,
+            kind: "ap",
+          },
         },
       }),
     },
   },
   play: async () => {
     const screen = within(document.body);
-    await userEvent.click(await screen.findByRole("button", { name: "手動 AP を解除" }));
-    await waitFor(() => expect(screen.queryByText("手動 AP を解除")).toBeNull());
-    await expect(screen.getByText("AP の起動に失敗した")).toBeVisible();
+    await waitFor(() => expect(screen.getByText("AP を起動できませんでした")).toBeVisible());
+    await expect(screen.queryByText(/に接続できませんでした/)).toBeNull();
+    await expect(screen.getByText("nmcli を実行できませんでした")).toBeVisible();
+    await userEvent.click(await screen.findByRole("button", { name: "AP モードを解除" }));
+    await waitFor(() => expect(screen.queryByText("AP モードを解除")).toBeNull());
+    await expect(screen.getByText("AP を起動できませんでした")).toBeVisible();
     await expect(screen.getByLabelText("Wi-Fi モード")).toBeEnabled();
+  },
+};
+
+export const WifiClientAndApFailed: Story = {
+  name: "Wi-Fi / 接続失敗と AP 起動失敗の連結",
+  args: { initialCategory: "wifi", isKiosk: true },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({
+        wifi: {
+          ...WIFI_AP,
+          mode: "disconnected",
+          manual_ap: true,
+          ap_ssid: null,
+          ap_passphrase: null,
+          ip: null,
+          scan_from_cache: false,
+          scan_note: null,
+          last_error: {
+            ssid: "HomeStudio-5G",
+            reason:
+              "パスワードが合っていない可能性があります（認証に失敗しました）。AP を起動できませんでした: Connection activation failed",
+            at: 1,
+            kind: "client",
+          },
+        },
+      }),
+    },
+  },
+  play: async () => {
+    const screen = within(document.body);
+    await waitFor(() =>
+      expect(screen.getByText("「HomeStudio-5G」に接続できませんでした")).toBeVisible(),
+    );
+    await expect(
+      screen.getByText(/AP を起動できませんでした: Connection activation failed/),
+    ).toBeVisible();
   },
 };
 
@@ -327,7 +386,7 @@ export const WifiApCancelledWhileStarting: Story = {
     const screen = within(document.body);
     const mode = await screen.findByLabelText("Wi-Fi モード");
     await userEvent.selectOptions(mode, "ap");
-    await userEvent.click(await screen.findByRole("button", { name: "OK" }));
+    await userEvent.click(await screen.findByRole("button", { name: "切り替える" }));
     await expect(await screen.findByText("AP を起動中…")).toBeVisible();
     await waitFor(() => expect(mode).toBeEnabled(), { timeout: 5000 });
     await expect(mode).toHaveValue("client");
@@ -360,7 +419,7 @@ export const WifiRetryPassword: Story = {
   parameters: {
     msw: {
       handlers: createApiHandlers({
-        wifi: { ...WIFI_CLIENT, last_error: { ssid: "Studio-5G", reason: "認証に失敗した", at: 1 } },
+        wifi: { ...WIFI_CLIENT, last_error: { ssid: "Studio-5G", reason: "認証に失敗しました", at: 1 } },
       }),
     },
   },
@@ -429,6 +488,27 @@ export const WifiFetchError: Story = {
     msw: {
       handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_AP }),
     },
+  },
+};
+
+export const WifiNetworkError: Story = {
+  name: "Wi-Fi / 通信断エラー（TypeError）",
+  args: {
+    initialCategory: "wifi",
+    failWifiNetwork: true,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_AP }),
+    },
+  },
+  play: async () => {
+    const body = within(document.body);
+    await waitFor(() =>
+      expect(
+        body.getByText(/Wi-Fi の状態を取得できません: 本体と通信できません（Failed to fetch）/),
+      ).toBeVisible(),
+    );
   },
 };
 
@@ -524,6 +604,35 @@ export const UpdateRollbackFailed: Story = {
   },
 };
 
+export const UpdateRollbackDismissError: Story = {
+  name: "ソフトウェア更新 / 通知を閉じられない（非 JSON 502）",
+  args: {
+    initialCategory: "update",
+    initialSystem: SYSTEM_ROLLBACK_FAILED,
+    failRollbackDismiss: true,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_ROLLBACK_FAILED, wifi: WIFI_AP }),
+    },
+  },
+  play: async () => {
+    const body = within(document.body);
+    const rollbackTitle = await body.findByText("前のバージョンに戻しました");
+    const alert = rollbackTitle.closest('[role="alert"], .nui-alert') as HTMLElement | null;
+    await expect(alert).not.toBeNull();
+    const dismiss = await within(alert!).findByRole("button", { name: "閉じる" });
+    await waitFor(() => {
+      expect(dismiss).toBeVisible();
+      expect(dismiss).toBeEnabled();
+    });
+    await userEvent.click(dismiss);
+    await waitFor(() =>
+      expect(body.getByText("サーバーがエラーを返しました（HTTP 502）")).toBeVisible(),
+    );
+  },
+};
+
 export const UpdateConfirmModal: Story = {
   name: "アップデート / 更新確認モーダル",
   args: {
@@ -613,7 +722,7 @@ export const PoweroffConfirmAvailable: Story = {
     const body = within(document.body);
     const item = await body.findByRole("button", { name: "電源を切る" });
     await userEvent.click(item);
-    const dialog = within(await body.findByRole("dialog", { name: "電源を切る？" }));
+    const dialog = within(await body.findByRole("dialog", { name: "電源を切りますか？" }));
     await waitFor(() => {
       expect(dialog.getByRole("button", { name: "キャンセル" })).toBeVisible();
       expect(dialog.getByRole("button", { name: "電源を切る" })).toBeEnabled();
@@ -636,10 +745,10 @@ export const PoweroffConfirmUnavailable: Story = {
     const body = within(document.body);
     const item = await body.findByRole("button", { name: /電源を切る/ });
     await userEvent.click(item);
-    const dialog = within(await body.findByRole("dialog", { name: "電源を切る？" }));
+    const dialog = within(await body.findByRole("dialog", { name: "電源を切りますか？" }));
     await waitFor(() => {
       expect(
-        dialog.getByText(/Raspberry Pi 5（NixOS）実機環境でのみ電源を切れる/),
+        dialog.getByText(/Raspberry Pi 5 実機環境でのみ電源を切れます/),
       ).toBeVisible();
       expect(dialog.getByRole("button", { name: "電源を切る" })).toBeDisabled();
     });

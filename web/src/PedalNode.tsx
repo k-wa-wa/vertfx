@@ -6,6 +6,7 @@ import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type { DeviceInfo, GraphNode, KnobTicks, ParamSpec, Product, Status } from "./api";
 import { getAmpSkin, getCabSkin, getGearDisplayName, getGearNameParts } from "./gearLooks";
 import { fmtParamValue, fromNorm, formatInputPort, formatOutputPort, genreToneClass, parsePort, toNorm } from "./params";
+import { useT, type TFunction } from "./i18n/t";
 import { useLongPress } from "./useLongPress";
 
 /**
@@ -68,7 +69,7 @@ export const NodeLiveContext = createContext<NodeLive>({
 });
 
 /** 入出力の箱に出すもの */
-function ioView(node: GraphNode, live: NodeLive) {
+function ioView(node: GraphNode, live: NodeLive, t: TFunction) {
   const meter = live.status?.node_meters?.[node.id];
   const p = parsePort(node.port);
   // 選んだインターフェースを開けていない（見つからない・開けない）と、無音になる
@@ -78,7 +79,13 @@ function ioView(node: GraphNode, live: NodeLive) {
     const on = !node.bypass;
     return {
       portLabel: formatInputPort(node.port, node.sample, live.devices),
-      subLabel: isWav ? undefined : unavailable ? "未接続" : on ? "ライブ" : "OFF",
+      subLabel: isWav
+        ? undefined
+        : unavailable
+          ? t("pedalNode.io.unavailableText")
+          : on
+            ? t("pedalNode.io.liveText")
+            : t("common.powerState.off"),
       stateIcon: isWav && on ? ("playing" as const) : undefined,
       ledActive: on && !unavailable,
       peakDb: meter?.peak_db,
@@ -89,7 +96,11 @@ function ioView(node: GraphNode, live: NodeLive) {
   const listening = isBrowser && live.listeningOutId === node.id;
   return {
     portLabel: formatOutputPort(node.port, live.devices),
-    subLabel: unavailable ? "未接続" : node.bypass && !isBrowser ? "OFF" : undefined,
+    subLabel: unavailable
+      ? t("pedalNode.io.unavailableText")
+      : node.bypass && !isBrowser
+        ? t("common.powerState.off")
+        : undefined,
     // ブラウザ出力のランプは、この端末で聴いているかどうかを出す
     ledActive: isBrowser ? listening : !node.bypass && !unavailable,
     peakDb: meter?.peak_db,
@@ -99,14 +110,16 @@ function ioView(node: GraphNode, live: NodeLive) {
 }
 
 const IO_STATE_ICONS = {
-  playing: { Icon: Play, label: "再生中" },
-  listening: { Icon: Headphones, label: "この端末で聴いている" },
+  playing: { Icon: Play, labelId: "pedalNode.io.playingAriaLabel" as const },
+  listening: { Icon: Headphones, labelId: "pedalNode.io.listeningAriaLabel" as const },
 };
 
 /** 入出力の箱の状態。アイコンで表せるものはアイコンだけ、それ以外は文字で出す */
 function IoState({ io, on }: { io?: PedalBoxIo; on: boolean }) {
+  const t = useT();
   if (io?.stateIcon) {
-    const { Icon, label } = IO_STATE_ICONS[io.stateIcon];
+    const { Icon, labelId } = IO_STATE_ICONS[io.stateIcon];
+    const label = t(labelId);
     return (
       <span className={`io-state-icon ${on ? "on" : ""}`} title={label}>
         <Icon size={13} aria-label={label} />
@@ -389,6 +402,7 @@ function PedalBox({
   onParam,
   onDraggingParam,
 }: PedalBoxProps) {
+  const t = useT();
   const isInput = node.kind === "input";
   const isOutput = node.kind === "output";
   const isEffect = !isInput && !isOutput;
@@ -421,9 +435,9 @@ function PedalBox({
     (product
       ? getGearDisplayName(product)
       : isInput
-        ? "INPUT"
+        ? t("common.node.inputTitle")
         : isOutput
-          ? "OUTPUT"
+          ? t("common.node.outputTitle")
           : node.kind);
   const hasTopHandle = isAmp || cabSkin === "marshall";
   const hasAmpBadge = ampSkin === "fender" || ampSkin === "marshall";
@@ -449,11 +463,11 @@ function PedalBox({
   const isOff = isBrowserOut && !preview ? !ledOn : node.bypass;
   const ledTitle = isBrowserOut
     ? ledOn
-      ? "ON（この端末で聴いている）"
-      : "OFF"
+      ? t("common.powerState.listening")
+      : t("common.powerState.off")
     : node.bypass
-      ? "OFF"
-      : "ON";
+      ? t("common.powerState.off")
+      : t("common.powerState.on");
 
   // ON/OFF のスイッチ。ペダルは踏む部分、アンプ・キャビ・入出力は電源ランプに付ける（切り替えは App の onNodeClick）。
   // ブラウザ出力の ON / OFF は、この端末で聴くかどうかである
@@ -463,7 +477,7 @@ function PedalBox({
           "data-power": true,
           role: "button",
           tabIndex: 0,
-          "aria-label": `${title} ON/OFF`,
+          "aria-label": t("pedalNode.powerAriaLabel", { title }),
           "aria-pressed": isBrowserOut ? ledOn : !node.bypass,
           onKeyDown: (e) => {
             if (e.key === "Enter" || e.key === " ") {
@@ -503,7 +517,7 @@ function PedalBox({
           type="target"
           position={Position.Left}
           className={`pedal-handle pedal-handle-in ${inHandleClass}`}
-          aria-label="入力端子"
+          aria-label={t("pedalNode.handle.inputAriaLabel")}
         />
       )}
 
@@ -534,11 +548,11 @@ function PedalBox({
 
       <div className="pedal-node-body">
         {isMissing ? (
-          <div className="pedal-missing-tag">見つからない</div>
+          <div className="pedal-missing-tag">{t("pedalNode.missingText")}</div>
         ) : isInput ? (
           <div className="pedal-io-info">
             <div className="pedal-io-value" title={ioData?.portLabel}>
-              <span className="pedal-io-port">{ioData?.portLabel ?? "WAV"}</span>
+              <span className="pedal-io-port">{ioData?.portLabel ?? t("common.wav")}</span>
               <IoState io={ioData} on={ledOn} />
             </div>
             <div className="node-meter">
@@ -549,14 +563,18 @@ function PedalBox({
                 />
               </div>
               <div className="node-meter-text">
-                <span>{peakDb > -90 ? `${peakDb.toFixed(1)} dB` : "-∞ dB"}</span>
+                <span>
+                  {peakDb > -90
+                    ? t("common.unit.db", { value: peakDb.toFixed(1) })
+                    : t("common.unit.dbNegativeInfinity")}
+                </span>
               </div>
             </div>
           </div>
         ) : isOutput ? (
           <div className="pedal-io-info">
             <div className="pedal-io-value" title={ioData?.portLabel}>
-              <span className="pedal-io-port">{ioData?.portLabel ?? "ブラウザ"}</span>
+              <span className="pedal-io-port">{ioData?.portLabel ?? t("common.browser")}</span>
               <IoState io={ioData} on={ledOn} />
             </div>
             <div className="node-meter">
@@ -567,9 +585,13 @@ function PedalBox({
                 />
               </div>
               <div className="node-meter-text">
-                <span>{peakDb > -90 ? `${peakDb.toFixed(1)} dB` : "-∞ dB"}</span>
+                <span>
+                  {peakDb > -90
+                    ? t("common.unit.db", { value: peakDb.toFixed(1) })
+                    : t("common.unit.dbNegativeInfinity")}
+                </span>
                 <span className={`node-limiter-badge ${limiting ? "on" : ""}`}>
-                  LIM {limiting ? limiterDb.toFixed(1) : "0"}
+                  {t("common.limiterValue", { value: limiting ? limiterDb.toFixed(1) : "0" })}
                 </span>
               </div>
             </div>
@@ -651,7 +673,9 @@ function PedalBox({
           </div>
         ) : (
           <div className="pedal-node-sub">
-            {node.bypass ? "OFF（バイパス）" : product?.subtitle ?? "エフェクト"}
+            {node.bypass
+              ? t("common.powerState.bypass")
+              : product?.subtitle ?? t("pedalNode.fallbackEffectSubtitle")}
           </div>
         )}
       </div>
@@ -661,7 +685,7 @@ function PedalBox({
           type="source"
           position={Position.Right}
           className={`pedal-handle pedal-handle-out ${outHandleClass}`}
-          aria-label="出力端子"
+          aria-label={t("pedalNode.handle.outputAriaLabel")}
         />
       )}
     </div>
@@ -676,20 +700,21 @@ export const PedalPreview = memo(function PedalPreview({
   product: Product;
   bypass?: boolean;
 }) {
+  const t = useT();
   const node = { ...defaultNodeForProduct(product), bypass };
   const ioData =
     product.id === "input"
       ? {
-          portLabel: "WAV",
-          subLabel: "入力",
+          portLabel: t("common.wav"),
+          subLabel: t("pedalNode.preview.inputLabel"),
           ledActive: false,
           peakDb: -120,
           limiterDb: undefined,
         }
       : product.id === "output"
         ? {
-            portLabel: "ブラウザ",
-            subLabel: "出力",
+            portLabel: t("common.browser"),
+            subLabel: t("pedalNode.preview.outputLabel"),
             ledActive: false,
             peakDb: -120,
             limiterDb: 0,
@@ -700,9 +725,10 @@ export const PedalPreview = memo(function PedalPreview({
 
 /** 箱に出す計測値 */
 function useBoxLive(node: GraphNode): { debug: boolean; ioData: PedalBoxIo } {
+  const t = useT();
   const live = useContext(NodeLiveContext);
   const isEffect = node.kind !== "input" && node.kind !== "output";
-  const io = isEffect ? { portLabel: "", ledActive: false } : ioView(node, live);
+  const io = isEffect ? { portLabel: "", ledActive: false } : ioView(node, live, t);
   return { debug: live.debug, ioData: { ...io, load: live.status?.node_loads?.[node.id] } };
 }
 

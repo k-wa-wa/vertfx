@@ -83,7 +83,7 @@ pub(super) fn run(status: &Status, sink: &Sink) {
                             next_source += 1;
                             None
                         }
-                        Err(e) => Some(format!("開けない: {e}")),
+                        Err(e) => Some(format!("開けません: {e}")),
                     }
                 };
                 seen.insert(name, error);

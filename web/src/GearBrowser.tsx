@@ -2,6 +2,7 @@ import { BackButton, Card, Chip, EmptyState, Grid, ListItem, ListSection, Modal,
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Catalog, Product } from "./api";
 import { formatIrName, getCabSkin, getGearDisplayName, getGearShelfSubtitle } from "./gearLooks";
+import { useT, type NoArgMessageId } from "./i18n/t";
 import { ListDetail } from "./ListDetail";
 import { PedalPreview } from "./PedalNode";
 import { SwitcherPreview } from "./SwitcherNode";
@@ -17,8 +18,8 @@ interface Props {
 interface GroupRule {
   prefix: string;
   genre: string;
-  title: string;
-  subtitle: string;
+  titleId: NoArgMessageId;
+  subtitleId: NoArgMessageId;
   formatName?: (name: string) => string;
 }
 
@@ -38,8 +39,8 @@ const PRODUCT_GROUPS: GroupRule[] = [
   {
     prefix: "ir:",
     genre: "cab",
-    title: "IR キャビ",
-    subtitle: "キャビネットの響き",
+    titleId: "gearBrowser.groups.irTitle",
+    subtitleId: "gearBrowser.groups.irSubtitle",
     formatName: formatIrName,
   },
 ];
@@ -133,6 +134,7 @@ function ProductTile({
 }
 
 export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props) {
+  const t = useT();
   const [query, setQuery] = useState("");
   const [activeGroupPrefix, setActiveGroupPrefix] = useState<string | null>(null);
   const searchRef = useRef<HTMLDivElement | null>(null);
@@ -235,10 +237,10 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
     activeGroup && !trimmedQuery ? (
       <span className="gear-modal-title">
         <BackButton onClick={() => setActiveGroupPrefix(null)} />
-        <span>{activeGroup.rule.title}</span>
+        <span>{t(activeGroup.rule.titleId)}</span>
       </span>
     ) : (
-      "機材を追加"
+      t("gearBrowser.title")
     );
 
   return (
@@ -248,14 +250,14 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
           <SearchField
             value={query}
             onChange={setQuery}
-            placeholder="名前や種類で検索…"
+            placeholder={t("gearBrowser.searchPlaceholder")}
           />
         </div>
 
         {trimmedQuery ? (
           <div className="gear-browser-scroll nui-scroll" ref={searchRef}>
             {searchResults.length === 0 ? (
-              <EmptyState>一致する機材がない。</EmptyState>
+              <EmptyState>{t("gearBrowser.searchEmpty")}</EmptyState>
             ) : (
               <div className="gear-search-wrap">
                 <Grid minColWidth={140} gap="sm">
@@ -290,8 +292,8 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
                         <ProductTile
                           key={`group-${entry.rule.prefix}`}
                           product={entry.items[0]}
-                          title={entry.rule.title}
-                          subtitle={entry.rule.subtitle}
+                          title={t(entry.rule.titleId)}
+                          subtitle={t(entry.rule.subtitleId)}
                           countBadge={`${entry.items.length}`}
                           stageW={stageW}
                           stageH={stageH}

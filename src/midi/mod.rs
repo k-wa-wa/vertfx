@@ -67,7 +67,7 @@ impl Status {
 
 /// この環境で MIDI 入力を受けられない理由
 pub fn unavailable_reason() -> Option<&'static str> {
-    (!cfg!(target_os = "linux")).then_some("この OS では MIDI 入力に対応していない")
+    (!cfg!(target_os = "linux")).then_some("この OS では MIDI 入力に対応していません")
 }
 
 /// 受け口のスレッドを始める

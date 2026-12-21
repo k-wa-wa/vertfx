@@ -351,7 +351,7 @@ export const SYSTEM_RUNNING: SystemState = {
     status: {
       state: "running",
       stage: "switch",
-      message: "新しい世代を取得して切り替えている…",
+      message: "新しいバージョンを適用しています…",
       target_commit: "f9e8d7c6b5a43210",
       target_channel: "master",
     },
@@ -365,7 +365,7 @@ export const SYSTEM_REBOOTING: SystemState = {
     status: {
       state: "rebooting",
       stage: "reboot",
-      message: "再起動を実行した。新しい世代の応答を待っている…",
+      message: "更新を反映するため再起動しています…",
       target_commit: "f9e8d7c6b5a43210",
       target_channel: "master",
     },
@@ -376,17 +376,17 @@ export const SYSTEM_ROLLBACK_FAILED: SystemState = {
   ...SYSTEM_UPDATE_AVAILABLE,
   update: {
     ...SYSTEM_UPDATE_AVAILABLE.update,
-    check_error: "ネットワークに接続できないため更新一覧を更新できなかった",
+    check_error: "更新情報を取得できませんでした: サーバーに接続できませんでした (https://api.github.com/repos/k-wa-wa/vertfx/releases/tags/cache): curl: (6) Could not resolve host: api.github.com",
     status: {
       state: "failed",
       stage: "build",
-      error: "nixos-rebuild switch が終了コード 1 で失敗した",
+      error: "新しいバージョンの適用に失敗しました: switch-to-configuration boot が失敗しました: exit status 1",
     },
     rollback: {
       from_commit: "9988776655443322",
       from_channel: "pr-25",
       to_commit: "a1b2c3d4e5f67890",
-      reason: "再起動後 30 秒以内に HTTP ヘルスチェックが応答しなかった",
+      reason: "更新後の起動で 30 秒以内に本体が応答しませんでした。",
       at: FIXED_NOW_SEC - 300,
     },
   },
@@ -401,7 +401,7 @@ export const SYSTEM_SSH_UNAVAILABLE: SystemState = {
   },
   ssh: {
     available: false,
-    unavailable_reason: "この環境（開発モード）では SSH 設定を操作できない",
+    unavailable_reason: "Raspberry Pi 5 実機環境でのみ SSH 切り替えを利用できます",
     active: false,
   },
 };
@@ -410,7 +410,7 @@ export const SYSTEM_POWEROFF_UNAVAILABLE: SystemState = {
   ...SYSTEM_LATEST,
   poweroff: {
     available: false,
-    unavailable_reason: "Raspberry Pi 5（NixOS）実機環境でのみ電源を切れる",
+    unavailable_reason: "Raspberry Pi 5 実機環境でのみ電源を切れます",
     state: "idle",
   },
 };
@@ -438,7 +438,7 @@ export const WIFI_AP: WifiState = {
   ],
   scanned_at: FIXED_NOW_SEC,
   scan_from_cache: true,
-  scan_note: "AP モード中のため起動前の一覧を表示",
+  scan_note: "AP 動作中のため、AP 開始前に取得した一覧を表示しています",
   saved: [
     { uuid: "uuid-home", name: "HomeStudio-5G", ssid: "HomeStudio-5G", active: false },
   ],
@@ -469,7 +469,7 @@ export const WIFI_CLIENT: WifiState = {
 
 export const WIFI_UNAVAILABLE: WifiState = {
   available: false,
-  unavailable_reason: "この環境では Wi-Fi の設定はできない（NetworkManager が利用できない環境である）。",
+  unavailable_reason: "この環境では Wi-Fi を設定できません（NetworkManager を利用できません）",
   mode: "unavailable",
   manual_ap: false,
   networks: [],
@@ -482,7 +482,8 @@ export const WIFI_LAST_ERROR: WifiState = {
   ...WIFI_AP,
   last_error: {
     ssid: "StudioGuest",
-    reason: "認証に失敗した（パスフレーズを確認すること）",
+    reason: "パスワードが合っていない可能性があります（認証に失敗しました）",
     at: FIXED_NOW_SEC - 120,
+    kind: "client",
   },
 };
