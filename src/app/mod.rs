@@ -47,6 +47,17 @@ fn fit_amp_type(params: &SharedParams, nam_count: usize) {
     params.set(i, if nam_count > 0 { 1.0 } else { 0.0 });
 }
 
+fn log_selected_ir(params: &SharedParams, irs: &[Arc<Ir>]) {
+    let cab_i = params::find("cab").expect("cab はある");
+    if params.get(cab_i) >= 0.5 {
+        let type_i = params::find("cab_type").expect("cab_type はある");
+        let idx = params.get(type_i).round().max(0.0) as usize;
+        if let Some(ir) = irs.get(idx) {
+            tracing::info!("IR 選択: [{idx}] {}", ir.name);
+        }
+    }
+}
+
 pub fn serve(
     listen: SocketAddr,
     samples_dir: &Path,
@@ -135,6 +146,7 @@ pub fn render(
     apply_sets(&params, sets)?;
     let mut chain = Chain::new(MAX_BLOCK, &irs, &nams);
     chain.apply_params(&params)?;
+    log_selected_ir(&params, &irs);
 
     // 末尾に 0.5 秒の無音を足して、余韻まで書き出す
     let mut src = sample.frames.clone();
@@ -178,6 +190,7 @@ pub fn bench(seconds: f64, irs_dir: &Path, nams_dir: &Path, sets: &[String]) -> 
     apply_sets(&params, sets)?;
     let mut chain = Chain::new(MAX_BLOCK, &irs, &nams);
     chain.apply_params(&params)?;
+    log_selected_ir(&params, &irs);
     let n = (seconds * BASE_RATE as f64) as usize;
     // 220Hz の正弦波＋少しの倍音（ギターの単音に近い負荷）
     let input: Vec<f32> = (0..n)

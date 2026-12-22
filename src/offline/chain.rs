@@ -18,6 +18,8 @@ use super::params::{AmpKnob, PARAMS, SharedParams, Target};
 pub enum ChainError {
     /// IR が 1 つも無いのにキャビネットが ON になっている
     NoIr,
+    /// キャビネットが ON のとき、`cab_type` が読み込んだ IR の本数の範囲外になっている
+    CabTypeOutOfRange { index: usize, count: usize },
 }
 
 impl std::fmt::Display for ChainError {
@@ -26,6 +28,10 @@ impl std::fmt::Display for ChainError {
             Self::NoIr => write!(
                 f,
                 "IR が無いためキャビネットを有効にできない（--set cab=0 でオフにするか、scripts/fetch_irs.sh で IR を取得できる）"
+            ),
+            Self::CabTypeOutOfRange { index, count } => write!(
+                f,
+                "cab_type={index} は読み込んだ IR の範囲外である（0..{count} を指定する）"
             ),
         }
     }
@@ -174,15 +180,27 @@ impl Chain {
     }
 
     /// 変わったパラメータだけ DSP に反映する。ヒープを確保しない。
-    /// IR が無いのにキャビネットが ON のときは、何も反映せず `Err(ChainError::NoIr)` を返す。
+    /// IR が無いのにキャビネットが ON のときや、`cab_type` が範囲外のときは、何も反映せず `Err` を返す。
     pub fn apply_params(&mut self, params: &SharedParams) -> Result<(), ChainError> {
-        if self.conv.is_none()
-            && PARAMS
-                .iter()
-                .enumerate()
-                .any(|(i, spec)| spec.target == Target::Cab && params.get(i) >= 0.5)
-        {
-            return Err(ChainError::NoIr);
+        let mut cab_on = false;
+        let mut cab_type = 0usize;
+        for (i, spec) in PARAMS.iter().enumerate() {
+            match spec.target {
+                Target::Cab => cab_on = params.get(i) >= 0.5,
+                Target::CabType => cab_type = params.get(i).round().max(0.0) as usize,
+                _ => {}
+            }
+        }
+        if cab_on {
+            let Some(conv) = &self.conv else {
+                return Err(ChainError::NoIr);
+            };
+            if cab_type >= conv.len() {
+                return Err(ChainError::CabTypeOutOfRange {
+                    index: cab_type,
+                    count: conv.len(),
+                });
+            }
         }
         for (i, spec) in PARAMS.iter().enumerate() {
             let v = params.get(i);
@@ -265,10 +283,12 @@ impl Chain {
         }
     }
 
-    /// 0 以降は IR の番号。範囲外のときは最後の IR になる
+    /// 0 以降は IR の番号。範囲外のときは呼び出し前の検証で弾く（OFF 中は触らない）
     fn set_cab_type(&mut self, v: f64) {
         let t = v.round().max(0.0) as usize;
-        if let Some(conv) = &mut self.conv {
+        if let Some(conv) = &mut self.conv
+            && t < conv.len()
+        {
             conv.select(t);
         }
     }
