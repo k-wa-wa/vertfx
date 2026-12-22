@@ -4,10 +4,10 @@ import { useState } from "react";
 import type { Live, LiveOp } from "./api";
 import { useT } from "./i18n/t";
 import { SCENE_COLORS, sceneColorClass } from "./live";
-import { NameField } from "./NameField";
+import { CommitTextField } from "./ui/CommitTextField";
 import "./live.css";
 
-/** シーンの名前・色・削除 */
+/** シーンの名前・色・削除（並べ替えはシーンの一覧で行う） */
 export function SceneEditor({
   live,
   sceneId,
@@ -24,7 +24,6 @@ export function SceneEditor({
   const patch = live.patches.find((p) => p.scenes.some((s) => s.id === sceneId));
   const scene = patch?.scenes.find((s) => s.id === sceneId);
   if (!patch || !scene) return null;
-  const songs = live.songs.filter((s) => s.flow.includes(sceneId));
   return (
     <Modal
       open
@@ -65,12 +64,10 @@ export function SceneEditor({
       {confirming ? (
         <p className="settings-confirm-text">
           {t("sceneEditor.confirm.text", { name: scene.name })}
-          {songs.length > 0 &&
-            t("sceneEditor.confirm.songsText", { songs: songs.map((s) => s.name).join("、") })}
         </p>
       ) : (
         <Stack gap="md">
-          <NameField
+          <CommitTextField
             label={t("sceneEditor.nameLabel")}
             value={scene.name}
             onCommit={(name) => onOp({ op: "scene_update", id: sceneId, name })}

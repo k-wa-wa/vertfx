@@ -1,15 +1,23 @@
+"use client";
+
 import { TextField } from "@nuage/ui";
 import { useEffect, useRef, useState } from "react";
 
-/** 名前の入力欄。離れたとき・Enter で確定し、空なら元に戻す */
-export function NameField({
+/**
+ * 書いてから確定する入力欄（名前の変更など、1 文字ごとに保存しないもの）。
+ * Enter（変換の確定を除く）か欄から離れたときに onCommit を呼び、空なら元の値に戻す。
+ * 書いている間に value が外から変わっても、書き終わるまで待つ（@nuage/ui に取り込む予定）
+ */
+export function CommitTextField({
   label,
   value,
+  maxLength = 40,
   onCommit,
 }: {
   label: string;
   value: string;
-  onCommit: (name: string) => void;
+  maxLength?: number;
+  onCommit: (value: string) => void;
 }) {
   const [text, setText] = useState(value);
   const editing = useRef(false);
@@ -38,7 +46,7 @@ export function NameField({
     <TextField
       label={label}
       value={text}
-      maxLength={40}
+      maxLength={maxLength}
       onChange={(e) => {
         editing.current = true;
         setText(e.target.value);

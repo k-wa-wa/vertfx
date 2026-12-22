@@ -216,53 +216,6 @@
   --xy-background-color: transparent;
 }
 
-/* 左下のキャンバス操作 */
-.placement-button,
-.fit-view-button {
-  position: absolute;
-  left: calc(16px + env(safe-area-inset-left));
-  bottom: calc(18px + env(safe-area-inset-bottom));
-  z-index: 15;
-  width: 46px;
-  height: 46px;
-  min-height: 46px;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: #383a3de0;
-  box-shadow: 0 2px 6px #0003;
-  color: #eee;
-  border: 1px solid #ffffff12;
-  border-radius: 50%;
-  cursor: pointer;
-  touch-action: manipulation;
-  transition: transform var(--duration-release) var(--ease-spring);
-}
-
-.placement-button {
-  bottom: calc(74px + env(safe-area-inset-bottom));
-}
-
-.placement-button[aria-pressed="true"] {
-  background: #193c58;
-  color: #60bcff;
-  border-color: #469ed7;
-}
-
-.placement-button:active,
-.fit-view-button:active {
-  transform: scale(var(--scale-button-active));
-  transition-duration: var(--duration-press);
-  transition-timing-function: var(--ease-snappy);
-}
-
-.fit-view-icon {
-  width: 22px;
-  height: 22px;
-  display: block;
-}
-
 /* ---------------------------------------------------------------- ペダルノード */
 .pedal-node {
   -webkit-touch-callout: none;
@@ -1764,42 +1717,12 @@
     0 12px 30px rgba(255, 69, 58, 0.45);
 }
 
-.fab-add {
-  background: var(--accent);
-  color: #001326;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
-  position: absolute;
-  right: calc(18px + env(safe-area-inset-right));
-  bottom: calc(18px + env(safe-area-inset-bottom));
-  z-index: 15;
-  width: 60px;
-  height: 60px;
-  min-height: 60px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  font-size: 28px;
-  font-weight: 700;
-  line-height: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  touch-action: manipulation;
-  transition: transform var(--duration-release) var(--ease-spring);
-}
-
-.topbar-right button {
+/* 上部バーのアイコンは地を付けない（文字の付いたボタンは @nuage/ui の見た目のまま） */
+.topbar-right button:not(.nui-button) {
   background: transparent;
   border: none;
   box-shadow: none;
   color: #d2d3d4;
-}
-
-.fab-add:active {
-  transform: scale(var(--scale-button-active));
-  transition-duration: var(--duration-press);
-  transition-timing-function: var(--ease-snappy);
 }
 
 /* 面板と全画面設定は @nuage/ui のシートと同じ時間・曲線で出し入れする。 */

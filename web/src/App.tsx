@@ -1,5 +1,13 @@
-import { Hand, Trash2 } from "lucide-react";
-import { LoadingState, NuageUIProvider, Presence, ToastProvider, usePrefersReducedMotion, useToast } from "@nuage/ui";
+import { Hand, Plus, Scan, Trash2 } from "lucide-react";
+import {
+  IconButton,
+  LoadingState,
+  NuageUIProvider,
+  Presence,
+  ToastProvider,
+  usePrefersReducedMotion,
+  useToast,
+} from "@nuage/ui";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ReactFlow,
@@ -47,10 +55,11 @@ import { useT } from "./i18n/t";
 import { InspectorPanel } from "./InspectorPanel";
 import { ModifyModal } from "./ModifyModal";
 import { DemoPedals } from "./DemoPedals";
-import { LibraryModal } from "./LibraryModal";
+import { SetlistModal } from "./SetlistModal";
 import { currentScene, patchOf } from "./live";
 import type { MidiSignal } from "./MidiSettings";
-import { RowView } from "./RowView";
+import { SceneBar } from "./SceneBar";
+import { SceneListModal } from "./SceneList";
 import { SceneEditor } from "./SceneEditor";
 import { getSchematic } from "./schematics";
 import {
@@ -65,7 +74,7 @@ import {
   type PedalNodeData,
 } from "./PedalNode";
 import { LOOPS, SwitcherNode, type SwitcherData } from "./SwitcherNode";
-import { TopBar, type BoardView } from "./TopBar";
+import { TopBar } from "./TopBar";
 import { SettingsModal, type SettingsCategory } from "./SettingsModal";
 import { SystemOverlay, resolveSystemOverlayMode } from "./SystemOverlay";
 import {
@@ -83,7 +92,6 @@ const NODE_TYPES = { pedal: AnyNode };
 const EDGE_TYPES = { cable: CableEdge };
 
 /** 端末ごとに覚える、画面の開き方 */
-const VIEW_KEY = "vertfx-view";
 const DEMO_KEY = "vertfx-demo-pedals";
 
 interface PendingDropLink {
@@ -198,11 +206,9 @@ export function FlowWorkspace({
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory | undefined>(
     isCaptiveLaunch ? "wifi" : undefined,
   );
-  const [view, setView] = useState<BoardView>(() =>
-    localStorage.getItem(VIEW_KEY) === "row" ? "row" : "wire",
-  );
   const [locked, setLocked] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [sceneListOpen, setSceneListOpen] = useState(false);
   const [editSceneId, setEditSceneId] = useState<string | null>(null);
   const [demoOpen, setDemoOpen] = useState(() => localStorage.getItem(DEMO_KEY) !== "closed");
   const [modNodeId, setModNodeId] = useState<string | null>(null);
@@ -349,34 +355,10 @@ export function FlowWorkspace({
 
   const sendLive = useCallback((op: LiveOp) => onSend({ t: "live", op }), [onSend]);
 
-  const changeView = (next: BoardView) => {
-    localStorage.setItem(VIEW_KEY, next);
-    setView(next);
-    setSelectedNodeId(null);
-    setSelectedEdgeId(null);
-    setPlacing(false);
-    updateConnectionClickStart(null);
-  };
-
   /** 踏む。ブラウザ出力の ON / OFF は、この端末で聴くかどうか */
   const pressPower = (n: GraphNode) => {
     if (n.kind === "output" && n.port === "browser") onListenOutput(n.id);
     else toggleBypass(n.id, !n.bypass);
-  };
-
-  /** 足元スイッチを試す音。この端末で聴き、止めてある WAV も鳴らす */
-  const toggleSound = () => {
-    const out = listeningOutId ?? graph.nodes.find((n) => n.kind === "output" && n.port === "browser")?.id;
-    if (!out) {
-      toast(t("app.live.noBrowserOutputToast"), "warn");
-      return;
-    }
-    if (!listeningOutId) {
-      for (const n of graph.nodes) {
-        if (n.kind === "input" && n.port === "wav" && n.bypass) toggleBypass(n.id, false);
-      }
-    }
-    onListenOutput(out);
   };
 
   const handleDisconnect = useCallback(
@@ -832,7 +814,6 @@ export function FlowWorkspace({
         state={state}
         graph={graph}
         live={live}
-        view={view}
         locked={locked}
         demoOpen={demoOpen}
         status={status}
@@ -843,10 +824,16 @@ export function FlowWorkspace({
           setSettingsCategory(system?.update.rollback ? "update" : undefined);
           setSettingsOpen(true);
         }}
-        onChangeView={changeView}
         onOpenLibrary={() => {
           setSelectedNodeId(null);
           setLibraryOpen(true);
+        }}
+        onLock={(on) => {
+          setSelectedNodeId(null);
+          setSelectedEdgeId(null);
+          setPlacing(false);
+          updateConnectionClickStart(null);
+          setLocked(on);
         }}
         onToggleDemo={() => {
           localStorage.setItem(DEMO_KEY, demoOpen ? "closed" : "open");
@@ -856,8 +843,8 @@ export function FlowWorkspace({
 
       <div className="canvas-wrap" ref={canvasWrapRef}>
         <NodeLiveContext.Provider value={nodeLive}>
-          {/* 一列を出している間も、キャンバスの拡大と位置を残すために下に置いたままにする */}
-          <div className="wire-view" inert={view === "row"}>
+          {/* 固定している間は、キャンバスに触れない（踏むのは足元スイッチ） */}
+          <div className="wire-view" inert={locked}>
           <ConnectGuideContext.Provider value={connectGuide}>
             <PedalDefs />
             <ReactFlow
@@ -926,45 +913,6 @@ export function FlowWorkspace({
           </div>
         )}
 
-        <button
-          type="button"
-          className="placement-button"
-          aria-label={t("app.controls.placementAriaLabel")}
-          aria-pressed={placing}
-          onClick={() => {
-            setSelectedNodeId(null);
-            setPlacing((prev) => !prev);
-          }}
-        >
-          <Hand size={20} aria-hidden="true" />
-        </button>
-
-        <button
-          type="button"
-          className="fit-view-button"
-          onClick={() =>
-            void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: reducedMotion ? 0 : 250 })
-          }
-          aria-label={t("app.controls.fitViewAriaLabel")}
-          title={t("app.controls.fitViewAriaLabel")}
-        >
-          <svg
-            viewBox="0 0 24 24"
-            className="fit-view-icon"
-            aria-hidden="true"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M4 9V5a1 1 0 0 1 1-1h4" />
-            <path d="M15 4h4a1 1 0 0 1 1 1v4" />
-            <path d="M20 15v4a1 1 0 0 1-1 1h-4" />
-            <path d="M9 20H5a1 1 0 0 1-1-1v-4" />
-          </svg>
-        </button>
-
         {/* iOS Safari でタップが効かなくなるのを防ぐため、出し入れせずクラスで切り替える */}
         <div
           ref={trashZoneRef}
@@ -976,37 +924,7 @@ export function FlowWorkspace({
           </div>
         </div>
 
-        <button
-          type="button"
-          className="fab-add"
-          onClick={() => {
-            setPendingDropLink(null);
-            setBrowserOpen(true);
-          }}
-          aria-label={t("app.controls.addGearAriaLabel")}
-        >
-          ＋
-        </button>
           </div>
-
-          {view === "row" && (
-            <RowView
-              graph={graph}
-              live={live}
-              catalog={state.catalog}
-              selectedNodeId={selectedNodeId}
-              locked={locked}
-              makeData={makeNodeData}
-              onPower={pressPower}
-              onDeselect={() => setSelectedNodeId(null)}
-              onLock={(on) => {
-                setSelectedNodeId(null);
-                setLocked(on);
-              }}
-              onOp={sendLive}
-              onEditScene={setEditSceneId}
-            />
-          )}
         </NodeLiveContext.Provider>
 
         <Presence>
@@ -1048,24 +966,68 @@ export function FlowWorkspace({
         </Presence>
       </div>
 
+      <SceneBar
+        live={live}
+        locked={locked}
+        onOp={sendLive}
+        onEditScene={setEditSceneId}
+        onOpenList={() => {
+          setSelectedNodeId(null);
+          setSceneListOpen(true);
+        }}
+        tools={
+          <>
+            <IconButton
+              label={t("app.controls.placementAriaLabel")}
+              icon={<Hand size={22} aria-hidden="true" />}
+              aria-pressed={placing}
+              onClick={() => {
+                setSelectedNodeId(null);
+                setPlacing((prev) => !prev);
+              }}
+            />
+            <IconButton
+              label={t("app.controls.fitViewAriaLabel")}
+              icon={<Scan size={22} aria-hidden="true" />}
+              onClick={() =>
+                void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: reducedMotion ? 0 : 250 })
+              }
+            />
+            <IconButton
+              variant="filled"
+              label={t("app.controls.addGearAriaLabel")}
+              icon={<Plus size={24} aria-hidden="true" />}
+              onClick={() => {
+                setPendingDropLink(null);
+                setBrowserOpen(true);
+              }}
+            />
+          </>
+        }
+      />
+
       {live.demo && demoOpen && (
-        <DemoPedals
-          live={live}
-          catalog={state.catalog}
-          sounding={listeningOutId !== null}
-          onSound={toggleSound}
-          onSend={onSend}
-        />
+        <DemoPedals live={live} catalog={state.catalog} onSend={onSend} />
       )}
 
       <Presence>
         {libraryOpen && (
-          <LibraryModal
+          <SetlistModal
             live={live}
             catalog={state.catalog}
             onOp={sendLive}
-            onEditScene={setEditSceneId}
             onClose={() => setLibraryOpen(false)}
+          />
+        )}
+      </Presence>
+
+      <Presence>
+        {sceneListOpen && (
+          <SceneListModal
+            live={live}
+            onOp={sendLive}
+            onEditScene={setEditSceneId}
+            onClose={() => setSceneListOpen(false)}
           />
         )}
       </Presence>

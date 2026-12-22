@@ -1,4 +1,3 @@
-import { Headphones, HeadphoneOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Catalog, Command, Live } from "./api";
 import { useT } from "./i18n/t";
@@ -16,15 +15,10 @@ const PADS = [0, 1, 2, 3];
 export function DemoPedals({
   live,
   catalog,
-  sounding,
-  onSound,
   onSend,
 }: {
   live: Live;
   catalog: Catalog;
-  /** この端末で聴いているか */
-  sounding: boolean;
-  onSound: () => void;
   onSend: (cmd: Command) => void;
 }) {
   const t = useT();
@@ -94,19 +88,6 @@ export function DemoPedals({
           </button>
         );
       })}
-      <button
-        type="button"
-        className={`demo-sound nui-pressable ${sounding ? "on" : ""}`}
-        aria-pressed={sounding}
-        onClick={onSound}
-      >
-        {sounding ? (
-          <Headphones size={20} aria-hidden="true" />
-        ) : (
-          <HeadphoneOff size={20} aria-hidden="true" />
-        )}
-        <span>{sounding ? t("demoPedals.soundOffLabel") : t("demoPedals.soundOnLabel")}</span>
-      </button>
     </div>
   );
 }

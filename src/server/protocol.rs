@@ -76,7 +76,7 @@ pub(super) enum Command {
         on: bool,
         out: Option<String>,
     },
-    /// パッチ・シーン・曲・スイッチの操作
+    /// パッチ・シーン・セットリスト・スイッチの操作
     Live {
         op: LiveOp,
     },
@@ -90,7 +90,7 @@ pub(super) enum Command {
     },
 }
 
-/// パッチ・シーン・曲・位置と、MIDI の受け口の状態
+/// パッチ・シーン・セットリスト・位置と、MIDI の受け口の状態
 pub(super) fn live_json(app: &App) -> Value {
     let mut v = app.shared.graph.live_view();
     v["midi"] = json!({

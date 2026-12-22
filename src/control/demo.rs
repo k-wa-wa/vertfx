@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use super::library::{
-    Action, Assign, LIBRARY_VERSION, Library, Patch, Position, Scene, SceneNode, Setlist, Song,
-    default_switches, has_scene_power,
+    LIBRARY_VERSION, Library, Patch, Position, Scene, SceneNode, Setlist, default_switches,
+    has_scene_power,
 };
 use super::model::{BROWSER, Cable, INPUT, NodeDesc, OUTPUT, WAV};
 
@@ -76,7 +76,52 @@ fn scene(
     }
 }
 
-/// パッチ 2 つ（直列・並列）、曲 3 つの見本
+/// id の番号を offset だけずらす（「n3」→「n103」）
+fn shift(id: &str, offset: u64) -> String {
+    let (prefix, n) = id.split_at(1);
+    format!(
+        "{prefix}{}",
+        n.parse::<u64>().expect("見本の id は番号付き") + offset
+    )
+}
+
+/// ボードを写した、別のパッチ（id は offset だけずらす）。scenes は（元のシーンの id, 名前）の並び
+fn copy(from: &Patch, id: &str, name: &str, offset: u64, scenes: &[(&str, &str)]) -> Patch {
+    let mut nodes = from.nodes.clone();
+    nodes.iter_mut().for_each(|n| n.id = shift(&n.id, offset));
+    let mut cables = from.cables.clone();
+    for c in &mut cables {
+        c.id = shift(&c.id, offset);
+        c.from = shift(&c.from, offset);
+        c.to = shift(&c.to, offset);
+    }
+    let scenes = scenes
+        .iter()
+        .map(|(src, name)| {
+            let s = from.scene(src).expect("見本のシーン");
+            Scene {
+                id: shift(&s.id, offset),
+                name: (*name).into(),
+                color: s.color.clone(),
+                nodes: s
+                    .nodes
+                    .iter()
+                    .map(|(n, v)| (shift(n, offset), v.clone()))
+                    .collect(),
+            }
+        })
+        .collect();
+    Patch {
+        id: id.into(),
+        name: name.into(),
+        nodes,
+        cables,
+        scenes,
+        assigns: BTreeMap::new(),
+    }
+}
+
+/// 曲名を付けたパッチ 4 つ（直列・並列のボードを 2 つずつ）と、それを使うセットリスト 2 つの見本
 pub fn library() -> Library {
     let drive = vec![
         node("n1", INPUT, 40.0, 200.0, "riff1"),
@@ -169,32 +214,14 @@ pub fn library() -> Library {
         ),
     ];
 
-    let song = |id: &str, name: &str, patch: &str, flow: &[&str]| Song {
-        id: id.into(),
-        name: name.into(),
-        patch: patch.into(),
-        flow: flow.iter().map(ToString::to_string).collect(),
-    };
-    let mut switches = default_switches();
-    switches[2].short = Action::Boost;
-    switches[3].short = Action::Tap;
-    let echo = Action::Node {
-        node: "n11".into(),
-        param: String::new(),
-    };
-    let solo = Action::Scene {
-        scene: "s24".into(),
-    };
-    let assign = |short: Option<Action>, long: Option<Action>| Assign { short, long };
-
-    Library {
+    let mut lib = Library {
         version: LIBRARY_VERSION,
         buffer_size: None,
-        next_id: 60,
+        next_id: 300,
         patches: vec![
             Patch {
                 id: "p31".into(),
-                name: "歪み（直列）".into(),
+                name: "夜明けの道".into(),
                 cables: cables(
                     40,
                     &[
@@ -208,11 +235,11 @@ pub fn library() -> Library {
                 ),
                 nodes: drive,
                 scenes: drive_scenes,
-                assigns: BTreeMap::from([("w3".into(), assign(None, Some(solo)))]),
+                assigns: BTreeMap::new(),
             },
             Patch {
                 id: "p32".into(),
-                name: "広がり（並列）".into(),
+                name: "遠い灯".into(),
                 cables: cables(
                     50,
                     &[
@@ -226,30 +253,50 @@ pub fn library() -> Library {
                 ),
                 nodes: space,
                 scenes: space_scenes,
-                assigns: BTreeMap::from([("w3".into(), assign(Some(echo), None))]),
+                assigns: BTreeMap::new(),
             },
         ],
-        songs: vec![
-            song(
-                "g33",
-                "夜明けの道",
-                "p31",
-                &["s21", "s22", "s23", "s22", "s23", "s24", "s23"],
-            ),
-            song("g34", "遠い灯", "p32", &["s25", "s26", "s25", "s27"]),
-            song("g35", "帰り道", "p31", &["s22", "s23", "s24", "s21"]),
+        setlists: vec![
+            Setlist {
+                id: "l40".into(),
+                name: "1/12 下北沢".into(),
+                patches: ["p31", "p32", "p33"].map(String::from).to_vec(),
+            },
+            Setlist {
+                id: "l41".into(),
+                name: "2/3 渋谷".into(),
+                patches: ["p34", "p33", "p31"].map(String::from).to_vec(),
+            },
         ],
-        setlists: vec![Setlist {
-            id: "l36".into(),
-            name: "セットリスト".into(),
-            songs: ["g33", "g34", "g35"].map(String::from).to_vec(),
-        }],
-        switches,
+        switches: default_switches(),
         position: Position {
             patch: "p31".into(),
             scene: "s21".into(),
-            song: Some("g33".into()),
-            step: 0,
+            setlist: Some("l40".into()),
+            at: 0,
         },
-    }
+    };
+    let more = [
+        copy(
+            &lib.patches[0],
+            "p33",
+            "帰り道",
+            100,
+            &[
+                ("s22", "Aメロ"),
+                ("s23", "サビ"),
+                ("s24", "ソロ"),
+                ("s21", "アウトロ"),
+            ],
+        ),
+        copy(
+            &lib.patches[1],
+            "p34",
+            "サイレン",
+            200,
+            &[("s25", "イントロ"), ("s27", "サビ")],
+        ),
+    ];
+    lib.patches.extend(more);
+    lib
 }

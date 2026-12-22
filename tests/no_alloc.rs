@@ -303,17 +303,23 @@ fn switching_scenes_and_patches_does_not_allocate() {
     let shared = Arc::new(Shared::new(graph));
     let mut engine = Engine::new(shared.clone(), None);
     let g = &shared.graph;
-    g.live_op(LiveOp::GotoSong { song: "g33".into() }).unwrap();
+    let open = |at: usize| {
+        let setlist = "l40".to_string();
+        g.live_op(LiveOp::GotoSetlist { setlist, at }).unwrap();
+    };
+    open(0);
     g.set_bypass("n1", false).unwrap();
     let mut heard = [0f32; 3];
+    let mut at = 0;
     for i in 0..240 {
         let now = std::time::Instant::now();
-        // 流れを 1 つずつ進め、終わりまで来たら次の曲（別のパッチ）へ替える
-        let moved = g.run_action(&Action::NextScene, None, now).unwrap();
-        if i % 8 == 7 {
-            assert!(moved.is_none(), "流れの終わりで止まる");
-            let to = ["g34", "g35", "g33"][(i / 8) % 3];
-            g.live_op(LiveOp::GotoSong { song: to.into() }).unwrap();
+        // シーンを 1 つずつ進め、パッチの最後まで来たらセットリストの次（別のパッチ）へ替える
+        if g.run_action(&Action::NextScene, None, now)
+            .unwrap()
+            .is_none()
+        {
+            at = (at + 1) % 3;
+            open(at);
         }
         if i % 5 == 0 {
             g.run_action(&Action::Boost, None, now).unwrap();
@@ -327,8 +333,7 @@ fn switching_scenes_and_patches_does_not_allocate() {
             let c = t.ring.read_chunk(t.ring.slots()).unwrap();
             let (a, b) = c.as_slices();
             let peak = a.iter().chain(b).fold(0f32, |m, v| m.max(v.abs()));
-            let song = (i / 8) % 3;
-            heard[song] = heard[song].max(peak);
+            heard[at] = heard[at].max(peak);
             c.commit_all();
         }
     }
@@ -339,6 +344,6 @@ fn switching_scenes_and_patches_does_not_allocate() {
     );
     assert!(
         heard.iter().all(|p| *p > 0.01),
-        "鳴らない曲がある: {heard:?}"
+        "鳴らないパッチがある: {heard:?}"
     );
 }

@@ -111,8 +111,8 @@ export type SwitchAction =
   | { do: "none" }
   | { do: "prev_scene" }
   | { do: "next_scene" }
-  | { do: "prev_song" }
-  | { do: "next_song" }
+  | { do: "prev_patch" }
+  | { do: "next_patch" }
   | { do: "scene"; scene: string }
   /** param はスイッチャーのループ（loop1..loop4）。無ければ機材そのものの ON / OFF */
   | { do: "node"; node: string; param?: string }
@@ -131,12 +131,12 @@ export interface PatchInfo {
   assigns: Record<string, Partial<Record<Press, SwitchAction>>>;
 }
 
-export interface Song {
+/** ライブ 1 本ぶんの、パッチの演奏順。同じパッチを複数のセットリストで使える */
+export interface Setlist {
   id: string;
   name: string;
-  patch: string;
-  /** シーンの id の並び（同じシーンが何度も出てよい） */
-  flow: string[];
+  /** パッチの id の並び（同じパッチが 2 回出てもよい） */
+  patches: string[];
 }
 
 export interface FootSwitch {
@@ -154,19 +154,18 @@ export interface MidiDevice {
   error?: string;
 }
 
-/** パッチ・シーン・曲と、全端末で共通の位置 */
+/** パッチ・シーン・セットリストと、全端末で共通の位置 */
 export interface Live {
   patches: PatchInfo[];
-  /** 曲順に並ぶ */
-  songs: Song[];
+  setlists: Setlist[];
   switches: FootSwitch[];
   position: {
     patch: string;
     scene: string;
-    /** 開いている曲。無ければパッチを直に開いている */
-    song: string | null;
-    /** 流れの何番目か（0 始まり） */
-    step: number;
+    /** 開いているセットリスト。無ければパッチを直に開いている */
+    setlist: string | null;
+    /** セットリストの何番目か（0 始まり） */
+    at: number;
   };
   boost: boolean;
   /** 足すスイッチが踏まれるのを待っている */
@@ -177,26 +176,25 @@ export interface Live {
 }
 
 export type LiveOp =
+  /** パッチの最初のシーンへ。パッチは複数のセットリストに入りうるので、セットリストは閉じる */
   | { op: "goto_patch"; patch: string }
   | { op: "goto_scene"; scene: string }
-  | { op: "goto_song"; song: string }
-  | { op: "goto_step"; step: number }
-  | { op: "close_song" }
-  | { op: "patch_add"; name: string; from?: string }
+  | { op: "goto_setlist"; setlist: string; at: number }
+  /** from で複製、無ければ空。setlist があれば、その最後に足して開く */
+  | { op: "patch_add"; name: string; from?: string; setlist?: string }
   | { op: "patch_rename"; id: string; name: string }
-  | { op: "patch_remove"; id: string; with_songs?: boolean }
+  | { op: "patch_remove"; id: string; with_setlists?: boolean }
   | { op: "scene_add"; patch: string }
   | { op: "scene_update"; id: string; name?: string; color?: SceneColor }
   | { op: "scene_move"; id: string; to: number }
   | { op: "scene_remove"; id: string }
   | { op: "scene_spread"; node: string }
-  | { op: "song_add"; name: string; patch: string }
-  | { op: "song_update"; id: string; name?: string; patch?: string }
-  | { op: "song_move"; id: string; to: number }
-  | { op: "song_remove"; id: string }
-  | { op: "flow_add"; song: string; scene: string }
-  | { op: "flow_move"; song: string; from: number; to: number }
-  | { op: "flow_remove"; song: string; at: number }
+  | { op: "setlist_add"; name: string }
+  | { op: "setlist_rename"; id: string; name: string }
+  | { op: "setlist_remove"; id: string }
+  | { op: "setlist_push"; id: string; patch: string }
+  | { op: "setlist_move"; id: string; from: number; to: number }
+  | { op: "setlist_drop"; id: string; at: number }
   /** patch があればそのパッチだけの割り当て。その action を省くと「全パッチ共通」に戻す */
   | { op: "switch_assign"; id: string; press: Press; action?: SwitchAction; patch?: string }
   | { op: "switch_remove"; id: string }
@@ -281,7 +279,7 @@ export type Command =
 export interface Handlers {
   onState: (s: ServerState) => void;
   onGraph: (g: Graph) => void;
-  /** パッチ・シーン・曲・位置が変わった。g はその位置での配線とつまみ */
+  /** パッチ・シーン・セットリスト・位置が変わった。g はその位置での配線とつまみ */
   onLive: (live: Live, g: Graph) => void;
   /** 足元のスイッチの信号が届いた */
   onMidiIn: (trigger: Trigger, value: number) => void;

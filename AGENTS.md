@@ -113,7 +113,7 @@ sync.rs          AtomicF32（どの層からも使う下回り）
   入れると更新のたびにケーブルの要素が作り直され、iOS の Safari がタップを押したことにしなくなる。
   計測値で要素を出し入れするのも同じ理由で避ける。確かめるときは、URL に `?debug` を付けて開くと、
   タップの前後に届いたイベントと画面の変化がサーバーのログ（`タップ:`）に出る。
-- パッチ・シーン・曲・足元のスイッチは `src/control/library.rs`（保存形式と位置の動き）・`live.rs`（適用）・`foot.rs`（短押し・長押し）に置く。
+- パッチ・シーン・セットリスト・足元のスイッチは `src/control/library.rs`（保存形式と位置の動き）・`live.rs`（適用）・`foot.rs`（短押し・長押し）に置く。
   MIDI の受け取りと割り当ての実行は `src/server/foot.rs` のスレッドで行い、音声スレッドでは扱わない。保存形式を変えたら `LIBRARY_VERSION` と `docs/graph.md` を合わせて直す。
   前の形式の `graph.json` を読めなくしない（`tests/live.rs`）。
 - `src/offline/chain.rs` と `src/offline/params.rs` は、`vertfx render` / `bench` と `tests/dsp.rs` が使う固定の連結である。サーバーは使わない。

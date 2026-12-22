@@ -1,4 +1,4 @@
-//! パッチ・シーン・曲・スイッチの操作（制御スレッドで動く）。
+//! パッチ・シーン・セットリスト・スイッチの操作（制御スレッドで動く）。
 //!
 //! 同じパッチの中のシーンの切り替えは、つまみと ON / OFF の原子変数を書き換えるだけで行う。
 //! パッチの切り替えは、新しい部品を先に作ってから、配線の変更と同じ短い絞りで差し替える。
@@ -15,11 +15,10 @@ use vertfx_dsp::circuits::dm2::delay_and_clock;
 
 use super::foot::Registered;
 use super::library::{
-    Action, COLORS, Nav, Patch, Position, Press, Scene, Song, Switch, Trigger, has_scene_power,
+    Action, COLORS, Nav, Patch, Press, Scene, Setlist, Switch, Trigger, has_scene_power,
 };
 use super::model::{BROWSER, INPUT, NodeDesc, OUTPUT, SWITCHER, WAV};
 use super::store::{GraphStore, Inner, Live, make_shared, send};
-use crate::nodes::Display;
 use crate::realtime::rig::{Cmd, Slot};
 
 /// 音量ブーストの量
@@ -37,35 +36,37 @@ const MAX_NAME: usize = 40;
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum LiveOp {
+    /// パッチを開く。パッチは複数のセットリストに入りうるので、セットリストは閉じる
     GotoPatch {
         patch: String,
     },
     GotoScene {
         scene: String,
     },
-    GotoSong {
-        song: String,
+    /// セットリストの at 番目（0 始まり）のパッチを開く
+    GotoSetlist {
+        setlist: String,
+        #[serde(default)]
+        at: usize,
     },
-    /// 開いている曲の、流れの step 番目（0 始まり）へ
-    GotoStep {
-        step: usize,
-    },
-    CloseSong,
-    /// from があれば複製、無ければ今の入出力だけを置いたパッチを作る。作ったパッチを開く
+    /// from があれば複製、無ければ今の入出力だけを置いた空のパッチを作る。作ったパッチを開く。
+    /// setlist があれば、そのセットリストの最後に足し、その中の位置として開く
     PatchAdd {
         name: String,
         #[serde(default)]
         from: Option<String>,
+        #[serde(default)]
+        setlist: Option<String>,
     },
     PatchRename {
         id: String,
         name: String,
     },
-    /// 曲で使っているパッチは、with_songs が true のときだけ曲ごと消す
+    /// セットリストで使っているパッチは、with_setlists が true のときだけ消す（セットリストからも外す）
     PatchRemove {
         id: String,
         #[serde(default)]
-        with_songs: bool,
+        with_setlists: bool,
     },
     /// 今のシーン（他のパッチなら最後のシーン）の複製を足す
     SceneAdd {
@@ -85,40 +86,33 @@ pub enum LiveOp {
     SceneRemove {
         id: String,
     },
-    /// 機材の今の設定を、今のパッチの全部のシーンに反映する
+    /// 機材の今の設定（つまみ・ON / OFF・ループ）を、今のパッチの全部のシーンに反映する
     SceneSpread {
         node: String,
     },
-    SongAdd {
+    SetlistAdd {
         name: String,
+    },
+    SetlistRename {
+        id: String,
+        name: String,
+    },
+    SetlistRemove {
+        id: String,
+    },
+    /// セットリストの最後にパッチを足す
+    SetlistPush {
+        id: String,
         patch: String,
     },
-    /// パッチを替えると、流れは新しいパッチのシーンを順に並べたものになる
-    SongUpdate {
+    SetlistMove {
         id: String,
-        #[serde(default)]
-        name: Option<String>,
-        #[serde(default)]
-        patch: Option<String>,
-    },
-    SongMove {
-        id: String,
-        to: usize,
-    },
-    SongRemove {
-        id: String,
-    },
-    FlowAdd {
-        song: String,
-        scene: String,
-    },
-    FlowMove {
-        song: String,
         from: usize,
         to: usize,
     },
-    FlowRemove {
-        song: String,
+    /// セットリストの at 番目を外す（パッチそのものは残す）
+    SetlistDrop {
+        id: String,
         at: usize,
     },
     /// patch があればそのパッチだけの割り当て。その action を省くと「全パッチ共通」に戻す
@@ -174,8 +168,9 @@ impl GraphStore {
         let _ops = self.ops.lock().unwrap();
         match op {
             LiveOp::GotoPatch { patch } => {
-                let nav = self.first_scene_of(&patch)?;
-                self.go(nav)?;
+                let pos = self.inner().lib.open_patch(&patch);
+                let pos = pos.ok_or_else(|| anyhow!("指定したパッチが見つかりません: {patch}"))?;
+                self.go(Nav::at(pos))?;
             }
             LiveOp::GotoScene { scene } => {
                 let mut nav = self.inner().nav.clone();
@@ -184,74 +179,44 @@ impl GraphStore {
                 }
                 self.go(nav)?;
             }
-            LiveOp::GotoSong { song } => self.open_song(&song, 0)?,
-            LiveOp::GotoStep { step } => {
-                let song = self.inner().nav.pos.song.clone();
-                let song = song.ok_or_else(|| anyhow!("曲を開いていません"))?;
-                self.open_song(&song, step)?;
+            LiveOp::GotoSetlist { setlist, at } => {
+                let pos = self.inner().lib.setlist_at(&setlist, at);
+                let pos = pos.ok_or_else(|| {
+                    anyhow!("セットリストか、その場所が見つかりません: {setlist} の {at}")
+                })?;
+                self.go(Nav::at(pos))?;
             }
-            LiveOp::CloseSong => {
-                let pos = self.inner().nav.pos.clone();
-                self.go(Nav::at(Position {
-                    song: None,
-                    step: 0,
-                    ..pos
-                }))?;
-            }
-            LiveOp::PatchAdd { name, from } => {
-                let id = self.add_patch(&name, from.as_deref())?;
-                self.go(self.first_scene_of(&id)?)?;
-            }
-            LiveOp::PatchRemove { id, with_songs } => self.remove_patch(&id, with_songs)?,
-            LiveOp::SceneRemove { id } => self.remove_scene(&id)?,
-            LiveOp::SongUpdate { id, name, patch } => self.update_song(&id, name, patch)?,
-            LiveOp::FlowRemove { song, at } => {
-                let target = {
-                    let mut g = self.inner();
-                    let here = g.nav.pos.song.as_ref() == Some(&song) && g.nav.pos.step == at;
-                    edit(
-                        &mut g,
-                        LiveOp::FlowRemove {
-                            song: song.clone(),
-                            at,
-                        },
-                    )?;
-                    // 今いる項目を外したら、詰めた後のその場所のシーンへ移る（寄り道のまま残さない）
-                    here.then(|| g.lib.song_at(&song, g.nav.pos.step)).flatten()
-                };
-                if let Some(pos) = target {
-                    self.go(Nav::at(pos))?;
+            LiveOp::PatchAdd {
+                name,
+                from,
+                setlist,
+            } => {
+                if let Some(l) = &setlist
+                    && self.inner().lib.setlist(l).is_none()
+                {
+                    bail!("セットリストが見つかりません（別の端末で削除された可能性があります）");
                 }
+                let id = self.add_patch(&name, from.as_deref())?;
+                let nav = match setlist {
+                    Some(l) => {
+                        let mut g = self.inner();
+                        let list = find(&mut g.lib.setlists, |x| x.id == l, "セットリスト")?;
+                        list.patches.push(id);
+                        let at = list.patches.len() - 1;
+                        Nav::at(g.lib.setlist_at(&l, at).expect("足したばかり"))
+                    }
+                    None => self.first_scene_of(&id)?,
+                };
+                self.go(nav)?;
             }
+            LiveOp::PatchRemove { id, with_setlists } => self.remove_patch(&id, with_setlists)?,
+            LiveOp::SceneRemove { id } => self.remove_scene(&id)?,
             LiveOp::SceneSpread { node } => {
                 let mut g = self.inner();
-                let kind = g.patch().nodes.iter().find(|n| n.id == node);
-                let kind = kind.map(|n| n.kind.clone());
-                let kind = kind.ok_or_else(|| anyhow!("対象の機材が見つかりません: {node}"))?;
-                // ON / OFF（スイッチャーのループを含む）はシーンの組み立てそのものなので写さない
-                let knobs: Vec<&str> = self
-                    .res
-                    .params_of(&kind)
-                    .unwrap_or(&[])
-                    .iter()
-                    .filter(|s| s.display != Display::Switch)
-                    .map(|s| s.id)
-                    .collect();
-                g.patch_mut().spread_params(&node, &knobs);
-            }
-            LiveOp::SongRemove { id } => {
-                let mut g = self.inner();
-                find(&mut g.lib.songs, |s| s.id == id, "曲")?;
-                if g.nav.pos.song.as_ref() == Some(&id) {
-                    g.nav.pos.song = None;
-                    g.nav.pos.step = 0;
+                if !g.patch().nodes.iter().any(|n| n.id == node) {
+                    bail!("対象の機材が見つかりません: {node}");
                 }
-                g.nav = Nav::at(g.nav.pos.clone());
-                g.lib.songs.retain(|s| s.id != id);
-                g.lib
-                    .setlists
-                    .iter_mut()
-                    .for_each(|l| l.songs.retain(|s| *s != id));
+                g.patch_mut().spread_node(&node);
             }
             LiveOp::Learn { on } => {
                 self.inner().learn_until = on.then(|| Instant::now() + LEARN_WAIT);
@@ -268,23 +233,9 @@ impl GraphStore {
     }
 
     fn first_scene_of(&self, patch: &str) -> Result<Nav> {
-        let g = self.inner();
-        let p = g
-            .lib
-            .patch(patch)
-            .ok_or_else(|| anyhow!("指定したパッチが見つかりません: {patch}"))?;
-        Ok(Nav::at(Position {
-            patch: p.id.clone(),
-            scene: p.scenes[0].id.clone(),
-            ..Position::default()
-        }))
-    }
-
-    fn open_song(&self, song: &str, step: usize) -> Result<()> {
-        let pos = self.inner().lib.song_at(song, step);
-        let pos =
-            pos.ok_or_else(|| anyhow!("曲か、流れのその場所が見つかりません: {song} の {step}"))?;
-        self.go(Nav::at(pos))
+        let pos = self.inner().lib.first_scene(patch, None);
+        let pos = pos.ok_or_else(|| anyhow!("指定したパッチが見つかりません: {patch}"))?;
+        Ok(Nav::at(pos))
     }
 
     /// 位置を移し、音に反映する（`ops` を取ってから呼ぶ）
@@ -435,7 +386,7 @@ impl GraphStore {
         Ok(id)
     }
 
-    fn remove_patch(&self, id: &str, with_songs: bool) -> Result<()> {
+    fn remove_patch(&self, id: &str, with_setlists: bool) -> Result<()> {
         let next = {
             let g = self.inner();
             let i = g.lib.patches.iter().position(|p| p.id == id);
@@ -445,13 +396,13 @@ impl GraphStore {
             }
             let used: Vec<&str> = g
                 .lib
-                .songs
+                .setlists
                 .iter()
-                .filter(|s| s.patch == id)
-                .map(|s| s.name.as_str())
+                .filter(|l| l.patches.iter().any(|p| p == id))
+                .map(|l| l.name.as_str())
                 .collect();
-            if !with_songs && !used.is_empty() {
-                bail!("曲で使っているパッチです: {}", used.join("、"));
+            if !with_setlists && !used.is_empty() {
+                bail!("セットリストで使っているパッチです: {}", used.join("、"));
             }
             (g.nav.pos.patch == id).then(|| {
                 let near = if i == 0 { 1 } else { i - 1 };
@@ -463,12 +414,15 @@ impl GraphStore {
         }
         let mut g = self.inner();
         g.lib.patches.retain(|p| p.id != id);
-        g.lib.songs.retain(|s| s.patch != id);
-        let songs: Vec<String> = g.lib.songs.iter().map(|s| s.id.clone()).collect();
+        let mut pos = g.nav.pos.clone();
         for l in &mut g.lib.setlists {
-            l.songs.retain(|s| songs.contains(s));
+            if pos.setlist.as_ref() == Some(&l.id) {
+                // 外した分だけ、今の場所を前へ詰める
+                pos.at -= l.patches.iter().take(pos.at).filter(|p| *p == id).count();
+            }
+            l.patches.retain(|p| p != id);
         }
-        g.nav = Nav::at(g.nav.pos.clone());
+        g.nav = Nav::at(pos);
         Ok(())
     }
 
@@ -487,53 +441,13 @@ impl GraphStore {
             p.scenes.retain(|s| s.id != id);
             p.drop_assigns(|a| matches!(a, Action::Scene { scene } if scene == id));
 
-            // 流れから外した分だけ、開いている曲の位置を前へ詰める
             let mut pos = g.nav.pos.clone();
-            for song in &mut g.lib.songs {
-                if pos.song.as_ref() == Some(&song.id) {
-                    let before = song.flow.iter().take(pos.step).filter(|s| *s == id);
-                    pos.step -= before.count();
-                }
-                song.flow.retain(|s| s != id);
-                if pos.song.as_ref() == Some(&song.id) {
-                    pos.step = pos.step.min(song.flow.len().saturating_sub(1));
-                }
-            }
             if pos.scene == id {
-                let flow = pos.song.as_ref().and_then(|s| g.lib.song_at(s, pos.step));
-                pos.scene = flow.map_or(near, |p| p.scene);
+                pos.scene = near;
             }
             Nav::at(pos)
         };
         self.go(move_to)
-    }
-
-    fn update_song(&self, id: &str, name: Option<String>, patch: Option<String>) -> Result<()> {
-        let reopen = {
-            let mut g = self.inner();
-            let flow = match &patch {
-                Some(p) => Some(all_scenes(&g, p)?),
-                None => None,
-            };
-            let open = g.nav.pos.song.as_deref() == Some(id);
-            let song = find(&mut g.lib.songs, |s| s.id == id, "曲")?;
-            if let Some(name) = name {
-                song.name = clean_name(&name)?;
-            }
-            let changed = match (patch, flow) {
-                (Some(p), Some(flow)) if p != song.patch => {
-                    song.patch = p;
-                    song.flow = flow;
-                    true
-                }
-                _ => false,
-            };
-            open && changed
-        };
-        if reopen {
-            self.open_song(id, 0)?;
-        }
-        Ok(())
     }
 
     /// スイッチに割り当てた機能を行う。先に undo（短押しの結果）を取り消す。
@@ -560,8 +474,8 @@ impl GraphStore {
             match action {
                 Action::PrevScene => lib.step_scene(&mut nav, false),
                 Action::NextScene => lib.step_scene(&mut nav, true),
-                Action::PrevSong => lib.step_song(&mut nav, false),
-                Action::NextSong => lib.step_song(&mut nav, true),
+                Action::PrevPatch => lib.step_patch(&mut nav, false),
+                Action::NextPatch => lib.step_patch(&mut nav, true),
                 Action::Scene { scene } => lib.goto_scene(&mut nav, scene),
                 _ => false,
             }
@@ -726,7 +640,7 @@ impl GraphStore {
         g.learn_until.take_if(|t| *t <= Instant::now()).is_some()
     }
 
-    /// UI へ送るパッチ・曲・位置・割り当て（JSON）
+    /// UI へ送るパッチ・セットリスト・位置・割り当て（JSON）
     pub fn live_view(&self) -> Value {
         let g = self.inner();
         let patches: Vec<Value> = g
@@ -751,15 +665,9 @@ impl GraphStore {
                 })
             })
             .collect();
-        let songs: Vec<&Song> = g
-            .lib
-            .order()
-            .iter()
-            .filter_map(|id| g.lib.song(id))
-            .collect();
         json!({
             "patches": patches,
-            "songs": songs,
+            "setlists": g.lib.setlists,
             "switches": g.lib.switches,
             "position": g.nav.pos,
             "boost": self.boost.load() > 1.0,
@@ -808,65 +716,66 @@ fn edit(g: &mut Inner, op: LiveOp) -> Result<()> {
             let from = p.scenes.iter().position(|s| s.id == id).expect("ある");
             move_item(&mut p.scenes, from, to)?;
         }
-        LiveOp::SongAdd { name, patch } => {
+        LiveOp::SetlistAdd { name } => {
             let name = clean_name(&name)?;
-            let flow = all_scenes(g, &patch)?;
-            let id = g.lib.new_id("g");
-            g.lib.songs.push(Song {
-                id: id.clone(),
+            let id = g.lib.new_id("l");
+            g.lib.setlists.push(Setlist {
+                id,
                 name,
-                patch,
-                flow,
+                patches: vec![],
             });
-            g.lib.setlists[0].songs.push(id);
         }
-        LiveOp::SongMove { id, to } => {
-            let list = &mut g.lib.setlists[0].songs;
-            let from = list.iter().position(|s| *s == id);
-            move_item(
-                list,
-                from.ok_or_else(|| anyhow!("指定した曲が見つかりません: {id}"))?,
-                to,
-            )?;
+        LiveOp::SetlistRename { id, name } => {
+            find(&mut g.lib.setlists, |l| l.id == id, "セットリスト")?.name = clean_name(&name)?;
+        }
+        LiveOp::SetlistRemove { id } => {
+            find(&mut g.lib.setlists, |l| l.id == id, "セットリスト")?;
+            g.lib.setlists.retain(|l| l.id != id);
+            if g.nav.pos.setlist.as_ref() == Some(&id) {
+                g.nav.pos.setlist = None;
+                g.nav.pos.at = 0;
+            }
             g.nav = Nav::at(g.nav.pos.clone());
         }
-        LiveOp::FlowAdd { song, scene } => {
-            let patch = g.lib.patch_of_scene(&scene).map(|p| p.id.clone());
-            let s = find(&mut g.lib.songs, |s| s.id == song, "曲")?;
-            if patch.as_ref() != Some(&s.patch) {
-                bail!("曲のパッチに無いシーンです: {scene}");
+        LiveOp::SetlistPush { id, patch } => {
+            if g.lib.patch(&patch).is_none() {
+                bail!("指定したパッチが見つかりません: {patch}");
             }
-            s.flow.push(scene);
+            find(&mut g.lib.setlists, |l| l.id == id, "セットリスト")?
+                .patches
+                .push(patch);
         }
-        LiveOp::FlowMove { song, from, to } => {
-            let s = find(&mut g.lib.songs, |s| s.id == song, "曲")?;
-            move_item(&mut s.flow, from, to)?;
-            if g.nav.pos.song.as_ref() == Some(&song) {
-                let step = &mut g.nav.pos.step;
+        LiveOp::SetlistMove { id, from, to } => {
+            let l = find(&mut g.lib.setlists, |l| l.id == id, "セットリスト")?;
+            move_item(&mut l.patches, from, to)?;
+            if g.nav.pos.setlist.as_ref() == Some(&id) {
+                let at = &mut g.nav.pos.at;
                 // 並べ替えても、同じ項目にとどまる
-                if *step == from {
-                    *step = to;
-                } else if from < *step && *step <= to {
-                    *step -= 1;
-                } else if to <= *step && *step < from {
-                    *step += 1;
+                if *at == from {
+                    *at = to;
+                } else if from < *at && *at <= to {
+                    *at -= 1;
+                } else if to <= *at && *at < from {
+                    *at += 1;
                 }
             }
             g.nav = Nav::at(g.nav.pos.clone());
         }
-        LiveOp::FlowRemove { song, at } => {
-            let s = find(&mut g.lib.songs, |s| s.id == song, "曲")?;
-            if at >= s.flow.len() {
-                bail!("流れのその場所が見つかりません: {at}");
+        LiveOp::SetlistDrop { id, at } => {
+            let l = find(&mut g.lib.setlists, |l| l.id == id, "セットリスト")?;
+            if at >= l.patches.len() {
+                bail!("セットリストのその場所が見つかりません: {at}");
             }
-            s.flow.remove(at);
-            let last = s.flow.len().saturating_sub(1);
-            if g.nav.pos.song.as_ref() == Some(&song) {
-                let step = &mut g.nav.pos.step;
-                if at < *step {
-                    *step -= 1;
+            l.patches.remove(at);
+            let pos = &mut g.nav.pos;
+            if pos.setlist.as_ref() == Some(&id) {
+                if pos.at == at {
+                    // 今の項目を外したら、パッチはそのままでセットリストを閉じる
+                    pos.setlist = None;
+                    pos.at = 0;
+                } else if at < pos.at {
+                    pos.at -= 1;
                 }
-                *step = (*step).min(last);
             }
             g.nav = Nav::at(g.nav.pos.clone());
         }
@@ -943,12 +852,6 @@ fn delay_param(kind: &str, beat: f64) -> Option<(&'static str, f64)> {
         }
         _ => None,
     }
-}
-
-fn all_scenes(g: &Inner, patch: &str) -> Result<Vec<String>> {
-    let p = g.lib.patch(patch);
-    let p = p.ok_or_else(|| anyhow!("指定したパッチが見つかりません: {patch}"))?;
-    Ok(p.scenes.iter().map(|s| s.id.clone()).collect())
 }
 
 /// パッチの中の id を全部付け直す（どのパッチの id とも重ならないようにする）。

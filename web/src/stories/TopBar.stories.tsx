@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { TopBar } from "../TopBar";
 import {
   GRAPH_SERIAL,
-  liveInSong,
+  liveInSetlist,
   makeServerState,
   MOCK_LIVE,
   MOCK_DEVICES,
@@ -23,11 +23,10 @@ const meta = {
     debug: false,
     hasRollback: false,
     live: MOCK_LIVE,
-    view: "wire",
     locked: false,
     demoOpen: false,
     onOpenSettings: noop,
-    onChangeView: noop,
+    onLock: noop,
     onOpenLibrary: noop,
     onToggleDemo: noop,
   },
@@ -73,27 +72,33 @@ export const Disconnected: Story = {
   },
 };
 
-export const RowViewInSong: Story = {
-  name: "一列を表示中（曲の途中のシーン名）",
+/** セットリストを開いていないときは、パッチ名の上に「パッチ」とだけ出す */
+export const InSetlist: Story = {
+  name: "セットリストの中（名前と何曲目か）",
   args: {
-    view: "row",
-    live: liveInSong("g1", 2),
+    live: liveInSetlist("l1", 0),
   },
 };
 
 export const Locked: Story = {
-  name: "画面を固定中（パッチ名・切り替え・設定を押せない）",
+  name: "画面を固定中（次のパッチを大きく出し、長押しで解除）",
   args: {
-    view: "row",
     locked: true,
-    live: liveInSong("g1", 5),
+    live: liveInSetlist("l1", 0),
+  },
+};
+
+export const LockedAtLast: Story = {
+  name: "画面を固定中（セットリストの最後）",
+  args: {
+    locked: true,
+    live: liveInSetlist("l1", 1),
   },
 };
 
 export const LiveDemo: Story = {
   name: "試用モード（足元スイッチの開閉ボタン）",
   args: {
-    view: "row",
     demoOpen: true,
     live: { ...MOCK_LIVE, demo: true },
   },

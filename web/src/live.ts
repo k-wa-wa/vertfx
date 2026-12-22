@@ -6,7 +6,7 @@ import type {
   Press,
   Scene,
   SceneColor,
-  Song,
+  Setlist,
   SwitchAction,
   Trigger,
 } from "./api";
@@ -31,44 +31,22 @@ export const sceneColorClass = (color: SceneColor | undefined) => `scene-color-$
 export const patchOf = (live: Live, id = live.position.patch): PatchInfo | undefined =>
   live.patches.find((p) => p.id === id);
 
-export const songOf = (live: Live): Song | undefined =>
-  live.songs.find((s) => s.id === live.position.song);
+export const setlistOf = (live: Live): Setlist | undefined =>
+  live.setlists.find((l) => l.id === live.position.setlist);
 
 export const currentScene = (live: Live): Scene | undefined =>
   patchOf(live)?.scenes.find((s) => s.id === live.position.scene);
 
-/** 一列の表示の下に並べるもの。曲を開いていれば流れ、開いていなければシーン */
-export interface Step {
-  key: string;
-  scene: Scene;
-  current: boolean;
-  next: boolean;
-}
-
-export function stepsOf(live: Live): Step[] {
-  const { position } = live;
-  const scenes = patchOf(live)?.scenes ?? [];
-  const song = songOf(live);
-  if (song && song.flow.length > 0) {
-    return song.flow.flatMap((id, i) => {
-      const scene = scenes.find((s) => s.id === id);
-      if (!scene) return [];
-      return [{
-        key: `${i}:${id}`,
-        scene,
-        // 流れに無いシーンへ寄り道している間は、流れのどこも「今」にしない
-        current: i === position.step && id === position.scene,
-        next: i === position.step + 1,
-      }];
-    });
+/** セットリストで次に弾くパッチ（開いていない・最後なら無し） */
+/** 長押しで次に進むパッチ。セットリストを開いていればその順、開いていなければパッチの一覧の順（サーバーの step_patch と同じ） */
+export function nextPatchOf(live: Live): PatchInfo | undefined {
+  const setlist = setlistOf(live);
+  if (setlist) {
+    const id = setlist.patches[live.position.at + 1];
+    return id ? patchOf(live, id) : undefined;
   }
-  const at = scenes.findIndex((s) => s.id === position.scene);
-  return scenes.map((scene, i) => ({
-    key: scene.id,
-    scene,
-    current: i === at,
-    next: i === at + 1,
-  }));
+  const i = live.patches.findIndex((p) => p.id === live.position.patch);
+  return i < 0 ? undefined : live.patches[i + 1];
 }
 
 export function triggerLabel(trigger: Trigger): string {
@@ -88,8 +66,8 @@ export const COMMON_ACTIONS: { action: SwitchAction; label: string }[] = [
   { action: { do: "none" }, label: t("live.action.noneLabel") },
   { action: { do: "prev_scene" }, label: t("live.action.prevSceneLabel") },
   { action: { do: "next_scene" }, label: t("live.action.nextSceneLabel") },
-  { action: { do: "prev_song" }, label: t("live.action.prevSongLabel") },
-  { action: { do: "next_song" }, label: t("live.action.nextSongLabel") },
+  { action: { do: "prev_patch" }, label: t("live.action.prevPatchLabel") },
+  { action: { do: "next_patch" }, label: t("live.action.nextPatchLabel") },
   { action: { do: "boost" }, label: t("live.action.boostLabel") },
   { action: { do: "tap" }, label: t("live.action.tapLabel") },
 ];

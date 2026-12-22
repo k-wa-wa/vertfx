@@ -1,19 +1,16 @@
-import { Chip, IconButton, Segmented } from "@nuage/ui";
+import { Chip, IconButton } from "@nuage/ui";
 import { ChevronDown, Footprints, Settings } from "lucide-react";
 import type { Graph, Live, ServerState, Status } from "./api";
 import { useT } from "./i18n/t";
-import { currentScene, patchOf, sceneColorClass } from "./live";
+import { nextPatchOf, patchOf, setlistOf } from "./live";
+import { LockButton } from "./LockButton";
 import "./live.css";
-
-/** 配線（キャンバス）か、一列に並べた表示か */
-export type BoardView = "wire" | "row";
 
 interface Props {
   state: ServerState;
   graph: Graph;
   live: Live;
-  view: BoardView;
-  /** 画面を固定している間は、足元スイッチの開閉のほかは押せない */
+  /** 画面を固定している間は、錠と足元スイッチの開閉のほかは押せない */
   locked: boolean;
   demoOpen: boolean;
   status: Status | null;
@@ -23,8 +20,8 @@ interface Props {
   /** 更新後に自動ロールバックした通知があるか */
   hasRollback?: boolean;
   onOpenSettings: () => void;
-  onChangeView: (view: BoardView) => void;
   onOpenLibrary: () => void;
+  onLock: (locked: boolean) => void;
   onToggleDemo: () => void;
 }
 
@@ -32,7 +29,6 @@ export function TopBar({
   state,
   graph,
   live,
-  view,
   locked,
   demoOpen,
   status,
@@ -40,8 +36,8 @@ export function TopBar({
   debug,
   hasRollback = false,
   onOpenSettings,
-  onChangeView,
   onOpenLibrary,
+  onLock,
   onToggleDemo,
 }: Props) {
   const t = useT();
@@ -73,7 +69,8 @@ export function TopBar({
   const dspPct = status ? Math.round(status.dsp_load * 100) : 0;
   const limiting = limiterMin !== undefined && limiterMin < -0.1;
 
-  const scene = currentScene(live);
+  const setlist = setlistOf(live);
+  const next = nextPatchOf(live);
 
   // 計測値はヘッダーの下の別の行に出す（値の長さでヘッダーが 2 行に折り返さないように）
   return (
@@ -97,29 +94,32 @@ export function TopBar({
             onClick={onOpenLibrary}
           >
             <span className="topbar-patch-text">
-              <span className="topbar-patch-name">{patchOf(live)?.name}</span>
-              <span className={`topbar-patch-scene ${sceneColorClass(scene?.color)}`}>
-                <span className="scene-dot" aria-hidden="true" />
-                <span className="topbar-patch-scene-name">{scene?.name}</span>
+              <span className="topbar-patch-where">
+                {setlist
+                  ? t("topBar.patch.setlistText", {
+                      name: setlist.name,
+                      number: String(live.position.at + 1),
+                      count: String(setlist.patches.length),
+                    })
+                  : t("topBar.patch.allText")}
               </span>
+              <span className="topbar-patch-name">{patchOf(live)?.name}</span>
             </span>
             <ChevronDown size={16} aria-hidden="true" />
           </button>
-        </div>
-
-        <div className="topbar-center" inert={locked}>
-          <Segmented
-            label={t("topBar.view.ariaLabel")}
-            value={view}
-            options={[
-              { value: "wire", label: t("topBar.view.wireLabel") },
-              { value: "row", label: t("topBar.view.rowLabel") },
-            ]}
-            onChange={onChangeView}
-          />
+          {/* 演奏中だけ、次に弾くパッチを遠くから読める大きさで出す */}
+          {locked && (
+            <span className="topbar-next">
+              {next ? t("topBar.nextPatchText", { name: next.name }) : setlist ? t("topBar.lastPatchText") : ""}
+            </span>
+          )}
         </div>
 
         <div className="topbar-right">
+          {/* 出し入れせず、いつも置いておく（iOS でタップが効かなくなるのを防ぐ） */}
+          <span className={`topbar-boost ${live.boost ? "on" : ""}`} aria-hidden={!live.boost}>
+            BOOST
+          </span>
           {live.demo && (
             <IconButton
               label={t("topBar.demoPedalsAriaLabel")}
@@ -128,6 +128,7 @@ export function TopBar({
               onClick={onToggleDemo}
             />
           )}
+          <LockButton locked={locked} onLock={onLock} />
           <div className="topbar-settings-wrap" inert={locked}>
             <IconButton
               label={t("settings.title")}

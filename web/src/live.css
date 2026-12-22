@@ -1,4 +1,4 @@
-/* 一列の表示・シーン・足元スイッチ・パッチと曲の一覧 */
+/* シーンのバー・錠・足元スイッチ・パッチとセットリストの一覧 */
 
 .scene-color-blue { --scene-color: var(--accent); }
 .scene-color-green { --scene-color: var(--success); }
@@ -18,19 +18,6 @@
 /* ---------------------------------------------------------------- 上部バー */
 .topbar-left {
   flex: 1 1 0;
-}
-
-.topbar-right {
-  flex: 1 1 0;
-}
-
-.topbar-center {
-  flex-shrink: 0;
-}
-
-.topbar-center .nui-segment {
-  min-height: 34px;
-  min-width: 52px;
 }
 
 .topbar-patch {
@@ -57,30 +44,48 @@
   line-height: 1.25;
 }
 
-.topbar-patch-name,
-.topbar-patch-scene-name {
+.topbar-patch-where,
+.topbar-patch-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.topbar-patch-name {
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.topbar-patch-scene {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
+.topbar-patch-where {
   font-size: 11px;
   color: var(--muted);
 }
 
-.topbar-patch-scene .scene-dot {
-  width: 7px;
-  height: 7px;
+.topbar-patch-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* 演奏中に出す、次に弾くパッチ */
+.topbar-next {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* 出し入れせず、いつも置いておく（iOS でタップが効かなくなるのを防ぐ） */
+.topbar-boost {
+  visibility: hidden;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--blocked-emphasis);
+  color: var(--blocked);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.topbar-boost.on {
+  visibility: visible;
 }
 
 .topbar-right button[aria-pressed="true"] {
@@ -98,215 +103,34 @@
   }
 }
 
-/* ---------------------------------------------------------------- 一列 */
-/* 箱を作らず、中の配置は今までどおり .canvas-wrap を基準にする */
+/* ---------------------------------------------------------------- キャンバス */
+/* 固定している間に触れなくするための入れ物。箱を作らず、中の配置は今までどおり .canvas-wrap を基準にする */
 .wire-view {
   display: contents;
 }
 
-.row-view {
-  position: absolute;
-  inset: 0;
-  z-index: 20;
+/* ---------------------------------------------------------------- 下のバー（シーンと道具） */
+.scene-bar {
   display: flex;
-  flex-direction: column;
-  background: radial-gradient(ellipse, #1b1c1e 20%, #141516);
-}
-
-.row-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: stretch;
+  gap: var(--space-2);
   flex-shrink: 0;
-  padding: 6px calc(12px + var(--safe-right)) 0 calc(16px + var(--safe-left));
+  padding: var(--space-2) calc(var(--space-3) + var(--safe-right))
+    calc(var(--space-2) + var(--safe-bottom)) calc(var(--space-3) + var(--safe-left));
+  border-top: 1px solid var(--line);
+  background: var(--bg);
 }
 
-.row-head-text {
-  display: flex;
-  align-items: baseline;
-  gap: 2px 16px;
-  flex: 1;
-  min-width: 0;
-}
-
-.row-head-song {
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.row-head-song,
-.row-head-scene,
-.row-head-next {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.row-head-count {
-  margin-left: 8px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
-
-.row-head-scene {
-  display: none;
-}
-
-.row-head-next {
-  color: var(--muted);
-  font-size: 13px;
-}
-
-/* 出し入れせず、いつも置いておく（iOS でタップが効かなくなるのを防ぐ） */
-.row-boost {
-  visibility: hidden;
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: var(--blocked-emphasis);
-  color: var(--blocked);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-.row-boost.on {
-  visibility: visible;
-}
-
-.row-unlock {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  min-height: 44px;
-  padding: 0 14px;
-  border-radius: 10px;
-  background: var(--accent-emphasis);
-  color: var(--accent);
-  font-size: 13px;
-  font-weight: 600;
-  touch-action: none;
-  overflow: hidden;
-  transition: transform var(--duration-release) var(--ease-spring);
-}
-
-.row-unlock.is-holding {
-  transform: scale(var(--scale-button-active));
-  transition-duration: var(--duration-press);
-  transition-timing-function: var(--ease-snappy);
-}
-
-/* 演奏中は、曲名・次の曲・今のシーン名を遠くから読める大きさにする */
-.is-locked .row-head-text {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  align-items: center;
-}
-
-.is-locked .row-head-scene {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  font-size: clamp(26px, 5vw, 44px);
-  font-weight: 700;
-  line-height: 1.2;
-}
-
-.is-locked .row-head-scene .scene-dot {
-  width: 0.55em;
-  height: 0.55em;
-}
-
-.is-locked .row-head-scene-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.is-locked .row-head-song {
-  font-size: clamp(20px, 3.4vw, 30px);
-  line-height: 1.25;
-}
-
-.is-locked .row-head-next {
-  font-size: clamp(14px, 2vw, 18px);
-}
-
-.row-area {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  overflow: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
-}
-
-.row-board {
-  position: relative;
-  flex-shrink: 0;
-  margin: auto;
-}
-
-.row-wires {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-
-.row-wires path {
-  fill: none;
-  stroke: #6b7480;
-  stroke-width: 4;
-  stroke-linecap: round;
-}
-
-.row-tile {
-  position: absolute;
-}
-
-.row-tile.is-loose {
-  opacity: 0.55;
-}
-
-.row-tile-stage {
-  position: relative;
-}
-
-.row-tile-scaler {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-}
-
-.row-tile-name {
-  overflow: hidden;
-  text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 18px;
-}
-
-/* 一列の下に並ぶ、流れかシーンのボタン */
 .scene-row {
   position: relative;
   display: flex;
+  flex: 1;
   gap: 8px;
-  flex-shrink: 0;
+  min-width: 0;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
-  padding: 6px calc(12px + var(--safe-right)) calc(12px + var(--safe-bottom, 0px))
-    calc(12px + var(--safe-left));
 }
 
 .scene-row::-webkit-scrollbar {
@@ -324,24 +148,17 @@
   flex: 1;
   flex-direction: column;
   align-items: flex-start;
-  justify-content: space-between;
+  justify-content: center;
   min-width: 0;
-  min-height: 64px;
-  padding: 7px 12px 9px;
+  min-height: 52px;
+  padding: var(--space-1) var(--space-3);
   border: 1px solid var(--line);
   border-left: 5px solid var(--scene-color);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--card);
   color: var(--fg);
   text-align: left;
   touch-action: manipulation;
-}
-
-.scene-button-mark {
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 16px;
 }
 
 .scene-button-name {
@@ -353,27 +170,44 @@
   font-weight: 600;
 }
 
-.scene-button.is-next {
-  border-color: var(--scene-color);
-}
-
 .scene-button.is-current {
   border-color: var(--scene-color);
   background: var(--scene-color);
   color: var(--on-accent);
 }
 
-.scene-button.is-current .scene-button-mark {
-  color: inherit;
+/* 演奏中は、シーンを遠くから読める大きさにする */
+.scene-bar.is-locked .scene-button {
+  min-height: 84px;
 }
 
-.scene-button.is-add {
-  --scene-color: var(--line);
-  flex: 0 0 64px;
+.scene-bar.is-locked .scene-button-name {
+  font-size: clamp(18px, 3vw, 26px);
+}
+
+.scene-bar-tools {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  border-left-width: 1px;
-  color: var(--muted);
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+/* 立って踏む機材の画面なので、バーのボタンは指で押しやすい大きさにする */
+.scene-bar-tools .nui-icon-button {
+  width: 44px;
+  height: 44px;
+}
+
+.scene-bar-tools .nui-icon-button[aria-pressed="true"] {
+  background: var(--accent-emphasis);
+  color: var(--accent);
+}
+
+.scene-bar-divider {
+  align-self: stretch;
+  width: 1px;
+  margin: var(--space-1) var(--space-2);
+  background: var(--line);
 }
 
 /* ---------------------------------------------------------------- シーンの編集 */
@@ -413,7 +247,7 @@
   flex-shrink: 0;
 }
 
-/* ---------------------------------------------------------------- パッチと曲の一覧 */
+/* ---------------------------------------------------------------- セットリストとパッチの一覧 */
 /* 一覧と詳細を重ねるので、機材を追加する画面と同じく高さを決めて中で送る */
 .nui-modal:has(.library-body) {
   height: min(85dvh, 760px);
@@ -451,22 +285,6 @@
 
 .library-scroll > * {
   flex-shrink: 0;
-}
-
-.library-row {
-  display: flex;
-  align-items: center;
-}
-
-.library-row > .nui-list-row {
-  flex: 1;
-  min-width: 0;
-}
-
-.library-row-actions {
-  display: flex;
-  flex-shrink: 0;
-  padding-right: 6px;
 }
 
 .library-number {
@@ -601,22 +419,6 @@
   font-size: 11px;
 }
 
-.demo-sound {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  min-width: 64px;
-  border-radius: 10px;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.demo-sound.on {
-  color: var(--accent);
-}
-
 @media (max-width: 767px) and (orientation: portrait) {
   .demo-pedals {
     gap: 6px;
@@ -640,30 +442,10 @@
   .demo-pedal-long {
     font-size: 10px;
   }
+}
 
-  .demo-sound {
-    min-width: 52px;
-  }
-
-  .row-head-text {
-    flex-wrap: wrap;
-  }
-
-  .is-locked .row-head {
-    flex-wrap: wrap;
-  }
-
-  .is-locked .row-head-text {
-    flex-basis: 100%;
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .is-locked .row-head-scene {
-    grid-column: 1;
-    grid-row: auto;
-  }
-
-  .is-locked .row-unlock {
-    margin-left: auto;
-  }
+.library-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }

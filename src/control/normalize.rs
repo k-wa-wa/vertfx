@@ -6,9 +6,7 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 
 use super::compile::{edges, reaches};
-use super::library::{
-    Action, COLORS, LIBRARY_VERSION, Library, Position, Scene, Setlist, scene_node,
-};
+use super::library::{Action, COLORS, LIBRARY_VERSION, Library, Position, Scene, scene_node};
 use super::model::{BROWSER, Cable, GraphFile, INPUT, NodeDesc, OUTPUT, SWITCHER, WAV};
 use super::ports::{in_port, out_port, parse_channel, port_value};
 use crate::assets::wav::Sample;
@@ -223,39 +221,14 @@ pub(super) fn normalize_library(
         });
     }
 
-    let known: HashSet<(String, String)> = lib
-        .patches
-        .iter()
-        .flat_map(|p| p.scenes.iter().map(|s| (p.id.clone(), s.id.clone())))
-        .collect();
     let patches: HashSet<String> = lib.patches.iter().map(|p| p.id.clone()).collect();
-    lib.songs.retain_mut(|song| {
-        if !patches.contains(&song.patch) {
-            tracing::warn!("パッチの無い曲を外す: {}", song.name);
-            return false;
+    for l in &mut lib.setlists {
+        let before = l.patches.len();
+        l.patches.retain(|p| patches.contains(p));
+        if l.patches.len() != before {
+            tracing::warn!("無いパッチをセットリストから外す: {}", l.name);
         }
-        let before = song.flow.len();
-        song.flow
-            .retain(|s| known.contains(&(song.patch.clone(), s.clone())));
-        if song.flow.len() != before {
-            tracing::warn!("無いシーンを流れから外す: {}", song.name);
-        }
-        true
-    });
-    if lib.setlists.is_empty() {
-        let id = lib.new_id("l");
-        lib.setlists.push(Setlist {
-            id,
-            name: "セットリスト".into(),
-            songs: vec![],
-        });
     }
-    let songs: Vec<String> = lib.songs.iter().map(|s| s.id.clone()).collect();
-    let mut seen = HashSet::new();
-    let list = &mut lib.setlists[0].songs;
-    list.retain(|id| songs.contains(id) && seen.insert(id.clone()));
-    let missing = songs.into_iter().filter(|id| !seen.contains(id));
-    list.extend(missing.collect::<Vec<_>>());
 
     if !lib.is_valid(&lib.position) {
         let p = &lib.patches[0];
@@ -281,7 +254,6 @@ fn max_id(lib: &Library) -> u64 {
             .chain(p.scenes.iter().map(|s| &s.id))
     });
     patches
-        .chain(lib.songs.iter().map(|s| &s.id))
         .chain(lib.setlists.iter().map(|l| &l.id))
         .chain(lib.switches.iter().map(|w| &w.id))
         .filter_map(|id| id.get(1..).and_then(|s| s.parse::<u64>().ok()))

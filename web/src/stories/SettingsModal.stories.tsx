@@ -136,7 +136,7 @@ export const Midi: Story = {
     const screen = within(document.body);
     const sw1 = await screen.findByRole("region", { name: "スイッチ 1" });
     await expect(within(sw1).getByLabelText("短押し")).toHaveDisplayValue("前のシーン");
-    await expect(within(sw1).getByLabelText("長押し")).toHaveDisplayValue("前の曲");
+    await expect(within(sw1).getByLabelText("長押し")).toHaveDisplayValue("前のパッチ");
     await expect(screen.getByText("CC 21 · 127")).toBeInTheDocument();
   },
 };

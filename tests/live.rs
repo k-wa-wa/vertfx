@@ -1,4 +1,4 @@
-//! パッチ・シーン・曲の切り替えと保存を、画面・足元のスイッチと同じ入り口から確かめる。
+//! パッチ・シーン・セットリストの切り替えと保存を、画面・足元のスイッチと同じ入り口から確かめる。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -201,13 +201,13 @@ fn edits_stay_in_their_scene_until_spread() {
         (&n["params"]["gain"], &n["bypass"]),
         (&json!(0.9), &json!(true))
     );
-    // 全シーンに写すのはつまみだけで、シーンごとの ON / OFF は残す
+    // 全シーンに反映すると、つまみも ON / OFF も写る
     op(&g, json!({"op": "scene_spread", "node": bd2})).unwrap();
     op(&g, json!({"op": "goto_scene", "scene": first})).unwrap();
     let n = node(&g, &bd2);
     assert_eq!(
         (&n["params"]["gain"], &n["bypass"]),
-        (&json!(0.9), &json!(false))
+        (&json!(0.9), &json!(true))
     );
 
     // 後から足した機材は、別のシーンでも同じ値で始まる。消せばどのシーンからも消える
@@ -237,17 +237,23 @@ fn everything_made_on_screen_survives_a_restart() {
         op(&g, json!({"op": "patch_add", "name": "複製", "from": "p1"})).unwrap();
         let p2 = patch(&g, 1);
         let (id, scene) = (&p2["id"], &p2["scenes"][1]["id"]);
-        op(&g, json!({"op": "song_add", "name": "曲", "patch": id})).unwrap();
-        let song = g.live_view()["songs"][0]["id"].clone();
-        op(&g, json!({"op": "flow_add", "song": song, "scene": scene})).unwrap();
+        op(&g, json!({"op": "setlist_add", "name": "1/12 下北沢"})).unwrap();
+        let list = g.live_view()["setlists"][0]["id"].clone();
+        for patch in [json!("p1"), id.clone()] {
+            op(
+                &g,
+                json!({"op": "setlist_push", "id": list, "patch": patch}),
+            )
+            .unwrap();
+        }
         let (press, to) = ("long", json!({"do": "scene", "scene": scene}));
         op(
             &g,
             json!({"op": "switch_assign", "id": "w4", "press": press, "action": to, "patch": id}),
         )
         .unwrap();
-        op(&g, json!({"op": "goto_song", "song": song})).unwrap();
-        op(&g, json!({"op": "goto_step", "step": 2})).unwrap();
+        op(&g, json!({"op": "goto_setlist", "setlist": list, "at": 1})).unwrap();
+        op(&g, json!({"op": "goto_scene", "scene": scene})).unwrap();
         // 複製した機材は別物なので、片方を変えても元は変わらない
         let copied = p2["nodes"][0]["id"].as_str().unwrap();
         assert_ne!(copied, bd2);
@@ -255,7 +261,8 @@ fn everything_made_on_screen_survives_a_restart() {
         g.save_if_dirty();
         (g.view(), g.live_view())
     };
-    assert_eq!(live["songs"][0]["flow"].as_array().unwrap().len(), 3);
+    assert_eq!(live["setlists"][0]["patches"].as_array().unwrap().len(), 2);
+    assert_eq!(live["position"]["at"], 1);
     let g = store(Some(&d.graph()));
     assert_eq!(g.view(), view);
     assert_eq!(g.live_view(), live);
@@ -269,17 +276,19 @@ fn switches_walk_the_setlist_to_the_end() {
         let a = g.resolve(w, Press::Short);
         g.run_action(&a, None, now).unwrap()
     };
-    // 短押しだけで 1 曲目の終わりまで行き、そこで止まる
+    // 短押しだけで 1 曲目のシーンを最後まで進み、そこで止まる（勝手に次のパッチへ行かない）
     let mut seen = vec![scene(&g)];
     seen.extend((0..20).map_while(|_| press("w2").map(|_| scene(&g))));
-    assert_eq!(seen, ["s21", "s22", "s23", "s22", "s23", "s24", "s23"]);
-    assert_eq!(pos(&g)["step"], 6);
-    // 戻る向きも、流れの先頭で止まる
-    assert_eq!((0..20).map_while(|_| press("w1")).count(), 6);
-    assert_eq!(
-        (pos(&g)["step"].clone(), scene(&g).as_str()),
-        (json!(0), "s21")
-    );
+    assert_eq!(seen, ["s21", "s22", "s23", "s24"]);
+    assert_eq!(pos(&g)["at"], 0);
+    // 戻る向きも、先頭のシーンで止まる
+    assert_eq!((0..20).map_while(|_| press("w1")).count(), 3);
+    assert_eq!(scene(&g), "s21");
+    // 長押しの機能だけで、セットリストを最後まで進み、端で止まる
+    let hold = |w: &str| g.run_action(&g.resolve(w, Press::Long), None, now).unwrap();
+    let mut patches = vec![pos(&g)["patch"].clone()];
+    patches.extend((0..10).map_while(|_| hold("w2").map(|_| pos(&g)["patch"].clone())));
+    assert_eq!(patches, [json!("p31"), json!("p32"), json!("p33")]);
 }
 
 #[test]
@@ -292,19 +301,19 @@ fn long_press_cancels_its_own_short_press() {
             .unwrap();
         g.run_action(&g.resolve(w, Press::Long), undo, now).unwrap();
     };
-    op(&g, json!({"op": "goto_step", "step": 2})).unwrap();
+    op(&g, json!({"op": "goto_scene", "scene": "s23"})).unwrap();
     hold("w2");
-    assert_eq!(
-        (&pos(&g)["song"], &pos(&g)["step"]),
-        (&json!("g34"), &json!(0))
-    );
-    // すぐ戻すと、長押しの前半で動いた分は数えず、元いた 3 番目に戻る
+    assert_eq!((&pos(&g)["at"], scene(&g).as_str()), (&json!(1), "s25"));
+    // すぐ戻すと、長押しの前半で動いた分は数えず、元いた 3 番目のシーンに戻る
     hold("w1");
-    assert_eq!(
-        (&pos(&g)["song"], &pos(&g)["step"]),
-        (&json!("g33"), &json!(2))
-    );
+    assert_eq!((&pos(&g)["at"], scene(&g).as_str()), (&json!(0), "s23"));
     // ブーストの短押し＋長押しで決めたシーンへ: ブーストは踏む前に戻っている
+    let assign = |press: &str, action: Value| {
+        let v = json!({"op": "switch_assign", "id": "w3", "press": press, "action": action, "patch": "p31"});
+        op(&g, v).unwrap();
+    };
+    assign("short", json!({"do": "boost"}));
+    assign("long", json!({"do": "scene", "scene": "s24"}));
     hold("w3");
     assert_eq!(
         (scene(&g).as_str(), &g.live_view()["boost"]),
@@ -315,38 +324,91 @@ fn long_press_cancels_its_own_short_press() {
 #[test]
 fn removing_things_never_leaves_the_position_dangling() {
     let g = demo_store(None);
-    // 流れの 4 番目（クランチ）にいて、クランチを消す
-    op(&g, json!({"op": "goto_step", "step": 3})).unwrap();
+    // クランチにいて、クランチを消すと、1 つ前のクリーンへ移る
+    op(&g, json!({"op": "goto_scene", "scene": "s22"})).unwrap();
     op(&g, json!({"op": "scene_remove", "id": "s22"})).unwrap();
-    let flow = g.live_view()["songs"][0]["flow"].clone();
-    assert_eq!(flow, json!(["s21", "s23", "s23", "s24", "s23"]));
-    // 前にあった分だけ詰めて、すぐ次だったサビへ移る
-    let p = pos(&g);
-    assert_eq!((&p["step"], &p["scene"]), (&json!(2), &json!("s23")));
+    assert_eq!(scene(&g), "s21");
     // シーンを指していた割り当ても外れる
+    let v = json!({"op": "switch_assign", "id": "w3", "press": "long",
+        "action": {"do": "scene", "scene": "s24"}, "patch": "p31"});
+    op(&g, v).unwrap();
     op(&g, json!({"op": "scene_remove", "id": "s24"})).unwrap();
     assert_eq!(g.resolve("w3", Press::Long), Action::None);
-    // 曲で使っているパッチは、確かめてからでないと消せない
+    // セットリストで使っているパッチは、確かめてからでないと消せない
     assert!(op(&g, json!({"op": "patch_remove", "id": "p31"})).is_err());
+    // 2 つ目のセットリストの最後（p31）の 1 つ前にいてから消す
+    op(&g, json!({"op": "goto_setlist", "setlist": "l41", "at": 1})).unwrap();
     op(
         &g,
-        json!({"op": "patch_remove", "id": "p31", "with_songs": true}),
+        json!({"op": "patch_remove", "id": "p31", "with_setlists": true}),
     )
     .unwrap();
     let live = g.live_view();
-    assert_eq!(live["songs"].as_array().unwrap().len(), 1);
+    assert_eq!(live["patches"].as_array().unwrap().len(), 3);
+    let lists: Vec<Value> = live["setlists"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["patches"].clone())
+        .collect();
+    assert_eq!(lists, [json!(["p32", "p33"]), json!(["p34", "p33"])]);
     assert_eq!(
-        (&live["position"]["patch"], &live["position"]["song"]),
-        (&json!("p32"), &json!(null))
+        (&live["position"]["patch"], &live["position"]["at"]),
+        (&json!("p33"), &json!(1))
     );
+    // 開いているパッチを消すと、隣のパッチへ移ってセットリストを閉じる
+    op(
+        &g,
+        json!({"op": "patch_remove", "id": "p33", "with_setlists": true}),
+    )
+    .unwrap();
+    let p = pos(&g);
+    assert_eq!((&p["patch"], &p["setlist"]), (&json!("p32"), &json!(null)));
     assert_eq!(node(&g, "n8")["kind"], "input");
-    assert!(
+}
+
+#[test]
+fn editing_the_open_setlist_keeps_the_place() {
+    let g = demo_store(None);
+    // 1/12 下北沢: 夜明けの道（p31）・遠い灯（p32）・帰り道（p33）
+    op(&g, json!({"op": "goto_setlist", "setlist": "l40", "at": 1})).unwrap();
+    // 並べ替えても、今の項目について行く
+    let mv = |from: usize, to: usize| {
         op(
             &g,
-            json!({"op": "patch_remove", "id": "p32", "with_songs": true})
+            json!({"op": "setlist_move", "id": "l40", "from": from, "to": to}),
         )
-        .is_err()
+        .unwrap();
+    };
+    mv(1, 2);
+    assert_eq!(pos(&g)["at"], 2);
+    mv(0, 2);
+    assert_eq!(pos(&g)["at"], 1);
+    // 同じパッチを 2 回置ける。前の項目を外すと、今の項目にとどまる
+    op(
+        &g,
+        json!({"op": "setlist_push", "id": "l40", "patch": "p32"}),
+    )
+    .unwrap();
+    op(&g, json!({"op": "setlist_drop", "id": "l40", "at": 0})).unwrap();
+    let p = pos(&g);
+    assert_eq!((&p["patch"], &p["at"]), (&json!("p32"), &json!(0)));
+    // 今の項目を外すと、パッチはそのままでセットリストを閉じる
+    op(&g, json!({"op": "setlist_drop", "id": "l40", "at": 0})).unwrap();
+    let p = pos(&g);
+    assert_eq!((&p["patch"], &p["setlist"]), (&json!("p32"), &json!(null)));
+    // パッチを選んで開くと、そのパッチが入っているセットリストでも閉じる（複数に入りうるため）
+    op(&g, json!({"op": "goto_setlist", "setlist": "l41", "at": 0})).unwrap();
+    op(&g, json!({"op": "goto_patch", "patch": "p31"})).unwrap();
+    assert_eq!(
+        (&pos(&g)["patch"], &pos(&g)["setlist"]),
+        (&json!("p31"), &json!(null))
     );
+    // 開いているセットリストを消しても、パッチはそのまま
+    op(&g, json!({"op": "goto_setlist", "setlist": "l41", "at": 1})).unwrap();
+    op(&g, json!({"op": "setlist_remove", "id": "l41"})).unwrap();
+    let p = pos(&g);
+    assert_eq!((&p["patch"], &p["setlist"]), (&json!("p33"), &json!(null)));
 }
 
 #[test]
@@ -403,7 +465,34 @@ fn sound_follows_scenes_patches_and_boost() {
 }
 
 #[test]
-fn spreading_a_switcher_keeps_each_scenes_loops() {
+fn a_blank_patch_can_be_made_inside_a_setlist() {
+    let g = demo_store(None);
+    op(
+        &g,
+        json!({"op": "patch_add", "name": "新曲", "setlist": "l40"}),
+    )
+    .unwrap();
+    let live = g.live_view();
+    let made = live["patches"][4].clone();
+    assert_eq!(made["name"], "新曲");
+    // 空のパッチ: 入出力のほかに機材が無く、シーンは 1 つ
+    assert_eq!(g.view()["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(made["scenes"].as_array().unwrap().len(), 1);
+    let list = &live["setlists"][0]["patches"];
+    assert_eq!(list.as_array().unwrap().last(), Some(&made["id"]));
+    let p = &live["position"];
+    assert_eq!(
+        (&p["patch"], &p["setlist"], &p["at"]),
+        (&made["id"], &json!("l40"), &json!(3))
+    );
+    // 無いセットリストを指したら、パッチを作らない
+    let bad = json!({"op": "patch_add", "name": "x", "setlist": "l999"});
+    assert!(op(&g, bad).is_err());
+    assert_eq!(g.live_view()["patches"].as_array().unwrap().len(), 5);
+}
+
+#[test]
+fn spreading_a_switcher_copies_its_loops() {
     let g = store(None);
     let sw = g.add_node("switcher", 0.0, 0.0).unwrap();
     let first = scene(&g);
@@ -414,32 +503,13 @@ fn spreading_a_switcher_keeps_each_scenes_loops() {
         .to_string();
     op(&g, json!({"op": "goto_scene", "scene": second})).unwrap();
     g.set_param(&sw, "loop1", 1.0).unwrap();
+    op(&g, json!({"op": "goto_scene", "scene": first})).unwrap();
+    // 反映するまでは、ループの ON / OFF もシーンごとである
+    assert_eq!(node(&g, &sw)["params"]["loop1"], json!(0.0));
+    op(&g, json!({"op": "goto_scene", "scene": second})).unwrap();
     op(&g, json!({"op": "scene_spread", "node": sw})).unwrap();
     op(&g, json!({"op": "goto_scene", "scene": first})).unwrap();
-    // ループの ON / OFF はシーンの組み立てなので、全シーンへは写らない
-    assert_eq!(node(&g, &sw)["params"]["loop1"], json!(0.0));
-}
-
-#[test]
-fn removing_the_current_step_moves_to_what_takes_its_place() {
-    let g = demo_store(None);
-    // 夜明けの道: クリーン・クランチ・サビ・クランチ・サビ・ソロ・サビ
-    op(&g, json!({"op": "goto_step", "step": 5})).unwrap();
-    assert_eq!(scene(&g), "s24");
-    op(&g, json!({"op": "flow_remove", "song": "g33", "at": 5})).unwrap();
-    // 詰めた後の 6 番目（サビ）を鳴らし、寄り道のまま残さない
-    assert_eq!((&pos(&g)["step"], scene(&g).as_str()), (&json!(5), "s23"));
-    // ソロでだけ ON の TS808 が OFF に戻る
-    assert_eq!(node(&g, "n2")["bypass"], json!(true));
-    // 最後の項目を外すと、新しい最後へ移る
-    op(&g, json!({"op": "flow_remove", "song": "g33", "at": 5})).unwrap();
-    assert_eq!((&pos(&g)["step"], scene(&g).as_str()), (&json!(4), "s23"));
-    // 前の項目を外しても、今の項目にとどまる
-    op(&g, json!({"op": "flow_remove", "song": "g33", "at": 0})).unwrap();
-    assert_eq!((&pos(&g)["step"], scene(&g).as_str()), (&json!(3), "s23"));
-    let now = Instant::now();
-    g.run_action(&Action::PrevScene, None, now).unwrap();
-    assert_eq!((&pos(&g)["step"], scene(&g).as_str()), (&json!(2), "s22"));
+    assert_eq!(node(&g, &sw)["params"]["loop1"], json!(1.0));
 }
 
 #[test]
@@ -471,6 +541,6 @@ fn copying_a_patch_with_assignments_to_missing_things_does_not_break() {
     )
     .unwrap();
     // 落ちずに、次の操作も受け付ける
-    assert_eq!(patch(&g, 2)["assigns"], assigns);
+    assert_eq!(patch(&g, 4)["assigns"], assigns);
     op(&g, json!({"op": "goto_patch", "patch": "p31"})).unwrap();
 }

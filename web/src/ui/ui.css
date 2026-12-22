@@ -1,0 +1,125 @@
+/*
+ * @nuage/ui に取り込む予定の部品の見た目。nuage-ui の決まりに合わせ、色・余白・角丸・動きはすべて
+ * トークンを経由し、:hover は (hover: hover) の中にだけ書く。クラス名も nuage-ui の nui- に揃える。
+ */
+
+/* ---------- 右に操作を持つ行・並べ替えのつまみ ---------- */
+.nui-list-row[data-split="true"] {
+  position: relative;
+  display: flex;
+  align-items: center;
+  background: var(--card);
+}
+
+.nui-list-row[data-split="true"] > .nui-list-item {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 選んだ行は、つまみと操作の部分まで色を付ける */
+.nui-list-row[data-split="true"]:has(> .nui-list-item[data-selected="true"]) {
+  background: var(--accent-emphasis);
+}
+
+.nui-list-row[data-split="true"] > .nui-list-item[data-selected="true"] {
+  background: transparent;
+}
+
+/* 触った色も、つまみと操作の部分まで付ける（行の本体だけ色が変わらないように） */
+@media (hover: hover) {
+  .nui-list-row[data-split="true"]:has(> .nui-list-item.nui-pressable:hover) {
+    background: var(--muted-subtle);
+  }
+
+  .nui-list-row[data-split="true"] > .nui-list-item.nui-pressable:hover {
+    background: transparent;
+  }
+}
+
+.nui-list-row[data-split="true"]:has(> .nui-list-item.nui-pressable:active) {
+  background: var(--muted-emphasis);
+}
+
+.nui-list-row[data-split="true"] > .nui-list-item.nui-pressable:active {
+  background: transparent;
+}
+
+.nui-list-item-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding-right: var(--space-2);
+}
+
+.nui-sort-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  flex-shrink: 0;
+  width: 40px;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+}
+
+.nui-sort-handle:active {
+  cursor: grabbing;
+}
+
+.nui-sort-handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* 並べ替えの間、ほかの行は動いて場所を空ける。つかんだ行は指に付いて動く */
+.nui-list-row[data-sorting="true"] {
+  transition: transform var(--duration-release) var(--ease-nav);
+}
+
+.nui-list-row[data-lifted="true"] {
+  z-index: 2;
+  box-shadow: var(--shadow-pop);
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nui-list-row[data-sorting="true"] {
+    transition: none;
+  }
+}
+
+/* ---------- 押し続けて決めるボタン ---------- */
+.nui-hold-button {
+  position: relative;
+  overflow: hidden;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+
+/* 押している間、左から満ちていく。満ちたら決まる */
+.nui-hold-button::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--accent-emphasis);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform var(--duration-press) var(--ease-snappy);
+  pointer-events: none;
+}
+
+.nui-hold-button[data-holding="true"]::before {
+  transform: scaleX(1);
+  transition: transform var(--hold-ms) linear;
+}
+
+.nui-hold-button > * {
+  position: relative;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nui-hold-button[data-holding="true"]::before {
+    transition: none;
+  }
+}

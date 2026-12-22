@@ -125,7 +125,7 @@ export const GRAPH_WITH_MISSING: Graph = {
   ],
 };
 
-/** 見本のパッチ・シーン・曲。p1 は GRAPH_SERIAL、p2 は GRAPH_PARALLEL_SWITCHER の配線 */
+/** 見本のパッチ・シーン・セットリスト。p1 は GRAPH_SERIAL、p2 は GRAPH_PARALLEL_SWITCHER の配線 */
 export const MOCK_LIVE: Live = {
   patches: [
     {
@@ -164,18 +164,17 @@ export const MOCK_LIVE: Live = {
       assigns: { w3: { short: { do: "node", node: "dm1" } } },
     },
   ],
-  songs: [
-    { id: "g1", name: "夜明けの道", patch: "p1", flow: ["s1", "s2", "s3", "s2", "s3", "s4", "s3"] },
-    { id: "g2", name: "遠い灯", patch: "p2", flow: ["s5", "s6", "s5", "s7"] },
-    { id: "g3", name: "帰り道", patch: "p1", flow: ["s2", "s3", "s4", "s1"] },
+  setlists: [
+    { id: "l1", name: "1/12 下北沢", patches: ["p1", "p2"] },
+    { id: "l2", name: "2/3 渋谷", patches: ["p2", "p1"] },
   ],
   switches: [
-    { id: "w1", trigger: { kind: "cc", number: 20 }, short: { do: "prev_scene" }, long: { do: "prev_song" }, releases: true },
-    { id: "w2", trigger: { kind: "cc", number: 21 }, short: { do: "next_scene" }, long: { do: "next_song" }, releases: true },
+    { id: "w1", trigger: { kind: "cc", number: 20 }, short: { do: "prev_scene" }, long: { do: "prev_patch" }, releases: true },
+    { id: "w2", trigger: { kind: "cc", number: 21 }, short: { do: "next_scene" }, long: { do: "next_patch" }, releases: true },
     { id: "w3", trigger: { kind: "cc", number: 22 }, short: { do: "boost" }, long: { do: "none" }, releases: true },
     { id: "w4", trigger: { kind: "cc", number: 23 }, short: { do: "tap" }, long: { do: "none" }, releases: true },
   ],
-  position: { patch: "p1", scene: "s1", song: null, step: 0 },
+  position: { patch: "p1", scene: "s1", setlist: null, at: 0 },
   boost: false,
   learning: false,
   midi: {
@@ -185,13 +184,14 @@ export const MOCK_LIVE: Live = {
   demo: false,
 };
 
-/** 曲を開いて、流れの step 番目にいる見本 */
-export function liveInSong(song: string, step: number, overrides: Partial<Live> = {}): Live {
-  const s = MOCK_LIVE.songs.find((x) => x.id === song);
-  if (!s) throw new Error(`見本に無い曲: ${song}`);
+/** セットリストを開いて、その at 番目のパッチの最初のシーンにいる見本 */
+export function liveInSetlist(setlist: string, at: number, overrides: Partial<Live> = {}): Live {
+  const l = MOCK_LIVE.setlists.find((x) => x.id === setlist);
+  const patch = MOCK_LIVE.patches.find((p) => p.id === l?.patches[at]);
+  if (!l || !patch) throw new Error(`見本に無いセットリストの位置: ${setlist} ${at}`);
   return {
     ...MOCK_LIVE,
-    position: { patch: s.patch, scene: s.flow[step], song, step },
+    position: { patch: patch.id, scene: patch.scenes[0].id, setlist, at },
     ...overrides,
   };
 }

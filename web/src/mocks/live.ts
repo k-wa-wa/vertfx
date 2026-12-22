@@ -1,4 +1,4 @@
-import type { Live, LiveOp } from "../api";
+import type { Live, LiveOp, Setlist } from "../api";
 
 let nextId = 100;
 const newId = (prefix: string) => `${prefix}${nextId++}`;
@@ -13,40 +13,62 @@ function move<T>(list: T[], from: number, to: number): T[] {
 
 /**
  * Storybook で触ったときに画面が応えるよう、サーバーの操作（src/control/live.rs）を手元でまねる。
- * 位置の細かい決まり（曲を戻すと元のシーン・長押しの取り消し）はまねない
+ * 位置の細かい決まり（パッチを戻すと元のシーン・長押しの取り消し）はまねない
  */
 export function applyLiveOp(live: Live, op: LiveOp): Live {
   const { position: pos } = live;
   const patchOfScene = (scene: string) => live.patches.find((p) => p.scenes.some((s) => s.id === scene));
+  const firstScene = (patch: string, setlist: string | null = null, at = 0): Live => {
+    const p = live.patches.find((x) => x.id === patch);
+    return p ? { ...live, position: { patch: p.id, scene: p.scenes[0].id, setlist, at } } : live;
+  };
+  const setlists = (f: (l: Setlist) => Setlist) => live.setlists.map(f);
   switch (op.op) {
-    case "goto_patch": {
-      const p = live.patches.find((x) => x.id === op.patch);
-      return p ? { ...live, position: { patch: p.id, scene: p.scenes[0].id, song: null, step: 0 } } : live;
-    }
+    case "goto_patch":
+      return firstScene(op.patch);
     case "goto_scene": {
       const p = patchOfScene(op.scene);
       if (!p) return live;
       return p.id === pos.patch
         ? { ...live, position: { ...pos, scene: op.scene } }
-        : { ...live, position: { patch: p.id, scene: op.scene, song: null, step: 0 } };
+        : { ...live, position: { patch: p.id, scene: op.scene, setlist: null, at: 0 } };
     }
-    case "goto_song":
-    case "goto_step": {
-      const id = op.op === "goto_song" ? op.song : pos.song;
-      const step = op.op === "goto_step" ? op.step : 0;
-      const song = live.songs.find((s) => s.id === id);
-      const patch = live.patches.find((p) => p.id === song?.patch);
-      if (!song || !patch) return live;
-      const scene = song.flow[step] ?? patch.scenes[0].id;
-      return { ...live, position: { patch: patch.id, scene, song: song.id, step } };
+    case "goto_setlist": {
+      const id = live.setlists.find((l) => l.id === op.setlist)?.patches[op.at];
+      return id ? firstScene(id, op.setlist, op.at) : live;
     }
-    case "close_song":
-      return { ...live, position: { ...pos, song: null, step: 0 } };
+    case "patch_add": {
+      const from = live.patches.find((p) => p.id === op.from);
+      const id = newId("p");
+      const blank = { id: newId("s"), name: "シーン 1", color: "gray" as const };
+      const patch = from
+        ? { ...from, id, name: op.name }
+        : { id, name: op.name, scenes: [blank], nodes: [], assigns: {} };
+      const next: Live = {
+        ...live,
+        patches: [...live.patches, patch],
+        setlists: setlists((l) => (l.id === op.setlist ? { ...l, patches: [...l.patches, id] } : l)),
+      };
+      const at = (next.setlists.find((l) => l.id === op.setlist)?.patches.length ?? 0) - 1;
+      return op.setlist
+        ? applyLiveOp(next, { op: "goto_setlist", setlist: op.setlist, at })
+        : applyLiveOp(next, { op: "goto_patch", patch: id });
+    }
     case "patch_rename":
       return {
         ...live,
         patches: live.patches.map((p) => (p.id === op.id ? { ...p, name: op.name } : p)),
       };
+    case "patch_remove": {
+      const rest = live.patches.filter((p) => p.id !== op.id);
+      if (rest.length === live.patches.length || rest.length === 0) return live;
+      const next = {
+        ...live,
+        patches: rest,
+        setlists: setlists((l) => ({ ...l, patches: l.patches.filter((p) => p !== op.id) })),
+      };
+      return pos.patch === op.id ? applyLiveOp(next, { op: "goto_patch", patch: rest[0].id }) : next;
+    }
     case "scene_add":
       return {
         ...live,
@@ -90,54 +112,48 @@ export function applyLiveOp(live: Live, op: LiveOp): Live {
       return {
         ...live,
         patches: live.patches.map((x) => (x.id === p.id ? { ...x, scenes: rest } : x)),
-        songs: live.songs.map((s) => ({ ...s, flow: s.flow.filter((f) => f !== op.id) })),
         position: pos.scene === op.id ? { ...pos, scene: rest[0].id } : pos,
       };
     }
-    case "song_add": {
-      const patch = live.patches.find((p) => p.id === op.patch);
-      if (!patch) return live;
-      const flow = patch.scenes.map((s) => s.id);
-      return { ...live, songs: [...live.songs, { id: newId("g"), name: op.name, patch: op.patch, flow }] };
+    case "setlist_add":
+      return { ...live, setlists: [...live.setlists, { id: newId("l"), name: op.name, patches: [] }] };
+    case "setlist_rename":
+      return { ...live, setlists: setlists((l) => (l.id === op.id ? { ...l, name: op.name } : l)) };
+    case "setlist_remove":
+      return {
+        ...live,
+        setlists: live.setlists.filter((l) => l.id !== op.id),
+        position: pos.setlist === op.id ? { ...pos, setlist: null, at: 0 } : pos,
+      };
+    case "setlist_push":
+      return {
+        ...live,
+        setlists: setlists((l) => (l.id === op.id ? { ...l, patches: [...l.patches, op.patch] } : l)),
+      };
+    case "setlist_move": {
+      const next = {
+        ...live,
+        setlists: setlists((l) => (l.id === op.id ? { ...l, patches: move(l.patches, op.from, op.to) } : l)),
+      };
+      if (pos.setlist !== op.id) return next;
+      // 開いている項目が動いても、同じ項目を指し続ける
+      let at = pos.at;
+      if (at === op.from) at = op.to;
+      else if (op.from < at && at <= op.to) at -= 1;
+      else if (op.to <= at && at < op.from) at += 1;
+      return { ...next, position: { ...pos, at } };
     }
-    case "song_update":
-      return {
+    case "setlist_drop": {
+      const next = {
         ...live,
-        songs: live.songs.map((s) => {
-          if (s.id !== op.id) return s;
-          const patch = op.patch ? live.patches.find((p) => p.id === op.patch) : undefined;
-          return {
-            ...s,
-            ...(op.name ? { name: op.name } : {}),
-            ...(patch ? { patch: patch.id, flow: patch.scenes.map((x) => x.id) } : {}),
-          };
-        }),
-      };
-    case "song_move":
-      return { ...live, songs: move(live.songs, live.songs.findIndex((s) => s.id === op.id), op.to) };
-    case "song_remove":
-      return {
-        ...live,
-        songs: live.songs.filter((s) => s.id !== op.id),
-        position: pos.song === op.id ? { ...pos, song: null, step: 0 } : pos,
-      };
-    case "flow_add":
-      return {
-        ...live,
-        songs: live.songs.map((s) => (s.id === op.song ? { ...s, flow: [...s.flow, op.scene] } : s)),
-      };
-    case "flow_move":
-      return {
-        ...live,
-        songs: live.songs.map((s) => (s.id === op.song ? { ...s, flow: move(s.flow, op.from, op.to) } : s)),
-      };
-    case "flow_remove":
-      return {
-        ...live,
-        songs: live.songs.map((s) =>
-          s.id === op.song ? { ...s, flow: s.flow.filter((_, i) => i !== op.at) } : s,
+        setlists: setlists((l) =>
+          l.id === op.id ? { ...l, patches: l.patches.filter((_, i) => i !== op.at) } : l,
         ),
       };
+      if (pos.setlist !== op.id) return next;
+      if (pos.at === op.at) return { ...next, position: { ...pos, setlist: null, at: 0 } };
+      return { ...next, position: { ...pos, at: pos.at > op.at ? pos.at - 1 : pos.at } };
+    }
     case "switch_assign":
       if (op.patch) {
         return {

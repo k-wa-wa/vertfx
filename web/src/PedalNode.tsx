@@ -365,8 +365,6 @@ interface PedalBoxProps extends Pick<PedalNodeData, "onParam" | "onDraggingParam
   debug?: boolean;
   ioData?: PedalBoxIo;
   preview?: boolean;
-  /** 端子を出すか（キャンバスの中でだけ出せる） */
-  handles?: boolean;
   onLongPress?: (id: string) => void;
 }
 
@@ -397,7 +395,6 @@ function PedalBox({
   debug = false,
   ioData,
   preview = false,
-  handles = !preview,
   onLongPress,
   onParam,
   onDraggingParam,
@@ -512,7 +509,7 @@ function PedalBox({
         .filter(Boolean)
         .join(" ")}
     >
-      {handles && !isInput && (
+      {!preview && !isInput && (
         <Handle
           type="target"
           position={Position.Left}
@@ -680,7 +677,7 @@ function PedalBox({
         )}
       </div>
 
-      {handles && !isOutput && (
+      {!preview && !isOutput && (
         <Handle
           type="source"
           position={Position.Right}
@@ -723,41 +720,14 @@ export const PedalPreview = memo(function PedalPreview({
   return <PedalBox node={node} product={product} ioData={ioData} preview />;
 });
 
-/** 箱に出す計測値 */
-function useBoxLive(node: GraphNode): { debug: boolean; ioData: PedalBoxIo } {
+export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProps<PedalFlowNode>) {
   const t = useT();
   const live = useContext(NodeLiveContext);
-  const isEffect = node.kind !== "input" && node.kind !== "output";
-  const io = isEffect ? { portLabel: "", ledActive: false } : ioView(node, live, t);
-  return { debug: live.debug, ioData: { ...io, load: live.status?.node_loads?.[node.id] } };
-}
-
-/** 一列の表示で使う、端子の無い箱。踏む・つまみ・長押しはキャンバスと同じに動く */
-export const PedalTile = memo(function PedalTile({
-  data: d,
-  selected,
-}: {
-  data: PedalNodeData;
-  selected: boolean;
-}) {
-  return (
-    <PedalBox
-      node={d.node}
-      product={d.product}
-      selected={selected}
-      handles={false}
-      {...useBoxLive(d.node)}
-      onLongPress={d.onLongPress}
-      onParam={d.onParam}
-      onDraggingParam={d.onDraggingParam}
-    />
-  );
-});
-
-export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProps<PedalFlowNode>) {
   const guide = useContext(ConnectGuideContext);
   const { node, product } = d;
-  const boxLive = useBoxLive(node);
+  const isEffect = node.kind !== "input" && node.kind !== "output";
+  const io = isEffect ? undefined : ioView(node, live, t);
+  const load = live.status?.node_loads?.[node.id];
 
   return (
     <PedalBox
@@ -768,7 +738,8 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
       isDeleteTarget={guide.deleteNodeId === node.id}
       inHandleClass={guide.handleClass(node.id, null, "target")}
       outHandleClass={guide.handleClass(node.id, null, "source")}
-      {...boxLive}
+      debug={live.debug}
+      ioData={io ? { ...io, load } : { portLabel: "", subLabel: undefined, ledActive: false, peakDb: undefined, limiterDb: undefined, load }}
       onLongPress={d.onLongPress}
       onParam={d.onParam}
       onDraggingParam={d.onDraggingParam}

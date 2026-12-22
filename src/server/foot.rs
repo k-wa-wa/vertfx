@@ -194,7 +194,7 @@ mod tests {
 
     fn place(app: &App) -> (Value, Value) {
         let pos = app.shared.graph.live_view()["position"].clone();
-        (pos["song"].clone(), pos["step"].clone())
+        (pos["at"].clone(), pos["scene"].clone())
     }
 
     #[test]
@@ -206,7 +206,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(800));
             tx.send(cc(21, 0, Instant::now())).unwrap();
         });
-        assert_eq!(place(&app), (json!("g34"), json!(0)));
+        assert_eq!(place(&app), (json!(1), json!("s25")));
     }
 
     #[test]
@@ -218,7 +218,7 @@ mod tests {
             tx.send(cc(21, 127, t0)).unwrap();
             tx.send(cc(21, 0, t0 + Duration::from_millis(300))).unwrap();
         });
-        assert_eq!(place(&app), (json!("g33"), json!(1)));
+        assert_eq!(place(&app), (json!(0), json!("s22")));
     }
 
     #[test]
@@ -233,7 +233,7 @@ mod tests {
             tx.send(cc(21, 127, t0)).unwrap();
             tx.send(cc(21, 0, t0 + Duration::from_millis(900))).unwrap();
         });
-        assert_eq!(place(&app), (json!("g33"), json!(1)));
+        assert_eq!(place(&app), (json!(0), json!("s22")));
     }
 
     #[test]
@@ -256,7 +256,7 @@ mod tests {
             )
         );
         // 覚えるための踏みでは、位置を動かさない
-        assert_eq!(place(&app), (json!("g33"), json!(0)));
+        assert_eq!(place(&app), (json!(0), json!("s21")));
     }
 
     #[test]
@@ -271,6 +271,6 @@ mod tests {
         });
         assert_eq!(app.shared.graph.live_view()["switches"], before);
         // 短押しも長押しも効かせない
-        assert_eq!(place(&app), (json!("g33"), json!(0)));
+        assert_eq!(place(&app), (json!(0), json!("s21")));
     }
 }
