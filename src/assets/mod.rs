@@ -12,11 +12,11 @@ use vertfx_dsp::core::BASE_RATE;
 use vertfx_dsp::core::convolver::Ir;
 use vertfx_dsp::nam::{DEFAULT_SAMPLE_RATE, NamModel};
 
-/// IR を読み込む。ディレクトリが無ければ警告して空を返す（キャビは簡易 EQ だけになる）
+/// IR を読み込む。ディレクトリが無ければ警告して空を返す
 pub fn load_irs(dir: &Path) -> Result<Vec<Ir>> {
     if !dir.is_dir() {
         tracing::warn!(
-            "IR のディレクトリ {} が無い。キャビは簡易 EQ だけになる（scripts/fetch_irs.sh で取得できる）",
+            "IR のディレクトリ {} が無い（scripts/fetch_irs.sh で取得できる）",
             dir.display()
         );
         return Ok(Vec::new());
@@ -27,7 +27,7 @@ pub fn load_irs(dir: &Path) -> Result<Vec<Ir>> {
     }
     if irs.is_empty() {
         tracing::warn!(
-            "{} に IR が無い。キャビは簡易 EQ だけになる（scripts/fetch_irs.sh で取得できる）",
+            "{} に IR が無い（scripts/fetch_irs.sh で取得できる）",
             dir.display()
         );
     }

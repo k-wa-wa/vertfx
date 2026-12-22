@@ -91,7 +91,7 @@ export const GRAPH_PARALLEL_SWITCHER: Graph = {
     makeNode("dm1", "dm2", 600, -60, {
       params: { repeat_rate: 0.42, echo: 0.48, intensity: 0.35 },
     }),
-    makeNode("cab1", "cab_eq", 710, 200),
+    makeNode("cab1", "ir:04-greenback-e606", 710, 200),
     makeNode("spr1", "spring", 920, 180, {
       params: { dwell: 0.45, mix: 0.32, tone: 0.55 },
     }),

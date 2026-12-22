@@ -1636,18 +1636,6 @@
       "subtitle": "IR"
     },
     {
-      "genre": "cab",
-      "id": "cab_eq",
-      "name": "簡易キャビ",
-      "params": [],
-      "presets": [],
-      "preview_size": [
-        184,
-        94
-      ],
-      "subtitle": "EQ で近似した 1x12"
-    },
-    {
       "genre": "space",
       "id": "reverb",
       "name": "リバーブ",

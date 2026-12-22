@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { ComponentProps } from "react";
-import { expect, userEvent, waitFor, within } from "storybook/test";
+import { expect, fn, userEvent, within } from "storybook/test";
 import { GearBrowser } from "../GearBrowser";
 import { BUNDLED_CATALOG } from "../mocks/catalog";
 import { PedalDefs } from "../PedalNode";
@@ -33,13 +33,16 @@ export const Shelves: Story = {
   name: "棚（全ジャンル一覧）",
 };
 
-export const GroupExpanded: Story = {
-  name: "グループ展開（IR キャビ）",
-  play: async () => {
+export const SelectIrDirectly: Story = {
+  name: "棚の IR を直接選択する",
+  args: {
+    onSelect: fn(),
+  },
+  play: async ({ args }) => {
     const body = within(document.body);
-    const irTile = await body.findByRole("button", { name: /IR キャビ/ });
+    const irTile = await body.findByRole("button", { name: /01-greenback-sm57-a/ });
     await userEvent.click(irTile);
-    await body.findByText(/01-greenback-sm57-a/);
+    await expect(args.onSelect).toHaveBeenCalledWith("ir:01-greenback-sm57-a");
   },
 };
 
@@ -70,21 +73,3 @@ export const SearchEmpty: Story = {
   },
 };
 
-export const GroupBack: Story = {
-  name: "IR キャビから一覧の元の位置へ戻る",
-  play: async () => {
-    const body = within(document.body);
-    const tile = await body.findByRole("button", { name: /IR キャビ/ });
-    const shelf = tile.closest(".gear-browser-scroll")!;
-    await document.fonts.ready;
-    tile.scrollIntoView({ block: "center", inline: "nearest" });
-    const before = shelf.scrollTop;
-    await userEvent.click(tile);
-    const item = await body.findByText(/01-greenback-sm57-a/);
-    await expect(body.queryByRole("button", { name: /IR キャビ/ })).toBeNull();
-    await userEvent.click(body.getByRole("button", { name: "戻る" }));
-    await waitFor(() => expect(item).not.toBeInTheDocument());
-    await expect(body.getByRole("button", { name: /IR キャビ/ })).toBe(tile);
-    await expect(shelf.scrollTop).toBe(before);
-  },
-};

@@ -36,20 +36,38 @@ export const DEMO_NAM_PRODUCT: Product = {
   presets: [],
 };
 
+/** 同梱 IR はすべて Marshall 風外観になるため、既定のキャビ外観（1 発スピーカー）も見本帳で補完する。 */
+export const DEMO_CAB_PRODUCT: Product = {
+  id: "ir:Demo 1x12",
+  genre: "cab",
+  name: "Demo 1x12",
+  subtitle: "IR",
+  params: [],
+  presets: [],
+};
+
 export const STORYBOOK_CATALOG: Catalog = {
   genres: BUNDLED_CATALOG.genres,
   products: (() => {
     const out: Product[] = [];
-    let inserted = false;
+    let insertedNam = false;
+    let insertedCab = false;
     for (const p of BUNDLED_CATALOG.products) {
-      if (!inserted && p.genre === "cab") {
+      if (!insertedNam && p.genre === "cab") {
         out.push(DEMO_NAM_PRODUCT);
-        inserted = true;
+        insertedNam = true;
+      }
+      if (!insertedCab && insertedNam && p.genre !== "cab") {
+        out.push(DEMO_CAB_PRODUCT);
+        insertedCab = true;
       }
       out.push(p);
     }
-    if (!inserted) {
+    if (!insertedNam) {
       out.push(DEMO_NAM_PRODUCT);
+    }
+    if (!insertedCab) {
+      out.push(DEMO_CAB_PRODUCT);
     }
     return out;
   })(),

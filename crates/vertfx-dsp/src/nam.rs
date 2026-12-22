@@ -64,14 +64,15 @@ impl NamModel {
             .context("architecture が無い")?
             .to_string();
         let meta = &v["metadata"];
-        let info = NamInfo {
+        let mut info = NamInfo {
             input_level_dbu: meta["input_level_dbu"].as_f64(),
             output_level_dbu: meta["output_level_dbu"].as_f64(),
             loudness: meta["loudness"].as_f64(),
             sample_rate: v["sample_rate"].as_f64(),
             architecture: arch.clone(),
         };
-        let (net, prewarm) = parse_top_model(&v, info.sample_rate, max_block)?;
+        let (net, prewarm, effective_sr) = parse_top_model(&v, info.sample_rate, max_block)?;
+        info.sample_rate = effective_sr;
         let mut m = Self {
             name: name.to_string(),
             info,
@@ -228,7 +229,11 @@ fn parse_leaf_model(v: &Value, sample_rate: Option<f64>, max_block: usize) -> Re
     }
 }
 
-fn parse_top_model(v: &Value, sample_rate: Option<f64>, max_block: usize) -> Result<(Net, usize)> {
+fn parse_top_model(
+    v: &Value,
+    sample_rate: Option<f64>,
+    max_block: usize,
+) -> Result<(Net, usize, Option<f64>)> {
     let arch = v["architecture"].as_str().context("architecture が無い")?;
     if arch == "SlimmableContainer" {
         let weights = parse_weights(&v["weights"])?;
@@ -240,14 +245,15 @@ fn parse_top_model(v: &Value, sample_rate: Option<f64>, max_block: usize) -> Res
         }
         return parse_slimmable_container(&v["config"], sample_rate, max_block);
     }
-    parse_leaf_model(v, sample_rate, max_block)
+    let (net, prewarm) = parse_leaf_model(v, sample_rate, max_block)?;
+    Ok((net, prewarm, sample_rate))
 }
 
 fn parse_slimmable_container(
     config: &Value,
     expected_sample_rate: Option<f64>,
     max_block: usize,
-) -> Result<(Net, usize)> {
+) -> Result<(Net, usize, Option<f64>)> {
     check_keys(config, &["submodels"], "SlimmableContainer の設定")?;
     let submodels = config["submodels"]
         .as_array()
@@ -256,6 +262,8 @@ fn parse_slimmable_container(
         bail!("SlimmableContainer の submodels が空");
     }
     let mut prev_max = f64::NEG_INFINITY;
+    let mut ref_sr = expected_sample_rate;
+    let mut ref_from_top = expected_sample_rate.is_some();
     for (i, entry) in submodels.iter().enumerate() {
         check_keys(
             entry,
@@ -277,20 +285,35 @@ fn parse_slimmable_container(
         if model["architecture"].as_str() == Some("SlimmableContainer") {
             bail!("SlimmableContainer の入れ子は未対応");
         }
-        if let (Some(exp), Some(sr)) = (expected_sample_rate, model["sample_rate"].as_f64())
-            && (sr - exp).abs() > 0.5
-        {
-            bail!(
-                "SlimmableContainer の submodels[{i}] の sample_rate ({sr}) が最上位 ({exp}) と合わない"
-            );
+        if let Some(sr) = model["sample_rate"].as_f64() {
+            match ref_sr {
+                Some(exp) if (sr - exp).abs() > 0.5 => {
+                    if ref_from_top {
+                        bail!(
+                            "SlimmableContainer の submodels[{i}] の sample_rate ({sr}) が最上位 ({exp}) と合わない"
+                        );
+                    }
+                    bail!(
+                        "SlimmableContainer の submodels[{i}] の sample_rate ({sr}) が他の submodel ({exp}) と合わない"
+                    );
+                }
+                Some(_) => {}
+                None => {
+                    ref_sr = Some(sr);
+                    ref_from_top = false;
+                }
+            }
         }
     }
     if prev_max < 1.0 {
         bail!("SlimmableContainer の最後の submodel の max_value は 1.0 以上である必要がある");
     }
     let full = &submodels.last().expect("空でないことを確認済み")["model"];
-    let sr = expected_sample_rate.or_else(|| full["sample_rate"].as_f64());
-    parse_leaf_model(full, sr, max_block)
+    let sr = expected_sample_rate
+        .or_else(|| full["sample_rate"].as_f64())
+        .or(ref_sr);
+    let (net, prewarm) = parse_leaf_model(full, sr, max_block)?;
+    Ok((net, prewarm, sr))
 }
 
 /// 音量を測る試験信号（ボルト）。ギターの撥弦に近い、倍音を持ち減衰する音を 6 つ鳴らす（約 1.2 秒）
@@ -1836,5 +1859,34 @@ mod tests {
             v["config"]["submodels"][0]["model"]["architecture"] =
                 Value::String("SlimmableContainer".into());
         });
+        reject(
+            "最上位 sample_rate なしで submodel どうしが不一致",
+            &|v| {
+                v.as_object_mut().unwrap().remove("sample_rate");
+                v["config"]["submodels"][0]["model"]["sample_rate"] = serde_json::json!(96000);
+                v["config"]["submodels"][1]["model"]["sample_rate"] = serde_json::json!(44100);
+            },
+        );
+
+        // 最上位に sample_rate が無くても、submodel 側の sample_rate を info に引き継ぐ
+        let mut no_top_sr = base.clone();
+        no_top_sr.as_object_mut().unwrap().remove("sample_rate");
+        no_top_sr["config"]["submodels"][0]["model"]["sample_rate"] = serde_json::json!(44100);
+        no_top_sr["config"]["submodels"][1]["model"]["sample_rate"] = serde_json::json!(44100);
+        let s = serde_json::to_string(&no_top_sr).unwrap();
+        let m44 = NamModel::from_json("A2_44", &s, 64).unwrap();
+        assert_eq!(m44.info.sample_rate, Some(44100.0));
+
+        // Full に sample_rate が無く Lite だけにある場合も引き継ぐ
+        let mut lite_only_sr = base.clone();
+        lite_only_sr.as_object_mut().unwrap().remove("sample_rate");
+        lite_only_sr["config"]["submodels"][0]["model"]["sample_rate"] = serde_json::json!(44100);
+        lite_only_sr["config"]["submodels"][1]["model"]
+            .as_object_mut()
+            .unwrap()
+            .remove("sample_rate");
+        let s = serde_json::to_string(&lite_only_sr).unwrap();
+        let m_lite_sr = NamModel::from_json("A2_lite_sr", &s, 64).unwrap();
+        assert_eq!(m_lite_sr.info.sample_rate, Some(44100.0));
     }
 }

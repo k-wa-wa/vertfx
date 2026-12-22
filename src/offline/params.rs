@@ -39,7 +39,7 @@ pub enum Target {
     NamInputDb,
     NamOutputDb,
     Cab,
-    /// キャビの種類（0 = 簡易 EQ、1 以降 = 読み込んだ IR）
+    /// キャビの種類（0 以降 = 読み込んだ IR）
     CabType,
     MasterDb,
 }
@@ -291,7 +291,7 @@ pub const PARAMS: &[ParamSpec] = &[
         "",
         0.0,
         CAB_TYPE_MAX,
-        1.0,
+        0.0,
         Select,
         1.0,
         CabType,
@@ -313,8 +313,8 @@ pub const PARAMS: &[ParamSpec] = &[
 /// amp_type の上限（読み込める NAM の数の上限 + 1）
 pub const AMP_TYPE_MAX: f64 = 64.0;
 
-/// cab_type の上限（読み込める IR の数の上限 + 1）
-pub const CAB_TYPE_MAX: f64 = 64.0;
+/// cab_type の上限（読み込める IR の数の上限 - 1）
+pub const CAB_TYPE_MAX: f64 = 63.0;
 
 pub fn find(id: &str) -> Option<usize> {
     PARAMS.iter().position(|p| p.id == id)

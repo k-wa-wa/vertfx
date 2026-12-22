@@ -2,7 +2,7 @@
 
 use std::f64::consts::PI;
 
-use vertfx::offline::chain::Chain;
+use vertfx::offline::chain::{Chain, ChainError};
 use vertfx::offline::params::{self, SharedParams};
 use vertfx::realtime::MAX_BLOCK;
 use vertfx_dsp::core::BASE_RATE;
@@ -20,7 +20,7 @@ fn run(input: &[f32], sets: &[(&str, f64)]) -> Vec<f32> {
         params.set(i, *v);
     }
     let mut chain = Chain::new(MAX_BLOCK, &[], &[]);
-    chain.apply_params(&params);
+    chain.apply_params(&params).unwrap();
     // パラメータのなめらか化が落ち着くまで無音を流す
     let silence = vec![0f32; MAX_BLOCK];
     let mut sink = vec![0f32; MAX_BLOCK];
@@ -210,7 +210,7 @@ fn amp_type_switches_smoothly() {
     params.set(params::find("cab").unwrap(), 0.0);
     params.set(params::find("bypass").unwrap(), 1.0);
     let mut chain = Chain::new(MAX_BLOCK, &[], &nams);
-    chain.apply_params(&params);
+    chain.apply_params(&params).unwrap();
     // 切り替えの時刻が波の 0 点に重ならないよう、半端な周波数にする
     let x = sine(101.3, 0.3, 2.0);
     let mut y = vec![0f32; x.len()];
@@ -221,7 +221,7 @@ fn amp_type_switches_smoothly() {
     for (k, (xi, yi)) in x.chunks(block).zip(y.chunks_mut(block)).enumerate() {
         let t = k * block;
         params.set(amp, plan[(t / 19200).min(plan.len() - 1)]);
-        chain.apply_params(&params);
+        chain.apply_params(&params).unwrap();
         chain.process(xi, yi);
     }
     assert!(y.iter().all(|v| v.is_finite()));
@@ -274,4 +274,90 @@ fn bundled_nams_load_and_render() {
         let r = rms(&y);
         assert!(r > 1e-4, "{}: 出力が無音に近い（rms={r}）", m.name);
     }
+}
+
+/// IR が 1 つも無いのにキャビネットが ON ならエラーになり、OFF なら通る
+#[test]
+fn cab_on_without_ir_returns_error() {
+    let params = SharedParams::new();
+    let mut chain = Chain::new(MAX_BLOCK, &[], &[]);
+    assert_eq!(chain.apply_params(&params), Err(ChainError::NoIr));
+
+    params.set(params::find("cab").unwrap(), 0.0);
+    assert_eq!(chain.apply_params(&params), Ok(()));
+    let mut out = vec![0f32; MAX_BLOCK];
+    chain.process(&vec![0f32; MAX_BLOCK], &mut out);
+    assert!(out.iter().all(|v| v.is_finite()));
+
+    // 途中でキャビネットを ON にしてもエラーになる
+    params.set(params::find("cab").unwrap(), 1.0);
+    assert_eq!(chain.apply_params(&params), Err(ChainError::NoIr));
+}
+
+/// 0 始まりの `cab_type` がそれぞれの IR を選び、`cab=0` で素通し、範囲外はエラーになる
+#[test]
+fn cab_type_selects_matching_ir_and_rejects_out_of_range() {
+    use std::sync::Arc;
+    use vertfx_dsp::core::convolver::Ir;
+
+    // 低域を通す移動平均 IR と、高域を通す 1 階差分 IR
+    let lp = Arc::new(Ir::from_samples("lp", &[1.0; 8], FS).unwrap());
+    let hp = Arc::new(Ir::from_samples("hp", &[1.0, -1.0], FS).unwrap());
+    let irs = [lp, hp];
+
+    let x_lo = sine(250.0, 0.2, 0.5);
+    let x_hi = sine(3500.0, 0.2, 0.5);
+    let run_with = |input: &[f32], cab: f64, cab_type: f64| {
+        let params = SharedParams::new();
+        params.set(params::find("bypass").unwrap(), 1.0);
+        params.set(params::find("amp_type").unwrap(), 0.0);
+        params.set(params::find("master_db").unwrap(), 0.0);
+        params.set(params::find("cab").unwrap(), cab);
+        params.set(params::find("cab_type").unwrap(), cab_type);
+        let mut chain = Chain::new(MAX_BLOCK, &irs, &[]);
+        chain.apply_params(&params).unwrap();
+        let mut out = vec![0f32; input.len()];
+        for (i, o) in input.chunks(MAX_BLOCK).zip(out.chunks_mut(MAX_BLOCK)) {
+            chain.process(i, o);
+        }
+        out
+    };
+
+    // cab_type=0 は 1 本目（ローパス）、cab_type=1 は 2 本目（ハイパス）
+    let lp_lo = rms(&run_with(&x_lo, 1.0, 0.0)[4096..]);
+    let lp_hi = rms(&run_with(&x_hi, 1.0, 0.0)[4096..]);
+    assert!(lp_lo > lp_hi * 1.5, "lp_lo={lp_lo} lp_hi={lp_hi}");
+
+    let hp_lo = rms(&run_with(&x_lo, 1.0, 1.0)[4096..]);
+    let hp_hi = rms(&run_with(&x_hi, 1.0, 1.0)[4096..]);
+    assert!(hp_hi > hp_lo * 5.0, "hp_lo={hp_lo} hp_hi={hp_hi}");
+
+    // cab=0 は素通し（クロスフェード後は IR の遅延も乗らず入力と一致する）
+    let dry = run_with(&x_lo, 0.0, 0.0);
+    let max_err = x_lo[4096..]
+        .iter()
+        .zip(&dry[4096..])
+        .map(|(a, b)| (a - b).abs())
+        .fold(0f32, f32::max);
+    assert!(max_err < 1e-5, "max_err={max_err}");
+
+    // 範囲外の cab_type は cab=1 でエラー、cab=0 なら通る
+    let params = SharedParams::new();
+    params.set(params::find("cab").unwrap(), 1.0);
+    params.set(params::find("cab_type").unwrap(), 2.0);
+    let mut chain = Chain::new(MAX_BLOCK, &irs, &[]);
+    assert_eq!(
+        chain.apply_params(&params),
+        Err(ChainError::CabTypeOutOfRange { index: 2, count: 2 })
+    );
+    params.set(params::find("cab_type").unwrap(), 40.0);
+    assert_eq!(
+        chain.apply_params(&params),
+        Err(ChainError::CabTypeOutOfRange {
+            index: 40,
+            count: 2
+        })
+    );
+    params.set(params::find("cab").unwrap(), 0.0);
+    assert_eq!(chain.apply_params(&params), Ok(()));
 }

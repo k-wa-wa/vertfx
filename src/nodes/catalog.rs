@@ -17,7 +17,6 @@ use vertfx_dsp::circuits::xotic::{XoticPedal, XoticVariant};
 use vertfx_dsp::circuits::zendrive::{Zendrive, ZendriveKnobs};
 use vertfx_dsp::core::BASE_RATE;
 use vertfx_dsp::core::convolver::{Convolver, Ir};
-use vertfx_dsp::core::faust::cab::Cab;
 use vertfx_dsp::core::faust::delay::Delay;
 use vertfx_dsp::core::faust::reverb::Reverb;
 use vertfx_dsp::core::faust::{ParamMap, boxed_zeroed};
@@ -25,9 +24,9 @@ use vertfx_dsp::nam::NamModel;
 use vertfx_dsp::spring::{Spring, SpringKnobs};
 
 use super::impls::{
-    Bd2Node, BigMuffNode, CabEqNode, DelayNode, DeluxeNode, Dm2Node, DumbloidNode, IrNode,
-    JanRayNode, MonicaNode, NamNode, OctaviaNode, ReverbNode, SpringNode, StellaNode, Ts808Node,
-    XoticNode, ZendriveNode,
+    Bd2Node, BigMuffNode, DelayNode, DeluxeNode, Dm2Node, DumbloidNode, IrNode, JanRayNode,
+    MonicaNode, NamNode, OctaviaNode, ReverbNode, SpringNode, StellaNode, Ts808Node, XoticNode,
+    ZendriveNode,
 };
 use super::params::{
     ACBOOSTER_PARAMS, BBPREAMP_PARAMS, BD2_PARAMS, BIGMUFF_PARAMS, DELAY_PARAMS, DELUXE_PARAMS,
@@ -205,7 +204,6 @@ impl Resources {
             "dumbloid" => DUMBLOID_PARAMS,
             "octavia" => OCTAVIA_PARAMS,
             "bigmuff" => BIGMUFF_PARAMS,
-            "cab_eq" => &[],
             "reverb" => REVERB_PARAMS,
             "spring" => SPRING_PARAMS,
             "delay" => DELAY_PARAMS,
@@ -349,11 +347,6 @@ impl Resources {
                     mods,
                     part_scale,
                 })
-            }
-            "cab_eq" => {
-                let mut cab = Box::new(Cab::new());
-                cab.init(BASE_RATE as i32);
-                Box::new(CabEqNode { cab })
             }
             "reverb" => {
                 // SAFETY: Reverb は Faust が生成した数値だけの構造体。init で全部の欄を設定する

@@ -293,7 +293,7 @@ fn interface_capture_trims_initial_and_excess_lag() {
 fn rejects_bad_operations() {
     let g = store(None);
     let a = g.add_node("bd2", 0.0, 0.0).unwrap();
-    let b = g.add_node("cab_eq", 0.0, 0.0).unwrap();
+    let b = g.add_node("ir:x", 0.0, 0.0).unwrap();
     g.connect(&a, &b).unwrap();
     assert!(g.connect(&b, &a).is_err(), "ループ");
     assert!(g.connect(&a, &a).is_err(), "自分自身");
@@ -369,8 +369,8 @@ fn switcher_routes_through_the_loops_that_are_on() {
 fn switcher_rejects_cycles_and_unknown_ports() {
     let g = store(None);
     let sw = g.add_node("switcher", 0.0, 0.0).unwrap();
-    let a = g.add_node("cab_eq", 0.0, 0.0).unwrap();
-    let b = g.add_node("cab_eq", 0.0, 0.0).unwrap();
+    let a = g.add_node("ir:x", 0.0, 0.0).unwrap();
+    let b = g.add_node("reverb", 0.0, 0.0).unwrap();
     // 後ろのループの SEND から前のループの RETURN へ戻すと、ループになる
     g.connect_ports(&sw, "send3", &a, "").unwrap();
     assert!(
@@ -448,7 +448,7 @@ fn saves_and_loads() {
     assert_eq!(g.required_device().as_deref(), Some("device:x"));
     assert_eq!(g.buffer_size(), Some(64));
     // 新しく置くノードの id が、読み込んだものと重ならない
-    let b = g.add_node("cab_eq", 0.0, 0.0).unwrap();
+    let b = g.add_node("ir:x", 0.0, 0.0).unwrap();
     assert!(nodes.iter().all(|n| n["id"] != b.as_str()));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -577,7 +577,7 @@ fn add_node_with_link_places_and_connects_atomically() {
     let sw = g.add_node("switcher", 0.0, 200.0).unwrap();
     let loop_fx = g
         .add_node_with_link(
-            "cab_eq",
+            "ir:x",
             100.0,
             200.0,
             Some(&NodeLink {
@@ -613,7 +613,7 @@ fn add_node_with_link_places_and_connects_atomically() {
     );
     assert!(
         g.add_node_with_link(
-            "cab_eq",
+            "ir:x",
             300.0,
             100.0,
             Some(&NodeLink {

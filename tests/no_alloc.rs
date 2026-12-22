@@ -83,13 +83,13 @@ fn render_does_not_allocate() {
     ]);
     let graph = GraphStore::load(None, res, samples, MAX_BLOCK).unwrap();
     let (input, out) = ("n1", "n2");
-    // WAV → BD-2 → NAM → IR → ブラウザ出力 と、WAV → 簡易キャビ → ブラウザ出力 の並列。
+    // WAV → BD-2 → NAM → IR → ブラウザ出力 と、WAV → 2 つ目の IR → ブラウザ出力 の並列。
     // インターフェースの入力 2 → インターフェースの出力 1
     let bd2 = graph.add_node("bd2", 0.0, 0.0).unwrap();
     let amp = graph.add_node("nam:wavenet_a1_standard", 0.0, 0.0).unwrap();
     let amp_a2 = graph.add_node("nam:A2", 0.0, 0.0).unwrap();
     let cab = graph.add_node("ir:x", 0.0, 0.0).unwrap();
-    let eq = graph.add_node("cab_eq", 0.0, 0.0).unwrap();
+    let eq = graph.add_node("ir:y", 0.0, 0.0).unwrap();
     graph.connect(input, &bd2).unwrap();
     graph.connect(&bd2, &amp).unwrap();
     graph.connect(&amp, &cab).unwrap();
@@ -97,7 +97,7 @@ fn render_does_not_allocate() {
     graph.connect(&bd2, &amp_a2).unwrap();
     graph.connect(&amp_a2, out).unwrap();
     graph.connect(input, &eq).unwrap();
-    // 簡易キャビの後ろにディレイとリバーブを直列に挟む
+    // 2 つ目の IR の後ろにディレイとリバーブを直列に挟む
     // ディレイの前に TS808 と Jan Ray と Xotic 3 兄弟と Stella（推定）と monica（推定）と Zendrive と Dumbloid と DM-2 と Octavia と Big Muff を挟む
     let ts = graph.add_node("ts808", 0.0, 0.0).unwrap();
     let janray = graph.add_node("janray", 0.0, 0.0).unwrap();
@@ -130,7 +130,7 @@ fn render_does_not_allocate() {
     graph.connect(&delay, &reverb).unwrap();
     graph.connect(&reverb, &spring).unwrap();
     graph.connect(&spring, out).unwrap();
-    // 簡易キャビの出口をループスイッチャーにも通す: ループ 1 に IR、ループ 2 は SEND と RETURN を直結
+    // 2 つ目の IR の出口をループスイッチャーにも通す: ループ 1 に IR、ループ 2 は SEND と RETURN を直結
     let sw = graph.add_node("switcher", 0.0, 0.0).unwrap();
     let loop_ir = graph.add_node("ir:y", 0.0, 0.0).unwrap();
     graph.connect(&eq, &sw).unwrap();
