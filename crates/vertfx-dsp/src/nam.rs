@@ -1687,6 +1687,25 @@ mod tests {
     }
 
     #[test]
+    fn leaky_relu_reads_negative_slope() {
+        let act = Activation::parse(&serde_json::json!({
+            "type": "LeakyReLU",
+            "negative_slope": 0.2
+        }))
+        .unwrap();
+        assert!((act.apply(-1.0) - (-0.2)).abs() < 1e-6);
+        assert!((act.apply(1.5) - 1.5).abs() < 1e-6);
+        let mut xs = [-2.0f32, 0.0, 3.0];
+        act.apply_slice(&mut xs);
+        assert!((xs[0] - (-0.4)).abs() < 1e-6);
+        assert!((xs[1] - 0.0).abs() < 1e-6);
+        assert!((xs[2] - 3.0).abs() < 1e-6);
+
+        let default_act = Activation::parse(&serde_json::json!({"type": "LeakyReLU"})).unwrap();
+        assert!((default_act.apply(-1.0) - (-0.01)).abs() < 1e-6);
+    }
+
+    #[test]
     fn reads_metadata_and_rejects_unknown() {
         let text = std::fs::read_to_string(format!("{DIR}/wavenet.nam")).unwrap();
         let m = NamModel::from_json("w", &text, 64).unwrap();

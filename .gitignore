@@ -14,6 +14,8 @@
 !/resources/irs/01-greenback-sm57-a.wav
 !/resources/irs/04-greenback-e606.wav
 /resources/nams/*.nam
+!/resources/nams/fender-deluxe-reverb.nam
+!/resources/nams/marshall-jcm800.nam
 /graph.json
 __pycache__/
 *.pyc

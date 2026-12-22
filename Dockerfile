@@ -61,7 +61,7 @@ RUN apt-get update \
 
 COPY --from=rust-builder /src/target/release/vertfx /usr/local/bin/vertfx
 
-# 同梱対象として確認済みの CC0 サンプル音源とキャビ IR のみを配置する（NAM モデルはライセンス上同梱しない）
+# 同梱対象として確認済みの CC0 サンプル音源・キャビ IR と MIT の NAM モデルのみを配置する
 RUN mkdir -p /usr/local/share/vertfx/samples /usr/local/share/vertfx/irs /usr/local/share/vertfx/nams
 COPY resources/samples/README.md \
     resources/samples/riff1.wav \
@@ -73,6 +73,11 @@ COPY resources/irs/README.md \
     resources/irs/01-greenback-sm57-a.wav \
     resources/irs/04-greenback-e606.wav \
     /usr/local/share/vertfx/irs/
+COPY resources/nams/README.md \
+    resources/nams/LICENSE \
+    resources/nams/fender-deluxe-reverb.nam \
+    resources/nams/marshall-jcm800.nam \
+    /usr/local/share/vertfx/nams/
 
 ENV VERTFX_LISTEN=0.0.0.0:8787 \
     VERTFX_SAMPLES=/usr/local/share/vertfx/samples \

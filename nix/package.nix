@@ -44,8 +44,7 @@ let
     '';
   };
 
-  # NAM（resources/nams/*.nam）は作者ごとにライセンスが異なるため同梱しない（AGENTS.md）
-  # サンプル音源・IR は CC0 として確認済みのファイルだけを含める
+  # サンプル音源・IR は CC0 として確認済みのファイル、NAM は MIT として確認済みのモデルだけを含める
   rustSrc = fs.toSource {
     root = ../.;
     fileset = fs.unions [
@@ -65,6 +64,10 @@ let
       ../resources/irs/README.md
       ../resources/irs/01-greenback-sm57-a.wav
       ../resources/irs/04-greenback-e606.wav
+      ../resources/nams/README.md
+      ../resources/nams/LICENSE
+      ../resources/nams/fender-deluxe-reverb.nam
+      ../resources/nams/marshall-jcm800.nam
     ];
   };
 in
@@ -98,7 +101,7 @@ rustPlatform.buildRustPackage {
   doCheck = false;
 
   postInstall = ''
-    mkdir -p $out/share/vertfx/samples $out/share/vertfx/irs
+    mkdir -p $out/share/vertfx/samples $out/share/vertfx/irs $out/share/vertfx/nams
     cp resources/samples/README.md \
       resources/samples/riff1.wav \
       resources/samples/riff2.wav \
@@ -109,6 +112,11 @@ rustPlatform.buildRustPackage {
       resources/irs/01-greenback-sm57-a.wav \
       resources/irs/04-greenback-e606.wav \
       $out/share/vertfx/irs/
+    cp resources/nams/README.md \
+      resources/nams/LICENSE \
+      resources/nams/fender-deluxe-reverb.nam \
+      resources/nams/marshall-jcm800.nam \
+      $out/share/vertfx/nams/
   '';
 
   meta = {

@@ -222,7 +222,13 @@ in
       Group = "vertfx";
       StateDirectory = "vertfx";
       WorkingDirectory = "/var/lib/vertfx";
-      ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p /var/lib/vertfx/nams";
+      ExecStartPre = pkgs.writeShellScript "vertfx-seed-nams" ''
+        ${pkgs.coreutils}/bin/mkdir -p /var/lib/vertfx/nams
+        for f in ${vertfx}/share/vertfx/nams/*.nam; do
+          dst="/var/lib/vertfx/nams/$(${pkgs.coreutils}/bin/basename "$f")"
+          [ -e "$dst" ] || ${pkgs.coreutils}/bin/install -m 0644 "$f" "$dst"
+        done
+      '';
       ExecStart = "${vertfx}/bin/vertfx serve";
       Restart = "always";
       RestartSec = "2s";

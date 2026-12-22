@@ -106,7 +106,7 @@ vertfx devices
 
 ### NAM モデルを `scp` で置く
 
-NAM モデルは著作権の都合でイメージに同梱していない。`.nam` ファイル（48kHz）を `/var/lib/vertfx/nams` にコピーし、サービスを再起動すると一覧に現れる。
+既定の A2 モデル 2 本はイメージに同梱している（起動時に `/var/lib/vertfx/nams` に同名ファイルが無ければコピーする）。モデルを足すときは `.nam` ファイル（48kHz）を `/var/lib/vertfx/nams` にコピーし、サービスを再起動すると一覧に現れる。
 
 ```sh
 scp MyAmp.nam root@vertfx.local:/var/lib/vertfx/nams/

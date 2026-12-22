@@ -119,7 +119,6 @@ sync.rs          AtomicF32（どの層からも使う下回り）
 - アンプのソルバー（`crates/vertfx-dsp/src/solver/dk.rs`）を変えたら、`amp_probe` の `probe` と `real_riffs` で、出力・THD・未収束の回数・速さが悪くなっていないことを確かめる。
 - NAM の計算（`crates/vertfx-dsp/src/nam.rs`）を変えたら、公式の実装との一致のテスト（`cargo test --release -p vertfx-dsp --lib nam`）を通し、`docs/nam.md` の速さを測り直す。
   参照の出力（`tests/fixtures/nam/out_*.wav`）は、NeuralAmpModelerCore の `tools/render` で `in.wav` を処理して作り直せる。
-- NAM のモデル（`resources/nams/*.nam`）はコミットしない。作者ごとにライセンスが違う。
 - サンプル音源と IR はライセンスが確かなもの（CC0 など）だけを使い、出典を `resources/samples/README.md`・`resources/irs/README.md` に書く。同梱対象として確認済みの CC0 ファイル（`.gitignore` で例外許可したもの）だけをコミットし、私用やライセンス不明な WAV はコミットしない。
 - 文書とコメントは日本語の、である・する調で書く。
 - 周辺の画面を足したり状態を増やしたりしたら、対応する Storybook のストーリー（`web/src/stories/*.stories.tsx`）も追加する（機材外観一覧はカタログから自動生成される）。
