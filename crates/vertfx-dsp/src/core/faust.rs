@@ -143,7 +143,6 @@ macro_rules! faust_module {
 
 faust_module!(bd2_core, "bd2_core.rs");
 faust_module!(bd2_post, "bd2_post.rs");
-faust_module!(cab, "cab.rs");
 faust_module!(reverb, "reverb.rs");
 faust_module!(delay, "delay.rs");
 

@@ -14,7 +14,6 @@ use vertfx_dsp::circuits::xotic::{XoticKnobs, XoticPedal};
 use vertfx_dsp::circuits::zendrive::{Zendrive, ZendriveKnobs};
 use vertfx_dsp::core::convolver::Convolver;
 use vertfx_dsp::core::faust::ParamIndex;
-use vertfx_dsp::core::faust::cab::Cab;
 use vertfx_dsp::core::faust::delay::Delay;
 use vertfx_dsp::core::faust::reverb::Reverb;
 use vertfx_dsp::nam::NamModel;
@@ -358,17 +357,6 @@ impl NodeDsp for IrNode {
     fn set_param(&mut self, _: usize, _: f64) {}
     fn process(&mut self, input: &[f64], output: &mut [f64]) {
         self.conv.process(input, output);
-    }
-}
-
-pub(crate) struct CabEqNode {
-    pub(crate) cab: Box<Cab>,
-}
-
-impl NodeDsp for CabEqNode {
-    fn set_param(&mut self, _: usize, _: f64) {}
-    fn process(&mut self, input: &[f64], output: &mut [f64]) {
-        self.cab.compute(input.len(), &[input], &mut [output]);
     }
 }
 

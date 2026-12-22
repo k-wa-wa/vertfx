@@ -2,7 +2,7 @@
 
 use std::f64::consts::PI;
 
-use vertfx::offline::chain::Chain;
+use vertfx::offline::chain::{Chain, ChainError};
 use vertfx::offline::params::{self, SharedParams};
 use vertfx::realtime::MAX_BLOCK;
 use vertfx_dsp::core::BASE_RATE;
@@ -20,7 +20,7 @@ fn run(input: &[f32], sets: &[(&str, f64)]) -> Vec<f32> {
         params.set(i, *v);
     }
     let mut chain = Chain::new(MAX_BLOCK, &[], &[]);
-    chain.apply_params(&params);
+    chain.apply_params(&params).unwrap();
     // パラメータのなめらか化が落ち着くまで無音を流す
     let silence = vec![0f32; MAX_BLOCK];
     let mut sink = vec![0f32; MAX_BLOCK];
@@ -210,7 +210,7 @@ fn amp_type_switches_smoothly() {
     params.set(params::find("cab").unwrap(), 0.0);
     params.set(params::find("bypass").unwrap(), 1.0);
     let mut chain = Chain::new(MAX_BLOCK, &[], &nams);
-    chain.apply_params(&params);
+    chain.apply_params(&params).unwrap();
     // 切り替えの時刻が波の 0 点に重ならないよう、半端な周波数にする
     let x = sine(101.3, 0.3, 2.0);
     let mut y = vec![0f32; x.len()];
@@ -221,7 +221,7 @@ fn amp_type_switches_smoothly() {
     for (k, (xi, yi)) in x.chunks(block).zip(y.chunks_mut(block)).enumerate() {
         let t = k * block;
         params.set(amp, plan[(t / 19200).min(plan.len() - 1)]);
-        chain.apply_params(&params);
+        chain.apply_params(&params).unwrap();
         chain.process(xi, yi);
     }
     assert!(y.iter().all(|v| v.is_finite()));
@@ -251,4 +251,22 @@ fn amp_type_switches_smoothly() {
             "{edge} での切り替えで音が跳ねた（{jump} > 3 × {steady}）"
         );
     }
+}
+
+/// IR が 1 つも無いのにキャビネットが ON ならエラーになり、OFF なら通る
+#[test]
+fn cab_on_without_ir_returns_error() {
+    let params = SharedParams::new();
+    let mut chain = Chain::new(MAX_BLOCK, &[], &[]);
+    assert_eq!(chain.apply_params(&params), Err(ChainError::NoIr));
+
+    params.set(params::find("cab").unwrap(), 0.0);
+    assert_eq!(chain.apply_params(&params), Ok(()));
+    let mut out = vec![0f32; MAX_BLOCK];
+    chain.process(&vec![0f32; MAX_BLOCK], &mut out);
+    assert!(out.iter().all(|v| v.is_finite()));
+
+    // 途中でキャビネットを ON にしてもエラーになる
+    params.set(params::find("cab").unwrap(), 1.0);
+    assert_eq!(chain.apply_params(&params), Err(ChainError::NoIr));
 }

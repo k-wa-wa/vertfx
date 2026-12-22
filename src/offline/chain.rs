@@ -1,6 +1,6 @@
 //! 固定のエフェクトチェーン:
 //! 入力レベル → [BD-2 | バイパス]（クロスフェード）→ アンプ（OFF・NAM・回路モデルを選ぶ。切替をクロスフェード）
-//! → キャビ（簡易 EQ か IR。ON/OFF・種類の切替をクロスフェード）→ マスター → リミッター
+//! → キャビ（IR。ON/OFF・種類の切替をクロスフェード）→ マスター → リミッター
 //! 入出力はデジタル値（フルスケール ±1.0）。BD-2 とアンプの中はボルトで扱う。
 
 use std::sync::Arc;
@@ -9,10 +9,29 @@ use vertfx_dsp::circuits::bd2::Bd2;
 use vertfx_dsp::circuits::deluxe::{Deluxe, DeluxeKnobs};
 use vertfx_dsp::core::BASE_RATE;
 use vertfx_dsp::core::convolver::{Convolver, Ir};
-use vertfx_dsp::core::faust::cab::Cab;
 use vertfx_dsp::nam::NamModel;
 
 use super::params::{AmpKnob, PARAMS, SharedParams, Target};
+
+/// `Chain::apply_params` が返すエラー（ヒープを確保しない）
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ChainError {
+    /// IR が 1 つも無いのにキャビネットが ON になっている
+    NoIr,
+}
+
+impl std::fmt::Display for ChainError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoIr => write!(
+                f,
+                "IR が無いためキャビネットを有効にできない（--set cab=0 でオフにするか、scripts/fetch_irs.sh で IR を取得できる）"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ChainError {}
 
 /// デジタルのフルスケール 1.0 を何ボルトのギター信号とみなすか（入力レベル 0dB のとき）
 pub const VOLTS_PER_FS: f64 = 1.0;
@@ -67,7 +86,6 @@ pub struct Chain {
     nam_x: Vec<f32>,
     nam_y: Vec<f32>,
     amp_prev_out: Vec<f64>,
-    cab: Box<Cab>,
     /// IR の畳み込み（IR が 1 つも無ければ None）
     conv: Option<Convolver>,
     max_block: usize,
@@ -76,7 +94,6 @@ pub struct Chain {
     mixed: Vec<f64>,
     amped: Vec<f64>,
     cabbed: Vec<f64>,
-    convolved: Vec<f64>,
     applied: Vec<f64>,
     in_gain: f64,
     bypass_target: f64,
@@ -84,9 +101,6 @@ pub struct Chain {
     master_target: f64,
     bypass_mix: f64,
     cab_mix: f64,
-    /// 簡易 EQ（0）と IR（1）の混ぜ具合と、その目標
-    ir_target: f64,
-    ir_mix: f64,
     master: f64,
     ramp_step: f64,
     master_coef: f64,
@@ -95,11 +109,16 @@ pub struct Chain {
 }
 
 impl Chain {
-    /// irs が空なら、キャビは簡易 EQ だけになる。nams は読み込んだ NAM（複製して使う）
+    /// irs が空のとき、cab を ON にして `apply_params` を呼ぶと `Err(ChainError::NoIr)` になる。
+    /// nams は読み込んだ NAM（複製して使う）
     pub fn new(max_block: usize, irs: &[Arc<Ir>], nams: &[NamModel]) -> Self {
-        let mut cab = Box::new(Cab::new());
-        cab.init(BASE_RATE as i32);
         let fs = BASE_RATE as f64;
+        let conv = if irs.is_empty() {
+            None
+        } else {
+            Some(Convolver::new(irs.to_vec()).expect("IR があるので作れる"))
+        };
+        let has_ir = conv.is_some();
         let mut chain = Self {
             bd2: Bd2::new(max_block),
             amp: Box::new(Deluxe::new(fs, max_block)),
@@ -113,42 +132,39 @@ impl Chain {
             nam_x: vec![0.0; max_block],
             nam_y: vec![0.0; max_block],
             amp_prev_out: vec![0.0; max_block],
-            cab,
-            conv: if irs.is_empty() {
-                None
-            } else {
-                Some(Convolver::new(irs.to_vec()).expect("IR があるので作れる"))
-            },
+            conv,
             max_block,
             dry: vec![0.0; max_block],
             wet: vec![0.0; max_block],
             mixed: vec![0.0; max_block],
             amped: vec![0.0; max_block],
             cabbed: vec![0.0; max_block],
-            convolved: vec![0.0; max_block],
             applied: vec![f64::NAN; PARAMS.len()],
             in_gain: 1.0,
             bypass_target: 0.0,
-            cab_target: 1.0,
+            cab_target: if has_ir { 1.0 } else { 0.0 },
             master_target: 0.5,
             bypass_mix: 0.0,
-            cab_mix: 1.0,
-            ir_target: 0.0,
-            ir_mix: 0.0,
+            cab_mix: if has_ir { 1.0 } else { 0.0 },
             master: 0.5,
             ramp_step: 1.0 / (XFADE_SEC * fs),
             master_coef: (-1.0 / (0.02 * fs)).exp(),
             env: 0.0,
             release: (-1.0 / (LIMIT_RELEASE_SEC * fs)).exp(),
         };
-        // 既定値を反映し、切替系は初めから目標値にしておく
-        chain.apply_params(&SharedParams::new());
+        // 既定値を反映し、切替系は初めから目標値にしておく（IR が無いときは cab を OFF から始める）
+        let defaults = SharedParams::new();
+        if !has_ir && let Some(i) = PARAMS.iter().position(|spec| spec.target == Target::Cab) {
+            defaults.set(i, 0.0);
+        }
+        chain
+            .apply_params(&defaults)
+            .expect("初期パラメータは整合している");
         chain.bypass_mix = chain.bypass_target;
         chain.amp_fade = 1.0;
         // つまみの値で動作点を落ち着かせてから使う
         chain.amp.preroll(AMP_PREROLL_SEC, fs);
         chain.cab_mix = chain.cab_target;
-        chain.ir_mix = chain.ir_target;
         chain.master = chain.master_target;
         chain
     }
@@ -157,8 +173,17 @@ impl Chain {
         self.max_block
     }
 
-    /// 変わったパラメータだけ DSP に反映する。ヒープを確保しない
-    pub fn apply_params(&mut self, params: &SharedParams) {
+    /// 変わったパラメータだけ DSP に反映する。ヒープを確保しない。
+    /// IR が無いのにキャビネットが ON のときは、何も反映せず `Err(ChainError::NoIr)` を返す。
+    pub fn apply_params(&mut self, params: &SharedParams) -> Result<(), ChainError> {
+        if self.conv.is_none()
+            && PARAMS
+                .iter()
+                .enumerate()
+                .any(|(i, spec)| spec.target == Target::Cab && params.get(i) >= 0.5)
+        {
+            return Err(ChainError::NoIr);
+        }
         for (i, spec) in PARAMS.iter().enumerate() {
             let v = params.get(i);
             if self.applied[i] == v {
@@ -185,6 +210,7 @@ impl Chain {
                 Target::MasterDb => self.master_target = db_to_lin(v),
             }
         }
+        Ok(())
     }
 
     /// 0 は OFF、1..=N は NAM の番号 + 1、N + 1（以上）は回路モデル
@@ -239,15 +265,11 @@ impl Chain {
         }
     }
 
-    /// 0 は簡易 EQ、1 以降は IR の番号 + 1。IR が無い・範囲外のときは簡易 EQ / 最後の IR になる
+    /// 0 以降は IR の番号。範囲外のときは最後の IR になる
     fn set_cab_type(&mut self, v: f64) {
         let t = v.round().max(0.0) as usize;
-        match &mut self.conv {
-            Some(conv) if t >= 1 => {
-                conv.select(t - 1);
-                self.ir_target = 1.0;
-            }
-            _ => self.ir_target = 0.0,
+        if let Some(conv) = &mut self.conv {
+            conv.select(t);
         }
     }
 
@@ -288,15 +310,13 @@ impl Chain {
         self.mixed[..n].copy_from_slice(&self.amped[..n]);
         meters.amp_failures = self.amp.newton_failures();
 
-        self.cab
-            .compute(n, &[&self.mixed[..n]], &mut [&mut self.cabbed[..n]]);
         if let Some(conv) = &mut self.conv {
-            conv.process(&self.mixed[..n], &mut self.convolved[..n]);
-            for i in 0..n {
-                self.ir_mix = step_toward(self.ir_mix, self.ir_target, self.ramp_step);
-                self.cabbed[i] =
-                    self.cabbed[i] * (1.0 - self.ir_mix) + self.convolved[i] * self.ir_mix;
-            }
+            conv.process(&self.mixed[..n], &mut self.cabbed[..n]);
+        } else {
+            debug_assert!(
+                self.cab_target == 0.0 && self.cab_mix == 0.0,
+                "IR が無いのにキャビネットが ON になっている"
+            );
         }
 
         #[allow(clippy::needless_range_loop)] // 複数のバッファを同じ添字で読む
@@ -304,8 +324,12 @@ impl Chain {
             self.cab_mix = step_toward(self.cab_mix, self.cab_target, self.ramp_step);
             self.master =
                 self.master_target + (self.master - self.master_target) * self.master_coef;
-            let x = (self.cabbed[i] * self.cab_mix + self.mixed[i] * (1.0 - self.cab_mix))
-                * self.master;
+            let cab_out = if self.conv.is_some() {
+                self.cabbed[i] * self.cab_mix + self.mixed[i] * (1.0 - self.cab_mix)
+            } else {
+                self.mixed[i]
+            };
+            let x = cab_out * self.master;
             // ピークのエンベロープ（即座に上がり、ゆっくり下がる）でゲインを決める
             self.env = x.abs().max(self.env * self.release);
             let g = if self.env > LIMIT {

@@ -1,7 +1,0 @@
-[[product]]
-id = "cab_eq"
-name = "簡易キャビ"
-subtitle = "EQ で近似した 1x12"
-genre = "cab"
-order = 130
-preview_size = [184, 94]

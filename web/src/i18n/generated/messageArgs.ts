@@ -45,8 +45,6 @@ export type MessageArgs = {
 	'developer.metrics.title': {}
 	'developer.ssh.subtitle': {}
 	'developer.ssh.title': {}
-	'gearBrowser.groups.irSubtitle': {}
-	'gearBrowser.groups.irTitle': {}
 	'gearBrowser.searchEmpty': {}
 	'gearBrowser.searchPlaceholder': {}
 	'gearBrowser.title': {}

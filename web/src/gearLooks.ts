@@ -131,11 +131,6 @@ export function parseIrName(rawName: string): GearNameParts {
   };
 }
 
-/** IR 名から頭の番号を外し、読みやすいキャビ名に整形する。 */
-export function formatIrName(rawName: string): string {
-  return parseIrName(rawName).displayName;
-}
-
 /** 製品のフル表示名・銘板用機種名・副情報を返す。 */
 export function getGearNameParts(product: Product): GearNameParts {
   if (product.id.startsWith("nam:")) return parseNamName(product.name);

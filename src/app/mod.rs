@@ -47,14 +47,6 @@ fn fit_amp_type(params: &SharedParams, nam_count: usize) {
     params.set(i, if nam_count > 0 { 1.0 } else { 0.0 });
 }
 
-/// IR が無いときは、キャビの種類を簡易 EQ にしておく
-fn fit_cab_type(params: &SharedParams, ir_count: usize) {
-    let i = params::find("cab_type").expect("cab_type はある");
-    if params.get(i).round() as usize > ir_count {
-        params.set(i, 0.0);
-    }
-}
-
 pub fn serve(
     listen: SocketAddr,
     samples_dir: &Path,
@@ -139,11 +131,10 @@ pub fn render(
     let irs: Vec<Arc<Ir>> = load_irs(irs_dir)?.into_iter().map(Arc::new).collect();
     let nams = load_nams(nams_dir, MAX_BLOCK)?;
     let params = SharedParams::new();
-    fit_cab_type(&params, irs.len());
     fit_amp_type(&params, nams.len());
     apply_sets(&params, sets)?;
     let mut chain = Chain::new(MAX_BLOCK, &irs, &nams);
-    chain.apply_params(&params);
+    chain.apply_params(&params)?;
 
     // 末尾に 0.5 秒の無音を足して、余韻まで書き出す
     let mut src = sample.frames.clone();
@@ -183,11 +174,10 @@ pub fn bench(seconds: f64, irs_dir: &Path, nams_dir: &Path, sets: &[String]) -> 
     let irs: Vec<Arc<Ir>> = load_irs(irs_dir)?.into_iter().map(Arc::new).collect();
     let nams = load_nams(nams_dir, MAX_BLOCK)?;
     let params = SharedParams::new();
-    fit_cab_type(&params, irs.len());
     fit_amp_type(&params, nams.len());
     apply_sets(&params, sets)?;
     let mut chain = Chain::new(MAX_BLOCK, &irs, &nams);
-    chain.apply_params(&params);
+    chain.apply_params(&params)?;
     let n = (seconds * BASE_RATE as f64) as usize;
     // 220Hz の正弦波＋少しの倍音（ギターの単音に近い負荷）
     let input: Vec<f32> = (0..n)
