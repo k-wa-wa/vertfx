@@ -54,7 +54,7 @@ export const TopLevel: Story = {
   name: "セットリスト一覧 / パッチから直接移る",
   play: async () => {
     const body = within(document.body);
-    await userEvent.click(await body.findByRole("button", { name: "セットリスト一覧" }));
+    await userEvent.click(await body.findByRole("tab", { name: "セットリスト一覧" }));
     // シートが開く途中でも、タブの切り替え自体は先に完了する
     await waitFor(() => {
       expect(body.getByText("すべてのパッチ")).toBeVisible();

@@ -148,8 +148,8 @@ export function Stage({ live }: { live: Live }) {
         <strong>{current.name}</strong>
       </div>
       <div className="stage-next">
-        <span>{setlist ? t("stage.nextSongLabel") : t("live.action.nextPatchLabel")}</span>
-        <strong>{next?.name ?? (setlist ? t("topBar.lastPatchText") : t("stage.lastPatchText"))}</strong>
+        <span>{t("stage.nextPatchLabel")}</span>
+        <strong>{next?.name ?? t("stage.lastPatchText")}</strong>
       </div>
     </section>
   );

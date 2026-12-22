@@ -7,6 +7,7 @@ import {
   ListItem,
   ListSection,
   Modal,
+  Segmented,
   useToast,
 } from "@nuage/ui";
 import { Check, Copy, FilePlus, Pencil, Plus, Trash2, X } from "lucide-react";
@@ -418,20 +419,15 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
         <div className="library-body">
           {!patch && (
             <div className="library-tabs">
-              <Button
-                variant={page?.kind === "all" ? "primary" : "secondary"}
-                aria-pressed={page?.kind === "all"}
-                onClick={() => setPage({ kind: "all" })}
-              >
-                {t("setlist.allTitle")}
-              </Button>
-              <Button
-                variant={page?.kind !== "all" ? "primary" : "secondary"}
-                aria-pressed={page?.kind !== "all"}
-                onClick={() => setPage(null)}
-              >
-                {t("setlist.browseLabel")}
-              </Button>
+              <Segmented
+                label={t("setlist.title")}
+                options={[
+                  { value: "all", label: t("setlist.allTitle") },
+                  { value: "setlists", label: t("setlist.browseLabel") },
+                ]}
+                value={page?.kind === "all" ? "all" : "setlists"}
+                onChange={(v) => setPage(v === "all" ? { kind: "all" } : null)}
+              />
             </div>
           )}
           <ListDetail

@@ -397,9 +397,8 @@
   padding: 0 4px 12px;
 }
 
-.library-tabs > button {
+.library-tabs > .nui-segmented {
   flex: 1;
-  padding-inline: 4px;
 }
 
 .library-scroll {

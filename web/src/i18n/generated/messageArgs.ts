@@ -247,7 +247,7 @@ export type MessageArgs = {
 	'settings.wifi.summary.unfetchedText': {}
 	'sort.handleAriaLabel': { name: string }
 	'stage.lastPatchText': {}
-	'stage.nextSongLabel': {}
+	'stage.nextPatchLabel': {}
 	'stage.sceneText': { count: string; number: string }
 	'switcher.handle.inAriaLabel': {}
 	'switcher.handle.outAriaLabel': {}
@@ -262,7 +262,6 @@ export type MessageArgs = {
 	'topBar.connection.connectedAriaLabel': {}
 	'topBar.connection.connectingAriaLabel': {}
 	'topBar.demoPedalsAriaLabel': {}
-	'topBar.lastPatchText': {}
 	'topBar.metrics.ampFailuresText': { count: string }
 	'topBar.metrics.ariaLabel': {}
 	'topBar.metrics.dspText': { pct: string }
