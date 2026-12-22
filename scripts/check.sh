@@ -29,6 +29,20 @@ echo "CI スクリプトの構文・単体テストを実行する..."
 PYTHONDONTWRITEBYTECODE=1 python3 -m py_compile scripts/ci_publish_cache.py scripts/ci_cleanup_cache.py scripts/test_ci_cache.py
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/test_ci_cache.py
 
+echo "Faust イメージのタグ同期を確認する..."
+python3 - <<'PY'
+import hashlib, re
+from pathlib import Path
+
+content = Path("docker/faust.Dockerfile").read_bytes()
+m = re.search(rb"^ARG FAUST_VERSION=([^\s]+)", content, re.M)
+assert m, "FAUST_VERSION が docker/faust.Dockerfile に見つからない"
+tag = f"{m.group(1).decode()}-{hashlib.sha256(content).hexdigest()[:12]}"
+expected = f"FROM ghcr.io/k-wa-wa/vertfx-faust:{tag} AS faust-builder"
+dockerfile = Path("Dockerfile").read_text(encoding="utf-8")
+assert expected in dockerfile, f"Dockerfile の faust-builder が {expected} と一致しない"
+PY
+
 # Chromium が開発環境に含まれる Linux（PR の CI を含む）で実行する。
 if [[ "$(uname -s)" == Linux ]]; then
   echo "配線画面のマウス・タッチ操作を検査する..."

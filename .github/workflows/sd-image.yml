@@ -7,15 +7,11 @@ on:
       - flake.nix
       - flake.lock
       - nix/**
-      - Cargo.toml
-      - Cargo.lock
-      - build.rs
-      - src/**
-      - crates/**
-      - dsp/**
-      - resources/**
-      - web/**
       - .github/workflows/sd-image.yml
+
+concurrency:
+  group: sd-image-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -30,7 +26,6 @@ jobs:
           extra-conf: |
             extra-substituters = https://nixos-raspberrypi.cachix.org https://github.com/k-wa-wa/vertfx/releases/download/cache
             extra-trusted-public-keys = nixos-raspberrypi.cachix.org-1:4iMO9LXa8BqhU+Rpg6LQKiGa2lsNh/j2oiYLNOQ5sPI= vertfx-cache-1:V4aFBZSMBSpXe953mM8iPvgJEzxWb79flKvS+pcLUpg=
-      - uses: DeterminateSystems/magic-nix-cache-action@v15
       - run: |
           nix build --accept-flake-config -o result .#packages.aarch64-linux.sdImage
       - uses: actions/upload-artifact@v4

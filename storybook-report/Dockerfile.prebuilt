@@ -1,4 +1,4 @@
-# PR 専用。ルートの Dockerfile に連結し、本体と同じバイナリ・音源・IR を使う。
+# PR 専用。ルートの Dockerfile（runtime 段）をベースに、本体と同じバイナリ・音源・IR を使う。
 FROM runtime AS preview
 
 LABEL org.opencontainers.image.source="https://github.com/k-wa-wa/vertfx"

@@ -17,6 +17,10 @@ let
     buildInputs = builtins.filter (
       p: (p.pname or "") != "modemmanager" && (p.pname or "") != "bluez"
     ) old.buildInputs;
+    # Release キャッシュに man 出力は無いため、system-path から man を要求させない
+    meta = (old.meta or { }) // {
+      outputsToInstall = [ "out" ];
+    };
   });
   # ALSA プラグイン（alsa-plugins → ffmpeg、pipewire → bluez/libcamera/ffmpeg）を入れない版
   alsaUtilsNoPlugins = pkgs.alsa-utils.override {

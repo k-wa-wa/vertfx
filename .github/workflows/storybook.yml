@@ -13,6 +13,18 @@ permissions:
   packages: write
   pull-requests: write
 
+concurrency:
+  group: >-
+    ${{
+      (github.event_name == 'pull_request' && (
+        github.event.pull_request.head.repo.full_name != github.repository ||
+        (github.event.action == 'labeled' && github.event.label.name != 'preview')
+      ))
+      && format('storybook-noop-{0}-{1}', github.event.pull_request.number, github.run_id)
+      || format('storybook-{0}', github.event.pull_request.number || github.ref)
+    }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   publish-master:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
@@ -22,8 +34,8 @@ jobs:
       file: "storybook-report/Dockerfile"
       image: ghcr.io/${{ github.repository }}-storybook
 
-  preview-pr:
-    name: Build and Push PR Preview
+  preview-gate:
+    name: Verify Preview Label
     runs-on: ubuntu-latest
     # GITHUB_TOKEN で自動付与された preview ラベルは pull_request: labeled を発火しないため、
     # opened / synchronize / reopened も通した上で先頭ステップで auto-preview-label の完了とラベル有無を確認する。
@@ -31,14 +43,8 @@ jobs:
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       (github.event.action != 'labeled' || github.event.label.name == 'preview')
-    concurrency:
-      group: storybook-preview-pr-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
-    permissions:
-      actions: read
-      contents: read
-      packages: write
-      pull-requests: write
+    outputs:
+      should_run: ${{ steps.preview-gate.outputs.should_run }}
     steps:
       - name: Verify preview label after auto-preview-label
         id: preview-gate
@@ -98,30 +104,25 @@ jobs:
             echo "should_run=false" >> "$GITHUB_OUTPUT"
           fi
 
+  capture-head:
+    name: Build and Capture Head Storybook
+    needs: preview-gate
+    if: needs.preview-gate.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    steps:
       - name: Checkout head
-        if: steps.preview-gate.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: .work/head
           persist-credentials: false
 
-      - name: Checkout base
-        if: steps.preview-gate.outputs.should_run == 'true'
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: .work/base
-          persist-credentials: false
-
       - name: Set up Node.js
-        if: steps.preview-gate.outputs.should_run == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: "22"
 
       - name: Install gallery tool, Playwright Chromium, and Noto CJK fonts
-        if: steps.preview-gate.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           sudo apt-get update
@@ -130,7 +131,6 @@ jobs:
           npx --prefix .work/head/tools/storybook-gallery playwright install --with-deps chromium
 
       - name: Build and capture head Storybook
-        if: steps.preview-gate.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           npm --prefix .work/head/web ci
@@ -139,29 +139,210 @@ jobs:
             --storybook-dir .work/head/web/storybook-static \
             --out-dir .work/capture-head
 
-      - name: Build and capture base Storybook (if present)
-        if: steps.preview-gate.outputs.should_run == 'true'
+      - name: Upload head Storybook build
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-preview-head-storybook
+          path: .work/head/web/storybook-static
+          retention-days: 1
+
+      - name: Upload head capture
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-preview-head-capture
+          path: .work/capture-head
+          retention-days: 1
+
+  capture-base:
+    name: Build and Capture Base Storybook
+    needs: preview-gate
+    if: needs.preview-gate.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      has_base: ${{ steps.base-storybook.outputs.has_base }}
+    steps:
+      - name: Checkout head (for gallery tool)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: .work/head
+          persist-credentials: false
+
+      - name: Checkout base
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .work/base
+          persist-credentials: false
+
+      - name: Check whether base has Storybook
         id: base-storybook
         run: |
           set -euo pipefail
           if [ -f .work/base/web/package.json ] && jq -e '.scripts["build-storybook"] | type == "string" and length > 0' .work/base/web/package.json >/dev/null; then
             echo "has_base=true" >> "$GITHUB_OUTPUT"
-            npm --prefix .work/base/web ci
-            npm --prefix .work/base/web run build-storybook
-            # 撮影条件を統一するため、常に head 側の撮影ツールを使う
-            .work/head/scripts/storybook-gallery.sh capture \
-              --storybook-dir .work/base/web/storybook-static \
-              --out-dir .work/capture-base
           else
             echo "has_base=false" >> "$GITHUB_OUTPUT"
             echo "base 側に build-storybook が無いため --empty-base で比較する。"
           fi
 
+      - name: Set up Node.js
+        if: steps.base-storybook.outputs.has_base == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install gallery tool, Playwright Chromium, and Noto CJK fonts
+        if: steps.base-storybook.outputs.has_base == 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk jq
+          npm --prefix .work/head/tools/storybook-gallery ci
+          npx --prefix .work/head/tools/storybook-gallery playwright install --with-deps chromium
+
+      - name: Build and capture base Storybook
+        if: steps.base-storybook.outputs.has_base == 'true'
+        run: |
+          set -euo pipefail
+          npm --prefix .work/base/web ci
+          npm --prefix .work/base/web run build-storybook
+          # 撮影条件を統一するため、常に head 側の撮影ツールを使う
+          .work/head/scripts/storybook-gallery.sh capture \
+            --storybook-dir .work/base/web/storybook-static \
+            --out-dir .work/capture-base
+
+      - name: Upload base Storybook build
+        if: steps.base-storybook.outputs.has_base == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-preview-base-storybook
+          path: .work/base/web/storybook-static
+          retention-days: 1
+
+      - name: Upload base capture
+        if: steps.base-storybook.outputs.has_base == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-preview-base-capture
+          path: .work/capture-base
+          retention-days: 1
+
+  build-app:
+    name: Build App Image
+    needs: preview-gate
+    if: needs.preview-gate.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: .work/head
+          persist-credentials: false
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Ensure prebuilt Faust image is available
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ github.event.pull_request.head.sha }}
+        run: .work/head/scripts/ci_wait_faust_image.sh .work/head/Dockerfile
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build app runtime image (OCI export)
+        uses: docker/build-push-action@v5
+        with:
+          context: .work/head
+          file: .work/head/Dockerfile
+          target: runtime
+          # master の本体ビルドと同じキャッシュを参照し、PR ごとの保存で容量を圧迫しないようにする。
+          cache-from: type=gha
+          outputs: type=oci,dest=/tmp/vertfx-app-oci.tar
+
+      - name: Compress app runtime image
+        run: zstd -T0 -3 /tmp/vertfx-app-oci.tar -o /tmp/vertfx-app-oci.tar.zst
+
+      - name: Upload app runtime image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-preview-app-image
+          path: /tmp/vertfx-app-oci.tar.zst
+          retention-days: 1
+
+  publish-preview:
+    name: Compare, Scan, and Push PR Preview
+    needs: [preview-gate, capture-head, capture-base, build-app]
+    if: needs.preview-gate.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: .work/head
+          persist-credentials: false
+
+      - name: Download head artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: pr-preview-head-storybook
+          path: .work/head/web/storybook-static
+
+      - name: Download head capture artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: pr-preview-head-capture
+          path: .work/capture-head
+
+      - name: Download base Storybook artifact
+        if: needs.capture-base.outputs.has_base == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: pr-preview-base-storybook
+          path: .work/base/web/storybook-static
+
+      - name: Download base capture artifact
+        if: needs.capture-base.outputs.has_base == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: pr-preview-base-capture
+          path: .work/capture-base
+
+      - name: Download app runtime image artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: pr-preview-app-image
+          path: .work/app-image
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install gallery tool
+        run: npm --prefix .work/head/tools/storybook-gallery ci
+
+      - name: Install Playwright Chromium and Noto CJK fonts for flaky re-capture
+        if: needs.capture-base.outputs.has_base == 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk jq
+          npx --prefix .work/head/tools/storybook-gallery playwright install --with-deps chromium
+
       - name: Compare and build preview gallery
-        if: steps.preview-gate.outputs.should_run == 'true'
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          HAS_BASE: ${{ steps.base-storybook.outputs.has_base }}
+          HAS_BASE: ${{ needs.capture-base.outputs.has_base }}
         run: |
           set -euo pipefail
           if [ "$HAS_BASE" = "true" ]; then
@@ -192,16 +373,17 @@ jobs:
               --title "vertfx · PR #${PR_NUMBER}"
           fi
 
-      - name: Combine app and preview Docker stages
-        if: steps.preview-gate.outputs.should_run == 'true'
-        run: cat .work/head/Dockerfile .work/head/storybook-report/Dockerfile.prebuilt > .work/Dockerfile.preview
+      - name: Unpack app runtime OCI layout
+        run: |
+          set -euo pipefail
+          mkdir -p .work/runtime-oci
+          zstd -d -c .work/app-image/vertfx-app-oci.tar.zst | tar -xf - -C .work/runtime-oci
+          rm -f .work/app-image/vertfx-app-oci.tar.zst
 
       - name: Set up Docker Buildx
-        if: steps.preview-gate.outputs.should_run == 'true'
         uses: docker/setup-buildx-action@v3
 
       - name: Determine image tags
-        if: steps.preview-gate.outputs.should_run == 'true'
         id: tags
         run: |
           IMAGE_BASE="ghcr.io/${{ github.repository }}-storybook"
@@ -216,22 +398,19 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Build preview Docker image (local load for Trivy scan)
-        if: steps.preview-gate.outputs.should_run == 'true'
         uses: docker/build-push-action@v5
         with:
           context: .work/head
-          file: .work/Dockerfile.preview
+          file: .work/head/storybook-report/Dockerfile.prebuilt
           build-contexts: |
+            runtime=oci-layout://${{ github.workspace }}/.work/runtime-oci
             storybook=.work/head/web/storybook-static
             gallery=.work/gallery
-          # master の本体ビルドと同じキャッシュを参照し、PR ごとの保存で容量を圧迫しないようにする。
-          cache-from: type=gha
           push: false
           load: true
           tags: ${{ steps.tags.outputs.tags }}
 
       - name: Scan image (full report for Step Summary)
-        if: steps.preview-gate.outputs.should_run == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
           scan-type: image
@@ -243,7 +422,6 @@ jobs:
           exit-code: "0"
 
       - name: Write Trivy vulnerability summary
-        if: steps.preview-gate.outputs.should_run == 'true'
         env:
           IMAGE_REF: ${{ steps.tags.outputs.primary_tag }}
         run: |
@@ -286,7 +464,6 @@ jobs:
           rm -f "$REPORT"
 
       - name: Enforce Trivy vulnerability gate
-        if: steps.preview-gate.outputs.should_run == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
           scan-type: image
@@ -300,7 +477,6 @@ jobs:
           TRIVY_SKIP_JAVA_DB_UPDATE: "true"
 
       - name: Smoke test both preview servers
-        if: steps.preview-gate.outputs.should_run == 'true'
         env:
           IMAGE: ${{ steps.tags.outputs.primary_tag }}
         run: |
@@ -316,7 +492,6 @@ jobs:
           curl -fsS http://127.0.0.1:8080/gallery/ >/dev/null
 
       - name: Log in to GitHub Container Registry
-        if: steps.preview-gate.outputs.should_run == 'true'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -324,7 +499,6 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push preview Docker image
-        if: steps.preview-gate.outputs.should_run == 'true'
         env:
           IMAGE_TAGS: ${{ steps.tags.outputs.tags }}
         run: |
@@ -336,7 +510,6 @@ jobs:
           done <<< "$IMAGE_TAGS"
 
       - name: Check GHCR package visibility
-        if: steps.preview-gate.outputs.should_run == 'true'
         id: pkg-visibility
         continue-on-error: true
         env:
@@ -352,7 +525,6 @@ jobs:
           echo "GHCR package ${REPO_OWNER}/${PKG_NAME} visibility: ${VISIBILITY}"
 
       - name: Upsert PR preview comment
-        if: steps.preview-gate.outputs.should_run == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
