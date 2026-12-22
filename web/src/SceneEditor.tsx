@@ -1,5 +1,5 @@
-import { Button, Modal, Stack } from "@nuage/ui";
-import { Check } from "lucide-react";
+import { Button, IconButton, Modal, Stack } from "@nuage/ui";
+import { Check, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { Live, LiveOp } from "./api";
 import { useT } from "./i18n/t";
@@ -48,16 +48,21 @@ export function SceneEditor({
             </Button>
           </>
         ) : (
-          <>
-            <Button
+          <div className="library-actions">
+            <IconButton
+              label={t("sceneEditor.deleteLabel")}
+              icon={<Trash2 size={20} aria-hidden="true" />}
               variant="danger"
               disabled={patch.scenes.length === 1}
               onClick={() => setConfirming(true)}
-            >
-              {t("sceneEditor.deleteLabel")}
-            </Button>
-            <Button onClick={onClose}>{t("sceneEditor.doneLabel")}</Button>
-          </>
+            />
+            <IconButton
+              label={t("sceneEditor.doneLabel")}
+              icon={<Check size={20} aria-hidden="true" />}
+              variant="filled"
+              onClick={onClose}
+            />
+          </div>
         )
       }
     >

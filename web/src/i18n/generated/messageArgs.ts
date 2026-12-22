@@ -82,6 +82,8 @@ export type MessageArgs = {
 	'inspector.port.unavailableWithReasonNote': { reason: string }
 	'inspector.port.wavOptionLabel': {}
 	'inspector.powerAriaLabel': { title: string }
+	'inspector.scene.confirmLabel': {}
+	'inspector.scene.confirmText': { scene: string }
 	'inspector.scene.noteText': { scene: string }
 	'inspector.scene.spreadLabel': {}
 	'live.action.boostLabel': {}
@@ -152,7 +154,6 @@ export type MessageArgs = {
 	'pedalNode.powerAriaLabel': { title: string }
 	'pedalNode.preview.inputLabel': {}
 	'pedalNode.preview.outputLabel': {}
-	'sceneBar.addSceneAriaLabel': {}
 	'sceneBar.listAriaLabel': {}
 	'sceneBar.scenesAriaLabel': {}
 	'sceneEditor.colorAriaLabel': {}
@@ -163,23 +164,23 @@ export type MessageArgs = {
 	'sceneEditor.nameLabel': {}
 	'sceneEditor.title': {}
 	'sceneList.addLabel': {}
+	'sceneList.copyText': { name: string }
 	'sceneList.editAriaLabel': { name: string }
 	'sceneList.modalTitle': { name: string }
 	'sceneList.playingText': {}
-	'sceneList.removeAriaLabel': { name: string }
-	'sceneList.removedToast': { name: string }
 	'sceneList.title': {}
 	'seekBar.ariaLabel': {}
 	'seekBar.valueText': { seconds: string }
 	'setlist.addLabel': {}
 	'setlist.addPatchLabel': {}
-	'setlist.allCountText': { count: string }
 	'setlist.allTitle': {}
+	'setlist.browseLabel': {}
 	'setlist.detail.addBlankLabel': {}
 	'setlist.detail.addPatchLabel': {}
 	'setlist.detail.addPatchTitle': {}
 	'setlist.detail.dropAriaLabel': { name: string }
 	'setlist.detail.droppedToast': { name: string }
+	'setlist.detail.editNote': {}
 	'setlist.detail.emptyNote': {}
 	'setlist.detail.nameLabel': {}
 	'setlist.detail.orderTitle': {}
@@ -187,8 +188,11 @@ export type MessageArgs = {
 	'setlist.detail.remove.text': { name: string }
 	'setlist.detail.remove.title': {}
 	'setlist.detail.removeLabel': {}
+	'setlist.doneLabel': {}
 	'setlist.editAriaLabel': { name: string }
+	'setlist.editLabel': {}
 	'setlist.emptyText': {}
+	'setlist.leaveNote': {}
 	'setlist.listNote': {}
 	'setlist.listTitle': {}
 	'setlist.newNameText': { number: string }
@@ -242,6 +246,9 @@ export type MessageArgs = {
 	'settings.wifi.summary.unavailableText': {}
 	'settings.wifi.summary.unfetchedText': {}
 	'sort.handleAriaLabel': { name: string }
+	'stage.lastPatchText': {}
+	'stage.nextSongLabel': {}
+	'stage.sceneText': { count: string; number: string }
 	'switcher.handle.inAriaLabel': {}
 	'switcher.handle.outAriaLabel': {}
 	'switcher.handle.returnAriaLabel': { index: string }
@@ -260,10 +267,10 @@ export type MessageArgs = {
 	'topBar.metrics.ariaLabel': {}
 	'topBar.metrics.dspText': { pct: string }
 	'topBar.metrics.underrunsText': { count: string }
-	'topBar.nextPatchText': { name: string }
 	'topBar.patch.allText': {}
 	'topBar.patch.ariaLabel': {}
 	'topBar.patch.setlistText': { count: string; name: string; number: string }
+	'topBar.playingLabel': {}
 	'topBar.settings.rollbackDotAriaLabel': {}
 	'update.checkError.summaryText': {}
 	'update.currentVersion.title': {}

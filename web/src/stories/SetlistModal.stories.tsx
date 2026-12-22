@@ -51,13 +51,16 @@ export const InSetlist: Story = {
 };
 
 export const TopLevel: Story = {
-  name: "いちばん上 / すべてのパッチを上に置き、その下にセットリストを並べる",
+  name: "セットリスト一覧 / パッチから直接移る",
   play: async () => {
     const body = within(document.body);
-    await userEvent.click(await body.findByRole("button", { name: "戻る" }));
-    await expect(await body.findByText("すべてのパッチ")).toBeVisible();
-    await expect(body.getByText("1/12 下北沢")).toBeVisible();
-    await expect(body.getByText("2/3 渋谷")).toBeVisible();
+    await userEvent.click(await body.findByRole("button", { name: "セットリスト一覧" }));
+    // シートが開く途中でも、タブの切り替え自体は先に完了する
+    await waitFor(() => {
+      expect(body.getByText("すべてのパッチ")).toBeVisible();
+      expect(body.getByText("1/12 下北沢")).toBeVisible();
+      expect(body.getByText("2/3 渋谷")).toBeVisible();
+    });
   },
 };
 
@@ -78,6 +81,7 @@ export const ReorderByKeyboard: Story = {
   },
   play: async ({ args }) => {
     const body = within(document.body);
+    await userEvent.click(await body.findByRole("button", { name: "編集" }));
     // モーダルは開いた直後に中へ注目を移すので、≡ へ直に矢印キーを送る
     fireEvent.keyDown(await body.findByRole("button", { name: "歪み（直列） を並べ替え" }), { key: "ArrowDown" });
     await expect(args.onOp).toHaveBeenCalledWith({ op: "setlist_move", id: "l1", from: 0, to: 1 });
@@ -97,6 +101,7 @@ export const AddBlankPatch: Story = {
   },
   play: async ({ args }) => {
     const body = within(document.body);
+    await userEvent.click(await body.findByRole("button", { name: "編集" }));
     await userEvent.click(await body.findByText("パッチを追加"));
     await userEvent.click(body.getByRole("button", { name: "空のパッチを作る" }));
     await expect(args.onOp).toHaveBeenCalledWith({ op: "patch_add", name: "パッチ 3", setlist: "l1" });
@@ -112,6 +117,7 @@ export const DropFromSetlist: Story = {
   },
   play: async ({ args }) => {
     const body = within(document.body);
+    await userEvent.click(await body.findByRole("button", { name: "編集" }));
     await userEvent.click(await body.findByRole("button", { name: "広がり（並列） をセットリストから外す" }));
     await expect(args.onOp).toHaveBeenCalledWith({ op: "setlist_drop", id: "l1", at: 1 });
     // お知らせは現れる動きの間は透明である
@@ -134,5 +140,17 @@ export const RemoveUsedPatch: Story = {
     );
     await userEvent.click(within(confirm).getByRole("button", { name: "削除する" }));
     await expect(args.onOp).toHaveBeenCalledWith({ op: "patch_remove", id: "p2", with_setlists: true });
+  },
+};
+
+export const OpenFromEditor: Story = {
+  name: "曲順 / 編集から開いてもセットリスト内の位置を保つ",
+  args: { initialLive: liveInSetlist("l2", 0) },
+  play: async ({ args }) => {
+    const body = within(document.body);
+    await userEvent.click(await body.findByRole("button", { name: "編集" }));
+    await userEvent.click(await body.findByRole("button", { name: "歪み（直列） を編集" }));
+    await userEvent.click(await body.findByRole("button", { name: "このパッチを開く" }));
+    await expect(args.onOp).toHaveBeenCalledWith({ op: "goto_setlist", setlist: "l2", at: 1 });
   },
 };

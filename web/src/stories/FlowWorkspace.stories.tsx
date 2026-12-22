@@ -1029,7 +1029,7 @@ export const SceneBar: Story = {
 };
 
 export const SceneListFromBar: Story = {
-  name: "シーン / 一覧で行を押すと移り、× ですぐ消す",
+  name: "シーン / 一覧で編集してから別のシーンに移る",
   args: {
     onSend: fn(),
   },
@@ -1038,7 +1038,9 @@ export const SceneListFromBar: Story = {
     const body = within(document.body);
     await userEvent.click(await canvas.findByRole("button", { name: "シーンの一覧" }));
     const dialog = await body.findByRole("dialog", { name: "歪み（直列） のシーン" });
-    await userEvent.click(within(dialog).getByRole("button", { name: "ソロ を削除" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "ソロ を編集" }));
+    await userEvent.click(await body.findByRole("button", { name: "削除" }));
+    await userEvent.click(await body.findByRole("button", { name: "削除する" }));
     await expect(args.onSend).toHaveBeenCalledWith({ t: "live", op: { op: "scene_remove", id: "s4" } });
     await waitFor(() => expect(within(dialog).queryByText("ソロ")).toBeNull());
     await userEvent.click(within(dialog).getByText("サビ"));
@@ -1057,6 +1059,8 @@ export const SpreadToAllScenes: Story = {
     // シーンが複数あるので、変更が入るシーンを示す
     await expect(within(panel).getByText("つまみと ON/OFF の変更は「クリーン」だけに保存されます。")).toBeVisible();
     await userEvent.click(within(panel).getByRole("button", { name: "設定を全シーンに反映" }));
+    await expect(args.onSend).not.toHaveBeenCalledWith({ t: "live", op: { op: "scene_spread", node: "ts1" } });
+    await userEvent.click(await within(document.body).findByRole("button", { name: "上書きする" }));
     await expect(args.onSend).toHaveBeenCalledWith({ t: "live", op: { op: "scene_spread", node: "ts1" } });
   },
 };
@@ -1073,7 +1077,12 @@ export const Locked: Story = {
     await expect(canvasElement.querySelector(".scene-row")).toHaveAttribute("inert");
     await expect(canvasElement.querySelector(".wire-view")).toHaveAttribute("inert");
     await expect(canvas.queryByRole("button", { name: "シーンの一覧" })).toBeNull();
-    await expect(canvas.getByText("次: 広がり（並列）")).toBeVisible();
+    await expect(canvas.getByText("歪み（直列）")).toBeVisible();
+    await expect(canvas.getByText("広がり（並列）")).toBeVisible();
+    await expect(canvas.getByText("シーン 1 / 4")).toBeVisible();
+    // 次のシーンは下の列にだけ表示し、横向きでも列を残す
+    await expect(canvas.getByText("クランチ")).toBeVisible();
+    await expect(canvas.queryByText("次のシーン")).toBeNull();
     await expect(args.onSend).not.toHaveBeenCalled();
   },
 };

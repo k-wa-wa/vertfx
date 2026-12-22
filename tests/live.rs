@@ -182,7 +182,7 @@ fn edits_stay_in_their_scene_until_spread() {
         .unwrap()
         .to_string();
 
-    op(&g, json!({"op": "goto_scene", "scene": second})).unwrap();
+    assert_eq!(scene(&g), second);
     g.set_param(&bd2, "gain", 0.9).unwrap();
     g.set_bypass(&bd2, true).unwrap();
     // 配線と置き場所は、全部のシーンで同じである
@@ -434,7 +434,7 @@ fn sound_follows_scenes_patches_and_boost() {
 
     // シーン 2 では出力を絞る
     op(&g, json!({"op": "scene_add", "patch": "p1"})).unwrap();
-    let (s1, s2) = (scene(&g), patch(&g, 0)["scenes"][1]["id"].clone());
+    let (s1, s2) = (patch(&g, 0)["scenes"][0]["id"].clone(), scene(&g));
     op(&g, json!({"op": "goto_scene", "scene": s2})).unwrap();
     g.set_param("n2", "master_db", -20.0).unwrap();
     let quiet = rms(&run(&g, &mut rig, "n2", 0.5)[14400..]);
@@ -467,6 +467,7 @@ fn sound_follows_scenes_patches_and_boost() {
 #[test]
 fn a_blank_patch_can_be_made_inside_a_setlist() {
     let g = demo_store(None);
+    let before = pos(&g);
     op(
         &g,
         json!({"op": "patch_add", "name": "新曲", "setlist": "l40"}),
@@ -475,12 +476,15 @@ fn a_blank_patch_can_be_made_inside_a_setlist() {
     let live = g.live_view();
     let made = live["patches"][4].clone();
     assert_eq!(made["name"], "新曲");
+    // 曲順を準備している間は演奏位置を保ち、選んだ時点で切り替える
+    assert_eq!(pos(&g), before);
+    op(&g, json!({"op": "goto_setlist", "setlist": "l40", "at": 3})).unwrap();
     // 空のパッチ: 入出力のほかに機材が無く、シーンは 1 つ
     assert_eq!(g.view()["nodes"].as_array().unwrap().len(), 2);
     assert_eq!(made["scenes"].as_array().unwrap().len(), 1);
     let list = &live["setlists"][0]["patches"];
     assert_eq!(list.as_array().unwrap().last(), Some(&made["id"]));
-    let p = &live["position"];
+    let p = pos(&g);
     assert_eq!(
         (&p["patch"], &p["setlist"], &p["at"]),
         (&made["id"], &json!("l40"), &json!(3))

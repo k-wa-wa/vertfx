@@ -180,10 +180,11 @@ export type LiveOp =
   | { op: "goto_patch"; patch: string }
   | { op: "goto_scene"; scene: string }
   | { op: "goto_setlist"; setlist: string; at: number }
-  /** from で複製、無ければ空。setlist があれば、その最後に足して開く */
+  /** from で複製、無ければ空。setlist があれば、その最後に足す。演奏位置は保つ */
   | { op: "patch_add"; name: string; from?: string; setlist?: string }
   | { op: "patch_rename"; id: string; name: string }
   | { op: "patch_remove"; id: string; with_setlists?: boolean }
+  /** 開いているパッチなら、今のシーンを複製して選ぶ */
   | { op: "scene_add"; patch: string }
   | { op: "scene_update"; id: string; name?: string; color?: SceneColor }
   | { op: "scene_move"; id: string; to: number }
