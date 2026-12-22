@@ -42,17 +42,14 @@ export function applyLiveOp(live: Live, op: LiveOp): Live {
       const id = newId("p");
       const blank = { id: newId("s"), name: "シーン 1", color: "gray" as const };
       const patch = from
-        ? { ...from, id, name: op.name }
+        ? { ...from, id, name: op.name, scenes: from.scenes.map((s) => ({ ...s, id: newId("s") })) }
         : { id, name: op.name, scenes: [blank], nodes: [], assigns: {} };
       const next: Live = {
         ...live,
         patches: [...live.patches, patch],
         setlists: setlists((l) => (l.id === op.setlist ? { ...l, patches: [...l.patches, id] } : l)),
       };
-      const at = (next.setlists.find((l) => l.id === op.setlist)?.patches.length ?? 0) - 1;
-      return op.setlist
-        ? applyLiveOp(next, { op: "goto_setlist", setlist: op.setlist, at })
-        : applyLiveOp(next, { op: "goto_patch", patch: id });
+      return next;
     }
     case "patch_rename":
       return {
@@ -69,21 +66,24 @@ export function applyLiveOp(live: Live, op: LiveOp): Live {
       };
       return pos.patch === op.id ? applyLiveOp(next, { op: "goto_patch", patch: rest[0].id }) : next;
     }
-    case "scene_add":
+    case "scene_add": {
+      const id = newId("s");
       return {
         ...live,
+        position: pos.patch === op.patch ? { ...pos, scene: id } : pos,
         patches: live.patches.map((p) =>
           p.id === op.patch
             ? {
                 ...p,
                 scenes: [
                   ...p.scenes,
-                  { id: newId("s"), name: `シーン ${p.scenes.length + 1}`, color: "gray" },
+                  { id, name: `シーン ${p.scenes.length + 1}`, color: "gray" },
                 ],
               }
             : p,
         ),
       };
+    }
     case "scene_update":
       return {
         ...live,

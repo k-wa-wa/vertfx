@@ -81,7 +81,7 @@ export const InSetlist: Story = {
 };
 
 export const Locked: Story = {
-  name: "画面を固定中（次のパッチを大きく出し、長押しで解除）",
+  name: "画面を固定中（設定を隠し、長押しで解除）",
   args: {
     locked: true,
     live: liveInSetlist("l1", 0),

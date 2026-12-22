@@ -53,8 +53,8 @@ export const EditScene: Story = {
   },
 };
 
-export const RemoveAtOnce: Story = {
-  name: "× ですぐ消す（最後の 1 つは消せない）",
+export const ConfirmRemoval: Story = {
+  name: "編集から確認して消す（最後の 1 つは消せない）",
   args: {
     initialLive: {
       ...MOCK_LIVE,
@@ -63,11 +63,14 @@ export const RemoveAtOnce: Story = {
   },
   play: async ({ args }) => {
     const body = within(document.body);
-    await userEvent.click(await body.findByRole("button", { name: "クランチ を削除" }));
+    await userEvent.click(await body.findByRole("button", { name: "クランチ を編集" }));
+    await userEvent.click(await body.findByRole("button", { name: "削除" }));
+    await expect(args.onOp).not.toHaveBeenCalled();
+    await userEvent.click(await body.findByRole("button", { name: "削除する" }));
     await expect(args.onOp).toHaveBeenCalledWith({ op: "scene_remove", id: "s2" });
-    // お知らせは現れる動きの間は透明である
-    await waitFor(() => expect(body.getByText("「クランチ」を削除しました")).toBeVisible());
-    await waitFor(() => expect(body.getByRole("button", { name: "クリーン を削除" })).toBeDisabled());
+    await waitFor(() => expect(body.queryByText("クランチ")).toBeNull());
+    await userEvent.click(await body.findByRole("button", { name: "クリーン を編集" }));
+    await expect(await body.findByRole("button", { name: "削除" })).toBeDisabled();
   },
 };
 
@@ -78,6 +81,7 @@ export const AddScene: Story = {
     const dialog = await body.findByRole("dialog", { name: "歪み（直列） のシーン" });
     await userEvent.click(within(dialog).getByText("シーンを追加"));
     await expect(args.onOp).toHaveBeenCalledWith({ op: "scene_add", patch: "p1" });
-    await expect(await within(dialog).findByText("シーン 5")).toBeVisible();
+    const added = await within(dialog).findByRole("button", { name: /シーン 5.*演奏中/ });
+    await expect(added).toHaveAttribute("aria-pressed", "true");
   },
 };

@@ -1,6 +1,6 @@
-import { Alert, Button, Chip, IconButton, SelectField } from "@nuage/ui";
+import { Alert, Button, Chip, IconButton, Modal, SelectField } from "@nuage/ui";
 import { Power, Trash2, X } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { DeviceInfo, GraphNode, ParamSpec, Product, ServerState, Status } from "./api";
 import type { PlayerStats } from "./audio";
 import { getGearDisplayName } from "./gearLooks";
@@ -137,6 +137,7 @@ export function InspectorPanel({
   onSpreadScene,
 }: Props) {
   const t = useT();
+  const [spread, setSpread] = useState(false);
   const isInput = node.kind === "input";
   const isOutput = node.kind === "output";
   const isEffect = !isInput && !isOutput;
@@ -474,9 +475,31 @@ export function InspectorPanel({
         {sceneName !== undefined && !node.missing && Boolean(product?.params.length) && (
           <section className="inspector-section inspector-scene">
             <p className="note">{t("inspector.scene.noteText", { scene: sceneName })}</p>
-            <Button size="sm" variant="secondary" onClick={() => onSpreadScene(node.id)}>
+            <Button size="sm" variant="secondary" onClick={() => setSpread(true)}>
               {t("inspector.scene.spreadLabel")}
             </Button>
+            <Modal
+              open={spread}
+              size="sm"
+              elevated
+              title={t("inspector.scene.spreadLabel")}
+              onClose={() => setSpread(false)}
+              footer={
+                <>
+                  <Button variant="secondary" onClick={() => setSpread(false)}>
+                    {t("common.action.cancel")}
+                  </Button>
+                  <Button variant="danger" onClick={() => {
+                    setSpread(false);
+                    onSpreadScene(node.id);
+                  }}>
+                    {t("inspector.scene.confirmLabel")}
+                  </Button>
+                </>
+              }
+            >
+              {t("inspector.scene.confirmText", { scene: sceneName })}
+            </Modal>
           </section>
         )}
 

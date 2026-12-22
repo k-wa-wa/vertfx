@@ -58,7 +58,7 @@ import { DemoPedals } from "./DemoPedals";
 import { SetlistModal } from "./SetlistModal";
 import { currentScene, patchOf } from "./live";
 import type { MidiSignal } from "./MidiSettings";
-import { SceneBar } from "./SceneBar";
+import { SceneBar, Stage } from "./SceneBar";
 import { SceneListModal } from "./SceneList";
 import { SceneEditor } from "./SceneEditor";
 import { getSchematic } from "./schematics";
@@ -332,6 +332,27 @@ export function FlowWorkspace({
       });
     }
   }, [graph, makeNodeData, selectedNodeId, draggingNodeIdsRef, reactFlow, patchId]);
+
+  // 端末の回転でボードが画面外に残らないようにする。ソフトキーボードで高さだけ変わるときは保つ
+  useEffect(() => {
+    const canvas = canvasWrapRef.current;
+    if (!canvas) return;
+    let width = canvas.clientWidth;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (!canvas.clientWidth || canvas.clientWidth === width) return;
+      width = canvas.clientWidth;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: 0 });
+      });
+    });
+    observer.observe(canvas);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [reactFlow]);
 
   // 消されたノード・ケーブルの選択状態を整理する
   useEffect(() => {
@@ -893,7 +914,7 @@ export function FlowWorkspace({
               zoomOnPinch
               zoomOnDoubleClick={false}
               deleteKeyCode={null}
-              minZoom={0.35}
+              minZoom={0.1}
               maxZoom={2.5}
               className="dark"
               proOptions={{ hideAttribution: true }}
@@ -964,6 +985,7 @@ export function FlowWorkspace({
             />
           )}
         </Presence>
+        {locked && <Stage live={live} />}
       </div>
 
       <SceneBar

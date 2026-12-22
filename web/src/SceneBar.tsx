@@ -1,9 +1,9 @@
 import { IconButton, usePrefersReducedMotion } from "@nuage/ui";
-import { List, Plus } from "lucide-react";
+import { ListMusic } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import type { Live, LiveOp } from "./api";
 import { useT } from "./i18n/t";
-import { patchOf, sceneColorClass } from "./live";
+import { nextPatchOf, patchOf, sceneColorClass, setlistOf } from "./live";
 import { useLongPress } from "./useLongPress";
 import "./live.css";
 
@@ -68,11 +68,23 @@ export function SceneBar({
     const list = listRef.current;
     const cur = list?.querySelector<HTMLElement>('[data-current="true"]');
     if (!list || !cur) return;
-    list.scrollTo({
-      left: cur.offsetLeft - (list.clientWidth - cur.offsetWidth) / 2,
-      behavior: reducedMotion ? "auto" : "smooth",
+    const center = (behavior: ScrollBehavior) => {
+      list.scrollTo({
+        left: cur.offsetLeft - (list.clientWidth - cur.offsetWidth) / 2,
+        behavior,
+      });
+    };
+    center(reducedMotion ? "auto" : "smooth");
+    // 端末を回して表示幅が変わったときも、選択中のシーンを見失わないようにする
+    let width = list.clientWidth;
+    const resize = new ResizeObserver(() => {
+      if (width === list.clientWidth) return;
+      width = list.clientWidth;
+      center("auto");
     });
-  }, [patch, scene, scenes.length, reducedMotion]);
+    resize.observe(list);
+    return () => resize.disconnect();
+  }, [patch, scene, at, locked, scenes.length, reducedMotion]);
 
   return (
     <div className={`scene-bar ${locked ? "is-locked" : ""}`}>
@@ -98,18 +110,47 @@ export function SceneBar({
         <div className="scene-bar-tools">
           <IconButton
             label={t("sceneBar.listAriaLabel")}
-            icon={<List size={22} aria-hidden="true" />}
+            icon={<ListMusic size={22} aria-hidden="true" />}
             onClick={onOpenList}
-          />
-          <IconButton
-            label={t("sceneBar.addSceneAriaLabel")}
-            icon={<Plus size={22} aria-hidden="true" />}
-            onClick={() => onOp({ op: "scene_add", patch })}
           />
           {tools && <span className="scene-bar-divider" aria-hidden="true" />}
           {tools}
         </div>
       )}
     </div>
+  );
+}
+
+/** 固定中は今の曲とシーン、次に弾く曲を示す。シーンの順番は下のバーで見る */
+export function Stage({ live }: { live: Live }) {
+  const t = useT();
+  const patch = patchOf(live);
+  const setlist = setlistOf(live);
+  const next = nextPatchOf(live);
+  const scenes = patch?.scenes ?? [];
+  const index = scenes.findIndex((s) => s.id === live.position.scene);
+  const current = scenes[index];
+  if (!patch || !current) return null;
+  return (
+    <section className={`stage ${sceneColorClass(current.color)}`} aria-live="polite">
+      <div className="stage-song">
+        <span>
+          {setlist
+            ? t("topBar.patch.setlistText", {
+                name: setlist.name, number: String(live.position.at + 1), count: String(setlist.patches.length),
+              })
+            : t("topBar.patch.allText")}
+        </span>
+        <strong>{patch.name}</strong>
+      </div>
+      <div className="stage-current">
+        <span>{t("stage.sceneText", { number: String(index + 1), count: String(scenes.length) })}</span>
+        <strong>{current.name}</strong>
+      </div>
+      <div className="stage-next">
+        <span>{setlist ? t("stage.nextSongLabel") : t("live.action.nextPatchLabel")}</span>
+        <strong>{next?.name ?? (setlist ? t("topBar.lastPatchText") : t("stage.lastPatchText"))}</strong>
+      </div>
+    </section>
   );
 }

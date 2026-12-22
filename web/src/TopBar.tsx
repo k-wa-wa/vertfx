@@ -2,7 +2,7 @@ import { Chip, IconButton } from "@nuage/ui";
 import { ChevronDown, Footprints, Settings } from "lucide-react";
 import type { Graph, Live, ServerState, Status } from "./api";
 import { useT } from "./i18n/t";
-import { nextPatchOf, patchOf, setlistOf } from "./live";
+import { patchOf, setlistOf } from "./live";
 import { LockButton } from "./LockButton";
 import "./live.css";
 
@@ -70,7 +70,7 @@ export function TopBar({
   const limiting = limiterMin !== undefined && limiterMin < -0.1;
 
   const setlist = setlistOf(live);
-  const next = nextPatchOf(live);
+
 
   // 計測値はヘッダーの下の別の行に出す（値の長さでヘッダーが 2 行に折り返さないように）
   return (
@@ -86,32 +86,29 @@ export function TopBar({
             }
           />
           <strong className="topbar-brand">vertfx</strong>
-          <button
-            type="button"
-            className="topbar-patch nui-pressable"
-            aria-label={t("topBar.patch.ariaLabel")}
-            inert={locked}
-            onClick={onOpenLibrary}
-          >
-            <span className="topbar-patch-text">
-              <span className="topbar-patch-where">
-                {setlist
-                  ? t("topBar.patch.setlistText", {
-                      name: setlist.name,
-                      number: String(live.position.at + 1),
-                      count: String(setlist.patches.length),
-                    })
-                  : t("topBar.patch.allText")}
+          {locked ? (
+            <strong className="stage-mode">{t("topBar.playingLabel")}</strong>
+          ) : (
+            <button
+              type="button"
+              className="topbar-patch nui-pressable"
+              aria-label={t("topBar.patch.ariaLabel")}
+              onClick={onOpenLibrary}
+            >
+              <span className="topbar-patch-text">
+                <span className="topbar-patch-where">
+                  {setlist
+                    ? t("topBar.patch.setlistText", {
+                        name: setlist.name,
+                        number: String(live.position.at + 1),
+                        count: String(setlist.patches.length),
+                      })
+                    : t("topBar.patch.allText")}
+                </span>
+                <span className="topbar-patch-name">{patchOf(live)?.name}</span>
               </span>
-              <span className="topbar-patch-name">{patchOf(live)?.name}</span>
-            </span>
-            <ChevronDown size={16} aria-hidden="true" />
-          </button>
-          {/* 演奏中だけ、次に弾くパッチを遠くから読める大きさで出す */}
-          {locked && (
-            <span className="topbar-next">
-              {next ? t("topBar.nextPatchText", { name: next.name }) : setlist ? t("topBar.lastPatchText") : ""}
-            </span>
+              <ChevronDown size={16} aria-hidden="true" />
+            </button>
           )}
         </div>
 
@@ -129,19 +126,21 @@ export function TopBar({
             />
           )}
           <LockButton locked={locked} onLock={onLock} />
-          <div className="topbar-settings-wrap" inert={locked}>
-            <IconButton
-              label={t("settings.title")}
-              icon={<Settings size={20} aria-hidden="true" />}
-              onClick={onOpenSettings}
-            />
-            {hasRollback && (
-              <span
-                className="topbar-settings-dot"
-                aria-label={t("topBar.settings.rollbackDotAriaLabel")}
+          {!locked && (
+            <div className="topbar-settings-wrap">
+              <IconButton
+                label={t("settings.title")}
+                icon={<Settings size={20} aria-hidden="true" />}
+                onClick={onOpenSettings}
               />
-            )}
-          </div>
+              {hasRollback && (
+                <span
+                  className="topbar-settings-dot"
+                  aria-label={t("topBar.settings.rollbackDotAriaLabel")}
+                />
+              )}
+            </div>
+          )}
         </div>
       </header>
       {debug && (

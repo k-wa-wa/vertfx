@@ -61,15 +61,10 @@
   font-weight: 600;
 }
 
-/* 演奏中に出す、次に弾くパッチ */
-.topbar-next {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.stage-mode {
   white-space: nowrap;
-  color: var(--muted);
-  font-size: 15px;
-  font-weight: 600;
+  color: var(--accent);
+  font-size: 14px;
 }
 
 /* 出し入れせず、いつも置いておく（iOS でタップが効かなくなるのを防ぐ） */
@@ -97,6 +92,10 @@
     display: none;
   }
 
+  .topbar-boost:not(.on) {
+    position: absolute;
+  }
+
   .topbar-right {
     flex: 0 0 auto;
     gap: 0;
@@ -107,6 +106,74 @@
 /* 固定している間に触れなくするための入れ物。箱を作らず、中の配置は今までどおり .canvas-wrap を基準にする */
 .wire-view {
   display: contents;
+}
+
+/* 固定中もキャンバスの寸法とズームを維持する */
+.wire-view[inert] > .react-flow {
+  visibility: hidden;
+}
+
+.stage {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  overflow: auto;
+  padding: clamp(14px, 4vmin, 44px) max(5vw, var(--safe-right)) clamp(14px, 4vmin, 44px) max(5vw, var(--safe-left));
+  background: radial-gradient(ellipse at 50% 50%, color-mix(in srgb, var(--scene-color) 10%, var(--bg)), var(--bg) 76%);
+  color: var(--muted);
+  font-size: clamp(14px, 2.2vmin, 22px);
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.stage strong {
+  display: block;
+  color: var(--fg);
+  margin-top: 6px;
+}
+
+.stage-song strong {
+  font-size: clamp(22px, 6vmin, 52px);
+}
+
+.stage-current {
+  align-self: center;
+  text-align: center;
+  padding: 12px 0;
+  color: var(--scene-color);
+  font-weight: 600;
+}
+
+.stage-current strong {
+  color: inherit;
+  font-size: clamp(32px, min(15vw, 14dvh), 120px);
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+}
+
+.stage-next {
+  border-top: 1px solid var(--line);
+  padding-top: 2.4vmin;
+}
+
+.stage-next strong {
+  font-size: clamp(18px, 4.6vmin, 36px);
+}
+
+@media (max-height: 520px) {
+  .stage {
+    grid-template-columns: 2fr 3fr;
+    grid-template-rows: 1fr 1fr;
+    align-items: center;
+    column-gap: 16px;
+  }
+
+  .stage-current {
+    grid-area: 1 / 2 / 3 / 3;
+  }
 }
 
 /* ---------------------------------------------------------------- 下のバー（シーンと道具） */
@@ -140,6 +207,7 @@
 .scene-slot {
   display: flex;
   flex: 1 0 104px;
+  min-width: 0;
   max-width: 220px;
 }
 
@@ -178,7 +246,7 @@
 
 /* 演奏中は、シーンを遠くから読める大きさにする */
 .scene-bar.is-locked .scene-button {
-  min-height: 84px;
+  min-height: clamp(44px, 10dvh, 84px);
 }
 
 .scene-bar.is-locked .scene-button-name {
@@ -208,6 +276,45 @@
   width: 1px;
   margin: var(--space-1) var(--space-2);
   background: var(--line);
+}
+
+/* シーンの横幅を道具に奪われないよう、狭い画面では独立した段にする */
+@media (max-width: 799px) {
+  .scene-bar {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .scene-bar:has(+ .demo-pedals) {
+    padding-bottom: 6px;
+  }
+
+  .scene-row {
+    flex: none;
+    gap: 6px;
+  }
+
+  .scene-slot {
+    flex-basis: 80px;
+  }
+
+  .scene-button,
+  .scene-bar.is-locked .scene-button {
+    min-height: 48px;
+    padding: 4px 6px;
+    align-items: center;
+    border-left-width: 3px;
+  }
+
+  .scene-button-name,
+  .scene-bar.is-locked .scene-button-name {
+    font-size: 14px;
+  }
+
+  .scene-bar-divider {
+    margin: 0 auto 0 0;
+    background: transparent;
+  }
 }
 
 /* ---------------------------------------------------------------- シーンの編集 */
@@ -272,6 +379,27 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
+}
+
+.library-tabs,
+.library-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.library-heading strong {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.library-tabs {
+  padding: 0 4px 12px;
+}
+
+.library-tabs > button {
+  flex: 1;
+  padding-inline: 4px;
 }
 
 .library-scroll {
@@ -347,7 +475,7 @@
 /* ---------------------------------------------------------------- 試すための足元スイッチ */
 .demo-pedals {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   flex-shrink: 0;
   padding: 8px calc(12px + var(--safe-right)) calc(8px + var(--safe-bottom, 0px))
@@ -419,33 +547,50 @@
   font-size: 11px;
 }
 
-@media (max-width: 767px) and (orientation: portrait) {
+@media (max-width: 719px) {
   .demo-pedals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
   }
 
   .demo-pedal {
-    flex-direction: column;
-    gap: 3px;
-    padding: 6px 4px;
-    text-align: center;
+    min-height: 52px;
+    gap: 6px;
+    padding: 4px 6px;
   }
 
-  .demo-pedal-text {
-    width: 100%;
-  }
-
-  .demo-pedal-short {
-    font-size: 11px;
+  .demo-pedal-cap {
+    width: 26px;
+    height: 26px;
   }
 
   .demo-pedal-long {
-    font-size: 10px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 
+@media (max-height: 480px) {
+  .demo-pedals {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding-block: 4px max(4px, var(--safe-bottom));
+  }
+
+  .demo-pedal {
+    min-height: 44px;
+  }
+}
+
+/* 削除を左端、完了や複製を右端に離して置く */
 .library-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  justify-content: space-between;
+  width: 100%;
+}
+
+.library-actions .nui-icon-button,
+.library-heading .nui-icon-button,
+.library-scroll .settings-stack > .nui-icon-button {
+  width: 44px;
+  height: 44px;
 }

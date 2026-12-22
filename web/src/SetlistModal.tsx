@@ -9,7 +9,7 @@ import {
   Modal,
   useToast,
 } from "@nuage/ui";
-import { FilePlus, Library, Pencil, Plus, X } from "lucide-react";
+import { Check, Copy, FilePlus, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Catalog, Live, LiveOp, PatchInfo, Setlist } from "./api";
 import { GearPreview } from "./GearBrowser";
@@ -64,6 +64,7 @@ function SetlistDetail({
   live,
   onOp,
   onOpen,
+  editing,
   onEditPatch,
   onAddBlank,
   onConfirm,
@@ -72,14 +73,36 @@ function SetlistDetail({
   live: Live;
   onOp: (op: LiveOp) => void;
   onOpen: (at: number) => void;
-  onEditPatch: (id: string) => void;
+  editing: boolean;
+  onEditPatch: (id: string, at: number) => void;
   onAddBlank: () => void;
   onConfirm: (c: Confirm) => void;
 }) {
   const t = useT();
   const toast = useToast();
   const [adding, setAdding] = useState(false);
-  const nameOf = (id: string) => live.patches.find((p) => p.id === id)?.name ?? id;
+  const patchOf = (id: string) => live.patches.find((p) => p.id === id);
+  const nameOf = (id: string) => patchOf(id)?.name ?? id;
+  if (!editing) {
+    return (
+      <ListSection title={t("setlist.detail.orderTitle")} footer={!setlist.patches.length ? t("setlist.detail.editNote") : undefined}>
+        {setlist.patches.map((id, i) => {
+          const playing = live.position.setlist === setlist.id && live.position.at === i;
+          return (
+            <ListItem
+              key={i}
+              start={<span className="library-number">{i + 1}</span>}
+              title={nameOf(id)}
+              subtitle={patchOf(id)?.scenes.map((s) => s.name).join(" · ")}
+              selected={playing}
+              end={playing ? <Chip tone="accent">{t("setlist.playingText")}</Chip> : undefined}
+              onClick={() => onOpen(i)}
+            />
+          );
+        })}
+      </ListSection>
+    );
+  }
   return (
     <div className="settings-stack">
       <CommitTextField
@@ -107,13 +130,13 @@ function SetlistDetail({
                 start={<span className="library-number">{i + 1}</span>}
                 title={name}
                 end={playing ? <Chip tone="accent">{t("setlist.playingText")}</Chip> : undefined}
-                onClick={() => onOpen(i)}
+                onClick={() => onEditPatch(id, i)}
                 actions={
                   <>
                     <IconButton
                       label={t("setlist.editAriaLabel", { name })}
                       icon={<Pencil size={16} aria-hidden="true" />}
-                      onClick={() => onEditPatch(id)}
+                      onClick={() => onEditPatch(id, i)}
                     />
                     <IconButton
                       label={t("setlist.detail.dropAriaLabel", { name })}
@@ -160,7 +183,9 @@ function SetlistDetail({
           </div>
         </div>
       )}
-      <Button
+      <IconButton
+        label={t("setlist.detail.removeLabel")}
+        icon={<Trash2 size={20} aria-hidden="true" />}
         variant="danger"
         onClick={() =>
           onConfirm({
@@ -170,9 +195,7 @@ function SetlistDetail({
             op: { op: "setlist_remove", id: setlist.id },
           })
         }
-      >
-        {t("setlist.detail.removeLabel")}
-      </Button>
+      />
     </div>
   );
 }
@@ -213,10 +236,9 @@ function PatchDetail({
         )}
       </ListSection>
       <div className="library-actions">
-        <Button variant="secondary" onClick={onCopy}>
-          {t("setlist.patch.copyLabel")}
-        </Button>
-        <Button
+        <IconButton
+          label={t("setlist.patch.removeLabel")}
+          icon={<Trash2 size={20} aria-hidden="true" />}
           variant="danger"
           disabled={live.patches.length === 1}
           onClick={() =>
@@ -233,9 +255,12 @@ function PatchDetail({
               op: { op: "patch_remove", id: patch.id, with_setlists: used.length > 0 },
             })
           }
-        >
-          {t("setlist.patch.removeLabel")}
-        </Button>
+        />
+        <IconButton
+          label={t("setlist.patch.copyLabel")}
+          icon={<Copy size={20} aria-hidden="true" />}
+          onClick={onCopy}
+        />
       </div>
     </div>
   );
@@ -243,7 +268,7 @@ function PatchDetail({
 
 /**
  * パッチとセットリストの一覧・編集。パッチが主で、セットリストはそれを弾く順に並べたもの。
- * 一覧の先頭に「すべてのパッチ」を固定し、その下にセットリストを並べる
+ * パッチとセットリストの一覧はタブで切り替える
  */
 export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
   const t = useT();
@@ -252,7 +277,8 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
     live.position.setlist ? { kind: "setlist", id: live.position.setlist } : { kind: "all" },
   );
   /** 一覧の中から開いた、パッチの編集 */
-  const [inner, setInner] = useState<string | null>(null);
+  const [inner, setInner] = useState<{ id: string; at?: number } | null>(null);
+  const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
 
   // 作ったものの id はサーバーが決めるので、一覧に増えたらその編集を開く
@@ -264,9 +290,15 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
     const made = items.find((x) => !w.known.includes(x.id));
     if (!made) return;
     waiting.current = null;
-    if (w.kind === "setlist") setPage({ kind: "setlist", id: made.id });
-    else setInner(made.id);
-  }, [live]);
+    if (w.kind === "setlist") {
+      setPage({ kind: "setlist", id: made.id });
+      setEditing(true);
+    } else {
+      const list = page?.kind === "setlist" ? live.setlists.find((l) => l.id === page.id) : undefined;
+      const at = list?.patches.indexOf(made.id);
+      setInner({ id: made.id, at: at === -1 ? undefined : at });
+    }
+  }, [live, page]);
   const create = (kind: "setlist" | "patch", op: LiveOp) => {
     const items = kind === "setlist" ? live.setlists : live.patches;
     waiting.current = { kind, known: items.map((x) => x.id) };
@@ -285,26 +317,20 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
 
   const setlist =
     page?.kind === "setlist" ? live.setlists.find((l) => l.id === page.id) : undefined;
-  const patch = inner ? live.patches.find((p) => p.id === inner) : undefined;
-  const showing = page?.kind === "all" || setlist !== undefined || patch !== undefined;
-  const title = patch?.name ?? setlist?.name ?? (page?.kind === "all" ? t("setlist.allTitle") : "");
+  const patch = inner ? live.patches.find((p) => p.id === inner.id) : undefined;
   const back = () => (patch ? setInner(null) : setPage(null));
+  const openInList = (at: number) => {
+    if (!setlist) return;
+    if (setlist.id === live.position.setlist && at === live.position.at) onClose();
+    else open({ op: "goto_setlist", setlist: setlist.id, at });
+  };
+  const openPatch = (id: string) => {
+    if (!live.position.setlist && live.position.patch === id) onClose();
+    else open({ op: "goto_patch", patch: id });
+  };
 
   const top = (
     <>
-      <ListSection>
-        <ListItem
-          selected={page?.kind === "all"}
-          start={<Library size={18} aria-hidden="true" />}
-          title={t("setlist.allTitle")}
-          subtitle={t("setlist.allCountText", { count: String(live.patches.length) })}
-          chevron
-          onClick={() => {
-            setInner(null);
-            setPage({ kind: "all" });
-          }}
-        />
-      </ListSection>
       <ListSection title={t("setlist.listTitle")} footer={t("setlist.listNote")}>
         {live.setlists.map((l) => (
           <ListItem
@@ -320,6 +346,7 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
             chevron
             onClick={() => {
               setInner(null);
+              setEditing(l.patches.length === 0);
               setPage({ kind: "setlist", id: l.id });
             }}
           />
@@ -343,7 +370,7 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
   );
 
   const allPatches = (
-    <ListSection>
+    <ListSection footer={live.position.setlist ? t("setlist.leaveNote") : undefined}>
       {live.patches.map((p) => (
         <ListActionItem
           key={p.id}
@@ -355,12 +382,12 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
               <Chip tone="accent">{t("setlist.playingText")}</Chip>
             ) : undefined
           }
-          onClick={() => open({ op: "goto_patch", patch: p.id })}
+          onClick={() => openPatch(p.id)}
           actions={
             <IconButton
               label={t("setlist.editAriaLabel", { name: p.name })}
               icon={<Pencil size={18} aria-hidden="true" />}
-              onClick={() => setInner(p.id)}
+              onClick={() => setInner({ id: p.id })}
             />
           }
         />
@@ -380,31 +407,53 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
         size="md"
         onClose={onClose}
         title={
-          showing ? (
+          patch ? (
             <span className="gear-modal-title">
               <BackButton onClick={back} />
-              <span>{title}</span>
+              <span>{patch.name}</span>
             </span>
-          ) : (
-            t("setlist.title")
-          )
+          ) : t("setlist.title")
         }
       >
         <div className="library-body">
+          {!patch && (
+            <div className="library-tabs">
+              <Button
+                variant={page?.kind === "all" ? "primary" : "secondary"}
+                aria-pressed={page?.kind === "all"}
+                onClick={() => setPage({ kind: "all" })}
+              >
+                {t("setlist.allTitle")}
+              </Button>
+              <Button
+                variant={page?.kind !== "all" ? "primary" : "secondary"}
+                aria-pressed={page?.kind !== "all"}
+                onClick={() => setPage(null)}
+              >
+                {t("setlist.browseLabel")}
+              </Button>
+            </div>
+          )}
           <ListDetail
-            list={<div className="library-scroll nui-scroll">{top}</div>}
+            list={<div className="library-scroll nui-scroll">{page?.kind === "all" ? allPatches : top}</div>}
             detail={
-              showing ? (
+              patch || setlist ? (
                 <div
                   className="library-scroll nui-scroll"
-                  key={patch ? `p:${patch.id}` : (setlist?.id ?? "all")}
+                  key={patch ? `p:${patch.id}` : setlist?.id}
                 >
                   {patch ? (
                     <PatchDetail
                       patch={patch}
                       live={live}
                       onOp={onOp}
-                      onOpen={() => open({ op: "goto_patch", patch: patch.id })}
+                      onOpen={() => {
+                        // 同じパッチが複数回並ぶことがあるため、選んだ行の位置も保持する
+                        if (setlist && inner?.at !== undefined) {
+                          if (setlist.patches[inner.at] === patch.id) openInList(inner.at);
+                          else back();
+                        } else openPatch(patch.id);
+                      }}
                       onCopy={() =>
                         create("patch", {
                           op: "patch_add",
@@ -415,24 +464,36 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
                       onConfirm={setConfirm}
                     />
                   ) : setlist ? (
-                    <SetlistDetail
-                      setlist={setlist}
-                      live={live}
-                      onOp={onOp}
-                      onOpen={(at) => open({ op: "goto_setlist", setlist: setlist.id, at })}
-                      onEditPatch={setInner}
-                      onAddBlank={() =>
-                        create("patch", {
-                          op: "patch_add",
-                          name: newPatchName(),
-                          setlist: setlist.id,
-                        })
-                      }
-                      onConfirm={setConfirm}
-                    />
-                  ) : (
-                    allPatches
-                  )}
+                    <>
+                      <div className="library-heading">
+                        <BackButton onClick={back} />
+                        <strong>{setlist.name}</strong>
+                        <IconButton
+                          label={editing ? t("setlist.doneLabel") : t("setlist.editLabel")}
+                          icon={editing ? <Check size={20} aria-hidden="true" /> : <Pencil size={18} aria-hidden="true" />}
+                          variant={editing ? "filled" : "ghost"}
+                          onClick={() => setEditing(!editing)}
+                        />
+                      </div>
+                      <SetlistDetail
+                        key={String(editing)}
+                        editing={editing}
+                        setlist={setlist}
+                        live={live}
+                        onOp={onOp}
+                        onOpen={openInList}
+                        onEditPatch={(id, at) => setInner({ id, at })}
+                        onAddBlank={() =>
+                          create("patch", {
+                            op: "patch_add",
+                            name: newPatchName(),
+                            setlist: setlist.id,
+                          })
+                        }
+                        onConfirm={setConfirm}
+                      />
+                    </>
+                  ) : null}
                 </div>
               ) : null
             }

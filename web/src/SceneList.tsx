@@ -1,5 +1,5 @@
-import { Chip, IconButton, ListItem, ListSection, Modal, useToast } from "@nuage/ui";
-import { Pencil, Plus, X } from "lucide-react";
+import { Chip, IconButton, ListItem, ListSection, Modal } from "@nuage/ui";
+import { Pencil, CopyPlus } from "lucide-react";
 import type { Live, LiveOp, PatchInfo } from "./api";
 import { useT } from "./i18n/t";
 import { patchOf, sceneColorClass } from "./live";
@@ -9,7 +9,7 @@ import "./live.css";
 
 /**
  * パッチのシーンを並べた一覧。セットリストの曲順と同じ作りで、行を押すとそのシーンへ移り、
- * 鉛筆で名前と色を直し、× で消す。「≡」で並べ替える
+ * 鉛筆で名前と色を直し、削除は編集画面で確認する。「≡」で並べ替える
  */
 export function SceneList({
   live,
@@ -25,9 +25,7 @@ export function SceneList({
   onEditScene: (id: string) => void;
 }) {
   const t = useT();
-  const toast = useToast();
-  const current = live.position.patch === patch.id ? live.position.scene : null;
-  const last = patch.scenes.length === 1;
+  const current = patch.scenes.find((s) => s.id === live.position.scene);
   return (
     <ListSection title={t("sceneList.title")}>
       <SortableList
@@ -39,36 +37,25 @@ export function SceneList({
         {(s, _i, sortable) => (
           <ListActionItem
             sortable={sortable}
-            selected={s.id === current}
+            selected={s.id === current?.id}
             start={<span className={`scene-dot ${sceneColorClass(s.color)}`} />}
             title={s.name}
-            end={s.id === current ? <Chip tone="accent">{t("sceneList.playingText")}</Chip> : undefined}
+            end={s.id === current?.id ? <Chip tone="accent">{t("sceneList.playingText")}</Chip> : undefined}
             onClick={() => onOpen(s.id)}
             actions={
-              <>
-                <IconButton
-                  label={t("sceneList.editAriaLabel", { name: s.name })}
-                  icon={<Pencil size={16} aria-hidden="true" />}
-                  onClick={() => onEditScene(s.id)}
-                />
-                {/* 最後の 1 つはサーバーが消させないので、押せなくする */}
-                <IconButton
-                  label={t("sceneList.removeAriaLabel", { name: s.name })}
-                  icon={<X size={16} aria-hidden="true" />}
-                  disabled={last}
-                  onClick={() => {
-                    onOp({ op: "scene_remove", id: s.id });
-                    toast(t("sceneList.removedToast", { name: s.name }));
-                  }}
-                />
-              </>
+              <IconButton
+                label={t("sceneList.editAriaLabel", { name: s.name })}
+                icon={<Pencil size={16} aria-hidden="true" />}
+                onClick={() => onEditScene(s.id)}
+              />
             }
           />
         )}
       </SortableList>
       <ListItem
-        start={<Plus size={18} aria-hidden="true" />}
+        start={<CopyPlus size={18} aria-hidden="true" />}
         title={t("sceneList.addLabel")}
+        subtitle={current && t("sceneList.copyText", { name: current.name })}
         onClick={() => onOp({ op: "scene_add", patch: patch.id })}
       />
     </ListSection>

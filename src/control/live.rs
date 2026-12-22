@@ -49,8 +49,8 @@ pub enum LiveOp {
         #[serde(default)]
         at: usize,
     },
-    /// from があれば複製、無ければ今の入出力だけを置いた空のパッチを作る。作ったパッチを開く。
-    /// setlist があれば、そのセットリストの最後に足し、その中の位置として開く
+    /// from があれば複製、無ければ今の入出力だけを置いた空のパッチを作る。
+    /// setlist があれば、そのセットリストの最後に足す。作成中は演奏位置を変えない
     PatchAdd {
         name: String,
         #[serde(default)]
@@ -197,17 +197,12 @@ impl GraphStore {
                     bail!("セットリストが見つかりません（別の端末で削除された可能性があります）");
                 }
                 let id = self.add_patch(&name, from.as_deref())?;
-                let nav = match setlist {
-                    Some(l) => {
-                        let mut g = self.inner();
-                        let list = find(&mut g.lib.setlists, |x| x.id == l, "セットリスト")?;
-                        list.patches.push(id);
-                        let at = list.patches.len() - 1;
-                        Nav::at(g.lib.setlist_at(&l, at).expect("足したばかり"))
-                    }
-                    None => self.first_scene_of(&id)?,
-                };
-                self.go(nav)?;
+                if let Some(l) = setlist {
+                    let mut g = self.inner();
+                    find(&mut g.lib.setlists, |x| x.id == l, "セットリスト")?
+                        .patches
+                        .push(id);
+                }
             }
             LiveOp::PatchRemove { id, with_setlists } => self.remove_patch(&id, with_setlists)?,
             LiveOp::SceneRemove { id } => self.remove_scene(&id)?,
@@ -676,25 +671,30 @@ impl GraphStore {
     }
 }
 
-/// 位置も音も変わらない編集
+/// 音を変えない編集
 fn edit(g: &mut Inner, op: LiveOp) -> Result<()> {
     match op {
         LiveOp::PatchRename { id, name } => {
             find(&mut g.lib.patches, |p| p.id == id, "パッチ")?.name = clean_name(&name)?;
         }
         LiveOp::SceneAdd { patch } => {
-            let here = g.nav.pos.clone();
+            let mut here = g.nav.pos.clone();
             let id = g.lib.new_id("s");
             let p = find(&mut g.lib.patches, |p| p.id == patch, "パッチ")?;
             let i = p.scenes.iter().position(|s| s.id == here.scene);
             let i = i.unwrap_or(p.scenes.len() - 1);
             let copy = Scene {
-                id,
+                id: id.clone(),
                 name: format!("シーン {}", p.scenes.len() + 1),
                 color: COLORS[p.scenes.len() % COLORS.len()].into(),
                 nodes: p.scenes[i].nodes.clone(),
             };
             p.scenes.push(copy);
+            // 今の音をそのまま複製したので、音声処理には触れず保存先だけを移す
+            if here.patch == patch {
+                here.scene = id;
+                g.nav = Nav::at(here);
+            }
         }
         LiveOp::SceneUpdate { id, name, color } => {
             let scenes = g.lib.patches.iter_mut().flat_map(|p| &mut p.scenes);
