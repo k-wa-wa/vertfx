@@ -45,16 +45,17 @@ GitHub のモデル集から取った 5 つ（下記）とアンプ OFF に、�
 
 ## 対応する形式
 
-公式の実装 [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore)（MIT、コミット `c52bc01`）の計算を Rust に移した。
-出回っているモデルの大半を占める、次の 2 つだけを扱う。
+公式の実装 [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore)（MIT、A1・LSTM はコミット `c52bc01`、A2 はコミット `98e6836`）の計算を Rust に移した。
+次の形式を扱う。
 
 | 形式 | 扱う設定 |
 | :-- | :-- |
-| WaveNet | 層の並び（`layers`）が入力の 1x1 → 膨張畳み込みの層 → ヘッドの 1x1 のもの。Standard・Lite・Feather・Nano など。`gated` も扱う |
+| WaveNet | 層の並び（`layers`）が入力の 1x1 → 膨張畳み込みの層 → ヘッドの畳み込み（1x1 または因果 Conv1D）のもの。A1（Standard・Lite・Feather・Nano など、`gated` を含む）と、A2（層ごとの `kernel_sizes`・`activation`、`head: {out_channels, kernel_size, bias}`）を扱う |
+| SlimmableContainer | A2 などの入れ物。公式の既定と同じく、最後の `submodels`（`max_value` が最大のもの = Full）だけを使う。付加情報（`input_level_dbu` や `sample_rate`）は最上位を使う |
 | LSTM | 層の数・隠れ状態の大きさは任意。入力は 1 チャンネル |
 
-- 活性化関数は Tanh・Hardtanh・ReLU・LeakyReLU・Sigmoid を扱う。Fasttanh は Tanh と同じに扱う（下の近似を使う）。
-- A2・slimmable・FiLM・ヘッドの畳み込み（`head`）など新しい設定は、読み込み時にエラーにする。設定に知らないキーがあってもエラーにする（黙って無視しない）。
+- 活性化関数は Tanh・Hardtanh・ReLU・LeakyReLU（オブジェクト形式と `negative_slope` を含む）・Sigmoid を扱う。Fasttanh は Tanh と同じに扱う（下の近似を使う）。
+- FiLM・`gating_mode`（`"none"` 以外）・`head1x1`・`slimmable`・`layer1x1` の無効化・`bottleneck != channels`・`groups != 1`・`secondary_activation` の有効化などは、有効になっていれば読み込み時にエラーにする。無効（`active: false`・`"none"`・`null` など）で書かれているものは受け入れる。設定に知らないキーがあってもエラーにする（黙って無視しない）。
 - 48kHz で学習したモデルだけを使う。サンプリング周波数が書かれていない古いモデルは 48kHz とみなす。
   それ以外は警告を出して一覧から外す（サンプリング周波数の変換はしない）。
 
@@ -65,32 +66,44 @@ GitHub のモデル集から取った 5 つ（下記）とアンプ OFF に、�
   畳み込みも 1x1 も、内側のループがフレーム方向の長い積和になるので、コンパイラが SIMD にできる。
   最初は 1 サンプルずつ内積で計算していたが、浮動小数点の足す順を変えられないため SIMD にならず、公式の 4 分の 1 の速さだった。
 - 各層の入力の履歴は、受容野 + 8 ブロックぶんの長さを持ち、書き進めて端に来たら直近の受容野ぶんを先頭へ移す。
+  ヘッドの畳み込み（`head.kernel_size > 1`）も同じく履歴バッファを持ち、`compact`・`reset`・受容野（`prewarm`）の対象に含める。
+  `kernel_size == 1` のとき（A1）は履歴を持たず 1x1 と同じ計算になる。
+- 活性化関数はループの外で分岐してスライス単位で適用する。
 - LSTM は 1 サンプルずつ進める。重みは列優先に並べ替え、出力の向きに足し込む。
 - tanh は Eigen と同じ有理式の近似（13 次 / 6 次）で計算する。誤差は 1e-6 未満である。
 - 読み込むとき、受容野ぶん（LSTM は 0.5 秒）の無音を流して落ち着かせ、その状態を控えておく（切り替え時に戻す）。
-- 音声スレッドではヒープを確保しない（`tests/no_alloc.rs` で NAM の切り替えも含めて確かめている）。
+- 音声スレッドではヒープを確保しない（`tests/no_alloc.rs` で A1・A2・LSTM の切り替えも含めて確かめている）。
 
 ## 確かめたこと
 
-- 公式の実装の `tools/render` の出力と、サンプル 3 つ（極小の WaveNet、極小の LSTM、標準の WaveNet）で一致する。
-  最大誤差はピークの 1e-4 未満である。ブロックの長さ（1・37・256）を変えても同じである（`crates/vertfx-dsp/src/nam.rs` のテスト）。
+- 公式の実装の `tools/render` の出力と、サンプル 5 つ（極小の WaveNet、極小の LSTM、標準の WaveNet、A2-Full、A2-Lite）で一致する。
+  最大誤差はピークの 1e-4 未満である。ブロックの長さ（1・16・37・256）を変えても同じである（`crates/vertfx-dsp/src/nam.rs` のテスト）。
   モデル・入力・参照の出力は `tests/fixtures/nam/` にある（MIT。出典は同じ場所の README）。
-- 読み込み直後へ戻すと、同じ入力に同じ出力を返す。
+- A2 の `prewarm_samples()` にヘッド畳み込みの履歴長が含まれること、`compact` が走る長さを通した後の `reset` で読み込み直後へ戻ること、
+  最上位の `metadata`（`input_level_dbu`・`sample_rate`）が読めること、有効な FiLM などの未対応設定がエラーになることを確かめている。
 - OFF・NAM・回路モデルの切り替えで、音が跳ねない（`tests/dsp.rs` の `amp_type_switches_smoothly`。クロスフェードを外すと失敗することを確かめた）。
 
 ## 速さ
 
-atelier（x86_64、AVX2 を持つが、ビルドは汎用の x86_64 向け）で測った。
+x86_64 環境で同じ条件で測った（ビルドは汎用の x86_64 向け）。
 
 | 測ったもの | 実時間の何倍か | 1 コアに占める割合 |
 | :-- | --: | --: |
-| 標準 WaveNet の単体（ブロック 256） | 16.3 倍 | 6% |
-| 同じモデルの公式の C++ 実装（`benchmodel`、`-Ofast`、速い tanh） | 15.6 倍 | 6% |
+| 標準 WaveNet（A1）の単体（ブロック 256） | 17.5 倍 | 6% |
+| A2-Full の単体（ブロック 256） | 21.1 倍 | 5% |
+| 標準 WaveNet（A1）の公式 C++ 実装（`benchmodel`、`-Ofast`、速い tanh、ブロック 64） | 15.0 倍 | 7% |
+| A2-Full の公式 C++ 実装（`benchmodel`、`-Ofast`、速い tanh、A2 高速経路 ON、ブロック 64） | 16.6 倍 | 6% |
+
+A2-Full の単体処理は標準 WaveNet（A1）より速く、A1 の速さも従来の測定値（16.3 倍）から悪化していない。
+
+参考: 以前 atelier で測った連結全体（`vertfx bench --nams tests/fixtures/nam --set amp_type=…`、ブロック 512）の値。
+
+| 測ったもの | 実時間の何倍か | 1 コアに占める割合 |
+| :-- | --: | --: |
 | 連結全体、アンプ OFF（BD-2・IR を含む） | 4.6 倍 | 22% |
 | 連結全体、標準 WaveNet | 3.5 倍 | 28% |
 | 連結全体、回路モデル Deluxe | 1.7 倍 | 59% |
 
-連結全体は `vertfx bench --nams tests/fixtures/nam --set amp_type=…`（ブロック 512）の値である。
 標準 WaveNet をアンプにしても、アンプ OFF より 1 コアの 6〜7% しか増えない。回路モデルは 37% 増える。
 
 ## 分かっている制約

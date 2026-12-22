@@ -5,10 +5,13 @@
 | ファイル | 中身 |
 | :-- | :-- |
 | `wavenet.nam`・`lstm.nam`・`wavenet_a1_standard.nam` | NeuralAmpModelerCore の `example_models/` にあるモデル（極小の WaveNet、極小の LSTM、標準サイズの WaveNet） |
+| `A2.nam` | NeuralAmpModelerCore の `example_models/A2.nam`（`SlimmableContainer`、Lite と Full を含む A2 モデル） |
 | `in.wav` | テスト用の入力（48kHz、0.2 秒、110Hz・330Hz・1760Hz の和に減衰をかけたもの） |
-| `out_*.wav` | 公式の実装の `tools/render` で `in.wav` を処理した出力 |
+| `out_*.wav` | 公式の実装の `tools/render` で `in.wav` を処理した出力（`out_A2_full.wav` は既定の Full、`out_A2_lite.wav` は `--slim 0.0` の Lite） |
 
-- 出典: https://github.com/sdatkinson/NeuralAmpModelerCore （コミット `c52bc01c510fefeb466b674a6f4441719f690177`）
+- 出典: https://github.com/sdatkinson/NeuralAmpModelerCore
+  - `wavenet.nam`・`lstm.nam`・`wavenet_a1_standard.nam`・`in.wav`・`out_wavenet*.wav`・`out_lstm.wav`: コミット `c52bc01c510fefeb466b674a6f4441719f690177`
+  - `A2.nam`・`out_A2_full.wav`・`out_A2_lite.wav`: コミット `98e6836298529c130241c3a54fc990a2c841f3ec`
 - ライセンス: MIT（下に全文を写す）
 
 ```

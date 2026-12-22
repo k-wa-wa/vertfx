@@ -8,8 +8,8 @@ TONE3000 などで手に入れたものを、各自で置く。
   手元で試すのに、ここから Fender Twin Reverb・Marshall JCM2000（Clean・Crunch）を取って使っている。
 
 - サーバーは起動時に `resources/nams/` の `.nam` を名前順にすべて読み込む（`--nams` か `VERTFX_NAMS` で場所を変えられる）。置いたら起動し直す。
-- 使えるのは WaveNet（Standard・Lite・Feather・Nano など、古典的な設定のもの）と LSTM である。
-  A2・slimmable などの新しい形式は、警告を出して一覧から外す。
+- 使えるのは WaveNet（Standard・Lite・Feather・Nano などの A1 と、A2 の設定）、SlimmableContainer（A2。Full のみを使う）、LSTM である。
+  FiLM・gating_mode（`"none"` 以外）・head1x1・slimmable などの拡張が有効なモデルは、警告を出して一覧から外す。
 - 48kHz で学習したモデルだけを使う。それ以外のサンプリング周波数のものは、警告を出して外す。
   サンプリング周波数が書かれていない古いモデルは 48kHz とみなす。
 - アンプだけを録ったモデル（DI）でも、キャビまで含めて録ったモデル（Full rig）でもよい。

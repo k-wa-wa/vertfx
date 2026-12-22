@@ -1,12 +1,13 @@
 //! Neural Amp Modeler（NAM）のモデル（`.nam`）を読み込んで実行する。
 //!
-//! 公式の実装 NeuralAmpModelerCore（MIT）の計算を Rust に移したもので、出回っているモデルの大半を占める
-//! 2 つの形式だけを扱う。
+//! 公式の実装 NeuralAmpModelerCore（MIT）の計算を Rust に移したもので、次の形式を扱う。
 //!
-//! - WaveNet（古典的な設定: 層の並びごとに 1x1 の入力変換、膨張畳み込みの層、ヘッドの 1x1）
+//! - WaveNet（古典的な A1 の Standard・Lite・Feather・Nano などに加え、A2 の層ごとのカーネル長・活性化とヘッドの畳み込み）
+//! - SlimmableContainer（A2 などの入れ物。公式の既定と同じく、最後の submodel = Full だけを使う）
 //! - LSTM（層を重ねた LSTM と、線形のヘッド）
 //!
-//! それ以外の形式・設定（A2、FiLM、slimmable、ヘッドの畳み込みなど）は、読み込み時にエラーにする。
+//! FiLM・gating_mode（`"none"` 以外）・head1x1・slimmable・layer1x1 の無効化・bottleneck != channels など、
+//! 未対応の拡張が有効になっているモデルや知らないキーは、読み込み時にエラーにする。
 //! 計算は公式と同じ f32 で行う。process はヒープを確保しない。
 
 use anyhow::{Context, Result, bail};
@@ -62,17 +63,6 @@ impl NamModel {
             .as_str()
             .context("architecture が無い")?
             .to_string();
-        let config = &v["config"];
-        let weights: Vec<f32> = v["weights"]
-            .as_array()
-            .context("weights が無い")?
-            .iter()
-            .map(|w| {
-                w.as_f64()
-                    .map(|x| x as f32)
-                    .context("weights に数値でないものがある")
-            })
-            .collect::<Result<_>>()?;
         let meta = &v["metadata"];
         let info = NamInfo {
             input_level_dbu: meta["input_level_dbu"].as_f64(),
@@ -81,20 +71,7 @@ impl NamModel {
             sample_rate: v["sample_rate"].as_f64(),
             architecture: arch.clone(),
         };
-        let (net, prewarm) = match arch.as_str() {
-            "WaveNet" => {
-                let w = WaveNet::new(config, &weights, max_block)?;
-                let p = w.receptive_field() + 1;
-                (Net::WaveNet(w), p)
-            }
-            "LSTM" => {
-                let l = Lstm::new(config, &weights)?;
-                // 公式と同じく 0.5 秒
-                let sr = info.sample_rate.unwrap_or(DEFAULT_SAMPLE_RATE);
-                (Net::Lstm(l), ((0.5 * sr) as usize).max(1))
-            }
-            other => bail!("未対応の形式: {other}（WaveNet と LSTM だけを扱う）"),
-        };
+        let (net, prewarm) = parse_top_model(&v, info.sample_rate, max_block)?;
         let mut m = Self {
             name: name.to_string(),
             info,
@@ -188,8 +165,11 @@ impl Net {
     /// 履歴を先頭に寄せる（restore で写す量を受容野ぶんだけにする）
     fn compact(&mut self) {
         if let Net::WaveNet(w) = self {
-            for l in w.arrays.iter_mut().flat_map(|a| a.layers.iter_mut()) {
-                l.compact();
+            for a in &mut w.arrays {
+                for l in &mut a.layers {
+                    l.compact();
+                }
+                a.head_rechannel.compact();
             }
         }
     }
@@ -202,6 +182,7 @@ impl Net {
                     for (l, m) in a.layers.iter_mut().zip(&b.layers) {
                         l.restore(m);
                     }
+                    a.head_rechannel.restore(&b.head_rechannel);
                 }
             }
             (Net::Lstm(l), Net::Lstm(s)) => {
@@ -213,6 +194,103 @@ impl Net {
             _ => unreachable!("同じモデルの状態どうしで写す"),
         }
     }
+}
+
+fn parse_weights(v: &Value) -> Result<Vec<f32>> {
+    v.as_array()
+        .context("weights が無い")?
+        .iter()
+        .map(|w| {
+            w.as_f64()
+                .map(|x| x as f32)
+                .context("weights に数値でないものがある")
+        })
+        .collect()
+}
+
+fn parse_leaf_model(v: &Value, sample_rate: Option<f64>, max_block: usize) -> Result<(Net, usize)> {
+    let arch = v["architecture"].as_str().context("architecture が無い")?;
+    let config = &v["config"];
+    let weights = parse_weights(&v["weights"])?;
+    match arch {
+        "WaveNet" => {
+            let w = WaveNet::new(config, &weights, max_block)?;
+            let p = w.receptive_field() + 1;
+            Ok((Net::WaveNet(w), p))
+        }
+        "LSTM" => {
+            let l = Lstm::new(config, &weights)?;
+            // 公式と同じく 0.5 秒
+            let sr = sample_rate.unwrap_or(DEFAULT_SAMPLE_RATE);
+            Ok((Net::Lstm(l), ((0.5 * sr) as usize).max(1)))
+        }
+        other => bail!("未対応の形式: {other}（WaveNet・SlimmableContainer・LSTM だけを扱う）"),
+    }
+}
+
+fn parse_top_model(v: &Value, sample_rate: Option<f64>, max_block: usize) -> Result<(Net, usize)> {
+    let arch = v["architecture"].as_str().context("architecture が無い")?;
+    if arch == "SlimmableContainer" {
+        let weights = parse_weights(&v["weights"])?;
+        if !weights.is_empty() {
+            bail!(
+                "SlimmableContainer の最上位 weights は空である必要がある（{} 個ある）",
+                weights.len()
+            );
+        }
+        return parse_slimmable_container(&v["config"], sample_rate, max_block);
+    }
+    parse_leaf_model(v, sample_rate, max_block)
+}
+
+fn parse_slimmable_container(
+    config: &Value,
+    expected_sample_rate: Option<f64>,
+    max_block: usize,
+) -> Result<(Net, usize)> {
+    check_keys(config, &["submodels"], "SlimmableContainer の設定")?;
+    let submodels = config["submodels"]
+        .as_array()
+        .context("SlimmableContainer の submodels が無い")?;
+    if submodels.is_empty() {
+        bail!("SlimmableContainer の submodels が空");
+    }
+    let mut prev_max = f64::NEG_INFINITY;
+    for (i, entry) in submodels.iter().enumerate() {
+        check_keys(
+            entry,
+            &["max_value", "model"],
+            "SlimmableContainer の submodel",
+        )?;
+        let max_value = entry["max_value"]
+            .as_f64()
+            .filter(|x| x.is_finite())
+            .with_context(|| format!("submodels[{i}].max_value が有限の数値でない"))?;
+        if max_value <= prev_max {
+            bail!("SlimmableContainer の submodels は max_value の昇順である必要がある");
+        }
+        prev_max = max_value;
+        let model = &entry["model"];
+        if !model.is_object() {
+            bail!("submodels[{i}].model がオブジェクトでない");
+        }
+        if model["architecture"].as_str() == Some("SlimmableContainer") {
+            bail!("SlimmableContainer の入れ子は未対応");
+        }
+        if let (Some(exp), Some(sr)) = (expected_sample_rate, model["sample_rate"].as_f64())
+            && (sr - exp).abs() > 0.5
+        {
+            bail!(
+                "SlimmableContainer の submodels[{i}] の sample_rate ({sr}) が最上位 ({exp}) と合わない"
+            );
+        }
+    }
+    if prev_max < 1.0 {
+        bail!("SlimmableContainer の最後の submodel の max_value は 1.0 以上である必要がある");
+    }
+    let full = &submodels.last().expect("空でないことを確認済み")["model"];
+    let sr = expected_sample_rate.or_else(|| full["sample_rate"].as_f64());
+    parse_leaf_model(full, sr, max_block)
 }
 
 /// 音量を測る試験信号（ボルト）。ギターの撥弦に近い、倍音を持ち減衰する音を 6 つ鳴らす（約 1.2 秒）
@@ -291,21 +369,47 @@ enum Activation {
     Tanh,
     Hardtanh,
     Relu,
-    LeakyRelu,
+    LeakyRelu(f32),
     Sigmoid,
 }
 
 impl Activation {
     fn parse(v: &Value) -> Result<Self> {
-        let s = v
-            .as_str()
-            .context("activation が文字列でない（未対応の形式）")?;
+        if let Some(s) = v.as_str() {
+            return Self::from_name(s, 0.01);
+        }
+        if let Some(obj) = v.as_object() {
+            let ty = obj
+                .get("type")
+                .and_then(Value::as_str)
+                .context("activation.type が文字列でない")?;
+            if ty == "LeakyReLU" {
+                check_keys(v, &["type", "negative_slope"], "activation")?;
+                let slope = match obj.get("negative_slope") {
+                    Some(s) if !s.is_null() => {
+                        let val = s
+                            .as_f64()
+                            .filter(|x| x.is_finite())
+                            .context("activation.negative_slope が有限の数値でない")?;
+                        val as f32
+                    }
+                    _ => 0.01,
+                };
+                return Ok(Self::LeakyRelu(slope));
+            }
+            check_keys(v, &["type"], "activation")?;
+            return Self::from_name(ty, 0.01);
+        }
+        bail!("activation が文字列でもオブジェクトでもない（未対応の形式）")
+    }
+
+    fn from_name(s: &str, leaky_slope: f32) -> Result<Self> {
         Ok(match s {
             // Fasttanh は公式では近似式だが、ここでは正確な tanh を使う（差は 1e-3 程度）
             "Tanh" | "Fasttanh" => Self::Tanh,
             "Hardtanh" => Self::Hardtanh,
             "ReLU" => Self::Relu,
-            "LeakyReLU" => Self::LeakyRelu,
+            "LeakyReLU" => Self::LeakyRelu(leaky_slope),
             "Sigmoid" => Self::Sigmoid,
             other => bail!("未対応の活性化関数: {other}"),
         })
@@ -317,14 +421,45 @@ impl Activation {
             Self::Tanh => tanh_approx(x),
             Self::Hardtanh => x.clamp(-1.0, 1.0),
             Self::Relu => x.max(0.0),
-            Self::LeakyRelu => {
+            Self::LeakyRelu(slope) => {
                 if x > 0.0 {
                     x
                 } else {
-                    0.01 * x
+                    slope * x
                 }
             }
             Self::Sigmoid => sigmoid(x),
+        }
+    }
+
+    #[inline]
+    fn apply_slice(self, xs: &mut [f32]) {
+        match self {
+            Self::Tanh => {
+                for x in xs {
+                    *x = tanh_approx(*x);
+                }
+            }
+            Self::Hardtanh => {
+                for x in xs {
+                    *x = x.clamp(-1.0, 1.0);
+                }
+            }
+            Self::Relu => {
+                for x in xs {
+                    *x = x.max(0.0);
+                }
+            }
+            Self::LeakyRelu(slope) => {
+                for x in xs {
+                    *x = if *x > 0.0 { *x } else { slope * *x };
+                }
+            }
+            Self::Sigmoid => {
+                for x in xs {
+                    *x = sigmoid(*x);
+                }
+            }
         }
     }
 }
@@ -430,6 +565,134 @@ impl Conv1x1 {
     }
 }
 
+/// ヘッド出力の畳み込み（kernel == 1 なら 1x1、kernel > 1 なら履歴を持つ因果 Conv1D）
+#[derive(Clone)]
+struct HeadConv {
+    n_in: usize,
+    n_out: usize,
+    kernel: usize,
+    dilation: usize,
+    /// [k][out][in]（kernel == 1 のときは out × in 行優先と同じ）
+    w: Vec<f32>,
+    bias: Option<Vec<f32>>,
+    /// kernel > 1 のときだけ持つ入力履歴（n_in 行 × capacity）
+    hist: Vec<f32>,
+    pos: usize,
+    lookback: usize,
+    capacity: usize,
+}
+
+impl HeadConv {
+    fn new(
+        n_in: usize,
+        n_out: usize,
+        kernel: usize,
+        dilation: usize,
+        bias: bool,
+        max_block: usize,
+        ws: &mut Weights,
+    ) -> Result<Self> {
+        let w = take_conv_weights(n_out, n_in, kernel, ws)?;
+        let bias = if bias { Some(ws.take(n_out)?) } else { None };
+        let lookback = dilation * (kernel - 1);
+        let (hist, capacity) = if lookback > 0 {
+            let cap = lookback + REWIND_FACTOR * max_block;
+            (vec![0.0; cap * n_in], cap)
+        } else {
+            (Vec::new(), 0)
+        };
+        Ok(Self {
+            n_in,
+            n_out,
+            kernel,
+            dilation,
+            w,
+            bias,
+            hist,
+            pos: lookback,
+            lookback,
+            capacity,
+        })
+    }
+
+    fn compact(&mut self) {
+        if self.lookback == 0 {
+            return;
+        }
+        let (cap, lb, pos) = (self.capacity, self.lookback, self.pos);
+        for r in 0..self.n_in {
+            self.hist
+                .copy_within(r * cap + pos - lb..r * cap + pos, r * cap);
+        }
+        self.pos = lb;
+    }
+
+    fn restore(&mut self, src: &HeadConv) {
+        if self.lookback == 0 {
+            return;
+        }
+        debug_assert_eq!(src.pos, src.lookback);
+        let (cap, lb) = (self.capacity, self.lookback);
+        for r in 0..self.n_in {
+            self.hist[r * cap..r * cap + lb].copy_from_slice(&src.hist[r * cap..r * cap + lb]);
+        }
+        self.pos = lb;
+    }
+
+    fn apply(&mut self, x: &[f32], xs: usize, out: &mut [f32], os: usize, n: usize) {
+        for o in 0..self.n_out {
+            let b = self.bias.as_ref().map_or(0.0, |b| b[o]);
+            out[o * os..o * os + n].fill(b);
+        }
+        if self.lookback == 0 {
+            gemm_add(&self.w, self.n_in, x, xs, out, os, n);
+            return;
+        }
+        if self.pos + n > self.capacity {
+            self.compact();
+        }
+        let (start, cap, stride) = (self.pos, self.capacity, self.n_out * self.n_in);
+        for c in 0..self.n_in {
+            self.hist[c * cap + start..c * cap + start + n].copy_from_slice(&x[c * xs..c * xs + n]);
+        }
+        for k in 0..self.kernel {
+            let off = start - self.dilation * (self.kernel - 1 - k);
+            gemm_add(
+                &self.w[k * stride..(k + 1) * stride],
+                self.n_in,
+                &self.hist[off..],
+                cap,
+                out,
+                os,
+                n,
+            );
+        }
+        self.pos = start + n;
+    }
+}
+
+/// 公式の Conv1D の重み並び [out][in][k] を、[k][out][in] に並べ替えて取り出す
+fn take_conv_weights(
+    n_out: usize,
+    n_in: usize,
+    kernel: usize,
+    ws: &mut Weights,
+) -> Result<Vec<f32>> {
+    let raw = ws.take(n_out * n_in * kernel)?;
+    if kernel == 1 {
+        return Ok(raw);
+    }
+    let mut w = vec![0.0; kernel * n_out * n_in];
+    for o in 0..n_out {
+        for i in 0..n_in {
+            for k in 0..kernel {
+                w[(k * n_out + o) * n_in + i] = raw[(o * n_in + i) * kernel + k];
+            }
+        }
+    }
+    Ok(w)
+}
+
 /// WaveNet の 1 層: 膨張畳み込み + 条件の混ぜ込み → 活性化 → ヘッドへ足す・1x1 で残差に足す。
 /// 信号はチャンネルごとに時系列を並べて持つ（行 = チャンネル）
 #[derive(Clone)]
@@ -460,33 +723,26 @@ struct Layer {
 impl Layer {
     fn new(
         p: &LayerArrayParams,
+        kernel: usize,
         dilation: usize,
+        act: Activation,
         max_block: usize,
         ws: &mut Weights,
     ) -> Result<Self> {
         let ch = p.channels;
         let zc = if p.gated { 2 * ch } else { ch };
-        // 公式の並び: out, in, k の順に入っている。[k][out][in] へ並べ替える
-        let raw = ws.take(zc * ch * p.kernel)?;
-        let mut conv_w = vec![0.0; p.kernel * zc * ch];
-        for o in 0..zc {
-            for i in 0..ch {
-                for k in 0..p.kernel {
-                    conv_w[(k * zc + o) * ch + i] = raw[(o * ch + i) * p.kernel + k];
-                }
-            }
-        }
+        let conv_w = take_conv_weights(zc, ch, kernel, ws)?;
         let conv_b = ws.take(zc)?;
         let mixin = ws.take(zc * p.cond_size)?;
         let layer1x1 = Conv1x1::new(ch, ch, true, ws)?;
-        let lookback = dilation * (p.kernel - 1);
+        let lookback = dilation * (kernel - 1);
         let capacity = lookback + REWIND_FACTOR * max_block;
         Ok(Self {
             channels: ch,
-            kernel: p.kernel,
+            kernel,
             dilation,
             gated: p.gated,
-            act: p.act,
+            act,
             conv_w,
             conv_b,
             mixin,
@@ -573,9 +829,7 @@ impl Layer {
             }
         } else {
             for c in 0..ch {
-                for x in &mut self.z[c * mb..c * mb + n] {
-                    *x = act.apply(*x);
-                }
+                act.apply_slice(&mut self.z[c * mb..c * mb + n]);
             }
         }
         for c in 0..ch {
@@ -602,12 +856,31 @@ struct LayerArrayParams {
     input_size: usize,
     cond_size: usize,
     head_size: usize,
+    head_kernel: usize,
+    head_dilation: usize,
     channels: usize,
-    kernel: usize,
+    kernel_sizes: Vec<usize>,
     dilations: Vec<usize>,
-    act: Activation,
+    activations: Vec<Activation>,
     gated: bool,
     head_bias: bool,
+}
+
+fn check_disabled_film(v: &Value, key: &str) -> Result<()> {
+    let Some(val) = v.get(key) else {
+        return Ok(());
+    };
+    if val.is_null() || val.as_bool() == Some(false) {
+        return Ok(());
+    }
+    if val.is_object() {
+        check_keys(val, &["active", "shift", "groups"], key)?;
+        if val.get("active").and_then(Value::as_bool) == Some(false) {
+            return Ok(());
+        }
+        bail!("{key} が有効になっている（FiLM は未対応）");
+    }
+    bail!("{key} が未対応の形式");
 }
 
 impl LayerArrayParams {
@@ -618,12 +891,30 @@ impl LayerArrayParams {
                 "input_size",
                 "condition_size",
                 "head_size",
+                "head_bias",
+                "head",
                 "channels",
                 "kernel_size",
+                "kernel_sizes",
                 "dilations",
                 "activation",
                 "gated",
-                "head_bias",
+                "gating_mode",
+                "secondary_activation",
+                "bottleneck",
+                "layer1x1",
+                "head1x1",
+                "groups_input",
+                "groups_input_mixin",
+                "conv_pre_film",
+                "conv_post_film",
+                "input_mixin_pre_film",
+                "input_mixin_post_film",
+                "activation_pre_film",
+                "activation_post_film",
+                "layer1x1_post_film",
+                "head1x1_post_film",
+                "slimmable",
             ],
             "WaveNet の層",
         )?;
@@ -632,41 +923,250 @@ impl LayerArrayParams {
             .context("dilations が無い")?
             .iter()
             .map(|d| {
-                d.as_u64()
-                    .map(|x| x as usize)
-                    .context("dilations が整数でない")
+                let x = d
+                    .as_u64()
+                    .map(|n| n as usize)
+                    .context("dilations が整数でない")?;
+                if x == 0 {
+                    bail!("dilations に 0 がある");
+                }
+                Ok(x)
             })
             .collect::<Result<Vec<_>>>()?;
         if dilations.is_empty() {
             bail!("dilations が空");
         }
-        let kernel = get_usize(v, "kernel_size")?;
-        if kernel == 0 {
-            bail!("kernel_size が 0");
+        let num_layers = dilations.len();
+        let channels = get_usize(v, "channels")?;
+        if channels == 0 {
+            bail!("channels が 0");
         }
+
+        // kernel_size（全層共通）か kernel_sizes（層ごとの配列）のどちらか一方
+        let has_ks = v.get("kernel_size").is_some_and(|x| !x.is_null());
+        let has_kss = v.get("kernel_sizes").is_some_and(|x| !x.is_null());
+        let kernel_sizes = match (has_ks, has_kss) {
+            (true, true) => bail!("kernel_size と kernel_sizes の両方は指定できない"),
+            (false, false) => bail!("kernel_size も kernel_sizes も無い"),
+            (true, false) => {
+                let k = get_usize(v, "kernel_size")?;
+                if k == 0 {
+                    bail!("kernel_size が 0");
+                }
+                vec![k; num_layers]
+            }
+            (false, true) => {
+                let arr = v["kernel_sizes"]
+                    .as_array()
+                    .context("kernel_sizes が配列でない")?;
+                if arr.len() != num_layers {
+                    bail!(
+                        "kernel_sizes の長さ ({}) が dilations の長さ ({num_layers}) と合わない",
+                        arr.len()
+                    );
+                }
+                arr.iter()
+                    .map(|k| {
+                        let x = k
+                            .as_u64()
+                            .map(|n| n as usize)
+                            .context("kernel_sizes が整数でない")?;
+                        if x == 0 {
+                            bail!("kernel_sizes に 0 がある");
+                        }
+                        Ok(x)
+                    })
+                    .collect::<Result<Vec<_>>>()?
+            }
+        };
+
+        // activation（単一値か層ごとの配列）
+        let activations = if let Some(arr) = v["activation"].as_array() {
+            if arr.len() != num_layers {
+                bail!(
+                    "activation の長さ ({}) が dilations の長さ ({num_layers}) と合わない",
+                    arr.len()
+                );
+            }
+            arr.iter()
+                .map(Activation::parse)
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            vec![Activation::parse(&v["activation"])?; num_layers]
+        };
+
+        // head（A2: {out_channels, kernel_size, bias, head_dilation?}）か、旧 head_size + head_bias
+        let has_head_obj = v.get("head").is_some_and(|x| !x.is_null());
+        let has_legacy_head = v.get("head_size").is_some_and(|x| !x.is_null())
+            || v.get("head_bias").is_some_and(|x| !x.is_null());
+        let (head_size, head_kernel, head_dilation, head_bias) = match (
+            has_head_obj,
+            has_legacy_head,
+        ) {
+            (true, true) => bail!("head と head_size/head_bias の両方は指定できない"),
+            (true, false) => {
+                let h = &v["head"];
+                check_keys(
+                    h,
+                    &["out_channels", "kernel_size", "bias", "head_dilation"],
+                    "WaveNet の層の head",
+                )?;
+                let hs = get_usize(h, "out_channels")?;
+                let hk = get_usize(h, "kernel_size")?;
+                let hb = h["bias"].as_bool().context("head.bias が真偽値でない")?;
+                let hd = match h.get("head_dilation") {
+                    Some(d) if !d.is_null() => get_usize(h, "head_dilation")?,
+                    _ => 1,
+                };
+                if hs == 0 || hk == 0 || hd == 0 {
+                    bail!(
+                        "head の out_channels・kernel_size・head_dilation は 1 以上である必要がある"
+                    );
+                }
+                (hs, hk, hd, hb)
+            }
+            (false, _) => {
+                let hs = get_usize(v, "head_size")?;
+                let hb = v["head_bias"]
+                    .as_bool()
+                    .context("head_bias が真偽値でない")?;
+                if hs == 0 {
+                    bail!("head_size が 0");
+                }
+                (hs, 1, 1, hb)
+            }
+        };
+
+        // bottleneck（省略可。指定時は channels と同じであること）
+        if let Some(bn) = v.get("bottleneck").filter(|x| !x.is_null()) {
+            let bn_val = bn
+                .as_u64()
+                .map(|x| x as usize)
+                .context("bottleneck が整数でない")?;
+            if bn_val != channels {
+                bail!("bottleneck ({bn_val}) が channels ({channels}) と異なるモデルは未対応");
+            }
+        }
+
+        // layer1x1（省略可。指定時は active: true, groups: 1 のみ）
+        if let Some(l1) = v.get("layer1x1").filter(|x| !x.is_null()) {
+            check_keys(l1, &["active", "groups"], "layer1x1")?;
+            if l1["active"].as_bool() != Some(true) {
+                bail!("layer1x1 が無効なモデルは未対応");
+            }
+            if l1["groups"].as_u64() != Some(1) {
+                bail!("layer1x1 の groups が 1 以外のモデルは未対応");
+            }
+        }
+
+        // head1x1（省略可。指定時は active: false のみ）
+        if let Some(h1) = v.get("head1x1").filter(|x| !x.is_null()) {
+            check_keys(h1, &["active", "out_channels", "groups"], "head1x1")?;
+            if h1["active"].as_bool() != Some(false) {
+                bail!("head1x1 が有効なモデルは未対応");
+            }
+        }
+
+        // groups_input / groups_input_mixin（省略可。指定時は 1 のみ）
+        for key in ["groups_input", "groups_input_mixin"] {
+            if let Some(g) = v.get(key).filter(|x| !x.is_null())
+                && g.as_u64() != Some(1)
+            {
+                bail!("{key} が 1 以外のモデルは未対応");
+            }
+        }
+
+        // FiLM 8 種（無効のものだけ受け入れる）
+        for key in [
+            "conv_pre_film",
+            "conv_post_film",
+            "input_mixin_pre_film",
+            "input_mixin_post_film",
+            "activation_pre_film",
+            "activation_post_film",
+            "layer1x1_post_film",
+            "head1x1_post_film",
+        ] {
+            check_disabled_film(v, key)?;
+        }
+
+        // gated（旧 bool）と gating_mode（新: "none" のみ受け入れる）
+        let has_gated = v.get("gated").is_some_and(|x| !x.is_null());
+        let has_gating_mode = v.get("gating_mode").is_some_and(|x| !x.is_null());
+        let gated = match (has_gated, has_gating_mode) {
+            (true, true) => bail!("gated と gating_mode の両方は指定できない"),
+            (true, false) => v["gated"].as_bool().context("gated が真偽値でない")?,
+            (false, true) => {
+                let gm = &v["gating_mode"];
+                if let Some(s) = gm.as_str() {
+                    if s != "none" {
+                        bail!("gating_mode が {s} のモデルは未対応（\"none\" のみ扱う）");
+                    }
+                } else if let Some(arr) = gm.as_array() {
+                    if arr.len() != num_layers {
+                        bail!(
+                            "gating_mode の長さ ({}) が dilations の長さ ({num_layers}) と合わない",
+                            arr.len()
+                        );
+                    }
+                    for x in arr {
+                        let s = x.as_str().context("gating_mode の要素が文字列でない")?;
+                        if s != "none" {
+                            bail!("gating_mode が {s} のモデルは未対応（\"none\" のみ扱う）");
+                        }
+                    }
+                } else {
+                    bail!("gating_mode が文字列でも配列でもない");
+                }
+                false
+            }
+            (false, false) => false,
+        };
+
+        // secondary_activation（省略・null・null のみの配列だけ受け入れる）
+        if let Some(sa) = v.get("secondary_activation").filter(|x| !x.is_null()) {
+            let arr = sa
+                .as_array()
+                .context("secondary_activation は未対応（null 以外）")?;
+            if arr.len() != num_layers {
+                bail!(
+                    "secondary_activation の長さ ({}) が dilations の長さ ({num_layers}) と合わない",
+                    arr.len()
+                );
+            }
+            if arr.iter().any(|x| !x.is_null()) {
+                bail!("secondary_activation は未対応（null 以外の要素がある）");
+            }
+        }
+
+        // slimmable（省略・null のみ受け入れる）
+        if v.get("slimmable").is_some_and(|x| !x.is_null()) {
+            bail!("slimmable な WaveNet 層は未対応");
+        }
+
         Ok(Self {
             input_size: get_usize(v, "input_size")?,
             cond_size: get_usize(v, "condition_size")?,
-            head_size: get_usize(v, "head_size")?,
-            channels: get_usize(v, "channels")?,
-            kernel,
+            head_size,
+            head_kernel,
+            head_dilation,
+            channels,
+            kernel_sizes,
             dilations,
-            act: Activation::parse(&v["activation"])?,
-            gated: v["gated"].as_bool().context("gated が真偽値でない")?,
-            head_bias: v["head_bias"]
-                .as_bool()
-                .context("head_bias が真偽値でない")?,
+            activations,
+            gated,
+            head_bias,
         })
     }
 }
 
-/// 層の並び: 入力の 1x1 → 層 → ヘッドの 1x1
+/// 層の並び: 入力の 1x1 → 層 → ヘッドの畳み込み（1x1 または因果 Conv1D）
 #[derive(Clone)]
 struct LayerArray {
     p: LayerArrayParams,
     rechannel: Conv1x1,
     layers: Vec<Layer>,
-    head_rechannel: Conv1x1,
+    head_rechannel: HeadConv,
     /// 最後の層の出力（channels 行 × max_block）
     out: Vec<f32>,
     /// ヘッドへの入力の積算（channels 行 × max_block）
@@ -682,9 +1182,19 @@ impl LayerArray {
         let layers = p
             .dilations
             .iter()
-            .map(|&d| Layer::new(&p, d, max_block, ws))
+            .zip(&p.kernel_sizes)
+            .zip(&p.activations)
+            .map(|((&d, &k), &act)| Layer::new(&p, k, d, act, max_block, ws))
             .collect::<Result<Vec<_>>>()?;
-        let head_rechannel = Conv1x1::new(p.channels, p.head_size, p.head_bias, ws)?;
+        let head_rechannel = HeadConv::new(
+            p.channels,
+            p.head_size,
+            p.head_kernel,
+            p.head_dilation,
+            p.head_bias,
+            max_block,
+            ws,
+        )?;
         let ch = p.channels;
         Ok(Self {
             out: vec![0.0; max_block * ch],
@@ -699,7 +1209,7 @@ impl LayerArray {
     }
 
     fn receptive_field(&self) -> usize {
-        self.layers.iter().map(|l| l.lookback).sum()
+        self.layers.iter().map(|l| l.lookback).sum::<usize>() + self.head_rechannel.lookback
     }
 
     /// input: input_size 行、cond: cond_size 行、head_in: 前の並びのヘッドの出力（channels 行）。
@@ -972,10 +1482,86 @@ mod tests {
         check("wavenet_a1_standard", 1);
     }
 
-    /// reset すると、読み込んだ直後と同じ出力に戻る
+    #[test]
+    fn a2_full_matches_reference() {
+        let text = std::fs::read_to_string(format!("{DIR}/A2.nam")).unwrap();
+        let x = read_wav(&format!("{DIR}/in.wav"));
+        let want = read_wav(&format!("{DIR}/out_A2_full.wav"));
+        let peak = want.iter().fold(0f32, |a, v| a.max(v.abs()));
+        assert!(peak > 1e-3, "A2 full: 参照の出力が小さすぎる");
+        for block in [256, 37, 1] {
+            let mut m = NamModel::from_json("A2", &text, block).unwrap();
+            let mut y = vec![0f32; x.len()];
+            for (xi, yi) in x.chunks(block).zip(y.chunks_mut(block)) {
+                m.process(xi, yi);
+            }
+            let err = y
+                .iter()
+                .zip(&want)
+                .fold(0f32, |a, (g, w)| a.max((g - w).abs()));
+            assert!(
+                err < 1e-4 * peak.max(1.0),
+                "A2 full（ブロック {block}）: 最大誤差 {err}（ピーク {peak}）"
+            );
+        }
+    }
+
+    #[test]
+    fn a2_lite_matches_reference() {
+        let container: Value =
+            serde_json::from_str(&std::fs::read_to_string(format!("{DIR}/A2.nam")).unwrap())
+                .unwrap();
+        let lite_text =
+            serde_json::to_string(&container["config"]["submodels"][0]["model"]).unwrap();
+        let x = read_wav(&format!("{DIR}/in.wav"));
+        let want = read_wav(&format!("{DIR}/out_A2_lite.wav"));
+        let peak = want.iter().fold(0f32, |a, v| a.max(v.abs()));
+        assert!(peak > 1e-3, "A2 lite: 参照の出力が小さすぎる");
+        for block in [256, 37] {
+            let mut m = NamModel::from_json("A2_lite", &lite_text, block).unwrap();
+            let mut y = vec![0f32; x.len()];
+            for (xi, yi) in x.chunks(block).zip(y.chunks_mut(block)) {
+                m.process(xi, yi);
+            }
+            let err = y
+                .iter()
+                .zip(&want)
+                .fold(0f32, |a, (g, w)| a.max((g - w).abs()));
+            assert!(
+                err < 1e-4 * peak.max(1.0),
+                "A2 lite（ブロック {block}）: 最大誤差 {err}（ピーク {peak}）"
+            );
+        }
+    }
+
+    /// ブロック長を変えても（compact が走っても）A2 の出力が一致する
+    #[test]
+    fn a2_block_sizes_match() {
+        let text = std::fs::read_to_string(format!("{DIR}/A2.nam")).unwrap();
+        let x = read_wav(&format!("{DIR}/in.wav"));
+        let run = |block: usize| {
+            let mut m = NamModel::from_json("A2", &text, block).unwrap();
+            let mut y = vec![0f32; x.len()];
+            for (xi, yi) in x.chunks(block).zip(y.chunks_mut(block)) {
+                m.process(xi, yi);
+            }
+            y
+        };
+        let y_ref = run(256);
+        for block in [16, 37] {
+            let y = run(block);
+            let err = y
+                .iter()
+                .zip(&y_ref)
+                .fold(0f32, |a, (g, w)| a.max((g - w).abs()));
+            assert!(err < 1e-5, "A2 ブロック長 {block} との差 {err}");
+        }
+    }
+
+    /// reset すると、読み込んだ直後と同じ出力に戻る（ヘッド畳み込みの compact 後も含む）
     #[test]
     fn reset_restores_initial_state() {
-        for model in ["wavenet_a1_standard", "lstm"] {
+        for model in ["wavenet_a1_standard", "A2", "lstm"] {
             let text = std::fs::read_to_string(format!("{DIR}/{model}.nam")).unwrap();
             let mut m = NamModel::from_json(model, &text, 64).unwrap();
             let x = read_wav(&format!("{DIR}/in.wav"));
@@ -983,8 +1569,9 @@ mod tests {
             for (xi, yi) in x[..640].chunks(64).zip(first.chunks_mut(64)) {
                 m.process(xi, yi);
             }
-            let mut junk = vec![0f32; 1000];
-            for (xi, yi) in x[3000..4000].chunks(50).zip(junk.chunks_mut(50)) {
+            // compact が複数回走るよう REWIND_FACTOR * max_block を超える長さを通す
+            let mut junk = vec![0f32; 2000];
+            for (xi, yi) in x[3000..5000].chunks(50).zip(junk.chunks_mut(50)) {
                 m.process(xi, yi);
             }
             m.reset();
@@ -996,12 +1583,30 @@ mod tests {
         }
     }
 
+    /// A2 の prewarm サンプル数にヘッド畳み込みの lookback が含まれる
+    #[test]
+    fn a2_prewarm_includes_head_conv() {
+        let text = std::fs::read_to_string(format!("{DIR}/A2.nam")).unwrap();
+        let m = NamModel::from_json("A2", &text, 64).unwrap();
+        let v: Value = serde_json::from_str(&text).unwrap();
+        let layer = &v["config"]["submodels"][1]["model"]["config"]["layers"][0];
+        let layer_rf: usize = layer["dilations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(layer["kernel_sizes"].as_array().unwrap())
+            .map(|(d, k)| d.as_u64().unwrap() as usize * (k.as_u64().unwrap() as usize - 1))
+            .sum();
+        let head_rf = layer["head"]["kernel_size"].as_u64().unwrap() as usize - 1;
+        assert_eq!(m.prewarm_samples(), layer_rf + head_rf + 1);
+    }
+
     /// 音量をそろえると、試験信号での出力の RMS が入力と同じになる
     #[test]
     fn loudness_is_normalized() {
         let volts = probe_signal(48000.0);
         let rin = (volts.iter().map(|v| v * v).sum::<f64>() / volts.len() as f64).sqrt();
-        for model in ["wavenet", "wavenet_a1_standard", "lstm"] {
+        for model in ["wavenet", "wavenet_a1_standard", "A2", "lstm"] {
             let text = std::fs::read_to_string(format!("{DIR}/{model}.nam")).unwrap();
             let mut m = NamModel::from_json(model, &text, 256).unwrap();
             let g = 1.0 / m.volts_per_fs();
@@ -1051,6 +1656,25 @@ mod tests {
         );
     }
 
+    /// A2-Full の速さ（実時間の何倍か）
+    #[test]
+    #[ignore]
+    fn bench_a2_full() {
+        let text = std::fs::read_to_string(format!("{DIR}/A2.nam")).unwrap();
+        let mut m = NamModel::from_json("a2", &text, 256).unwrap();
+        let n = 48000 * 10;
+        let x: Vec<f32> = (0..n).map(|i| (i as f32 * 0.0137).sin() * 0.3).collect();
+        let mut y = vec![0f32; n];
+        let t = std::time::Instant::now();
+        for (xi, yi) in x.chunks(256).zip(y.chunks_mut(256)) {
+            m.process(xi, yi);
+        }
+        eprintln!(
+            "A2-Full: 実時間の {:.1} 倍",
+            10.0 / t.elapsed().as_secs_f64()
+        );
+    }
+
     #[test]
     fn tanh_approx_is_accurate() {
         let mut worst = 0f64;
@@ -1068,9 +1692,130 @@ mod tests {
         let m = NamModel::from_json("w", &text, 64).unwrap();
         assert_eq!(m.info.input_level_dbu, Some(18.3));
         assert_eq!(m.info.sample_rate, Some(48000.0));
-        let bad = text.replacen("\"gated\": false", "\"gated\": false, \"bottleneck\": 4", 1);
+        let bad = text.replacen(
+            "\"gated\": false",
+            "\"gated\": false, \"unknown_opt\": 4",
+            1,
+        );
         assert!(NamModel::from_json("w", &bad, 64).is_err());
+        let bad_bn = text.replacen("\"gated\": false", "\"gated\": false, \"bottleneck\": 4", 1);
+        assert!(NamModel::from_json("w", &bad_bn, 64).is_err());
         let arch = text.replacen("\"WaveNet\"", "\"ConvNet\"", 1);
         assert!(NamModel::from_json("w", &arch, 64).is_err());
+    }
+
+    #[test]
+    fn a2_reads_container_metadata_and_rejects_unsupported() {
+        let text = std::fs::read_to_string(format!("{DIR}/A2.nam")).unwrap();
+        let m = NamModel::from_json("A2", &text, 64).unwrap();
+        assert_eq!(m.info.input_level_dbu, Some(14.76));
+        assert_eq!(m.info.sample_rate, Some(48000.0));
+        assert_eq!(m.info.architecture, "SlimmableContainer");
+
+        let base: Value = serde_json::from_str(&text).unwrap();
+        let reject = |label: &str, mutate: &dyn Fn(&mut Value)| {
+            let mut v = base.clone();
+            mutate(&mut v);
+            let s = serde_json::to_string(&v).unwrap();
+            assert!(
+                NamModel::from_json("bad", &s, 64).is_err(),
+                "{label} はエラーになるべき"
+            );
+        };
+        fn layer_mut(v: &mut Value) -> &mut Value {
+            &mut v["config"]["submodels"][1]["model"]["config"]["layers"][0]
+        }
+
+        reject("有効な conv_pre_film", &|v| {
+            layer_mut(v)["conv_pre_film"]["active"] = Value::Bool(true);
+        });
+        reject("active 省略の film", &|v| {
+            layer_mut(v)["conv_post_film"] = serde_json::json!({"shift": true, "groups": 1});
+        });
+        reject("film の未知キー", &|v| {
+            layer_mut(v)["activation_pre_film"]["extra"] = Value::Bool(false);
+        });
+        reject("gating_mode が gated", &|v| {
+            layer_mut(v)["gating_mode"][0] = Value::String("gated".into());
+        });
+        reject("gating_mode が blended", &|v| {
+            layer_mut(v)["gating_mode"] = Value::String("blended".into());
+        });
+        reject("head1x1 が有効", &|v| {
+            layer_mut(v)["head1x1"]["active"] = Value::Bool(true);
+        });
+        reject("layer1x1 が無効", &|v| {
+            layer_mut(v)["layer1x1"]["active"] = Value::Bool(false);
+        });
+        reject("layer1x1 の groups != 1", &|v| {
+            layer_mut(v)["layer1x1"]["groups"] = serde_json::json!(2);
+        });
+        reject("bottleneck != channels", &|v| {
+            layer_mut(v)["bottleneck"] = serde_json::json!(4);
+        });
+        reject("groups_input != 1", &|v| {
+            layer_mut(v)["groups_input"] = serde_json::json!(2);
+        });
+        reject("groups_input_mixin != 1", &|v| {
+            layer_mut(v)["groups_input_mixin"] = serde_json::json!(2);
+        });
+        reject("secondary_activation が非 null", &|v| {
+            layer_mut(v)["secondary_activation"][0] = Value::String("Sigmoid".into());
+        });
+        reject("slimmable が非 null", &|v| {
+            layer_mut(v)["slimmable"] = serde_json::json!({"method": "slice_channels_uniform"});
+        });
+        reject("層の未知キー", &|v| {
+            layer_mut(v)["unknown_layer_key"] = serde_json::json!(1);
+        });
+        reject("head の未知キー", &|v| {
+            layer_mut(v)["head"]["unknown_head_key"] = serde_json::json!(1);
+        });
+        reject("head と head_size の同時指定", &|v| {
+            layer_mut(v)["head_size"] = serde_json::json!(1);
+        });
+        reject("kernel_size と kernel_sizes の同時指定", &|v| {
+            layer_mut(v)["kernel_size"] = serde_json::json!(6);
+        });
+        reject("kernel_sizes の長さ不一致", &|v| {
+            layer_mut(v)["kernel_sizes"].as_array_mut().unwrap().pop();
+        });
+        reject("kernel_sizes に 0", &|v| {
+            layer_mut(v)["kernel_sizes"][0] = serde_json::json!(0);
+        });
+        reject("activation の長さ不一致", &|v| {
+            layer_mut(v)["activation"].as_array_mut().unwrap().pop();
+        });
+        reject("activation の未知キー", &|v| {
+            layer_mut(v)["activation"][0]["extra"] = serde_json::json!(1);
+        });
+        reject("未対応の activation type", &|v| {
+            layer_mut(v)["activation"][0] = serde_json::json!({"type": "SiLU"});
+        });
+        reject("gated と gating_mode の同時指定", &|v| {
+            layer_mut(v)["gated"] = Value::Bool(false);
+        });
+        reject("container の未知キー", &|v| {
+            v["config"]["extra"] = serde_json::json!(1);
+        });
+        reject("submodels が空", &|v| {
+            v["config"]["submodels"] = serde_json::json!([]);
+        });
+        reject("submodels が昇順でない", &|v| {
+            v["config"]["submodels"][0]["max_value"] = serde_json::json!(1.0);
+        });
+        reject("最後の max_value < 1.0", &|v| {
+            v["config"]["submodels"][1]["max_value"] = serde_json::json!(0.9);
+        });
+        reject("最上位 weights が非空", &|v| {
+            v["weights"] = serde_json::json!([0.0]);
+        });
+        reject("submodel の sample_rate 不一致", &|v| {
+            v["config"]["submodels"][0]["model"]["sample_rate"] = serde_json::json!(44100);
+        });
+        reject("SlimmableContainer の入れ子", &|v| {
+            v["config"]["submodels"][0]["model"]["architecture"] =
+                Value::String("SlimmableContainer".into());
+        });
     }
 }

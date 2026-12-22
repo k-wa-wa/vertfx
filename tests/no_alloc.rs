@@ -74,7 +74,7 @@ fn render_does_not_allocate() {
         load_nam(std::path::Path::new(&path), MAX_BLOCK).unwrap()
     };
     let res = Arc::new(Resources {
-        nams: vec![nam("wavenet_a1_standard"), nam("lstm")],
+        nams: vec![nam("wavenet_a1_standard"), nam("A2"), nam("lstm")],
         irs: vec![ir("x", 0), ir("y", 5)],
     });
     let samples = Arc::new(vec![
@@ -87,12 +87,15 @@ fn render_does_not_allocate() {
     // インターフェースの入力 2 → インターフェースの出力 1
     let bd2 = graph.add_node("bd2", 0.0, 0.0).unwrap();
     let amp = graph.add_node("nam:wavenet_a1_standard", 0.0, 0.0).unwrap();
+    let amp_a2 = graph.add_node("nam:A2", 0.0, 0.0).unwrap();
     let cab = graph.add_node("ir:x", 0.0, 0.0).unwrap();
     let eq = graph.add_node("cab_eq", 0.0, 0.0).unwrap();
     graph.connect(input, &bd2).unwrap();
     graph.connect(&bd2, &amp).unwrap();
     graph.connect(&amp, &cab).unwrap();
     graph.connect(&cab, out).unwrap();
+    graph.connect(&bd2, &amp_a2).unwrap();
+    graph.connect(&amp_a2, out).unwrap();
     graph.connect(input, &eq).unwrap();
     // 簡易キャビの後ろにディレイとリバーブを直列に挟む
     // ディレイの前に TS808 と Jan Ray と Xotic 3 兄弟と Stella（推定）と monica（推定）と Zendrive と Dumbloid と DM-2 と Octavia と Big Muff を挟む
