@@ -18,7 +18,7 @@ Mac で焼くときのコマンドの並びは [sd-flash.md](sd-flash.md) にあ
 
 x86_64 環境（atelier）および M1 Mac では `aarch64-linux` の SD イメージをそのままビルドできないため、GitHub Actions の `ubuntu-24.04-arm` ランナーでビルドする。
 
-1. GitHub リポジトリの Actions タブから **sd-image** ワークフローを開く（`master` へのマージ前は、pull request の更新時に自動実行された結果から取得する）。
+1. GitHub リポジトリの Actions タブから **sd-image** ワークフローを開く（`master` へのマージ前は、`nix/**`・`flake.nix`・`flake.lock`・`.github/workflows/sd-image.yml` を変更した PR で自動実行されるか、Actions タブから手動実行（`workflow_dispatch`）で取得する）。
 2. Artifacts から `vertfx-raspi5-sd-image` をダウンロードし、zstd で展開する。
    ```sh
    zstd -d vertfx-raspi5-*.img.zst
@@ -224,7 +224,7 @@ Pi 5 の `kernelboot` / `kernel` ブートローダーには起動時の世代�
 
 - **キャッシュの置き場所**: 公開リポジトリの Release（固定タグ `cache`）を Nix のバイナリキャッシュ（`https://github.com/k-wa-wa/vertfx/releases/download/cache`）として使う。
 - **平らな資産名**: GitHub Release の資産名にはスラッシュを含められないため、`.github/workflows/pi-cache.yml`（`scripts/ci_publish_cache.py`）が `narinfo` の `URL: nar/<file>` を `URL: <file>` へ書き換え、`.narinfo`・`.nar.zst`・`nix-cache-info` をすべて平らな資産として上げる（Nix は 302 リダイレクト越しでも取り込める）。
-- **差分ビルドと署名**: `master` への push と PR の更新のたびに `ubuntu-24.04-arm` ランナーで `vertfx-pi` の `toplevel` をビルドし、`cache.nixos.org` と `nixos-raspberrypi.cachix.org` に無いパスだけを `nix store sign`（`NIX_CACHE_SIGNING_KEY`）で署名して `cache` Release へ追加する（同名重複 `already_exists` のみ飛ばし、上限超過などのエラーは失敗にする）。同一ブランチ・PR は `concurrency`（`cancel-in-progress: false`）で順番に動かす。
+- **差分ビルドと署名**: `master` への push と PR の更新のたびに `ubuntu-24.04-arm` ランナーで `vertfx-pi` の `toplevel` をビルドし、`cache.nixos.org` と `nixos-raspberrypi.cachix.org` に無いパスだけを `nix store sign`（`NIX_CACHE_SIGNING_KEY`）で署名して `cache` Release へ追加する（同名重複 `already_exists` のみ飛ばし、上限超過などのエラーは失敗にする）。ビルドと公開を別ジョブに分け、PR の新しい push では古いビルドだけを `concurrency`（`cancel-in-progress: true`）で止め、公開ジョブは `cancel-in-progress: false` で途中中断させず順番に動かす（`master` はどちらも止めない）。
 - **上限手前の片付けと事前停止**: アップロード前に既存数と新規予定数の合計が 900 件を超える場合は、先に `scripts/ci_cleanup_cache.py` の片付け処理を実行して資産一覧を再計算する。片付け後でも 1000 件を超える場合は中途半端に資産を残さないようアップロードを始めずに失敗させる。アップロードは `.nar.zst` → `.narinfo` → `nix-cache-info` → `channel-*.json` の順に行う。
 - **チャンネル情報**: 共有インデックスは置かず、ビルドごとに `channel-master-<commit>.json` または `channel-pr-<番号>-<commit>.json`（チャンネル名・PR 番号・PR タイトル・commit・`toplevel`・作成日時）を置く。
 - **Secrets が無い場合と fork PR の扱い**:
@@ -266,11 +266,11 @@ SD イメージのサイズと OTA 更新時の閉包サイズを抑えるため
 | Mesa の汎用 GPU ドライバー群と `llvm-lib` | `hardware.graphics.package` のみを `v3d` / `vc4`（`kmsro` は自動有効）・LLVM 無効ビルドへ差し替え | ソフトウェアレンダラー（`llvmpipe`）等が引き込む LLVM を除くため（`pkgs.mesa` 自体は変えないため `chromium-unwrapped` 等の再ビルドは起きない） |
 | Chromium ラッパー（`gtk4`・`pipewire`） | `nix/kiosk.nix` で `pkgs.chromium` ラッパーを使わず `chromium-unwrapped`（`pkgs.chromium.browser`）を直接起動 | `gtk4`（→ `gst-plugins-bad` 等）と `pipewire`（→ `bluez`・`libcamera`・`ffmpeg` 等）を外すため。キオスクは Wayland 単一画面で音を鳴らさず、Wayland・タッチ・フォント・ポリシーだけを維持する |
 | `nixpkgs` ソース（flake registry・`NIX_PATH`・channel） | `nixpkgs.flake.setFlakeRegistry = false`・`nixpkgs.flake.setNixPath = false`・`nix.channel.enable = false` | OTA 更新は `nix-store --realise`・`nix-env`・`switch-to-configuration` のみで完結し、端末上で `nixpkgs` 式を評価しないため |
-| `modemmanager`（`libqmi` 等）・NetworkManager の `bluez` 依存 | `networking.modemmanager.enable = false` に加え、`networking.networkmanager.package` から `modem_manager` と `bluez` を無効化 | セルラーモデムや Bluetooth DUN を使わないため（サービス無効化だけでは `libmm-glib` 経由で `modemmanager` が残るためパッケージ側も外す） |
+| `modemmanager`（`libqmi` 等）・NetworkManager の `bluez` 依存・`man` 出力要求 | `networking.modemmanager.enable = false` に加え、`networking.networkmanager.package` から `modem_manager` と `bluez` を無効化し、`meta.outputsToInstall = [ "out" ]` を設定 | セルラーモデムや Bluetooth DUN を使わず、また `system-path` が Release キャッシュ外の `man` 出力を要求して毎回再ビルドするのを防ぐため（サービス無効化だけでは `libmm-glib` 経由で `modemmanager` が残るためパッケージ側も外す） |
 | `vertfx` 用の別世代 `nixpkgs` 依存 | `nix/raspi5.nix` 内で `pkgs.callPackage ./package.nix { }` を呼び、OS（`nixos-raspberrypi` 側）と同じ `nixpkgs` でビルド | `glibc` や共有ライブラリの二重持ちを防ぐため（`nixos-26.05` の `faust` 2.85.5 用に `nix/package.nix` へ `which` を追加） |
 | `alsa-utils` のプラグイン群 | `withPipewireLib = false` と空の `alsa-plugins` でビルド | `pipewire`・`ffmpeg` 等を引き込まずに `aplay -l`・`arecord -l` 等を残すため |
 | ドキュメント一式 | `documentation.{enable,man,info,doc,nixos}.enable = false` | `nixos-manual`・`nix-manual`・`man-db`・`texinfo` 等を省くため |
 | インストーラー道具・汎用既定パッケージ | `system.disableInstallerTools = true`・`environment.defaultPackages = [ ]` | `nixos-generate-config`・`nixos-rebuild` 等とそれに付随する `perl`・`rsync`・`strace` を省くため |
 | `profiles/base.nix`（`vim` 等）・使わないファイルシステム | `disabledModules = [ "${modulesPath}/profiles/base.nix" ]` と `boot.supportedFilesystems = { vfat = true; ext4 = true; }` | `vim` やインストール CD 向け復旧ツール群、`cifs-utils`・`xfsprogs`・`btrfs-progs`・`ntfs3g`・`f2fs-tools`・`zfs` を省くため |
-| `systemd-importd` | `systemd.package = pkgs.systemd.override { withImportd = false; withSysupdate = false; }` | コンテナイメージ取り込み機能（およびそれに依存する `sysupdate`）と `gnupg` を省くため |
+| `systemd-importd`・`man` 出力要求 | `systemd.package` で `withImportd = false; withSysupdate = false;` とし、`meta.outputsToInstall = [ "out" ]` を設定 | コンテナイメージ取り込み機能（およびそれに依存する `sysupdate`）と `gnupg` を省き、また `system-path` / `udev-path` が Release キャッシュ外の `man` 出力を要求して毎回再ビルドするのを防ぐため |
 | Plymouth 用の CJK フォント同梱 | ビルド時に `Noto Sans CJK JP` でロゴ・文言の PNG を生成して `vertfx` テーマに含める | initrd に約 62 MB のフォント本体を複製せず、SD イメージ（zip）全体の増加を約 15.8 MB（`nixos-raspberrypi` が `/nix/store` と `/boot/firmware` の双方に置く initrd の二重配置分と `plymouth` 本体を含む、`gtk+3` 等の GUI 依存は `chromium-unwrapped` と共有）に抑えるため |
