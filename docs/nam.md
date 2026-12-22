@@ -10,7 +10,7 @@ NAM は、実機のアンプに信号を通して録った入出力から、ニ�
 
 ## 置き方
 
-画面（キャンバス）の「＋」からジャンル「アンプ」を選ぶと、`resources/nams/` から読んだ NAM（ファイル名の順）と回路モデル Deluxe が並ぶ。
+画面（キャンバス）の「＋」からジャンル「アンプ」を選ぶと、`resources/nams/bundled/`（同梱用）と `resources/nams/`（追加用）から読んだ NAM（同梱の名前順 → 追加用の名前順）と回路モデル Deluxe が並ぶ。同じ名前のモデルが両方にある場合は同梱を使い、追加側は警告して外す。
 選ぶと箱が置かれ、パッチケーブルでつなぐ（[graph.md](graph.md)）。同じモデルを何個置いてもよい（それぞれ別の状態を持つ）。
 
 オフライン処理（`vertfx render` / `bench`）の固定の連結では、従来どおり `amp_type` で選ぶ。
@@ -57,7 +57,7 @@ GitHub のモデル集から取った 5 つ（下記）とアンプ OFF に、�
 - 活性化関数は Tanh・Hardtanh・ReLU・LeakyReLU（オブジェクト形式と `negative_slope` を含む）・Sigmoid を扱う。Fasttanh は Tanh と同じに扱う（下の近似を使う）。
 - FiLM・`gating_mode`（`"none"` 以外）・`head1x1`・`slimmable`・`layer1x1` の無効化・`bottleneck != channels`・`groups != 1`・`secondary_activation` の有効化などは、有効になっていれば読み込み時にエラーにする。無効（`active: false`・`"none"`・`null` など）で書かれているものは受け入れる。設定に知らないキーがあってもエラーにする（黙って無視しない）。
 - 48kHz で学習したモデルだけを使う。サンプリング周波数が書かれていない古いモデルは 48kHz とみなす。
-  それ以外は警告を出して一覧から外す（サンプリング周波数の変換はしない）。
+  それ以外は、追加用なら警告を出して一覧から外し、同梱用なら起動エラーにする（サンプリング周波数の変換はしない）。
 
 ## 計算
 
@@ -96,7 +96,7 @@ x86_64 環境で同じ条件で測った（ビルドは汎用の x86_64 向け�
 
 A2-Full の単体処理は標準 WaveNet（A1）より速く、A1 の速さも従来の測定値（16.3 倍）から悪化していない。
 
-参考: 以前 atelier で測った連結全体（`vertfx bench --nams tests/fixtures/nam --set amp_type=…`、ブロック 512）の値。
+参考: 以前 atelier で測った連結全体（`--bundled-nams` 分離前の `vertfx bench --nams tests/fixtures/nam --set amp_type=…`、ブロック 512）の値。
 
 | 測ったもの | 実時間の何倍か | 1 コアに占める割合 |
 | :-- | --: | --: |

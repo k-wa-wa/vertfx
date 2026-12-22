@@ -32,7 +32,14 @@ enum Cmd {
         /// キャビの IR（48kHz の WAV）を置いたディレクトリ
         #[arg(long, env = "VERTFX_IRS", default_value = "resources/irs")]
         irs: PathBuf,
-        /// NAM のモデル（.nam）を置いたディレクトリ
+        /// 同梱の NAM モデル（.nam）を置いたディレクトリ
+        #[arg(
+            long,
+            env = "VERTFX_BUNDLED_NAMS",
+            default_value = "resources/nams/bundled"
+        )]
+        bundled_nams: PathBuf,
+        /// 追加の NAM モデル（.nam）を置いたディレクトリ
         #[arg(long, env = "VERTFX_NAMS", default_value = "resources/nams")]
         nams: PathBuf,
         /// 配線を保存するファイル（無ければ WAV の入力とブラウザの出力だけから始める）
@@ -52,6 +59,12 @@ enum Cmd {
         output: PathBuf,
         #[arg(long, env = "VERTFX_IRS", default_value = "resources/irs")]
         irs: PathBuf,
+        #[arg(
+            long,
+            env = "VERTFX_BUNDLED_NAMS",
+            default_value = "resources/nams/bundled"
+        )]
+        bundled_nams: PathBuf,
         #[arg(long, env = "VERTFX_NAMS", default_value = "resources/nams")]
         nams: PathBuf,
         /// パラメータを id=値 で指定する（複数可）。id は `vertfx params` で見る
@@ -65,6 +78,12 @@ enum Cmd {
         seconds: f64,
         #[arg(long, env = "VERTFX_IRS", default_value = "resources/irs")]
         irs: PathBuf,
+        #[arg(
+            long,
+            env = "VERTFX_BUNDLED_NAMS",
+            default_value = "resources/nams/bundled"
+        )]
+        bundled_nams: PathBuf,
         #[arg(long, env = "VERTFX_NAMS", default_value = "resources/nams")]
         nams: PathBuf,
         #[arg(long = "set", value_name = "ID=VALUE")]
@@ -123,23 +142,34 @@ fn main() -> Result<()> {
             listen,
             samples,
             irs,
+            bundled_nams,
             nams,
             graph,
             buffer_size,
-        } => app::serve(listen, &samples, &irs, &nams, &graph, buffer_size),
+        } => app::serve(
+            listen,
+            &samples,
+            &irs,
+            &bundled_nams,
+            &nams,
+            &graph,
+            buffer_size,
+        ),
         Cmd::Render {
             input,
             output,
             irs,
+            bundled_nams,
             nams,
             sets,
-        } => app::render(&input, &output, &irs, &nams, &sets),
+        } => app::render(&input, &output, &irs, &bundled_nams, &nams, &sets),
         Cmd::Bench {
             seconds,
             irs,
+            bundled_nams,
             nams,
             sets,
-        } => app::bench(seconds, &irs, &nams, &sets),
+        } => app::bench(seconds, &irs, &bundled_nams, &nams, &sets),
         Cmd::Devices => {
             for d in list_devices(None) {
                 println!(

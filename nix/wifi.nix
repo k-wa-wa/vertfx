@@ -211,6 +211,7 @@ in
       VERTFX_LISTEN = "0.0.0.0:8787";
       VERTFX_AP_PASSPHRASE = apPassphrase;
       VERTFX_GRAPH = "/var/lib/vertfx/graph.json";
+      VERTFX_BUNDLED_NAMS = "${vertfx}/share/vertfx/nams/bundled";
       VERTFX_NAMS = "/var/lib/vertfx/nams";
       VERTFX_SAMPLES = "${vertfx}/share/vertfx/samples";
       VERTFX_IRS = "${vertfx}/share/vertfx/irs";
@@ -222,13 +223,7 @@ in
       Group = "vertfx";
       StateDirectory = "vertfx";
       WorkingDirectory = "/var/lib/vertfx";
-      ExecStartPre = pkgs.writeShellScript "vertfx-seed-nams" ''
-        ${pkgs.coreutils}/bin/mkdir -p /var/lib/vertfx/nams
-        for f in ${vertfx}/share/vertfx/nams/*.nam; do
-          dst="/var/lib/vertfx/nams/$(${pkgs.coreutils}/bin/basename "$f")"
-          [ -e "$dst" ] || ${pkgs.coreutils}/bin/install -m 0644 "$f" "$dst"
-        done
-      '';
+      ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p /var/lib/vertfx/nams";
       ExecStart = "${vertfx}/bin/vertfx serve";
       Restart = "always";
       RestartSec = "2s";

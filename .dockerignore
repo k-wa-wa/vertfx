@@ -27,7 +27,6 @@ tests
 !resources/samples/README.md
 !resources/irs/README.md
 !resources/nams/README.md
-!resources/nams/LICENSE
 
 # サンプル音源・IR・NAM は同梱対象として確認済みのファイルのみ許可する
 resources/samples/*.wav
@@ -39,5 +38,3 @@ resources/irs/*.wav
 !resources/irs/01-greenback-sm57-a.wav
 !resources/irs/04-greenback-e606.wav
 resources/nams/*.nam
-!resources/nams/fender-deluxe-reverb.nam
-!resources/nams/marshall-jcm800.nam

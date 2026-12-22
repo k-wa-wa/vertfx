@@ -40,6 +40,6 @@ vertfx devices                                                     # オーデ�
 | `.agents/skills/` | エージェント向けの手順（`pedal-add`: 回路図からペダルを作る、`pedal-refine`: 推定ペダルを新しい証拠で直す） |
 | `resources/samples/` | サンプル音源（CC0 の既定 4 本を同梱。再取得・検証は `scripts/fetch_samples.sh`） |
 | `resources/irs/` | キャビの IR（CC0 の既定 2 本を同梱。再取得・検証は `scripts/fetch_irs.sh`） |
-| `resources/nams/` | NAM のモデル（MIT の A2 モデル 2 本を同梱。追加のモデルは各自で置く） |
+| `resources/nams/` | NAM のモデル（MIT の A2 モデル 2 本を `bundled/` に同梱。追加のモデルは直下に置く） |
 | `tests/fixtures/nam/` | NAM の計算が公式の実装と一致するかを確かめるモデルと参照の出力（MIT） |
 | `docs/` | 仕様（`spec.md`）、自由配線（`graph.md`）、NAM の扱い（`nam.md`）。機材ごとの記録は `resources/gear/*/model.md` |

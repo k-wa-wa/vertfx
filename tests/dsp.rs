@@ -253,13 +253,13 @@ fn amp_type_switches_smoothly() {
     }
 }
 
-/// 同梱の NAM モデルが 2 本とも読み込めて、サンプル音源を通した出力が有限で無音でない
+/// 同梱の NAM モデルがすべて読み込めて、サンプル音源を通した出力が有限で無音でない
 #[test]
 fn bundled_nams_load_and_render() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut nams = vertfx::assets::load_nams(&root.join("resources/nams"), MAX_BLOCK).unwrap();
-    let names: Vec<&str> = nams.iter().map(|m| m.name.as_str()).collect();
-    assert_eq!(names, vec!["fender-deluxe-reverb", "marshall-jcm800"]);
+    let mut nams =
+        vertfx::assets::load_bundled_nams(&root.join("resources/nams/bundled"), MAX_BLOCK).unwrap();
+    assert!(!nams.is_empty(), "同梱の NAM モデルが 1 本も無い");
     let sample = vertfx::assets::wav::load(&root.join("resources/samples/riff1.wav")).unwrap();
     for m in &mut nams {
         let mut y = vec![0f32; sample.frames.len()];

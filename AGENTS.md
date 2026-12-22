@@ -125,3 +125,4 @@ sync.rs          AtomicF32（どの層からも使う下回り）
 - 機材・つまみ定義（`src/nodes/params.rs`）・プリセット（`src/nodes/presets.rs`）・ジャンル（`GENRES`）を追加・変更したときは、`./scripts/gen_catalog.sh` で `web/src/stories/catalog.generated.json` を再生成する。
 - ケースの寸法は `hardware/enclosure/dimensions.scad` だけに書き、値ごとに出どころの区分（公式・有志・販売店・仮・設計）を付ける。形や寸法を変えたら `./scripts/build_enclosure.sh` を通し、`hardware/enclosure/README.md` を合わせて直す。
 - lint の設定はルート `Cargo.toml` の `[workspace.lints]` にある。警告を残さない（CI で `-D warnings` にしている）。
+- 未リリースなので、後方互換のためのコード（旧形式の読み込み・別名・移行期間）は足さない。ただし、テスト機（Raspberry Pi）は OTA で更新して使い続ける。更新で起動しなくなる変更や、`/var/lib/vertfx` の配線・追加した NAM、Wi-Fi 設定を失う変更はしない。避けられないときは、作業の前に人間に確かめる。

@@ -65,9 +65,7 @@ let
       ../resources/irs/01-greenback-sm57-a.wav
       ../resources/irs/04-greenback-e606.wav
       ../resources/nams/README.md
-      ../resources/nams/LICENSE
-      ../resources/nams/fender-deluxe-reverb.nam
-      ../resources/nams/marshall-jcm800.nam
+      ../resources/nams/bundled
     ];
   };
 in
@@ -101,7 +99,7 @@ rustPlatform.buildRustPackage {
   doCheck = false;
 
   postInstall = ''
-    mkdir -p $out/share/vertfx/samples $out/share/vertfx/irs $out/share/vertfx/nams
+    mkdir -p $out/share/vertfx/samples $out/share/vertfx/irs $out/share/vertfx/nams/bundled
     cp resources/samples/README.md \
       resources/samples/riff1.wav \
       resources/samples/riff2.wav \
@@ -112,11 +110,8 @@ rustPlatform.buildRustPackage {
       resources/irs/01-greenback-sm57-a.wav \
       resources/irs/04-greenback-e606.wav \
       $out/share/vertfx/irs/
-    cp resources/nams/README.md \
-      resources/nams/LICENSE \
-      resources/nams/fender-deluxe-reverb.nam \
-      resources/nams/marshall-jcm800.nam \
-      $out/share/vertfx/nams/
+    cp resources/nams/README.md $out/share/vertfx/nams/
+    cp -r resources/nams/bundled/. $out/share/vertfx/nams/bundled/
   '';
 
   meta = {
