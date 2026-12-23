@@ -11,7 +11,9 @@ pkgs.testers.runNixOSTest {
     {
       imports = [
         ./wifi.nix
+        ./plymouth.nix
         ./kiosk.nix
+        ./realtime.nix
       ];
 
       _module.args = {

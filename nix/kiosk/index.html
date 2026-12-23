@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="dark" />
+    <title>vertfx</title>
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        cursor: none !important;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #000000;
+        color: #e8edf2;
+        font-family: "Noto Sans CJK JP", sans-serif;
+      }
+      #app {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        border: 0;
+        background: #000000;
+        display: block;
+      }
+      #splash {
+        position: fixed;
+        inset: 0;
+        z-index: 10;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        background: #000000;
+        transition: opacity 180ms ease-out;
+      }
+      #splash.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .logo {
+        width: 160px;
+        height: 160px;
+        display: block;
+      }
+      .logo svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      #status {
+        font-size: 22px;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        color: #c8d3df;
+        line-height: 44px;
+        min-height: 44px;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <iframe id="app" title="vertfx" allow="autoplay"></iframe>
+    <div id="splash" data-state="booting">
+      <div class="logo">@logoSvg@</div>
+      <div id="status">起動中…</div>
+    </div>
+    <script>
+      (() => {
+        const UI_URL = "http://localhost:8787/?kiosk=1";
+        const PROBE_URL = "http://localhost:8787/";
+        const frame = document.getElementById("app");
+        const splash = document.getElementById("splash");
+        const statusEl = document.getElementById("status");
+
+        const fullscreenQuery = window.matchMedia("(display-mode: fullscreen)");
+        let phase = "booting";
+        let appReadyOnce = false;
+        let sawAppMessageInLoad = false;
+        let loadAttempts = 0;
+        let loadStartedAt = 0;
+        let probeTimer = null;
+        let loadGuardTimer = null;
+        let lastLayoutLogKey = "";
+        let layoutCheckTimer = null;
+
+        function checkWindowLayout() {
+          layoutCheckTimer = null;
+          const sw = window.screen ? window.screen.width : 0;
+          const sh = window.screen ? window.screen.height : 0;
+          const iw = window.innerWidth;
+          const ih = window.innerHeight;
+          const ow = window.outerWidth;
+          const oh = window.outerHeight;
+          const isFs = fullscreenQuery.matches;
+          const mismatch =
+            !isFs ||
+            (sw > 0 && sh > 0 && (iw !== sw || ih !== sh || ow !== sw || oh !== sh));
+          const key =
+            (mismatch ? "mismatch" : "ok") +
+            ":" +
+            iw +
+            "x" +
+            ih +
+            "/" +
+            ow +
+            "x" +
+            oh +
+            "/" +
+            sw +
+            "x" +
+            sh +
+            "/" +
+            isFs;
+
+          if (mismatch) {
+            if (key !== lastLayoutLogKey) {
+              lastLayoutLogKey = key;
+              console.error(
+                "[vertfx-kiosk] 全画面が外れている可能性を検出 " +
+                  "(inner=" +
+                  iw +
+                  "x" +
+                  ih +
+                  ", outer=" +
+                  ow +
+                  "x" +
+                  oh +
+                  ", screen=" +
+                  sw +
+                  "x" +
+                  sh +
+                  ", avail=" +
+                  (window.screen ? window.screen.availWidth : 0) +
+                  "x" +
+                  (window.screen ? window.screen.availHeight : 0) +
+                  ", dpr=" +
+                  window.devicePixelRatio +
+                  ", displayFullscreen=" +
+                  isFs +
+                  ", phase=" +
+                  phase +
+                  ")",
+              );
+            }
+          } else if (lastLayoutLogKey !== "") {
+            lastLayoutLogKey = "";
+            console.warn(
+              "[vertfx-kiosk] 全画面へ復帰 " +
+                "(inner=" +
+                iw +
+                "x" +
+                ih +
+                ", outer=" +
+                ow +
+                "x" +
+                oh +
+                ", screen=" +
+                sw +
+                "x" +
+                sh +
+                ", phase=" +
+                phase +
+                ")",
+            );
+          }
+        }
+
+        function scheduleLayoutCheck(delayMs = 250) {
+          if (layoutCheckTimer !== null) clearTimeout(layoutCheckTimer);
+          layoutCheckTimer = setTimeout(checkWindowLayout, delayMs);
+        }
+
+        window.addEventListener("resize", () => scheduleLayoutCheck(250));
+        if (typeof fullscreenQuery.addEventListener === "function") {
+          fullscreenQuery.addEventListener("change", () => scheduleLayoutCheck(250));
+        }
+        scheduleLayoutCheck(1500);
+        setInterval(checkWindowLayout, 10000);
+
+        function setSplash(visible, text, state) {
+          statusEl.textContent = text;
+          splash.dataset.state = state;
+          if (visible) {
+            splash.classList.remove("hidden");
+          } else {
+            splash.classList.add("hidden");
+          }
+        }
+
+        function scheduleProbe(delayMs) {
+          if (probeTimer !== null) clearTimeout(probeTimer);
+          probeTimer = setTimeout(probeServer, delayMs);
+        }
+
+        function resetFrameToBlank() {
+          if (frame.getAttribute("src")) {
+            frame.src = "about:blank";
+          }
+        }
+
+        function recoverFromFailedLoad(reason) {
+          if (sawAppMessageInLoad || phase === "shutting_down") return;
+          clearTimeout(loadGuardTimer);
+          loadGuardTimer = null;
+          loadAttempts += 1;
+          const elapsedMs = loadStartedAt ? Date.now() - loadStartedAt : 0;
+          console.warn(
+            "[vertfx-kiosk] UI の読み込みをやり直す (回数=" +
+              loadAttempts +
+              ", 経過=" +
+              elapsedMs +
+              "ms, 理由=" +
+              reason +
+              ")",
+          );
+          splash.dataset.retryCount = String(loadAttempts);
+          splash.dataset.lastError = reason;
+          resetFrameToBlank();
+          const text = appReadyOnce ? "再接続中…" : "起動中…";
+          phase = appReadyOnce ? "reconnecting" : "booting";
+          setSplash(true, text, phase);
+          scheduleProbe(Math.min(3000, 500 * loadAttempts));
+        }
+
+        function loadApp() {
+          sawAppMessageInLoad = false;
+          loadStartedAt = Date.now();
+          phase = "loading";
+          splash.dataset.state = "loading";
+          if (loadGuardTimer !== null) clearTimeout(loadGuardTimer);
+          const initialTimeoutMs = Math.min(30000, 10000 + loadAttempts * 5000);
+          loadGuardTimer = setTimeout(
+            () => recoverFromFailedLoad("start-timeout"),
+            initialTimeoutMs,
+          );
+          frame.src = UI_URL;
+        }
+
+        async function probeServer() {
+          probeTimer = null;
+          if (phase !== "booting" && phase !== "reconnecting") return;
+          try {
+            await fetch(PROBE_URL, {
+              mode: "no-cors",
+              cache: "no-store",
+              signal: AbortSignal.timeout(1000),
+            });
+            loadApp();
+          } catch {
+            scheduleProbe(400);
+          }
+        }
+
+        frame.addEventListener("load", () => {
+          const currentSrc = frame.getAttribute("src") || "";
+          if (!currentSrc || currentSrc === "about:blank") return;
+          if (!sawAppMessageInLoad) {
+            if (loadGuardTimer !== null) clearTimeout(loadGuardTimer);
+            const postLoadTimeoutMs = Math.min(15000, 5000 + loadAttempts * 3000);
+            loadGuardTimer = setTimeout(
+              () => recoverFromFailedLoad("no-ready-message"),
+              postLoadTimeoutMs,
+            );
+          }
+        });
+
+        frame.addEventListener("error", () => {
+          recoverFromFailedLoad("iframe-error");
+        });
+
+        window.addEventListener("message", (event) => {
+          if (event.source !== frame.contentWindow) return;
+          const data = event.data;
+          if (!data || data.type !== "vertfx-kiosk") return;
+
+          sawAppMessageInLoad = true;
+          loadAttempts = 0;
+          if (loadGuardTimer !== null) {
+            clearTimeout(loadGuardTimer);
+            loadGuardTimer = null;
+          }
+
+          if (data.status === "shutting_down") {
+            phase = "shutting_down";
+            if (probeTimer !== null) {
+              clearTimeout(probeTimer);
+              probeTimer = null;
+            }
+            setSplash(true, "終了中…", "shutting_down");
+          } else if (data.status === "ready") {
+            appReadyOnce = true;
+            phase = "ready";
+            setSplash(false, "", "ready");
+          } else if (phase === "shutting_down") {
+            return;
+          } else if (data.status === "reconnecting") {
+            phase = "reconnecting";
+            setSplash(true, "再接続中…", "reconnecting");
+          } else if (data.status === "booting" && !appReadyOnce) {
+            phase = "loading";
+            setSplash(true, "起動中…", "booting");
+          }
+        });
+
+        setSplash(true, "起動中…", "booting");
+        probeServer();
+      })();
+    </script>
+  </body>
+</html>
