@@ -17,7 +17,7 @@ use crate::control::{GraphStore, NO_INTERFACE, Shared};
 use crate::nodes::{GENRES, Resources};
 use crate::offline::chain::Chain;
 use crate::offline::params::{self, PARAMS, SharedParams};
-use crate::realtime::MAX_BLOCK;
+use crate::realtime::{AudioRtConfig, MAX_BLOCK, apply_process_affinity};
 use crate::server::{self, App};
 use crate::system::{SystemConfig, SystemManager};
 use crate::wifi::WifiConfig;
@@ -65,7 +65,13 @@ pub fn serve(
     nams_dir: &Path,
     graph_path: &Path,
     buffer_size: Option<u32>,
+    rt_config: AudioRtConfig,
 ) -> Result<()> {
+    // 他のスレッド（tokio・音声スレッド）を作る前に、音声以外のスレッドが引き継ぐコアを固定する
+    if let Some(cpus) = rt_config.other_cpus() {
+        apply_process_affinity(cpus)?;
+        tracing::info!("音声以外のスレッドをコア {cpus} に固定した");
+    }
     let t0 = Instant::now();
     let samples = wav::load_dir(samples_dir)?;
     if samples.is_empty() {
@@ -101,7 +107,7 @@ pub fn serve(
     let initial_buffer_size = buffer_size
         .or_else(|| graph.buffer_size())
         .unwrap_or(DEFAULT_BUFFER_SIZE);
-    let shared = Arc::new(Shared::new(graph));
+    let shared = Arc::new(Shared::with_rt(graph, rt_config));
     let (audio_tx, _) = broadcast::channel(256);
     let (events_tx, _) = broadcast::channel(256);
     let (audio, fail_rx) = AudioManager::new(shared.clone(), audio_tx.clone(), initial_buffer_size);

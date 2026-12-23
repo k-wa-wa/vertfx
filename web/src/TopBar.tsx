@@ -1,6 +1,6 @@
 import { Chip, IconButton } from "@nuage/ui";
 import { Settings } from "lucide-react";
-import type { Graph, ServerState, Status } from "./api";
+import type { AudioRtStatus, Graph, ServerState, Status } from "./api";
 import { useT } from "./i18n/t";
 
 interface Props {
@@ -50,8 +50,40 @@ export function TopBar({
   const underruns = status?.input_underruns ?? 0;
   const ampFailures = status?.amp_failures ?? 0;
 
+  const describeRt = (rt: AudioRtStatus | undefined) => {
+    const tone: "neutral" | "warn" = rt?.state === "failed" ? "warn" : "neutral";
+    let label: string;
+    if (!rt) {
+      label = t("topBar.metrics.rtUnknownText");
+    } else if (rt.state === "active") {
+      label = t("topBar.metrics.rtActiveText", { priority: String(rt.priority ?? 70) });
+    } else if (rt.state === "failed") {
+      if (rt.policy_ok && rt.affinity_configured && !rt.affinity_ok) {
+        label = t("topBar.metrics.rtAffinityFailedText", { priority: String(rt.priority ?? 70) });
+      } else if (!rt.policy_ok && (!rt.affinity_configured || rt.affinity_ok)) {
+        label = t("topBar.metrics.rtPolicyFailedText");
+      } else {
+        label = t("topBar.metrics.rtFailedText");
+      }
+    } else if (rt.state === "unsupported") {
+      label = t("topBar.metrics.rtUnsupportedText");
+    } else {
+      label = t("topBar.metrics.rtPendingText");
+    }
+    const reason = rt
+      ? [rt.policy_error, rt.affinity_error].filter((s): s is string => Boolean(s)).join(" / ")
+      : "";
+    const title =
+      rt?.state === "failed" && reason
+        ? t("topBar.metrics.rtFailedTitle", { reason })
+        : undefined;
+    return { tone, label, title };
+  };
+
   const dspPct = status ? Math.round(status.dsp_load * 100) : 0;
   const limiting = limiterMin !== undefined && limiterMin < -0.1;
+  const outRt = describeRt(status?.audio_rt);
+  const inRt = describeRt(status?.audio_input_rt);
 
   // 計測値はヘッダーの下の別の行に出す（値の長さでヘッダーが 2 行に折り返さないように）
   return (
@@ -93,6 +125,18 @@ export function TopBar({
           <Chip tone={dspPct >= 80 ? "warn" : "neutral"} className="debug-chip">
             {t("topBar.metrics.dspText", { pct: String(dspPct) })}
           </Chip>
+          <span title={outRt.title}>
+            <Chip tone={outRt.tone} className="debug-chip">
+              {outRt.label}
+            </Chip>
+          </span>
+          {showUnderruns && (
+            <span title={inRt.title}>
+              <Chip tone={inRt.tone} className="debug-chip">
+                {t("topBar.metrics.inputRtText", { status: inRt.label })}
+              </Chip>
+            </span>
+          )}
           {showAmpFailures && (
             <Chip tone={ampFailures > 0 ? "warn" : "neutral"} className="debug-chip">
               {t("topBar.metrics.ampFailuresText", { count: String(ampFailures) })}

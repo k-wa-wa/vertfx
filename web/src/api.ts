@@ -119,6 +119,21 @@ export interface NodeMeter {
   position?: number;
 }
 
+export type AudioRtState = "pending" | "active" | "failed" | "unsupported";
+export type AudioRtThread = "none" | "clock" | "device" | "fake" | "input";
+
+export interface AudioRtStatus {
+  state: AudioRtState;
+  thread: AudioRtThread;
+  policy_ok: boolean;
+  priority?: number | null;
+  policy_error?: string | null;
+  affinity_configured: boolean;
+  affinity_ok: boolean;
+  affinity_error?: string | null;
+  cpus?: string | null;
+}
+
 export interface Status {
   t: "status";
   dsp_load: number;
@@ -131,6 +146,10 @@ export interface Status {
   node_loads?: Record<string, number>;
   /** 各入出力ノードの計測値 */
   node_meters?: Record<string, NodeMeter>;
+  /** 音声出力スレッドのリアルタイム優先度・コア固定の状態 */
+  audio_rt?: AudioRtStatus;
+  /** 音声入力（録音）スレッドのリアルタイム優先度・コア固定の状態 */
+  audio_input_rt?: AudioRtStatus;
 }
 
 export interface CableSpec {
