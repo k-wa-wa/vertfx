@@ -27,7 +27,7 @@ vertfx devices                                                     # オーデ�
 | :-- | :-- |
 | `dsp/` | 全モデルで共通の Faust ライブラリ（`common.lib`）と、`scripts/gen_networks.py` が生成する状態空間（`dsp/gen/`） |
 | `resources/gear/` | 機材ごとのディレクトリ（`gear.toml`・`model.md`・`*.cir`・`schematic.tsx`・`face.css`・`*.dsp`）。ルートの `build.rs` が `gear.toml` からカタログを生成し、`crates/vertfx-dsp/build.rs` が `*.dsp` を `faust -lang rust` で Rust に変換する |
-| `crates/vertfx-dsp/` | 信号処理の専用クレート（`core/` 共通定数・オーバーサンプリング・IR 畳み込み・Faust 取り込み、`solver/` DK 法・真空管、`circuits/` 各回路モデル、`nam.rs`・`spring.rs`） |
+| `crates/vertfx-dsp/` | 信号処理の専用クレート（`core/` 共通定数・オーバーサンプリング・IR 畳み込み・Faust 取り込み、`solver/` DK 法、`circuits/` 各回路モデル、`nam.rs`・`spring.rs`） |
 | `src/assets/` | WAV 音源・キャビ IR・NAM モデルの読み込み |
 | `src/nodes/` | 配線に置ける部品（`NodeDsp`）・`ParamSpec`・製品カタログ・製品ごとのつなぎ |
 | `src/realtime/` | 音声スレッドで回す部分（ヒープ確保禁止: `rig.rs`、`Meters`、`MAX_BLOCK`） |

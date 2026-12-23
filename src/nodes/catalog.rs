@@ -5,7 +5,6 @@ use std::sync::Arc;
 use serde::Serialize;
 use vertfx_dsp::circuits::bd2::Bd2;
 use vertfx_dsp::circuits::bigmuff::{BigMuff, BigMuffKnobs, BigMuffMods, PART_COUNT};
-use vertfx_dsp::circuits::deluxe::{Deluxe, DeluxeKnobs};
 use vertfx_dsp::circuits::dm2::{Dm2, Dm2Knobs};
 use vertfx_dsp::circuits::dumbloid::{Dumbloid, DumbloidKnobs};
 use vertfx_dsp::circuits::janray::{JanRay, JanRayKnobs};
@@ -24,18 +23,17 @@ use vertfx_dsp::nam::NamModel;
 use vertfx_dsp::spring::{Spring, SpringKnobs};
 
 use super::impls::{
-    Bd2Node, BigMuffNode, DelayNode, DeluxeNode, Dm2Node, DumbloidNode, IrNode, JanRayNode,
-    MonicaNode, NamNode, OctaviaNode, ReverbNode, SpringNode, StellaNode, Ts808Node, XoticNode,
-    ZendriveNode,
+    Bd2Node, BigMuffNode, DelayNode, Dm2Node, DumbloidNode, IrNode, JanRayNode, MonicaNode,
+    NamNode, OctaviaNode, ReverbNode, SpringNode, StellaNode, Ts808Node, XoticNode, ZendriveNode,
 };
 use super::params::{
-    ACBOOSTER_PARAMS, BBPREAMP_PARAMS, BD2_PARAMS, BIGMUFF_PARAMS, DELAY_PARAMS, DELUXE_PARAMS,
-    DM2_PARAMS, DUMBLOID_PARAMS, INPUT_PARAMS, JANRAY_PARAMS, MONICA_PARAMS, NAM_PARAMS,
-    OCTAVIA_PARAMS, OUTPUT_PARAMS, RCBOOSTER_PARAMS, REVERB_PARAMS, SPRING_PARAMS, STELLA_PARAMS,
-    SWITCHER_PARAMS, TS808_PARAMS, ZENDRIVE_PARAMS, bigmuff_unit_scale,
+    ACBOOSTER_PARAMS, BBPREAMP_PARAMS, BD2_PARAMS, BIGMUFF_PARAMS, DELAY_PARAMS, DM2_PARAMS,
+    DUMBLOID_PARAMS, INPUT_PARAMS, JANRAY_PARAMS, MONICA_PARAMS, NAM_PARAMS, OCTAVIA_PARAMS,
+    OUTPUT_PARAMS, RCBOOSTER_PARAMS, REVERB_PARAMS, SPRING_PARAMS, STELLA_PARAMS, SWITCHER_PARAMS,
+    TS808_PARAMS, ZENDRIVE_PARAMS, bigmuff_unit_scale,
 };
 use super::presets::{Preset, presets_of};
-use super::{AMP_PREROLL_SEC, NodeDsp, ParamSpec};
+use super::{NodeDsp, ParamSpec};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Product {
@@ -192,7 +190,6 @@ impl Resources {
             "input" => INPUT_PARAMS,
             "output" => OUTPUT_PARAMS,
             "bd2" => BD2_PARAMS,
-            "deluxe" => DELUXE_PARAMS,
             "ts808" => TS808_PARAMS,
             "janray" => JANRAY_PARAMS,
             "acbooster" => ACBOOSTER_PARAMS,
@@ -228,18 +225,6 @@ impl Resources {
             "bd2" => Box::new(Bd2Node {
                 bd2: Bd2::new(max_block),
             }),
-            "deluxe" => {
-                let fs = BASE_RATE as f64;
-                let mut amp = Box::new(Deluxe::new(fs, max_block));
-                let knobs = DeluxeKnobs {
-                    volume: DELUXE_PARAMS[0].default,
-                    treble: DELUXE_PARAMS[1].default,
-                    bass: DELUXE_PARAMS[2].default,
-                };
-                amp.set_knobs(knobs);
-                amp.preroll(AMP_PREROLL_SEC, fs);
-                Box::new(DeluxeNode { amp, knobs })
-            }
             "ts808" => {
                 let mut ts = Box::new(Ts808::new(BASE_RATE as f64, max_block));
                 let knobs = Ts808Knobs {

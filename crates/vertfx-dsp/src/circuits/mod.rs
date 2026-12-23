@@ -2,7 +2,6 @@
 
 pub mod bd2;
 pub mod bigmuff;
-pub mod deluxe;
 pub mod dm2;
 pub mod dumbloid;
 pub mod janray;

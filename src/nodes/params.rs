@@ -69,12 +69,6 @@ pub const NAM_PARAMS: &[ParamSpec] = &[
     db("output_db", "OUTPUT", -24.0, 24.0),
 ];
 
-pub const DELUXE_PARAMS: &[ParamSpec] = &[
-    dial("volume", "VOLUME", 0.4),
-    dial("treble", "TREBLE", 0.6),
-    dial("bass", "BASS", 0.4),
-];
-
 /// TS808 のつまみ。並びは Ts808Node::set_param の番号と合わせる
 pub const TS808_PARAMS: &[ParamSpec] = &[
     dial("drive", "OVERDRIVE", 0.5),

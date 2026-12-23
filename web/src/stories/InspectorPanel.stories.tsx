@@ -95,11 +95,11 @@ export const Bd2Bypassed: Story = {
   },
 };
 
-export const DeluxeAmp: Story = {
-  name: "アンプ（Deluxe Reverb）",
+export const NamAmp: Story = {
+  name: "アンプ（NAM・Demo Amp）",
   args: {
-    node: makeNode("amp1", "deluxe", 0, 0, {
-      params: { volume: 0.48, treble: 0.65, bass: 0.4 },
+    node: makeNode("amp1", "nam:Demo Amp", 0, 0, {
+      params: { input_db: 2, output_db: -1.5 },
     }),
   },
 };

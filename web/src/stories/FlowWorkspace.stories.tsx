@@ -367,7 +367,7 @@ export const AmpPowerLamp: Story = {
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    const lamp = await canvas.findByRole("button", { name: /^Deluxe Reverb.* ON\/OFF$/ });
+    const lamp = await canvas.findByRole("button", { name: /^Demo Amp.* ON\/OFF$/ });
     await userEvent.click(canvasElement.querySelector(".is-amp .pedal-node-title")!);
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
     await userEvent.click(lamp);

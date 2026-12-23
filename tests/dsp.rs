@@ -202,7 +202,7 @@ fn fixture_nam(name: &str) -> vertfx_dsp::nam::NamModel {
     vertfx::assets::nam::load_nam(std::path::Path::new(&path), MAX_BLOCK).unwrap()
 }
 
-/// NAM を選ぶと音が変わり、OFF・NAM・回路モデルの切り替えで音が跳ねない
+/// NAM を選ぶと音が変わり、OFF・NAM の切り替えで音が跳ねない
 #[test]
 fn amp_type_switches_smoothly() {
     let nams = [fixture_nam("wavenet_a1_standard"), fixture_nam("lstm")];
@@ -216,8 +216,8 @@ fn amp_type_switches_smoothly() {
     let mut y = vec![0f32; x.len()];
     let block = 256;
     let amp = params::find("amp_type").unwrap();
-    // 0.4 秒ごとに OFF → NAM 1 → NAM 2 → 回路モデル → NAM 1
-    let plan = [0.0, 1.0, 2.0, 3.0, 1.0];
+    // 0.4 秒ごとに OFF → NAM 1 → NAM 2 → OFF → NAM 1
+    let plan = [0.0, 1.0, 2.0, 0.0, 1.0];
     for (k, (xi, yi)) in x.chunks(block).zip(y.chunks_mut(block)).enumerate() {
         let t = k * block;
         params.set(amp, plan[(t / 19200).min(plan.len() - 1)]);
@@ -359,5 +359,55 @@ fn cab_type_selects_matching_ir_and_rejects_out_of_range() {
         })
     );
     params.set(params::find("cab").unwrap(), 0.0);
+    assert_eq!(chain.apply_params(&params), Ok(()));
+}
+
+/// 範囲外の `amp_type` は黙って OFF や別アンプに読み替えずエラーにする
+#[test]
+fn amp_type_rejects_out_of_range() {
+    let amp = params::find("amp_type").unwrap();
+    let cab = params::find("cab").unwrap();
+
+    // NAM が無いときは 0 だけ通る
+    let params = SharedParams::new();
+    params.set(cab, 0.0);
+    let mut chain = Chain::new(MAX_BLOCK, &[], &[]);
+    assert_eq!(chain.apply_params(&params), Ok(()));
+    params.set(amp, 1.0);
+    assert_eq!(
+        chain.apply_params(&params),
+        Err(ChainError::AmpTypeOutOfRange { index: 1, count: 0 })
+    );
+    params.set(amp, 40.0);
+    assert_eq!(
+        chain.apply_params(&params),
+        Err(ChainError::AmpTypeOutOfRange {
+            index: 40,
+            count: 0
+        })
+    );
+
+    // NAM が 2 本あるときは 0..=2 が通り、3 以上はエラーになる
+    let nams = [fixture_nam("wavenet_a1_standard"), fixture_nam("lstm")];
+    let params = SharedParams::new();
+    params.set(cab, 0.0);
+    let mut chain = Chain::new(MAX_BLOCK, &[], &nams);
+    for v in [0.0, 1.0, 2.0] {
+        params.set(amp, v);
+        assert_eq!(chain.apply_params(&params), Ok(()));
+    }
+    params.set(amp, 3.0);
+    assert_eq!(
+        chain.apply_params(&params),
+        Err(ChainError::AmpTypeOutOfRange { index: 3, count: 2 })
+    );
+    // エラー時に他パラメータが部分反映されない
+    let bypass = params::find("bypass").unwrap();
+    params.set(bypass, 1.0);
+    assert_eq!(
+        chain.apply_params(&params),
+        Err(ChainError::AmpTypeOutOfRange { index: 3, count: 2 })
+    );
+    params.set(amp, 0.0);
     assert_eq!(chain.apply_params(&params), Ok(()));
 }

@@ -1577,49 +1577,6 @@
       "subtitle": "Electro-Harmonix V3 · 部品を交換できる回路モデル"
     },
     {
-      "dk_solver": true,
-      "genre": "amp",
-      "id": "deluxe",
-      "name": "Deluxe Reverb（実験的）",
-      "params": [
-        {
-          "advanced": false,
-          "default": 0.4,
-          "display": "dial",
-          "id": "volume",
-          "label": "VOLUME",
-          "max": 1.0,
-          "min": 0.0,
-          "scale": "linear",
-          "unit": ""
-        },
-        {
-          "advanced": false,
-          "default": 0.6,
-          "display": "dial",
-          "id": "treble",
-          "label": "TREBLE",
-          "max": 1.0,
-          "min": 0.0,
-          "scale": "linear",
-          "unit": ""
-        },
-        {
-          "advanced": false,
-          "default": 0.4,
-          "display": "dial",
-          "id": "bass",
-          "label": "BASS",
-          "max": 1.0,
-          "min": 0.0,
-          "scale": "linear",
-          "unit": ""
-        }
-      ],
-      "presets": [],
-      "subtitle": "AB763 Normal ch · 真空管回路モデル"
-    },
-    {
       "genre": "cab",
       "id": "ir:01-greenback-sm57-a",
       "name": "01-greenback-sm57-a",

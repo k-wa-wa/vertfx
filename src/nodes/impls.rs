@@ -2,7 +2,6 @@
 
 use vertfx_dsp::circuits::bd2::{Bd2, Bd2Param};
 use vertfx_dsp::circuits::bigmuff::{BigMuff, BigMuffKnobs, BigMuffMods, PART_COUNT};
-use vertfx_dsp::circuits::deluxe::{Deluxe, DeluxeKnobs};
 use vertfx_dsp::circuits::dm2::{Dm2, Dm2Knobs};
 use vertfx_dsp::circuits::dumbloid::{Dumbloid, DumbloidKnobs};
 use vertfx_dsp::circuits::janray::{JanRay, JanRayKnobs};
@@ -19,7 +18,7 @@ use vertfx_dsp::core::faust::reverb::Reverb;
 use vertfx_dsp::nam::NamModel;
 use vertfx_dsp::spring::{Spring, SpringKnobs};
 
-use super::{AMP_VOLTS_PER_FS, NodeDsp};
+use super::NodeDsp;
 
 fn db_to_lin(db: f64) -> f64 {
     10f64.powf(db / 20.0)
@@ -78,34 +77,6 @@ impl NodeDsp for NamNode {
         for (a, b) in output.iter_mut().zip(&self.y[..n]) {
             *a = *b as f64 * g;
         }
-    }
-}
-
-pub(crate) struct DeluxeNode {
-    pub(crate) amp: Box<Deluxe>,
-    pub(crate) knobs: DeluxeKnobs,
-}
-
-impl NodeDsp for DeluxeNode {
-    fn set_param(&mut self, idx: usize, v: f64) {
-        match idx {
-            0 => self.knobs.volume = v,
-            1 => self.knobs.treble = v,
-            2 => self.knobs.bass = v,
-            _ => return,
-        }
-        self.amp.set_knobs(self.knobs);
-    }
-
-    fn process(&mut self, input: &[f64], output: &mut [f64]) {
-        self.amp.process(input, output);
-        for v in output.iter_mut() {
-            *v /= AMP_VOLTS_PER_FS;
-        }
-    }
-
-    fn failures(&self) -> u64 {
-        self.amp.newton_failures()
     }
 }
 

@@ -1,6 +1,6 @@
 //! 配線で置けるエフェクトの部品（ノード）と、その製品の一覧（カタログ）。
 //!
-//! 製品は `kind` の文字列で指す: `bd2`・`nam:<モデル名>`・`deluxe`・`ir:<IR 名>`。
+//! 製品は `kind` の文字列で指す: `bd2`・`nam:<モデル名>`・`ir:<IR 名>`。
 //! 入力（`input`）と出力（`output`）もカタログに載せるが、音の処理はエンジン（`crate::realtime`）が受け持つ。
 //! 信号は f64 のモノラルで、単位はボルト（1V = デジタルのフルスケール 1.0）とする。
 
@@ -14,11 +14,6 @@ pub use params::*;
 pub use presets::{GENRES, Genre, Preset};
 
 use serde::Serialize;
-
-/// 回路モデルのアンプのスピーカー端子の電圧を、デジタルに戻すときの換算（このボルトがフルスケール 1.0）
-pub const AMP_VOLTS_PER_FS: f64 = 100.0;
-/// 回路モデルのアンプを作ったとき、動作点を落ち着かせる時間
-pub const AMP_PREROLL_SEC: f64 = 0.3;
 
 /// 音声スレッドで動く部品。どのメソッドもヒープを確保しない
 pub trait NodeDsp: Send {

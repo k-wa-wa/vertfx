@@ -63,7 +63,7 @@ sec_b_raw ─22.5─ sec_b ─[1N34A D3 (Rs=6.5)]─┴─ rect_out ─VOLUME 50
 | つまみ | ポット | カーブ | 既定値 | 配置 |
 | :-- | :-- | :-- | :-- | :-- |
 | BOOST | 1kΩ | B（リニア。つまみ最大で抵抗最小＝利得最大） | 0.5 | 左 |
-| VOLUME | 500kΩ | A（`deluxe::audio_taper`） | 0.5 | 右 |
+| VOLUME | 500kΩ | A（`taper::audio_taper`） | 0.5 | 右 |
 
 - 既定は `BOOST 0.5・VOLUME 0.5`。典型的なギター信号（`0.06 Vrms, 440Hz`）を入力したときの出力音量差は `+1.4 dB` であり、他のペダル（BD-2・TS808・Jan Ray 等）と並べて極端な音量差が出ない。
 
