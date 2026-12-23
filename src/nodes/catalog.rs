@@ -28,12 +28,20 @@ use super::impls::{
 };
 use super::params::{
     ACBOOSTER_PARAMS, BBPREAMP_PARAMS, BD2_PARAMS, BIGMUFF_PARAMS, DELAY_PARAMS, DM2_PARAMS,
-    DUMBLOID_PARAMS, INPUT_PARAMS, JANRAY_PARAMS, MONICA_PARAMS, NAM_PARAMS, OCTAVIA_PARAMS,
-    OUTPUT_PARAMS, RCBOOSTER_PARAMS, REVERB_PARAMS, SPRING_PARAMS, STELLA_PARAMS, SWITCHER_PARAMS,
-    TS808_PARAMS, ZENDRIVE_PARAMS, bigmuff_unit_scale,
+    DUMBLOID_PARAMS, INPUT_PARAMS, JANRAY_PARAMS, MONICA_PARAMS, NAM_CHANNEL_PARAMS, NAM_PARAMS,
+    OCTAVIA_PARAMS, OUTPUT_PARAMS, RCBOOSTER_PARAMS, REVERB_PARAMS, SPRING_PARAMS, STELLA_PARAMS,
+    SWITCHER_PARAMS, TS808_PARAMS, ZENDRIVE_PARAMS, bigmuff_unit_scale,
 };
 use super::presets::{Preset, presets_of};
 use super::{NodeDsp, ParamSpec};
+
+fn nam_params(m: &NamModel) -> &'static [ParamSpec] {
+    if m.has_clean_channel() {
+        NAM_CHANNEL_PARAMS
+    } else {
+        NAM_PARAMS
+    }
+}
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Product {
@@ -119,7 +127,7 @@ impl Resources {
                         subtitle: meta
                             .subtitle
                             .replace("{architecture}", &m.info.architecture),
-                        params: NAM_PARAMS,
+                        params: nam_params(m),
                         presets: vec![],
                         face_title: meta.face_title,
                         knob_order: meta.knob_order,
@@ -208,8 +216,7 @@ impl Resources {
             "switcher" => SWITCHER_PARAMS,
             k => {
                 if let Some(name) = k.strip_prefix("nam:") {
-                    self.nams.iter().find(|m| m.name == name)?;
-                    NAM_PARAMS
+                    nam_params(self.nams.iter().find(|m| m.name == name)?)
                 } else {
                     let name = k.strip_prefix("ir:")?;
                     self.irs.iter().find(|ir| ir.name == name)?;
@@ -380,13 +387,7 @@ impl Resources {
             k => {
                 if let Some(name) = k.strip_prefix("nam:") {
                     let m = self.nams.iter().find(|m| m.name == name)?;
-                    Box::new(NamNode {
-                        model: m.clone(),
-                        in_gain: 1.0,
-                        out_gain: 1.0,
-                        x: vec![0.0; max_block],
-                        y: vec![0.0; max_block],
-                    })
+                    Box::new(NamNode::new(m.clone(), max_block))
                 } else {
                     let name = k.strip_prefix("ir:")?;
                     let ir = self.irs.iter().find(|ir| ir.name == name)?;

@@ -12,6 +12,11 @@ use vertfx_dsp::core::BASE_RATE;
 use vertfx_dsp::core::convolver::Ir;
 use vertfx_dsp::nam::{DEFAULT_SAMPLE_RATE, NamModel};
 
+/// 同梱モデルのクリーンチャンネルで使う、入力の補正（モデル名・dB）。
+/// 歪むモデルを、小さい入力で使ってクリーンにする（resources/nams/README.md）
+const BUNDLED_CLEAN_TRIM_DB: &[(&str, f64)] =
+    &[("fender-deluxe-reverb", -42.0), ("marshall-jcm800", -54.0)];
+
 /// IR を読み込む。ディレクトリが無ければ警告して空を返す
 pub fn load_irs(dir: &Path) -> Result<Vec<Ir>> {
     if !dir.is_dir() {
@@ -111,7 +116,12 @@ pub fn load_bundled_nams(dir: &Path, max_block: usize) -> Result<Vec<NamModel>> 
         check_sample_rate(&path, &m)
             .with_context(|| format!("同梱用の NAM を使えない: {}", path.display()))?;
         log_nam(&m, "同梱");
-        models.push(m);
+        models.push(
+            match BUNDLED_CLEAN_TRIM_DB.iter().find(|(n, _)| *n == m.name) {
+                Some(&(_, db)) => m.with_clean_channel(db, max_block),
+                None => m,
+            },
+        );
     }
     Ok(models)
 }

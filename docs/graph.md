@@ -91,7 +91,8 @@ ParamSpec:
 { "id": "gain", "label": "GAIN", "unit": "", "min": 0, "max": 1, "default": 0.5,
   "scale": "linear" | "log",
   "display": "dial" | "db" | "value" | "switch",   // dial: 0〜10 の目盛りで見せる / db: ±dB / value: 値と単位 / switch: ON(1)・OFF(0)
-  "advanced": false }                   // true は「改造」など、普段は畳んでおく項目
+  "advanced": false,                    // true は「改造」など、普段は畳んでおく項目
+  "ends": ["CLEAN", "LEAD"] }           // switch の 0 と 1 の名前。2 つから選ぶ切り替えだけに付く（無ければ label の ON / OFF）
 ```
 
 Graph:

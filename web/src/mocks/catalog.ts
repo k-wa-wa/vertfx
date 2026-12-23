@@ -32,6 +32,18 @@ export const DEMO_FENDER_NAM_PRODUCT: Product = {
       display: "db",
       advanced: false,
     },
+    {
+      id: "channel",
+      label: "CHANNEL",
+      unit: "",
+      min: 0,
+      max: 1,
+      default: 1,
+      scale: "linear",
+      display: "switch",
+      advanced: false,
+      ends: ["CLEAN", "LEAD"],
+    },
   ],
   presets: [],
 };
@@ -41,7 +53,7 @@ export const DEMO_NAM_PRODUCT: Product = {
   genre: "amp",
   name: "Demo Amp",
   subtitle: "NAM（WaveNet）",
-  params: DEMO_FENDER_NAM_PRODUCT.params,
+  params: DEMO_FENDER_NAM_PRODUCT.params.filter((p) => p.id !== "channel"),
   presets: [],
 };
 

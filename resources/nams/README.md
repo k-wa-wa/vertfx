@@ -10,8 +10,18 @@
 
 | ファイル名 | 元のファイル名 | 機材 | つまみの設定 | キャビの有無 | SHA256 |
 | :-- | :-- | :-- | :-- | :-- | :-- |
-| `marshall-jcm800.nam` | `library/models/jcm.nam` | Marshall JCM800 | 不明 | 不明 | `3b2f7abf8963f73bf9518b942707fffc5fdea8b54f1091b1c92e12419a7a10bf` |
-| `fender-deluxe-reverb.nam` | `library/models/deluxe-a2.nam` | Fender Deluxe Reverb | 不明 | 不明 | `0ed18bf86d79a132c3d8682d96261dd7f78b7d8613412d3d623e9949c98bd8da` |
+| `marshall-jcm800.nam` | `library/models/jcm.nam` | Marshall JCM800 | 不明 | 無しと判断 | `3b2f7abf8963f73bf9518b942707fffc5fdea8b54f1091b1c92e12419a7a10bf` |
+| `fender-deluxe-reverb.nam` | `library/models/deluxe-a2.nam` | Fender Deluxe Reverb | 不明 | 無しと判断 | `0ed18bf86d79a132c3d8682d96261dd7f78b7d8613412d3d623e9949c98bd8da` |
+
+キャビの有無は出典に書かれていない。小さい正弦波で測ると、5kHz から 10kHz で 2〜5dB しか落ちない（キャビ込みの録音では 25〜30dB 落ちる）ため、無しと判断した。
+後ろにキャビネット（IR）をつないで使う。
+
+### クリーンチャンネル
+
+同梱の 2 本は、1 つの箱の CHANNEL で CLEAN と LEAD を切り替えられる。LEAD は元のモデルそのままである。
+CLEAN は、同じモデルに入力を下げて渡す（`src/assets/mod.rs` の `BUNDLED_CLEAN_TRIM_DB`。Fender は -42dB、Marshall は -54dB）。
+再配布できるライセンス（MIT など）のクリーンなモデルが見つからなかったため、ギターの音量を絞るのと同じ考え方で作った。実機のクリーンな設定を録ったものではない。
+VoLum（MIT）の Marshall JVM210H も同じ方法で試したが、4kHz より上が強すぎたため使わない。
 
 ## 追加のモデル
 

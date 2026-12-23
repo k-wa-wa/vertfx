@@ -16,6 +16,8 @@ export interface ParamSpec {
   scale: Scale;
   display: DisplayMode;
   advanced: boolean;
+  /** switch の 0 と 1 の名前。無ければ label の ON / OFF として見せる */
+  ends?: [string, string];
 }
 
 export interface Preset {

@@ -50,6 +50,17 @@ pub struct NamModel {
     prewarm: usize,
     /// 試験信号で測った、出力の大きさを入力（アンプ OFF）にそろえる倍率
     norm_gain: f64,
+    /// クリーンチャンネル（付けたモデルだけ）
+    clean: Option<CleanChannel>,
+}
+
+/// 同じモデルを小さい入力で使い、歪みを減らしたチャンネル
+#[derive(Copy, Clone)]
+struct CleanChannel {
+    /// モデルへ渡す前の入力に掛ける倍率
+    in_gain: f64,
+    /// その大きさで測り直した、音量をそろえる倍率
+    norm_gain: f64,
 }
 
 #[derive(Clone)]
@@ -103,13 +114,38 @@ impl NamModel {
             net,
             prewarm,
             norm_gain: 1.0,
+            clean: None,
         };
         m.prewarm(max_block);
         m.net.compact();
         m.pristine = Box::new(m.net.clone());
-        m.norm_gain = m.measure_norm_gain(max_block);
+        m.norm_gain = m.measure_norm_gain(1.0, max_block);
         m.reset();
         Ok(m)
+    }
+
+    /// クリーンチャンネルを付ける。trim_db はモデルへ渡す入力の補正（負の値で歪みを減らす）
+    pub fn with_clean_channel(mut self, trim_db: f64, max_block: usize) -> Self {
+        let in_gain = 10f64.powf(trim_db / 20.0);
+        self.reset();
+        let norm_gain = self.measure_norm_gain(in_gain, max_block);
+        self.reset();
+        self.clean = Some(CleanChannel { in_gain, norm_gain });
+        self
+    }
+
+    pub fn has_clean_channel(&self) -> bool {
+        self.clean.is_some()
+    }
+
+    /// 入力（ボルト）に掛ける倍率と、出力に掛ける倍率。
+    /// クリーンチャンネルの無いモデルでは、clean を無視する
+    pub fn channel_gains(&self, clean: bool) -> (f64, f64) {
+        let g = 1.0 / self.volts_per_fs();
+        match self.clean {
+            Some(c) if clean => (g * c.in_gain, c.norm_gain),
+            _ => (g, self.norm_gain),
+        }
     }
 
     /// 無音を流して内部の状態を落ち着かせる（公式の Reset と同じ。ヒープを確保しない）
@@ -140,11 +176,12 @@ impl NamModel {
     }
 
     /// 試験信号（probe_signal）を通し、出力の RMS が入力の RMS（ボルト）と同じになる倍率を求める。
+    /// in_gain はモデルへ渡す前に掛ける倍率。
     /// 状態は変わるので、呼んだ後に reset する
-    fn measure_norm_gain(&mut self, max_block: usize) -> f64 {
+    fn measure_norm_gain(&mut self, in_gain: f64, max_block: usize) -> f64 {
         let fs = self.info.sample_rate.unwrap_or(DEFAULT_SAMPLE_RATE);
         let volts = probe_signal(fs);
-        let g = 1.0 / self.volts_per_fs();
+        let g = in_gain / self.volts_per_fs();
         let x: Vec<f32> = volts.iter().map(|v| (v * g) as f32).collect();
         let mut y = vec![0f32; x.len()];
         for (xi, yi) in x

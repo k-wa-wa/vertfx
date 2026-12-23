@@ -1,4 +1,4 @@
-import { Alert, Button, Chip, IconButton, SelectField } from "@nuage/ui";
+import { Alert, Button, Chip, IconButton, Segmented, SelectField } from "@nuage/ui";
 import { Power, Trash2, X } from "lucide-react";
 import { useMemo } from "react";
 import type { DeviceInfo, GraphNode, ParamSpec, Product, ServerState, Status } from "./api";
@@ -447,6 +447,18 @@ export function InspectorPanel({
                   <section className="inspector-section switch-grid">
                     {switchParams.map((p) => {
                       const on = valOf(p) >= 0.5;
+                      if (p.ends) {
+                        return (
+                          <Segmented
+                            key={p.id}
+                            className="switch-ends"
+                            label={p.label}
+                            options={p.ends.map((label, i) => ({ value: String(i), label }))}
+                            value={on ? "1" : "0"}
+                            onChange={(v) => onChangeParam(node.id, p.id, Number(v))}
+                          />
+                        );
+                      }
                       return (
                         <button
                           key={p.id}

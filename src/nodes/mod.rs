@@ -70,6 +70,9 @@ pub struct ParamSpec {
     pub display: Display,
     /// 普段は畳んでおく項目（改造など）
     pub advanced: bool,
+    /// Switch の 0 と 1 の名前（チャンネル切り替えなど）。無ければ label の ON / OFF として見せる
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ends: Option<[&'static str; 2]>,
 }
 
 impl ParamSpec {
@@ -101,6 +104,7 @@ pub(crate) const fn spec(
         scale,
         display,
         advanced,
+        ends: None,
     }
 }
 
@@ -126,6 +130,19 @@ pub(crate) const fn switch(id: &'static str, label: &'static str) -> ParamSpec {
         Display::Switch,
         false,
     )
+}
+
+/// 2 つから選ぶ切り替え。ends は 0 と 1 の名前
+pub(crate) const fn choice(
+    id: &'static str,
+    label: &'static str,
+    ends: [&'static str; 2],
+    default: f64,
+) -> ParamSpec {
+    let mut s = switch(id, label);
+    s.ends = Some(ends);
+    s.default = default;
+    s
 }
 
 pub(crate) const fn db(id: &'static str, label: &'static str, min: f64, max: f64) -> ParamSpec {

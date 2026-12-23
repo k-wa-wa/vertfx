@@ -74,7 +74,11 @@ fn render_does_not_allocate() {
         load_nam(std::path::Path::new(&path), MAX_BLOCK).unwrap()
     };
     let res = Arc::new(Resources {
-        nams: vec![nam("wavenet_a1_standard"), nam("A2"), nam("lstm")],
+        nams: vec![
+            nam("wavenet_a1_standard"),
+            nam("A2").with_clean_channel(-40.0, MAX_BLOCK),
+            nam("lstm"),
+        ],
         irs: vec![ir("x", 0), ir("y", 5)],
     });
     let samples = Arc::new(vec![
@@ -167,6 +171,8 @@ fn render_does_not_allocate() {
         g.set_param(&bd2, "tone_cap_nf", 18.0 + i as f64 * 0.2)
             .unwrap();
         g.set_param(&amp, "input_db", (i % 5) as f64).unwrap();
+        g.set_param(&amp_a2, "channel", ((i / 9) % 2) as f64)
+            .unwrap();
         g.set_param(out, "master_db", -((i % 6) as f64)).unwrap();
         g.set_bypass(&bd2, (i / 50) % 2 == 1).unwrap();
         g.set_param(&delay, "time", 100.0 + i as f64).unwrap();

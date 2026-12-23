@@ -423,6 +423,7 @@ function PedalBox({
   const switchParams = isPedal
     ? (product?.params ?? []).filter((p) => !p.advanced && p.display === "switch")
     : [];
+  const ampChannel = isAmp ? product?.params.find((p) => p.ends) : undefined;
   const knobTicks: KnobTicks =
     product?.knob_ticks ?? (ampSkin === "fender" ? "numbers" : "none");
 
@@ -646,6 +647,18 @@ function PedalBox({
                     ticks={knobTicks}
                   />
                 ))}
+                {ampChannel?.ends && (
+                  <div className="amp-channel">
+                    {ampChannel.ends.map((label, i) => {
+                      const on = (node.params[ampChannel.id] ?? ampChannel.default) >= 0.5;
+                      return (
+                        <span key={label} className={on === (i === 1) ? "active" : ""}>
+                          {label}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
             <div className="amp-grille" aria-hidden="true">
