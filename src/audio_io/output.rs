@@ -27,7 +27,7 @@ use super::input::{self, CaptureStream};
 use crate::control::NO_INTERFACE;
 use crate::control::engine::{Engine, Shared};
 use crate::realtime::rig::{Capture, MAX_CHANNELS};
-use crate::realtime::{MAX_BLOCK, MAX_BUFFER_SIZE};
+use crate::realtime::{MAX_BLOCK, MAX_BUFFER_SIZE, RtThreadKind, apply_audio_thread_rt};
 
 enum Running {
     Clock {
@@ -386,10 +386,15 @@ where
 {
     // コールバックの中で確保しないよう、先に取っておく（長いコールバックは分けて回す）
     let mut buf = vec![0f32; MAX_BLOCK * 8 * channels];
+    let mut rt_initialized = false;
     let err_fn = move |e: cpal::Error| super::report_stream_error(&e, "出力", epoch, &fail_tx);
     Ok(device.build_output_stream(
         config,
         move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+            if !rt_initialized {
+                rt_initialized = true;
+                apply_audio_thread_rt(&shared.rt_config, &shared.audio_rt, RtThreadKind::Device);
+            }
             let t0 = Instant::now();
             let frames = data.len() / channels;
             let step = buf.len() / channels;

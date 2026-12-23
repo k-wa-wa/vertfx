@@ -147,6 +147,17 @@ Graph:
   "amp_failures": 0,          // 回路モデルのアンプの未収束（直近 100ms）
   "input_underruns": 0,       // インターフェースの入力が足りなかったサンプル数（直近 100ms）
   "clients": 1,               // 聴いている端末の数
+  "audio_rt": {               // 音声スレッドのリアルタイム優先度・コア固定の状態
+    "state": "active",        // "pending" | "active" | "failed" | "unsupported"
+    "thread": "device",       // "none" | "clock" | "device" | "fake"
+    "policy_ok": true,
+    "priority": 70,           // SCHED_FIFO 適用成功時の優先度（未適用・失敗時は null）
+    "policy_error": null,     // 優先度変更に失敗した理由
+    "affinity_configured": true,
+    "affinity_ok": true,
+    "affinity_error": null,   // コア固定に失敗した理由
+    "cpus": "2"               // 指定した cpulist（未設定なら null）
+  },
   "node_loads": { "n3": 0.07 },   // 各ノードの処理時間の比（直近 100ms の最大）。計算していないノードは載らない
   "node_meters": {
     "n1": { "peak_db": -12.0, "position": 3.2 },  // WAV の入力

@@ -16,6 +16,7 @@ use super::buffer::DEFAULT_BUFFER_SIZE;
 use super::devices::{DEVICE_PREFIX, DeviceInfo, RawDevice, merge};
 use crate::control::engine::{Engine, Shared};
 use crate::realtime::rig::Capture;
+use crate::realtime::{RtThreadKind, apply_audio_thread_rt};
 
 const ENV: &str = "VERTFX_AUDIO_FAKE";
 
@@ -121,6 +122,7 @@ fn run(
     let period = Duration::from_secs_f64(frames as f64 / f64::from(BASE_RATE));
     let mut deadline = Instant::now();
     let mut t = 0usize;
+    apply_audio_thread_rt(&shared.rt_config, &shared.audio_rt, RtThreadKind::Fake);
     loop {
         if let Some(p) = prod.as_mut() {
             for _ in 0..frames {

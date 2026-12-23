@@ -150,10 +150,12 @@ Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数�
   - OTA 更新による再起動時は `vertfx ota-apply` が `/run/vertfx-system/updating` を置いてから `systemctl reboot` を呼び、`plymouth-reboot.service` がこれを見て `--updates` モード（「更新中…」）へ切り替える。通常の再起動では「再起動中…」、電源断では「終了中…」を表示する。
 - **tty2 の QR（`vertfx-tty.service`）**: `tty1` をキオスクに譲り、`vertfx-tty` は `tty2` に移している。キーボードで `Ctrl+Alt+F2` を押すと Wi-Fi 設定用の QR と状態を確認でき、`Ctrl+Alt+F1` でキオスクへ戻れる。
 
-### コア分け（4 コア、`nix/realtime.nix`・`nix/raspi5.nix`）
+### コア分け（4 コア、`nix/realtime.nix`）
 
-- **音声処理（コア 2・3）**: `vertfx.service` を専用の `vertfx.slice`（`AllowedCPUs=2-3`）に入れ、音声処理用の 2 コアを確保する。
-- **その他と割り込み（コア 0・1）**: `system.slice`・`user.slice`・`init.scope`（キオスクを含む）には `AllowedCPUs=0-1` を設定し、カーネル引数 `irqaffinity=0-1`（既存の `threadirqs` と併用）で割り込みもコア 0・1 に寄せる。
+- **音声スレッド（コア 2）**: `vertfx.service` に `VERTFX_AUDIO_CPUS=2` を設定し、音声描画スレッド（cpal の出力コールバック、インターフェース未接続時は `audio-clock`）が初回に `libc` で自分を `SCHED_FIFO`・優先度 70（`threadirqs` の 50 より上、`LimitRTPRIO=95` より下）へ上げ、コア 2 へ固定する。`cpal` の `realtime` 機能は Linux では `audio_thread_priority` に `with_dbus` が入らず何もしないスタブになるため外しており、rtkit に頼らず直接システムコールを呼ぶ。
+- **その他と割り込み（コア 0・1）**: `vertfx.service` に `VERTFX_OTHER_CPUS=0-1` を設定し、`vertfx serve` が他スレッド作成前にプロセス全体をコア 0・1 へ固定する（tokio・WebSocket・制御・`audio-dist`・デバイス保持スレッドが継承する）。`system.slice`・`user.slice`・`init.scope`（キオスクを含む）にも `AllowedCPUs=0-1` を設定し、カーネル引数 `irqaffinity=0-1`（`threadirqs` と併用）で割り込みもコア 0・1 に寄せる。
+- **補助用（コア 3）**: 将来の音声並列化（補助スレッド）用に空けておく。今回は何も載せないため、`vertfx.slice` の `AllowedCPUs` は `0-2` としている。
+- **tick・RCU の隔離**: Pi 5 のカーネル（`linux_rpi-bcm2712-6.18.65-stable_20261127`）が `CONFIG_NO_HZ_FULL=y` と `CONFIG_RCU_NOCB_CPU=y` に対応していることを確認済みのため、カーネル引数に `nohz_full=2-3`・`rcu_nocbs=2-3` を足してタイマーの tick と RCU のコールバックをコア 2・3 から外す。
 
 ### メモリ（8GB、`nix/realtime.nix`・`nix/kiosk.nix`）
 
@@ -162,24 +164,36 @@ Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数�
 
 ### 確かめ方
 
-設定画面の「開発者設定」で「SSH を許可」を ON にしたあと SSH で入り、サービス状態と cgroup の設定値を確かめる。
+設定画面の「開発者設定」で「SSH を許可」を ON にしたあと SSH で入り、サービス状態・スレッドの優先度とコア固定・cgroup の設定値を確かめる。
 
 ```sh
 # キオスク・音声処理・QR 表示の状態
 systemctl status cage-tty1 vertfx vertfx-tty
 
-# コア割り当ての実効値（vertfx.slice は 2-3、他は 0-1）
+# vertfx の全スレッドのスケジューリング種別・優先度・実行コア
+# （audio-clock または出力コールバックが FF / 70 / コア 2、ほかは TS / 0・1 であること）
+ps -eLo tid,cls,rtprio,psr,comm -p $(systemctl show -p MainPID --value vertfx.service)
+
+# スレッドごとの許可コア（音声スレッドのみ 2、ほかは 0-1 であること）
+pid=$(systemctl show -p MainPID --value vertfx.service)
+for t in /proc/$pid/task/*; do
+  echo "$(basename "$t") $(cat "$t/comm") $(awk '/^Cpus_allowed_list:/ {print $2}' "$t/status")"
+done
+
+# コア割り当ての実効値（vertfx.slice は 0-2、他は 0-1）
 cat /sys/fs/cgroup/vertfx.slice/cpuset.cpus.effective
 cat /sys/fs/cgroup/system.slice/cpuset.cpus.effective
 cat /sys/fs/cgroup/user.slice/cpuset.cpus.effective
 cat /sys/fs/cgroup/init.scope/cpuset.cpus.effective
-grep Cpus_allowed_list /proc/$(systemctl show -p MainPID --value vertfx.service)/status
 
-# カーネル引数（threadirqs と irqaffinity=0-1 が入っていること）
+# カーネル引数（threadirqs・irqaffinity=0-1・nohz_full=2-3・rcu_nocbs=2-3 が入っていること）
 cat /proc/cmdline
+
+# 音声スレッドの RT 設定結果のログ
+journalctl -u vertfx | grep '音声スレッド'
 ```
 
-画面やブラウザ上で「開発者設定」の「計測表示」を ON にすると（URL の `?debug` でも有効）、上部バーの `DSP %`・`計算エラー`・`入力の途切れ` からキオスク表示中・操作中の負荷の余裕を確かめられる。
+画面やブラウザ上で「開発者設定」の「計測表示」を ON にすると（URL の `?debug` でも有効）、上部バーの `DSP %`・`RT FIFO 70`（失敗時は `RT 無効`）・`計算エラー`・`入力の途切れ` からリアルタイム設定とキオスク表示中・操作中の負荷の余裕を確かめられる。
 
 ## 9. 端末からの OS 更新と開発者設定
 

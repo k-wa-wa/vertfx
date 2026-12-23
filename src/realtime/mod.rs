@@ -1,8 +1,13 @@
 //! 音声スレッドで回す部分（ヒープ確保・ロック・I/O 禁止）。
 
 pub mod rig;
+pub mod sched;
 
 pub use rig::*;
+pub use sched::{
+    AUDIO_RT_PRIORITY, AudioRtConfig, AudioRtSnapshot, AudioRtStatus, CpuSet, RtState,
+    RtThreadKind, apply_audio_thread_rt, apply_process_affinity,
+};
 
 use std::sync::atomic::AtomicU64;
 

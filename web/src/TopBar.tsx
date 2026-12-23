@@ -52,6 +52,24 @@ export function TopBar({
 
   const dspPct = status ? Math.round(status.dsp_load * 100) : 0;
   const limiting = limiterMin !== undefined && limiterMin < -0.1;
+  const rt = status?.audio_rt;
+  const rtTone: "neutral" | "warn" = rt?.state === "failed" ? "warn" : "neutral";
+  const rtLabel = !rt
+    ? t("topBar.metrics.rtUnknownText")
+    : rt.state === "active"
+      ? t("topBar.metrics.rtActiveText", { priority: String(rt.priority ?? 70) })
+      : rt.state === "failed"
+        ? t("topBar.metrics.rtFailedText")
+        : rt.state === "unsupported"
+          ? t("topBar.metrics.rtUnsupportedText")
+          : t("topBar.metrics.rtPendingText");
+  const rtReason = rt
+    ? [rt.policy_error, rt.affinity_error].filter((s): s is string => Boolean(s)).join(" / ")
+    : "";
+  const rtTitle =
+    rt?.state === "failed" && rtReason
+      ? t("topBar.metrics.rtFailedTitle", { reason: rtReason })
+      : undefined;
 
   // 計測値はヘッダーの下の別の行に出す（値の長さでヘッダーが 2 行に折り返さないように）
   return (
@@ -93,6 +111,11 @@ export function TopBar({
           <Chip tone={dspPct >= 80 ? "warn" : "neutral"} className="debug-chip">
             {t("topBar.metrics.dspText", { pct: String(dspPct) })}
           </Chip>
+          <span title={rtTitle}>
+            <Chip tone={rtTone} className="debug-chip">
+              {rtLabel}
+            </Chip>
+          </span>
           {showAmpFailures && (
             <Chip tone={ampFailures > 0 ? "warn" : "neutral"} className="debug-chip">
               {t("topBar.metrics.ampFailuresText", { count: String(ampFailures) })}

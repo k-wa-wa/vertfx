@@ -49,6 +49,28 @@ export const DebugWarn: Story = {
   },
 };
 
+export const DebugRtFailed: Story = {
+  name: "計測バーあり（RT 優先度無効）",
+  args: {
+    debug: true,
+    state: makeServerState({ interface: "usb-audio", devices: MOCK_DEVICES }),
+    status: {
+      ...STATUS_NORMAL,
+      audio_rt: {
+        state: "failed",
+        thread: "device",
+        policy_ok: false,
+        priority: null,
+        policy_error: "Operation not permitted (os error 1)",
+        affinity_configured: true,
+        affinity_ok: false,
+        affinity_error: "Invalid argument (os error 22)",
+        cpus: "2",
+      },
+    },
+  },
+};
+
 export const RollbackDot: Story = {
   name: "ロールバック通知ドットあり",
   args: {

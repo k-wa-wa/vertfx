@@ -567,12 +567,12 @@ pkgs.testers.runNixOSTest {
     tty_path = pi.succeed("systemctl show -p TTYPath --value vertfx-tty.service").strip()
     assert tty_path == "/dev/tty2", f"expected /dev/tty2, got {tty_path}"
 
-    # vertfx が vertfx.slice にいて cpuset が 2-3、それ以外が 0-1 であることを確かめる
+    # vertfx が vertfx.slice にいて cpuset が 0-2、それ以外が 0-1 であることを確かめる
     vertfx_slice = pi.succeed("systemctl show -p Slice --value vertfx.service").strip()
     assert vertfx_slice == "vertfx.slice", f"expected vertfx.slice, got {vertfx_slice}"
 
     vertfx_cpus = pi.succeed("cat /sys/fs/cgroup/vertfx.slice/cpuset.cpus.effective").strip()
-    assert vertfx_cpus == "2-3", f"expected vertfx.slice cpuset 2-3, got {vertfx_cpus}"
+    assert vertfx_cpus == "0-2", f"expected vertfx.slice cpuset 0-2, got {vertfx_cpus}"
 
     system_cpus = pi.succeed("cat /sys/fs/cgroup/system.slice/cpuset.cpus.effective").strip()
     assert system_cpus == "0-1", f"expected system.slice cpuset 0-1, got {system_cpus}"
@@ -583,9 +583,63 @@ pkgs.testers.runNixOSTest {
     init_cpus = pi.succeed("cat /sys/fs/cgroup/init.scope/cpuset.cpus.effective").strip()
     assert init_cpus == "0-1", f"expected init.scope cpuset 0-1, got {init_cpus}"
 
-    vertfx_pid = pi.succeed("systemctl show -p MainPID --value vertfx.service").strip()
-    vertfx_allowed = pi.succeed(f"awk '/^Cpus_allowed_list:/ {{print $2}}' /proc/{vertfx_pid}/status").strip()
-    assert vertfx_allowed == "2-3", f"expected vertfx Cpus_allowed_list 2-3, got {vertfx_allowed}"
+    # リアルタイム用カーネル引数が入ることを確かめる
+    for param in ("threadirqs", "irqaffinity=0-1", "nohz_full=2-3", "rcu_nocbs=2-3"):
+        assert param in kernel_cmdline, f"missing {param} in /proc/cmdline: {kernel_cmdline}"
+
+    # 音声スレッド（audio-clock）が SCHED_FIFO・優先度 70・コア 2 固定で、
+    # ほかのスレッドがコア 0-1 に寄っていることを確かめる
+    rt_check = textwrap.dedent("""
+        import pathlib, subprocess, time
+
+        pid = subprocess.check_output(
+            ["systemctl", "show", "-p", "MainPID", "--value", "vertfx.service"], text=True
+        ).strip()
+        assert pid and pid != "0", f"invalid vertfx MainPID: {pid!r}"
+
+        def read_allowed(tid: str) -> str:
+            for line in pathlib.Path(f"/proc/{pid}/task/{tid}/status").read_text().splitlines():
+                if line.startswith("Cpus_allowed_list:"):
+                    return line.split()[1]
+            raise AssertionError(f"Cpus_allowed_list missing for tid={tid}")
+
+        last_err = None
+        for _ in range(30):
+            ps_out = subprocess.check_output(
+                ["ps", "-eLo", "tid,cls,rtprio,psr,comm", "-p", pid, "--no-headers"], text=True
+            )
+            audio_threads = []
+            other_threads = []
+            for line in ps_out.splitlines():
+                parts = line.split(None, 4)
+                if len(parts) < 5:
+                    continue
+                tid, cls, rtprio, psr, comm = parts
+                allowed = read_allowed(tid)
+                entry = (tid, cls, rtprio, psr, comm, allowed)
+                if comm == "audio-clock":
+                    audio_threads.append(entry)
+                else:
+                    other_threads.append(entry)
+            try:
+                assert audio_threads, f"audio-clock thread not found:\\n{ps_out}"
+                for tid, cls, rtprio, psr, comm, allowed in audio_threads:
+                    assert cls == "FF", f"audio-clock is not SCHED_FIFO: {cls} (tid={tid}, rtprio={rtprio})"
+                    assert rtprio == "70", f"audio-clock rtprio != 70: {rtprio} (tid={tid})"
+                    assert allowed == "2", f"audio-clock Cpus_allowed_list != 2: {allowed} (tid={tid}, psr={psr})"
+                for tid, cls, rtprio, psr, comm, allowed in other_threads:
+                    assert allowed == "0-1", f"non-audio thread {comm} (tid={tid}) allowed={allowed}, expected 0-1"
+                    assert cls != "FF", f"non-audio thread {comm} (tid={tid}) unexpectedly SCHED_FIFO"
+                last_err = None
+                break
+            except AssertionError as e:
+                last_err = e
+                time.sleep(0.2)
+
+        if last_err is not None:
+            raise last_err
+    """).strip()
+    pi.succeed(f"python3 - <<'VERTFX_RT_PY'\n{rt_check}\nVERTFX_RT_PY")
 
     chromium_pid = pi.succeed("pgrep -u kiosk -x chromium | head -n1").strip()
     chromium_allowed = pi.succeed(f"awk '/^Cpus_allowed_list:/ {{print $2}}' /proc/{chromium_pid}/status").strip()
