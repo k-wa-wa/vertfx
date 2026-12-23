@@ -129,17 +129,17 @@ Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数�
 
 ## 8. 画面（キオスク）・tty2 の QR・コア分け・メモリ設定
 
-音声処理と画面描画が互いに邪魔しないよう、次の分離を入れている（`nix/kiosk.nix`・`nix/raspi5.nix`）。
+音声処理と画面描画が互いに邪魔しないよう、次の分離を入れている（`nix/plymouth.nix`・`nix/kiosk.nix`・`nix/realtime.nix`・`nix/raspi5.nix`）。
 
 ### 画面（キオスク）・起動スプラッシュ・tty2 の QR
 
-- **電源投入〜Plymouth（`nix/raspi5.nix`・`nix/kiosk.nix`）**:
+- **電源投入〜Plymouth（`nix/raspi5.nix`・`nix/plymouth.nix`）**:
   - `config.txt` の `disable_splash=1` で Pi ファームウェアの虹色スプラッシュを抑止し、`quiet`・`boot.consoleLogLevel = 0`・`udev.log_level=3`・`systemd.show_status=false`・`vt.global_cursor_default=0`・`plymouth.ignore-serial-consoles` によりカーネル・initrd・systemd の文字や点滅カーソルを画面に出さない。
   - initrd（Pi 5 と Freenove 4.3 インチ DSI 向けに `rp1`・`drm-rp1-dsi`・`tc358762`・`panel-raspberrypi-touchscreen` 等の KMS/DSI モジュールを含める。`vc4` 等は `nixos-raspberrypi` 側で同梱される）から `vertfx` Plymouth テーマを起動し、黒背景（`#000000`）に `web/icons/icon.svg` 由来のロゴと「起動中…」を表示する。ロゴ・テキスト PNG はビルド時に `Noto Sans CJK JP` で生成しておくため、initrd に巨大な CJK フォントを含めずに済む。
   - `plymouth-quit.service` で `plymouth quit --retain-splash` を実行し、`cage-tty1.service` が DRM 画面を引き継ぐまで最後のロゴ画面を保持する。
 - **キオスク（`cage-tty1.service`）と起動画面ページ**:
   - Wayland コンポジタ `cage` の上で Chromium（`--kiosk --app=file:///etc/vertfx-kiosk/index.html --ozone-platform=wayland --force-dark-mode`）を専用の一般ユーザー `kiosk` として動かす（デスクトップ環境は入れない）。落ちた場合は systemd（`Restart = "always"`）で再起動する。`--kiosk` に加えて `--app=` でアプリ窓として開くことで、実機での出力構成変化などにより万が一全画面が外れた場合でもタブ列・アドレスバー・⋮ メニューが出ないようにしている。
-  - Chromium は最初にローカルの起動画面ページ（`file:///etc/vertfx-kiosk/index.html`、黒背景・ロゴ・「起動中…」）を開く。このページが `http://localhost:8787/` の応答を待ってから内部の `<iframe>` で `http://localhost:8787/?kiosk=1` を読み込み、UI が WebSocket 接続と初期状態の受信を終えて `postMessage` で通知した時点でスプラッシュを外す。これにより白い画面のチラつきや接続失敗画面を防いでいる。
+  - Chromium は最初にローカルの起動画面ページ（`file:///etc/vertfx-kiosk/index.html`、原本は `nix/kiosk/index.html`、黒背景・ロゴ・「起動中…」）を開く。このページが `http://localhost:8787/` の応答を待ってから内部の `<iframe>` で `http://localhost:8787/?kiosk=1` を読み込み、UI が WebSocket 接続と初期状態の受信を終えて `postMessage` で通知した時点でスプラッシュを外す。これにより白い画面のチラつきや接続失敗画面を防いでいる。
   - 起動画面ページでは `window.innerWidth` / `innerHeight`・`outerWidth` / `outerHeight` と `screen` の一致、および `display-mode: fullscreen` を監視しており、全画面が外れて食い違いが生じたときだけ `[vertfx-kiosk] 全画面が外れている可能性を検出 ...`（および復帰時のログ）を出力する。Chromium は `--enable-logging=stderr --log-level=0` で起動しており、`cage-tty1.service` は `PAMName=cage` によりログインセッションスコープ内で動くため、これらのログは `journalctl -t cage`（`journalctl -t cage | grep vertfx-kiosk`）から確認できる（サービス単位の起動・停止は `journalctl -u cage-tty1`）。
   - 使用中に `vertfx` が停止・再起動した場合は、UI 側の既存の WebSocket 再接続（`web/src/api.ts`）に任せたまま、`App.tsx` からの切断通知を受けて起動画面ページが「再接続中…」を前面に出し、再接続と状態同期が終わったら元の UI へ戻す。万が一 `iframe` の読み込み自体が失敗した場合も Chromium のエラーページを見せず、`vertfx` の応答を待って再読み込みする。
   - 本体のタッチ画面にマウスカーソルを出さないよう、1×1 透明の Xcursor テーマを `empty` に加えて `default` という名前でも `XCURSOR_PATH` に配置している。`cage`（wlroots）は `XCURSOR_THEME` を参照せず `default` のみを探すため `default` テーマが `cage` 側で読まれ、Chromium 側は `XCURSOR_THEME=empty` およびキオスク `iframe` 内（`?kiosk=1`）の `cursor: none` で非表示にしている（PC・iPad ブラウザでの表示には影響しない）。また `services.cage` の `PAMName=cage`（`pam_env.so`）が systemd 側の `XCURSOR_PATH` を上書きするため、`cage` ラッパー側で先頭に透明テーマのディレクトリを補っている。
@@ -150,12 +150,12 @@ Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数�
   - OTA 更新による再起動時は `vertfx ota-apply` が `/run/vertfx-system/updating` を置いてから `systemctl reboot` を呼び、`plymouth-reboot.service` がこれを見て `--updates` モード（「更新中…」）へ切り替える。通常の再起動では「再起動中…」、電源断では「終了中…」を表示する。
 - **tty2 の QR（`vertfx-tty.service`）**: `tty1` をキオスクに譲り、`vertfx-tty` は `tty2` に移している。キーボードで `Ctrl+Alt+F2` を押すと Wi-Fi 設定用の QR と状態を確認でき、`Ctrl+Alt+F1` でキオスクへ戻れる。
 
-### コア分け（4 コア）
+### コア分け（4 コア、`nix/realtime.nix`）
 
 - **音声処理（コア 2・3）**: `vertfx.service` を専用の `vertfx.slice`（`AllowedCPUs=2-3`）に入れ、音声処理用の 2 コアを確保する。
 - **その他と割り込み（コア 0・1）**: `system.slice`・`user.slice`・`init.scope`（キオスクを含む）には `AllowedCPUs=0-1` を設定し、カーネル引数 `irqaffinity=0-1`（既存の `threadirqs` と併用）で割り込みもコア 0・1 に寄せる。
 
-### メモリ（8GB）
+### メモリ（8GB、`nix/realtime.nix`・`nix/kiosk.nix`）
 
 - **キオスク（`cage-tty1.service`）**: `MemoryHigh=1536M`・`MemoryMax=2G` で上限を設け、`OOMScoreAdjust=500` を付けてメモリ逼迫時に先に終了するようにしている。
 - **音声処理（`vertfx.service`）**: `MemoryMin=512M`（`vertfx.slice` にも同じ下限を設定）と `OOMScoreAdjust=-500` で保護し、既存のリアルタイム優先度・メモリロック上限（`LimitRTPRIO=95`・`LimitMEMLOCK=infinity`）を維持している。
@@ -257,7 +257,7 @@ Pi 5 の `kernelboot` / `kernel` ブートローダーには起動時の世代�
 
 ## 10. イメージ軽量化（外したものと理由）
 
-SD イメージのサイズと OTA 更新時の閉包サイズを抑えるため、`nix/raspi5.nix`・`nix/kiosk.nix`・`nix/wifi.nix` で以下を外している。なお、端末からの OTA 更新に必要な `nix` 本体・`substituter`・署名検証用公開鍵・`switch-to-configuration` はすべて残している。
+SD イメージのサイズと OTA 更新時の閉包サイズを抑えるため、`nix/raspi5.nix`・`nix/plymouth.nix`・`nix/kiosk.nix`・`nix/wifi.nix` で以下を外している。なお、端末からの OTA 更新に必要な `nix` 本体・`substituter`・署名検証用公開鍵・`switch-to-configuration` はすべて残している。
 
 | 外したもの | 構成・設定 | 理由 |
 | :--- | :--- | :--- |

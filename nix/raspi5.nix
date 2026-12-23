@@ -62,7 +62,9 @@ in
 
   imports = [
     ./wifi.nix
+    ./plymouth.nix
     ./kiosk.nix
+    ./realtime.nix
     ./ota.nix
   ];
 
