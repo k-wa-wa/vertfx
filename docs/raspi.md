@@ -150,7 +150,7 @@ Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数�
   - OTA 更新による再起動時は `vertfx ota-apply` が `/run/vertfx-system/updating` を置いてから `systemctl reboot` を呼び、`plymouth-reboot.service` がこれを見て `--updates` モード（「更新中…」）へ切り替える。通常の再起動では「再起動中…」、電源断では「終了中…」を表示する。
 - **tty2 の QR（`vertfx-tty.service`）**: `tty1` をキオスクに譲り、`vertfx-tty` は `tty2` に移している。キーボードで `Ctrl+Alt+F2` を押すと Wi-Fi 設定用の QR と状態を確認でき、`Ctrl+Alt+F1` でキオスクへ戻れる。
 
-### コア分け（4 コア、`nix/realtime.nix`）
+### コア分け（4 コア、`nix/realtime.nix`・`nix/raspi5.nix`）
 
 - **音声処理（コア 2・3）**: `vertfx.service` を専用の `vertfx.slice`（`AllowedCPUs=2-3`）に入れ、音声処理用の 2 コアを確保する。
 - **その他と割り込み（コア 0・1）**: `system.slice`・`user.slice`・`init.scope`（キオスクを含む）には `AllowedCPUs=0-1` を設定し、カーネル引数 `irqaffinity=0-1`（既存の `threadirqs` と併用）で割り込みもコア 0・1 に寄せる。
