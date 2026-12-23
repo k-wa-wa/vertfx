@@ -120,7 +120,7 @@ export interface NodeMeter {
 }
 
 export type AudioRtState = "pending" | "active" | "failed" | "unsupported";
-export type AudioRtThread = "none" | "clock" | "device" | "fake";
+export type AudioRtThread = "none" | "clock" | "device" | "fake" | "input";
 
 export interface AudioRtStatus {
   state: AudioRtState;
@@ -146,8 +146,10 @@ export interface Status {
   node_loads?: Record<string, number>;
   /** 各入出力ノードの計測値 */
   node_meters?: Record<string, NodeMeter>;
-  /** 音声スレッドのリアルタイム優先度・コア固定の状態 */
+  /** 音声出力スレッドのリアルタイム優先度・コア固定の状態 */
   audio_rt?: AudioRtStatus;
+  /** 音声入力（録音）スレッドのリアルタイム優先度・コア固定の状態 */
+  audio_input_rt?: AudioRtStatus;
 }
 
 export interface CableSpec {

@@ -16,8 +16,10 @@ pub struct Shared {
     pub meters: Meters,
     /// 音声スレッドのリアルタイム優先度・コア固定の設定
     pub rt_config: AudioRtConfig,
-    /// 音声スレッドのリアルタイム優先度・コア固定の適用結果
+    /// 音声出力スレッドのリアルタイム優先度・コア固定の適用結果
     pub audio_rt: AudioRtStatus,
+    /// 音声入力（録音）スレッドのリアルタイム優先度・コア固定の適用結果
+    pub audio_input_rt: AudioRtStatus,
 }
 
 impl Shared {
@@ -31,6 +33,7 @@ impl Shared {
             meters: Meters::default(),
             rt_config,
             audio_rt: AudioRtStatus::default(),
+            audio_input_rt: AudioRtStatus::default(),
         }
     }
 }

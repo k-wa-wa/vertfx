@@ -247,8 +247,13 @@ impl AudioManager {
         }
         // 入力を持つデバイスなら録音を先に始める
         let (capture, ch_in) = if input::input_channels(dev_id) > 0 {
-            let (stream, cap) =
-                input::start_capture(dev_id, buffer_size, epoch, self.fail_tx.clone())?;
+            let (stream, cap) = input::start_capture(
+                self.shared.clone(),
+                dev_id,
+                buffer_size,
+                epoch,
+                self.fail_tx.clone(),
+            )?;
             let ch = cap.channels;
             (Some((stream, cap)), ch)
         } else {

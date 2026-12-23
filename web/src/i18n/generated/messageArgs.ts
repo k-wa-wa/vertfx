@@ -146,10 +146,13 @@ export type MessageArgs = {
 	'topBar.metrics.ampFailuresText': { count: string }
 	'topBar.metrics.ariaLabel': {}
 	'topBar.metrics.dspText': { pct: string }
+	'topBar.metrics.inputRtText': { status: string }
 	'topBar.metrics.rtActiveText': { priority: string }
+	'topBar.metrics.rtAffinityFailedText': { priority: string }
 	'topBar.metrics.rtFailedText': {}
 	'topBar.metrics.rtFailedTitle': { reason: string }
 	'topBar.metrics.rtPendingText': {}
+	'topBar.metrics.rtPolicyFailedText': {}
 	'topBar.metrics.rtUnknownText': {}
 	'topBar.metrics.rtUnsupportedText': {}
 	'topBar.metrics.underrunsText': { count: string }

@@ -10,9 +10,13 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU64, Ordering};
 use anyhow::{Result, bail};
 use serde::Serialize;
 
-/// 音声スレッドの SCHED_FIFO 優先度。
+/// 音声出力スレッドの SCHED_FIFO 優先度。
 /// `threadirqs` の割り込みスレッド（50）より高く、`LimitRTPRIO=95` より低い値を選ぶ。
 pub const AUDIO_RT_PRIORITY: i32 = 70;
+
+/// 音声入力（録音）スレッドの SCHED_FIFO 優先度。
+/// 入力リングバッファの欠落は出力側が間に合っても無音になるため、出力より 1 だけ高くする。
+pub const AUDIO_INPUT_RT_PRIORITY: i32 = 71;
 
 /// cpulist として受け入れる CPU 番号の上限（Linux の `CPU_SETSIZE` の標準値）
 const MAX_CPUS: usize = 1024;
@@ -189,6 +193,7 @@ pub enum RtThreadKind {
     Clock = 1,
     Device = 2,
     Fake = 3,
+    Input = 4,
 }
 
 impl RtThreadKind {
@@ -197,6 +202,7 @@ impl RtThreadKind {
             1 => Self::Clock,
             2 => Self::Device,
             3 => Self::Fake,
+            4 => Self::Input,
             _ => Self::None,
         }
     }
@@ -207,6 +213,7 @@ impl RtThreadKind {
             Self::Clock => "clock",
             Self::Device => "device",
             Self::Fake => "fake",
+            Self::Input => "input",
         }
     }
 }
@@ -319,15 +326,27 @@ fn last_errno() -> i32 {
 /// 呼び出し中の音声スレッドを SCHED_FIFO・優先度 70 に上げ、指定があれば CPU コアに固定する。
 ///
 /// ヒープ確保・ロック・I/O を行わない。結果は `status` に記録し、ログ出力は制御スレッドに任せる。
-#[cfg(target_os = "linux")]
 pub fn apply_audio_thread_rt(config: &AudioRtConfig, status: &AudioRtStatus, thread: RtThreadKind) {
+    apply_audio_thread_rt_with_priority(config, status, thread, AUDIO_RT_PRIORITY);
+}
+
+/// 優先度を指定して、呼び出し中の音声スレッドを SCHED_FIFO に上げ、指定があれば CPU コアに固定する。
+///
+/// ヒープ確保・ロック・I/O を行わない。結果は `status` に記録し、ログ出力は制御スレッドに任せる。
+#[cfg(target_os = "linux")]
+pub fn apply_audio_thread_rt_with_priority(
+    config: &AudioRtConfig,
+    status: &AudioRtStatus,
+    thread: RtThreadKind,
+    target_priority: i32,
+) {
     let param = libc::sched_param {
-        sched_priority: AUDIO_RT_PRIORITY,
+        sched_priority: target_priority,
     };
     // SAFETY: tid 0 は呼び出しスレッド自身を指し、`param` は有効な `sched_param` である。
     let policy_ret = unsafe { libc::sched_setscheduler(0, libc::SCHED_FIFO, &param) };
     let (policy_ok, policy_errno, priority) = if policy_ret == 0 {
-        (true, 0, AUDIO_RT_PRIORITY)
+        (true, 0, target_priority)
     } else {
         (false, last_errno(), 0)
     };
@@ -364,7 +383,12 @@ pub fn apply_audio_thread_rt(config: &AudioRtConfig, status: &AudioRtStatus, thr
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn apply_audio_thread_rt(config: &AudioRtConfig, status: &AudioRtStatus, thread: RtThreadKind) {
+pub fn apply_audio_thread_rt_with_priority(
+    config: &AudioRtConfig,
+    status: &AudioRtStatus,
+    thread: RtThreadKind,
+    _target_priority: i32,
+) {
     status.record(
         RtState::Unsupported,
         thread,
@@ -435,5 +459,31 @@ mod tests {
         assert!(snap.affinity_ok);
         assert_eq!(snap.affinity_error, None);
         assert_eq!(snap.cpus.as_deref(), Some("2"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn apply_records_affinity_error_for_nonexistent_cpu() {
+        let cfg = AudioRtConfig::new(Some(CpuSet::parse("1023").unwrap()), None).unwrap();
+        let st = AudioRtStatus::default();
+        std::thread::spawn(move || {
+            apply_audio_thread_rt(&cfg, &st, RtThreadKind::Device);
+            st
+        })
+        .join()
+        .map(|st| {
+            assert_eq!(st.generation(), 1);
+            let snap = st.snapshot(Some("1023"));
+            assert_eq!(snap.state, RtState::Failed);
+            assert_eq!(snap.thread, RtThreadKind::Device);
+            assert!(snap.affinity_configured);
+            assert!(!snap.affinity_ok);
+            assert!(snap.affinity_error.is_some());
+            assert_eq!(snap.cpus.as_deref(), Some("1023"));
+            if !snap.policy_ok {
+                assert!(snap.policy_error.is_some());
+            }
+        })
+        .unwrap();
     }
 }

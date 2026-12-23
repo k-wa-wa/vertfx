@@ -162,6 +162,17 @@ export const STATUS_NORMAL: Status = {
     affinity_error: null,
     cpus: "2",
   },
+  audio_input_rt: {
+    state: "active",
+    thread: "input",
+    policy_ok: true,
+    priority: 71,
+    policy_error: null,
+    affinity_configured: true,
+    affinity_ok: true,
+    affinity_error: null,
+    cpus: "2",
+  },
   node_loads: {
     ts1: 0.08,
     amp1: 0.16,

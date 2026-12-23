@@ -152,7 +152,7 @@ Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数�
 
 ### コア分け（4 コア、`nix/realtime.nix`）
 
-- **音声スレッド（コア 2）**: `vertfx.service` に `VERTFX_AUDIO_CPUS=2` を設定し、音声描画スレッド（cpal の出力コールバック、インターフェース未接続時は `audio-clock`）が初回に `libc` で自分を `SCHED_FIFO`・優先度 70（`threadirqs` の 50 より上、`LimitRTPRIO=95` より下）へ上げ、コア 2 へ固定する。`cpal` の `realtime` 機能は Linux では `audio_thread_priority` に `with_dbus` が入らず何もしないスタブになるため外しており、rtkit に頼らず直接システムコールを呼ぶ。
+- **音声スレッド（コア 2）**: `vertfx.service` に `VERTFX_AUDIO_CPUS=2` を設定し、音声出力コールバック（cpal、インターフェース未接続時は `audio-clock`）が初回に `libc` で自分を `SCHED_FIFO`・優先度 70（`threadirqs` の 50 より上、`LimitRTPRIO=95` より下）へ上げ、コア 2 へ固定する。録音（入力）コールバックも同様にコア 2・優先度 71（入力リングバッファの欠落を防ぐため出力より 1 上）へ上げ、結果は出力と別に記録する。`cpal` の `realtime` 機能は Linux では `audio_thread_priority` に `with_dbus` が入らず何もしないスタブになるため外しており、rtkit に頼らず直接システムコールを呼ぶ。
 - **その他と割り込み（コア 0・1）**: `vertfx.service` に `VERTFX_OTHER_CPUS=0-1` を設定し、`vertfx serve` が他スレッド作成前にプロセス全体をコア 0・1 へ固定する（tokio・WebSocket・制御・`audio-dist`・デバイス保持スレッドが継承する）。`system.slice`・`user.slice`・`init.scope`（キオスクを含む）にも `AllowedCPUs=0-1` を設定し、カーネル引数 `irqaffinity=0-1`（`threadirqs` と併用）で割り込みもコア 0・1 に寄せる。
 - **補助用（コア 3）**: 将来の音声並列化（補助スレッド）用に空けておく。今回は何も載せないため、`vertfx.slice` の `AllowedCPUs` は `0-2` としている。
 - **tick・RCU の隔離**: Pi 5 のカーネル（`linux_rpi-bcm2712-6.18.65-stable_20261127`）が `CONFIG_NO_HZ_FULL=y` と `CONFIG_RCU_NOCB_CPU=y` に対応していることを確認済みのため、カーネル引数に `nohz_full=2-3`・`rcu_nocbs=2-3` を足してタイマーの tick と RCU のコールバックをコア 2・3 から外す。

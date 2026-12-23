@@ -641,6 +641,198 @@ pkgs.testers.runNixOSTest {
     """).strip()
     pi.succeed(f"python3 - <<'VERTFX_RT_PY'\n{rt_check}\nVERTFX_RT_PY")
 
+    # 擬似デバイス（VERTFX_AUDIO_FAKE=hxstomp）の経路と、バッファサイズ変更による開き直し後にも
+    # 新しい音声スレッド（audio-fake）が SCHED_FIFO・優先度 70・コア 2 に固定されることを確かめる
+    fake_rt_check = textwrap.dedent("""
+        import base64, json, os, pathlib, socket, struct, subprocess, time
+
+        subprocess.run(["rm", "-rf", "/tmp/vertfx-fake-test"], check=True)
+        subprocess.run(["mkdir", "-p", "/tmp/vertfx-fake-test/nams"], check=True)
+        subprocess.run(["chown", "-R", "vertfx:vertfx", "/tmp/vertfx-fake-test"], check=True)
+        subprocess.run(["systemctl", "stop", "vertfx-fake-test.service"], check=False)
+        subprocess.run(["systemctl", "reset-failed", "vertfx-fake-test.service"], check=False)
+
+        subprocess.run([
+            "systemd-run",
+            "--unit=vertfx-fake-test",
+            "-p", "Slice=vertfx.slice",
+            "-p", "User=vertfx",
+            "-p", "Group=vertfx",
+            "-p", "LimitRTPRIO=95",
+            "-p", "LimitMEMLOCK=infinity",
+            "-p", "WorkingDirectory=/tmp/vertfx-fake-test",
+            "--setenv=VERTFX_LISTEN=127.0.0.1:8788",
+            "--setenv=VERTFX_GRAPH=/tmp/vertfx-fake-test/graph.json",
+            "--setenv=VERTFX_NAMS=/tmp/vertfx-fake-test/nams",
+            "--setenv=VERTFX_SAMPLES=/run/current-system/sw/share/vertfx/samples",
+            "--setenv=VERTFX_IRS=/run/current-system/sw/share/vertfx/irs",
+            "--setenv=VERTFX_AUDIO_CPUS=2",
+            "--setenv=VERTFX_OTHER_CPUS=0-1",
+            "--setenv=VERTFX_AUDIO_FAKE=hxstomp",
+            "/run/current-system/sw/bin/vertfx",
+            "serve",
+        ], check=True)
+
+        def read_allowed(pid: str, tid: str) -> str:
+            for line in pathlib.Path(f"/proc/{pid}/task/{tid}/status").read_text().splitlines():
+                if line.startswith("Cpus_allowed_list:"):
+                    return line.split()[1]
+            raise AssertionError(f"Cpus_allowed_list missing for tid={tid}")
+
+        def verify_fake_thread(pid: str, prev_tid=None) -> str:
+            last_err = None
+            for _ in range(30):
+                ps_out = subprocess.check_output(
+                    ["ps", "-eLo", "tid,cls,rtprio,psr,comm", "-p", pid, "--no-headers"], text=True
+                )
+                audio_threads = []
+                other_threads = []
+                for line in ps_out.splitlines():
+                    parts = line.split(None, 4)
+                    if len(parts) < 5:
+                        continue
+                    tid, cls, rtprio, psr, comm = parts
+                    allowed = read_allowed(pid, tid)
+                    entry = (tid, cls, rtprio, psr, comm, allowed)
+                    if comm == "audio-fake":
+                        audio_threads.append(entry)
+                    else:
+                        other_threads.append(entry)
+                try:
+                    assert len(audio_threads) == 1, f"expected 1 audio-fake thread:\\n{ps_out}"
+                    tid, cls, rtprio, psr, comm, allowed = audio_threads[0]
+                    if prev_tid is not None:
+                        assert tid != prev_tid, f"audio-fake thread was not recreated after reopen: tid={tid}"
+                    assert cls == "FF", f"audio-fake is not SCHED_FIFO: {cls} (tid={tid}, rtprio={rtprio})"
+                    assert rtprio == "70", f"audio-fake rtprio != 70: {rtprio} (tid={tid})"
+                    assert allowed == "2", f"audio-fake Cpus_allowed_list != 2: {allowed} (tid={tid}, psr={psr})"
+                    for otid, ocls, _ortprio, _opsr, ocomm, oallowed in other_threads:
+                        assert oallowed == "0-1", f"non-audio thread {ocomm} (tid={otid}) allowed={oallowed}, expected 0-1"
+                        assert ocls != "FF", f"non-audio thread {ocomm} (tid={otid}) unexpectedly SCHED_FIFO"
+                    return tid
+                except AssertionError as e:
+                    last_err = e
+                    time.sleep(0.2)
+            raise last_err
+
+        sock = None
+        try:
+            # ポート 8788 の起動待ち
+            for _ in range(50):
+                try:
+                    sock = socket.create_connection(("127.0.0.1", 8788), timeout=2)
+                    break
+                except OSError:
+                    time.sleep(0.2)
+            assert sock is not None, "vertfx-fake-test did not open port 8788"
+
+            key = base64.b64encode(os.urandom(16)).decode()
+            req = (
+                "GET /ws HTTP/1.1\\r\\n"
+                "Host: 127.0.0.1:8788\\r\\n"
+                "Upgrade: websocket\\r\\n"
+                "Connection: Upgrade\\r\\n"
+                f"Sec-WebSocket-Key: {key}\\r\\n"
+                "Sec-WebSocket-Version: 13\\r\\n\\r\\n"
+            )
+            sock.sendall(req.encode())
+            buf = b""
+            while b"\\r\\n\\r\\n" not in buf:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise RuntimeError("EOF during fake ws handshake")
+                buf += chunk
+            head, buf = buf.split(b"\\r\\n\\r\\n", 1)
+            assert b"101" in head.split(b"\\r\\n", 1)[0], f"fake ws handshake failed: {head!r}"
+            buf_list = [buf]
+
+            def recv_exact(n: int) -> bytes:
+                while len(buf_list[0]) < n:
+                    c = sock.recv(4096)
+                    if not c:
+                        raise RuntimeError("EOF reading fake ws frame")
+                    buf_list[0] += c
+                out = buf_list[0][:n]
+                buf_list[0] = buf_list[0][n:]
+                return out
+
+            def recv_json():
+                while True:
+                    b1, b2 = recv_exact(2)
+                    opcode = b1 & 0x0F
+                    length = b2 & 0x7F
+                    if length == 126:
+                        length = struct.unpack("!H", recv_exact(2))[0]
+                    elif length == 127:
+                        length = struct.unpack("!Q", recv_exact(8))[0]
+                    if b2 & 0x80:
+                        mask = recv_exact(4)
+                        raw = bytes(x ^ mask[i % 4] for i, x in enumerate(recv_exact(length)))
+                    else:
+                        raw = recv_exact(length)
+                    if opcode == 0x9:
+                        continue
+                    if opcode == 0x1:
+                        return json.loads(raw.decode())
+
+            def send_json(obj):
+                payload = json.dumps(obj).encode()
+                mask = os.urandom(4)
+                header = bytearray([0x81])
+                n = len(payload)
+                if n < 126:
+                    header.append(0x80 | n)
+                elif n < 65536:
+                    header.append(0x80 | 126)
+                    header.extend(struct.pack("!H", n))
+                else:
+                    header.append(0x80 | 127)
+                    header.extend(struct.pack("!Q", n))
+                header.extend(mask)
+                masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+                sock.sendall(bytes(header) + masked)
+
+            def wait_msg(pred):
+                deadline = time.time() + 10
+                while time.time() < deadline:
+                    msg = recv_json()
+                    if msg.get("t") == "error":
+                        raise AssertionError(f"server error: {msg}")
+                    if pred(msg):
+                        return msg
+                raise AssertionError("timed out waiting for expected ws message")
+
+            init_state = wait_msg(lambda m: m.get("t") == "state")
+            existing_ids = {n["id"] for n in init_state["graph"]["nodes"]}
+            send_json({"t": "add_node", "kind": "input", "x": 100, "y": 100})
+            added_graph = wait_msg(lambda m: m.get("t") == "graph")
+            new_ids = [n["id"] for n in added_graph["graph"]["nodes"] if n["id"] not in existing_ids]
+            assert len(new_ids) == 1, f"expected 1 new node, got {new_ids}"
+            in_id = new_ids[0]
+
+            dev_id = "device:alsa:hw:CARD=Stomp,DEV=0"
+            send_json({"t": "node_port", "id": in_id, "port": f"ch:1@{dev_id}"})
+            wait_msg(lambda m: m.get("t") == "state" and m.get("interface") == dev_id)
+
+            fake_pid = subprocess.check_output(
+                ["systemctl", "show", "-p", "MainPID", "--value", "vertfx-fake-test.service"], text=True
+            ).strip()
+            assert fake_pid and fake_pid != "0", f"invalid fake MainPID: {fake_pid!r}"
+
+            tid1 = verify_fake_thread(fake_pid)
+
+            send_json({"t": "set_buffer_size", "size": 256})
+            wait_msg(lambda m: m.get("t") == "state" and m.get("buffer_size") == 256)
+
+            verify_fake_thread(fake_pid, prev_tid=tid1)
+        finally:
+            if sock is not None:
+                sock.close()
+            subprocess.run(["systemctl", "stop", "vertfx-fake-test.service"], check=False)
+            subprocess.run(["rm", "-rf", "/tmp/vertfx-fake-test"], check=False)
+    """).strip()
+    pi.succeed(f"python3 - <<'VERTFX_FAKE_RT_PY'\n{fake_rt_check}\nVERTFX_FAKE_RT_PY")
+
     chromium_pid = pi.succeed("pgrep -u kiosk -x chromium | head -n1").strip()
     chromium_allowed = pi.succeed(f"awk '/^Cpus_allowed_list:/ {{print $2}}' /proc/{chromium_pid}/status").strip()
     assert chromium_allowed == "0-1", f"expected chromium Cpus_allowed_list 0-1, got {chromium_allowed}"
