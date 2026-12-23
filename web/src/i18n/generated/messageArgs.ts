@@ -6,7 +6,6 @@ export type MessageArgs = {
 	'app.controls.addGearAriaLabel': {}
 	'app.controls.fitViewAriaLabel': {}
 	'app.controls.placementAriaLabel': {}
-	'app.live.spreadToast': {}
 	'app.loading.connectingText': {}
 	'app.loading.loadingText': {}
 	'app.tapConnect.cancelLabel': {}
@@ -84,7 +83,6 @@ export type MessageArgs = {
 	'inspector.powerAriaLabel': { title: string }
 	'inspector.scene.confirmLabel': {}
 	'inspector.scene.confirmText': { scene: string }
-	'inspector.scene.noteText': { scene: string }
 	'inspector.scene.spreadLabel': {}
 	'live.action.boostLabel': {}
 	'live.action.gearPowerText': { name: string }
@@ -164,10 +162,8 @@ export type MessageArgs = {
 	'sceneEditor.nameLabel': {}
 	'sceneEditor.title': {}
 	'sceneList.addLabel': {}
-	'sceneList.copyText': { name: string }
 	'sceneList.editAriaLabel': { name: string }
 	'sceneList.modalTitle': { name: string }
-	'sceneList.playingText': {}
 	'sceneList.title': {}
 	'seekBar.ariaLabel': {}
 	'seekBar.valueText': { seconds: string }
@@ -179,7 +175,6 @@ export type MessageArgs = {
 	'setlist.detail.addPatchLabel': {}
 	'setlist.detail.addPatchTitle': {}
 	'setlist.detail.dropAriaLabel': { name: string }
-	'setlist.detail.droppedToast': { name: string }
 	'setlist.detail.editNote': {}
 	'setlist.detail.emptyNote': {}
 	'setlist.detail.nameLabel': {}
@@ -192,8 +187,6 @@ export type MessageArgs = {
 	'setlist.editAriaLabel': { name: string }
 	'setlist.editLabel': {}
 	'setlist.emptyText': {}
-	'setlist.leaveNote': {}
-	'setlist.listNote': {}
 	'setlist.listTitle': {}
 	'setlist.newNameText': { number: string }
 	'setlist.newPatchNameText': { number: string }
@@ -209,7 +202,6 @@ export type MessageArgs = {
 	'setlist.patch.unusedText': {}
 	'setlist.patch.usedTitle': {}
 	'setlist.patchCountText': { count: string }
-	'setlist.playingText': {}
 	'setlist.title': {}
 	'settings.audio.bufferDefaultLabel': {}
 	'settings.audio.bufferPreset128Label': {}
@@ -266,10 +258,10 @@ export type MessageArgs = {
 	'topBar.metrics.ariaLabel': {}
 	'topBar.metrics.dspText': { pct: string }
 	'topBar.metrics.underrunsText': { count: string }
-	'topBar.patch.allText': {}
 	'topBar.patch.ariaLabel': {}
 	'topBar.patch.setlistText': { count: string; name: string; number: string }
 	'topBar.playingLabel': {}
+	'topBar.saveLabel': {}
 	'topBar.settings.rollbackDotAriaLabel': {}
 	'update.checkError.summaryText': {}
 	'update.currentVersion.title': {}

@@ -1,5 +1,5 @@
 import { Chip, IconButton } from "@nuage/ui";
-import { ChevronDown, Footprints, Settings } from "lucide-react";
+import { ChevronDown, Footprints, Save, Settings } from "lucide-react";
 import type { Graph, Live, ServerState, Status } from "./api";
 import { useT } from "./i18n/t";
 import { patchOf, setlistOf } from "./live";
@@ -21,6 +21,8 @@ interface Props {
   hasRollback?: boolean;
   onOpenSettings: () => void;
   onOpenLibrary: () => void;
+  /** 保存していない変更の扱い（保存・別のパッチとして保存・破棄）を開く */
+  onSave: () => void;
   onLock: (locked: boolean) => void;
   onToggleDemo: () => void;
 }
@@ -37,6 +39,7 @@ export function TopBar({
   hasRollback = false,
   onOpenSettings,
   onOpenLibrary,
+  onSave,
   onLock,
   onToggleDemo,
 }: Props) {
@@ -71,7 +74,6 @@ export function TopBar({
 
   const setlist = setlistOf(live);
 
-
   // 計測値はヘッダーの下の別の行に出す（値の長さでヘッダーが 2 行に折り返さないように）
   return (
     <>
@@ -96,19 +98,35 @@ export function TopBar({
               onClick={onOpenLibrary}
             >
               <span className="topbar-patch-text">
-                <span className="topbar-patch-where">
-                  {setlist
-                    ? t("topBar.patch.setlistText", {
-                        name: setlist.name,
-                        number: String(live.position.at + 1),
-                        count: String(setlist.patches.length),
-                      })
-                    : t("topBar.patch.allText")}
+                {/* セットリストの中にいるときだけ、どのセットリストの何曲目かを添える */}
+                {setlist && (
+                  <span className="topbar-patch-where">
+                    {t("topBar.patch.setlistText", {
+                      name: setlist.name,
+                      number: String(live.position.at + 1),
+                      count: String(setlist.patches.length),
+                    })}
+                  </span>
+                )}
+                <span className="topbar-patch-name">
+                  {patchOf(live)?.name}
                 </span>
-                <span className="topbar-patch-name">{patchOf(live)?.name}</span>
               </span>
               <ChevronDown size={16} aria-hidden="true" />
             </button>
+          )}
+          {/* 保存はパッチに対する操作なので、パッチ名の隣に置く。押せばすぐ保存する。
+              出し入れせずいつも置き、保存していない変更が無いあいだは押せなくする。
+              変更を捨てたいときは、保存せずに別のパッチへ移る */}
+          {!locked && (
+            <IconButton
+              className="topbar-save"
+              label={t("topBar.saveLabel")}
+              icon={<Save size={18} aria-hidden="true" />}
+              variant={live.draft ? "filled" : "ghost"}
+              disabled={!live.draft}
+              onClick={onSave}
+            />
           )}
         </div>
 

@@ -176,6 +176,10 @@ pub struct Library {
     /// 保存したときの位置。動いている間の正本は `store::Inner::nav` にある
     #[serde(default)]
     pub position: Position,
+    /// 今のパッチ（`position.patch`）の、まだ保存していない姿。`patches` には保存した姿を置く。
+    /// 動いている間は逆に、`patches` に下書きを置き、保存した姿を `store::Inner::saved` に持つ
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<Patch>,
 }
 
 /// パッチを替える前の位置（反対向きに戻るときに使う）
@@ -314,6 +318,7 @@ impl Library {
             }],
             setlists: vec![],
             switches: default_switches(),
+            draft: None,
         }
     }
 

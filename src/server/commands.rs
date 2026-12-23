@@ -17,6 +17,15 @@ fn send_graph(app: &App) {
 }
 
 pub(super) fn apply_command(app: &App, cmd: Command) -> Result<()> {
+    let r = apply(app, cmd);
+    // つまみなどで下書きが始まったら、保存の操作を出せるように知らせる
+    if app.shared.graph.take_draft_started() {
+        send_live(app);
+    }
+    r
+}
+
+fn apply(app: &App, cmd: Command) -> Result<()> {
     let sh = &app.shared;
     match cmd {
         Command::AddNode { kind, x, y, link } => {

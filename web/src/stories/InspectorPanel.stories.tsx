@@ -90,14 +90,13 @@ export const Bd2Modified: Story = {
 };
 
 export const Bd2InScene: Story = {
-  name: "シーンが複数あるパッチ（つまみと ON/OFF の変更は今のシーンだけ・設定を全シーンに反映）",
+  name: "シーンが複数あるパッチ（設定を全シーンに反映できる）",
   args: {
     ...Bd2Modified.args,
     sceneName: "サビ",
   },
   play: async ({ canvasElement }) => {
     const panel = within(canvasElement);
-    await expect(panel.getByText("つまみと ON/OFF の変更は「サビ」だけに保存されます。")).toBeVisible();
     await expect(panel.getByRole("button", { name: "設定を全シーンに反映" })).toBeVisible();
   },
 };

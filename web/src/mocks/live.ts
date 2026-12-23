@@ -1,4 +1,4 @@
-import type { Live, LiveOp, Setlist } from "../api";
+import type { Live, LiveOp, PatchInfo, Setlist } from "../api";
 
 let nextId = 100;
 const newId = (prefix: string) => `${prefix}${nextId++}`;
@@ -11,11 +11,61 @@ function move<T>(list: T[], from: number, to: number): T[] {
   return next;
 }
 
+/** 今のパッチの保存した姿（下書きがあるときだけ）。Live には載らないので、次の Live へ持ち越す */
+const savedOf = new WeakMap<Live, PatchInfo>();
+
+const replace = (live: Live, patch: PatchInfo): Live => ({
+  ...live,
+  patches: live.patches.map((p) => (p.id === patch.id ? patch : p)),
+});
+
 /**
  * Storybook で触ったときに画面が応えるよう、サーバーの操作（src/control/live.rs）を手元でまねる。
- * 位置の細かい決まり（パッチを戻すと元のシーン・長押しの取り消し）はまねない
+ * 位置の細かい決まり（パッチを戻すと元のシーン・長押しの取り消し）はまねない。
+ * 下書きは、シーンと割り当ての操作で始まり、保存か別のパッチへ移ると終わる（つまみは擬似サーバーを通らない）。
+ * 別のパッチへ移るときは保存した姿に戻す
  */
 export function applyLiveOp(live: Live, op: LiveOp): Live {
+  const here = live.patches.find((p) => p.id === live.position.patch);
+  // 下書きのまま渡された見本は、今の姿を保存した姿とみなす
+  const saved = live.draft ? (savedOf.get(live) ?? here) : undefined;
+  const keep = (next: Live, s: PatchInfo | undefined): Live => {
+    if (next.draft && s) savedOf.set(next, s);
+    return next;
+  };
+
+  if (op.op === "patch_save") {
+    // 画面で開いていたパッチにだけ効く
+    if (!here || op.patch !== here.id) return live;
+    return saved ? { ...live, draft: false } : live;
+  }
+
+  const inHere = (scene: string) => Boolean(here?.scenes.some((s) => s.id === scene));
+  const edits =
+    (op.op === "scene_add" && op.patch === here?.id) ||
+    ((op.op === "scene_update" || op.op === "scene_move" || op.op === "scene_remove") && inHere(op.id)) ||
+    op.op === "scene_spread" ||
+    (op.op === "switch_assign" && op.patch === here?.id);
+  // 下書きのあるパッチの複製は、保存した姿から作る
+  const copiesDraft = op.op === "patch_add" && saved && here && op.from === here.id;
+  const next = copiesDraft ? replace(apply(replace(live, saved), op), here) : apply(live, op);
+  // 名前とスイッチの削除は、保存した姿にも入れる（下書きにしない）
+  let kept = saved;
+  if (kept && op.op === "patch_rename" && op.id === kept.id) kept = { ...kept, name: op.name };
+  if (kept && op.op === "switch_remove") {
+    const { [op.id]: _, ...assignsLeft } = kept.assigns;
+    kept = { ...kept, assigns: assignsLeft };
+  }
+  if (next.position.patch !== live.position.patch) {
+    if (!kept) return { ...next, draft: false };
+    // 保存せずに移ると下書きを捨てる
+    return { ...replace(next, kept), draft: false };
+  }
+  if (edits) return keep({ ...next, draft: true }, kept ?? here);
+  return keep(next, kept);
+}
+
+function apply(live: Live, op: LiveOp): Live {
   const { position: pos } = live;
   const patchOfScene = (scene: string) => live.patches.find((p) => p.scenes.some((s) => s.id === scene));
   const firstScene = (patch: string, setlist: string | null = null, at = 0): Live => {

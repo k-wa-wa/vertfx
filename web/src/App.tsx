@@ -173,7 +173,6 @@ export function FlowWorkspace({
   const t = useT();
   const reducedMotion = usePrefersReducedMotion();
   const reactFlow = useReactFlow<PedalFlowNode, CableFlowEdge>();
-  const toast = useToast();
 
   const toggleBypass = (id: string, bypass: boolean) => {
     onSend({ t: "node_bypass", id, on: bypass });
@@ -849,6 +848,7 @@ export function FlowWorkspace({
           setSelectedNodeId(null);
           setLibraryOpen(true);
         }}
+        onSave={() => sendLive({ op: "patch_save", patch: live.position.patch })}
         onLock={(on) => {
           setSelectedNodeId(null);
           setSelectedEdgeId(null);
@@ -978,10 +978,7 @@ export function FlowWorkspace({
               sceneName={
                 (patchOf(live)?.scenes.length ?? 0) > 1 ? currentScene(live)?.name : undefined
               }
-              onSpreadScene={(id) => {
-                sendLive({ op: "scene_spread", node: id });
-                toast(t("app.live.spreadToast"));
-              }}
+              onSpreadScene={(id) => sendLive({ op: "scene_spread", node: id })}
             />
           )}
         </Presence>

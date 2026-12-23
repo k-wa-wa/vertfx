@@ -49,6 +49,9 @@ pub(super) struct Inner {
     pub(super) beats: Vec<Instant>,
     /// 足すスイッチが踏まれるのを、この時刻まで待つ
     pub(super) learn_until: Option<Instant>,
+    /// 今のパッチの、保存した姿。下書き（保存していない変更）があるときだけ持つ。
+    /// `lib.patches` の今のパッチが下書きで、音と画面はそちらを使う
+    pub(super) saved: Option<Patch>,
 }
 
 impl Inner {
@@ -76,6 +79,27 @@ impl Inner {
         }
     }
 
+    /// 保存した姿にも、同じ変更を入れる（入出力の選び方など、下書きにしない設定）
+    pub(super) fn mirror(&mut self, id: &str, f: impl Fn(&mut NodeDesc)) {
+        if let Some(n) = self.patch_mut().nodes.iter_mut().find(|n| n.id == id) {
+            f(n);
+        }
+        if let Some(n) = self
+            .saved
+            .as_mut()
+            .and_then(|p| p.nodes.iter_mut().find(|n| n.id == id))
+        {
+            f(n);
+        }
+    }
+
+    /// 下書きを捨てて、今のパッチを保存した姿に戻す（音には触れない）
+    pub(super) fn drop_draft(&mut self) {
+        if let Some(saved) = self.saved.take() {
+            *self.patch_mut() = saved;
+        }
+    }
+
     pub(super) fn topo(&self) -> Topo {
         let p = self.patch();
         compile(&p.nodes, &p.cables, |id| self.live.get(id).map(|l| l.slot))
@@ -96,6 +120,8 @@ pub struct GraphStore {
     path: Option<PathBuf>,
     saving: Mutex<()>,
     dirty: AtomicBool,
+    /// 下書きを始めた（画面へ知らせる）
+    draft_started: AtomicBool,
     pub(super) max_block: usize,
 }
 
@@ -143,10 +169,41 @@ impl GraphStore {
             }
             _ => first,
         };
-        normalize_library(&mut lib, &res, &samples).with_context(|| {
+        // 下書きは、保存したときに開いていたパッチのものだけを使う
+        let mut saved = None;
+        if let Some(draft) = lib.draft.take()
+            && draft.id == lib.position.patch
+            && let Some(p) = lib.patches.iter_mut().find(|p| p.id == draft.id)
+        {
+            saved = Some(std::mem::replace(p, draft));
+        }
+        let context = || {
             let p = lib_path.as_deref().unwrap_or(Path::new("（保存先なし）"));
             format!("ファイルを使えない: {}", p.display())
-        })?;
+        };
+        normalize_library(&mut lib, &res, &samples).with_context(context)?;
+        let saved = match saved {
+            Some(p) => {
+                // 保存した姿も、同じように整える（位置は下書きのシーンを指すので、仮の全体で整える）
+                let mut tmp = lib.clone();
+                let id = p.id.clone();
+                *tmp.patches.iter_mut().find(|x| x.id == id).expect("ある") = p;
+                normalize_library(&mut tmp, &res, &samples).with_context(context)?;
+                lib.next_id = lib.next_id.max(tmp.next_id);
+                tmp.patches.into_iter().find(|x| x.id == id)
+            }
+            None => None,
+        };
+        // 位置を直してほかのパッチを開いたなら、下書きのパッチからは移ったので下書きを捨てる
+        let saved = match saved {
+            Some(p) if p.id != lib.position.patch => {
+                tracing::warn!("下書きのパッチを開けないので、下書きを捨てる: {}", p.name);
+                let id = p.id.clone();
+                *lib.patch_mut(&id).expect("ある") = p;
+                None
+            }
+            saved => saved,
+        };
         let nav = Nav::at(lib.position.clone());
         let mut inner = Inner {
             lib,
@@ -157,6 +214,7 @@ impl GraphStore {
             epoch: 0,
             beats: Vec::new(),
             learn_until: None,
+            saved,
         };
         for n in inner.patch().nodes.clone() {
             let slot = inner
@@ -176,6 +234,7 @@ impl GraphStore {
             path: lib_path,
             saving: Mutex::new(()),
             dirty: AtomicBool::new(false),
+            draft_started: AtomicBool::new(false),
             max_block,
         })
     }
@@ -382,6 +441,7 @@ impl GraphStore {
         }
 
         let slot = g.free.pop().expect("空きスロットがある");
+        self.begin_draft(&mut g);
         g.lib.next_id = next_id;
         let p = g.patch_mut();
         p.nodes.push(desc);
@@ -409,12 +469,14 @@ impl GraphStore {
     pub fn remove_node(&self, id: &str) -> Result<()> {
         let _ops = self.ops.lock().unwrap();
         let mut g = self.inner.lock().unwrap();
-        let p = g.patch_mut();
-        let pos = p
+        let pos = g
+            .patch()
             .nodes
             .iter()
             .position(|n| n.id == id)
             .ok_or_else(|| anyhow!("対象の機材が見つかりません: {id}"))?;
+        self.begin_draft(&mut g);
+        let p = g.patch_mut();
         p.nodes.remove(pos);
         p.cables.retain(|c| c.from != id && c.to != id);
         for s in &mut p.scenes {
@@ -434,6 +496,8 @@ impl GraphStore {
 
     pub fn move_node(&self, id: &str, x: f64, y: f64) -> Result<()> {
         let mut g = self.inner.lock().unwrap();
+        node_mut(&mut g, id)?;
+        self.begin_draft(&mut g);
         let n = node_mut(&mut g, id)?;
         n.x = x;
         n.y = y;
@@ -470,6 +534,7 @@ impl GraphStore {
                 to_port: to_port.to_string(),
             },
         )?;
+        self.begin_draft(&mut g);
         g.patch_mut().cables = cables;
         g.lib.next_id = next_id;
         let topo = g.topo();
@@ -482,12 +547,14 @@ impl GraphStore {
     pub fn disconnect(&self, id: &str) -> Result<()> {
         let _ops = self.ops.lock().unwrap();
         let mut g = self.inner.lock().unwrap();
-        let cables = &mut g.patch_mut().cables;
-        let pos = cables
+        let pos = g
+            .patch()
+            .cables
             .iter()
             .position(|c| c.id == id)
             .ok_or_else(|| anyhow!("対象のケーブルが見つかりません: {id}"))?;
-        cables.remove(pos);
+        self.begin_draft(&mut g);
+        g.patch_mut().cables.remove(pos);
         let topo = g.topo();
         let r = send(&mut g, Cmd::Topo(Box::new(topo)));
         drop(g);
@@ -517,6 +584,7 @@ impl GraphStore {
                 spec,
             )?);
         }
+        self.begin_draft(&mut g);
         g.patch_mut().cables = cables;
         g.lib.next_id = next_id;
         let topo = g.topo();
@@ -536,6 +604,7 @@ impl GraphStore {
             .position(|s| s.id == param)
             .ok_or_else(|| anyhow!("{kind} にパラメータ {param} がありません"))?;
         let v = specs[i].clamp(v);
+        self.begin_draft(&mut g);
         node_mut(&mut g, id)?.params.insert(param.to_string(), v);
         g.live[id].shared.set(i, v);
         g.record(id);
@@ -554,12 +623,15 @@ impl GraphStore {
         if n.kind == OUTPUT && n.port == BROWSER {
             bail!("ブラウザ出力は OFF にできません（聴くかどうかは端末ごとに切り替えてください）");
         }
-        n.bypass = on;
-        let in_scene = has_scene_power(&n.kind);
-        g.live[id].shared.bypass.store(on, Ordering::Relaxed);
-        if in_scene {
+        // エフェクトの ON / OFF は下書きに入る。入出力の ON / OFF（WAV の再生など）は下書きにしない
+        if has_scene_power(&n.kind) {
+            self.begin_draft(&mut g);
+            node_mut(&mut g, id)?.bypass = on;
             g.record(id);
+        } else {
+            g.mirror(id, |n| n.bypass = on);
         }
+        g.live[id].shared.bypass.store(on, Ordering::Relaxed);
         drop(g);
         self.save();
         Ok(())
@@ -582,22 +654,27 @@ impl GraphStore {
         {
             bail!("同時に使えるインターフェースは 1 台までです（現在は {other} を使用しています）");
         }
+        // どのデバイス・チャンネルを使うかは、下書きにせず保存した姿にも入れる
         let n = node_mut(&mut g, id)?;
         let is_wav = port == WAV;
+        let mut bypass = n.bypass;
         if n.kind == INPUT && is_wav != (n.port == WAV) {
-            n.bypass = is_wav;
+            bypass = is_wav;
         }
         if n.kind == OUTPUT && port == BROWSER {
-            n.bypass = false;
+            bypass = false;
         }
-        n.port = port.to_string();
-        let bypass = n.bypass;
+        g.mirror(id, |n| {
+            n.bypass = bypass;
+            n.port = port.to_string();
+        });
         let shared = &g.live[id].shared;
         shared.bypass.store(bypass, Ordering::Relaxed);
         shared.port.store(v, Ordering::Relaxed);
         if let Some((_, dev)) = parse_channel(port) {
             let here = g.nav.pos.patch.clone();
-            let others = g.lib.patches.iter_mut().filter(|p| p.id != here);
+            let Inner { lib, saved, .. } = &mut *g;
+            let others = lib.patches.iter_mut().filter(|p| p.id != here).chain(saved);
             for n in others.flat_map(|p| &mut p.nodes) {
                 if let Some((ch, d)) = parse_channel(&n.port)
                     && d != dev
@@ -628,11 +705,10 @@ impl GraphStore {
             .map(|s| s.name.clone())
             .ok_or_else(|| anyhow!("指定した音源が見つかりません: {sample}"))?;
         let mut g = self.inner.lock().unwrap();
-        let n = node_mut(&mut g, id)?;
-        if n.kind != INPUT {
+        if node_mut(&mut g, id)?.kind != INPUT {
             bail!("音源を設定できるのは入力だけです");
         }
-        n.sample = name;
+        g.mirror(id, |n| n.sample.clone_from(&name));
         let wav = &g.live[id].shared.wav;
         if wav.sample.swap(sample, Ordering::Relaxed) != sample {
             // 新しい音源は頭から流す。前の音源で動かした位置は持ち越さない
@@ -717,22 +793,60 @@ impl GraphStore {
         }
     }
 
+    /// 今のパッチの下書きを始める（変える前に呼ぶ）。始めたことは `take_draft_started` で知らせる
+    pub(super) fn begin_draft(&self, g: &mut Inner) {
+        if g.saved.is_none() {
+            g.saved = Some(g.patch().clone());
+            self.draft_started.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// 今始めた下書きを、変える前の姿に戻して取り消す（確かめて断った操作のあと）
+    pub(super) fn cancel_draft(&self, g: &mut Inner) {
+        g.drop_draft();
+        self.draft_started.store(false, Ordering::Relaxed);
+    }
+
+    /// 下書きを始めてから、まだ画面へ知らせていなければ true
+    pub fn take_draft_started(&self) -> bool {
+        self.draft_started.swap(false, Ordering::Relaxed)
+    }
+
     /// 後で `save_if_dirty` にまとめて書かせる
     pub(super) fn mark_dirty(&self) {
         self.dirty.store(true, Ordering::Relaxed);
     }
 
     pub(super) fn save(&self) {
-        let Some(path) = &self.path else { return };
+        if let Err(e) = self.try_save() {
+            tracing::warn!("{e:#}");
+        }
+    }
+
+    /// ファイルに書く。書けなければエラーを返す
+    pub(super) fn try_save(&self) -> Result<()> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
         let _saving = self.saving.lock().unwrap();
         let text = {
             let mut g = self.inner.lock().unwrap();
             g.lib.position = g.nav.pos.clone();
-            serde_json::to_string_pretty(&g.lib).expect("配線は JSON にできる")
+            // ファイルには保存した姿を置き、下書きは別の欄に置く
+            let saved = g.saved.take();
+            if let Some(s) = saved {
+                let work = std::mem::replace(g.patch_mut(), s);
+                g.lib.draft = Some(work);
+            }
+            let text = serde_json::to_string_pretty(&g.lib).expect("配線は JSON にできる");
+            if let Some(work) = g.lib.draft.take() {
+                let s = std::mem::replace(g.patch_mut(), work);
+                g.saved = Some(s);
+            }
+            text
         };
-        if let Err(e) = write_atomic(path, &text) {
-            tracing::warn!("配線を保存できない（{}）: {e}", path.display());
-        }
+        write_atomic(path, &text)
+            .with_context(|| format!("配線を保存できない（{}）", path.display()))
     }
 }
 

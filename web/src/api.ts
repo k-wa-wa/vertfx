@@ -167,6 +167,8 @@ export interface Live {
     /** セットリストの何番目か（0 始まり） */
     at: number;
   };
+  /** 今のパッチに保存していない変更（下書き）がある。別のパッチへ移ると捨てる */
+  draft: boolean;
   boost: boolean;
   /** 足すスイッチが踏まれるのを待っている */
   learning: boolean;
@@ -183,6 +185,8 @@ export type LiveOp =
   /** from で複製、無ければ空。setlist があれば、その最後に足す。演奏位置は保つ */
   | { op: "patch_add"; name: string; from?: string; setlist?: string }
   | { op: "patch_rename"; id: string; name: string }
+  /** 今のパッチの下書きを保存する。patch は画面で開いていたパッチ（今のパッチと違えば断られる） */
+  | { op: "patch_save"; patch: string }
   | { op: "patch_remove"; id: string; with_setlists?: boolean }
   /** 開いているパッチなら、今のシーンを複製して選ぶ */
   | { op: "scene_add"; patch: string }

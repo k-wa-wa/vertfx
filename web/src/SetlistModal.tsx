@@ -1,14 +1,12 @@
 import {
   BackButton,
   Button,
-  Chip,
   EmptyState,
   IconButton,
   ListItem,
   ListSection,
   Modal,
   Segmented,
-  useToast,
 } from "@nuage/ui";
 import { Check, Copy, FilePlus, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -80,7 +78,6 @@ function SetlistDetail({
   onConfirm: (c: Confirm) => void;
 }) {
   const t = useT();
-  const toast = useToast();
   const [adding, setAdding] = useState(false);
   const patchOf = (id: string) => live.patches.find((p) => p.id === id);
   const nameOf = (id: string) => patchOf(id)?.name ?? id;
@@ -96,7 +93,6 @@ function SetlistDetail({
               title={nameOf(id)}
               subtitle={patchOf(id)?.scenes.map((s) => s.name).join(" · ")}
               selected={playing}
-              end={playing ? <Chip tone="accent">{t("setlist.playingText")}</Chip> : undefined}
               onClick={() => onOpen(i)}
             />
           );
@@ -130,7 +126,6 @@ function SetlistDetail({
                 selected={playing}
                 start={<span className="library-number">{i + 1}</span>}
                 title={name}
-                end={playing ? <Chip tone="accent">{t("setlist.playingText")}</Chip> : undefined}
                 onClick={() => onEditPatch(id, i)}
                 actions={
                   <>
@@ -142,10 +137,7 @@ function SetlistDetail({
                     <IconButton
                       label={t("setlist.detail.dropAriaLabel", { name })}
                       icon={<X size={16} aria-hidden="true" />}
-                      onClick={() => {
-                        onOp({ op: "setlist_drop", id: setlist.id, at: i });
-                        toast(t("setlist.detail.droppedToast", { name }));
-                      }}
+                      onClick={() => onOp({ op: "setlist_drop", id: setlist.id, at: i })}
                     />
                   </>
                 }
@@ -332,18 +324,13 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
 
   const top = (
     <>
-      <ListSection title={t("setlist.listTitle")} footer={t("setlist.listNote")}>
+      <ListSection title={t("setlist.listTitle")}>
         {live.setlists.map((l) => (
           <ListItem
             key={l.id}
             selected={page?.kind === "setlist" && page.id === l.id}
             title={l.name}
             subtitle={t("setlist.patchCountText", { count: String(l.patches.length) })}
-            end={
-              l.id === live.position.setlist ? (
-                <Chip tone="accent">{t("setlist.playingText")}</Chip>
-              ) : undefined
-            }
             chevron
             onClick={() => {
               setInner(null);
@@ -371,18 +358,13 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
   );
 
   const allPatches = (
-    <ListSection footer={live.position.setlist ? t("setlist.leaveNote") : undefined}>
+    <ListSection>
       {live.patches.map((p) => (
         <ListActionItem
           key={p.id}
           selected={p.id === live.position.patch}
           title={p.name}
           subtitle={<PatchGear patch={p} catalog={catalog} />}
-          end={
-            p.id === live.position.patch ? (
-              <Chip tone="accent">{t("setlist.playingText")}</Chip>
-            ) : undefined
-          }
           onClick={() => openPatch(p.id)}
           actions={
             <IconButton

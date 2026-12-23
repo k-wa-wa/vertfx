@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, fn, userEvent, within } from "storybook/test";
 import { TopBar } from "../TopBar";
 import {
   GRAPH_SERIAL,
@@ -28,6 +29,7 @@ const meta = {
     onOpenSettings: noop,
     onLock: noop,
     onOpenLibrary: noop,
+    onSave: fn(),
     onToggleDemo: noop,
   },
 } satisfies Meta<typeof TopBar>;
@@ -77,6 +79,38 @@ export const InSetlist: Story = {
   name: "セットリストの中（名前と何曲目か）",
   args: {
     live: liveInSetlist("l1", 0),
+  },
+};
+
+/** 保存ボタンはいつもパッチ名の隣にあり、保存していない変更が無いあいだは押せない */
+export const NoDraft: Story = {
+  name: "保存していない変更なし（保存ボタンは押せない）",
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByRole("button", { name: "保存" })).toBeDisabled();
+  },
+};
+
+/** 保存していない変更があると、保存ボタンが強調されて押せるようになる */
+export const Draft: Story = {
+  name: "保存していない変更あり（保存ボタンを押せる）",
+  args: {
+    live: { ...MOCK_LIVE, draft: true },
+  },
+  play: async ({ canvasElement, args }) => {
+    await userEvent.click(within(canvasElement).getByRole("button", { name: "保存" }));
+    await expect(args.onSave).toHaveBeenCalledTimes(1);
+  },
+};
+
+/** 固定中は保存ボタンを隠す（演奏中に押さない。パッチ名も「演奏中」に変わる） */
+export const LockedWithDraft: Story = {
+  name: "画面を固定中（保存していない変更があっても保存ボタンを隠す）",
+  args: {
+    locked: true,
+    live: { ...MOCK_LIVE, draft: true },
+  },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).queryByRole("button", { name: "保存" })).toBeNull();
   },
 };
 

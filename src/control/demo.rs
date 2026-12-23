@@ -275,6 +275,7 @@ pub fn library() -> Library {
             setlist: Some("l40".into()),
             at: 0,
         },
+        draft: None,
     };
     let more = [
         copy(

@@ -55,7 +55,7 @@ export function DemoPedals({
           <button
             key={i}
             type="button"
-            className={`demo-pedal ${down.has(i) ? "is-down" : ""}`}
+            className={`demo-pedal nui-pressable ${down.has(i) ? "is-down" : ""}`}
             aria-label={t("demoPedals.switchAriaLabel", { number: String(i + 1) })}
             onPointerDown={(e) => {
               if (e.button !== 0) return;

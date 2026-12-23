@@ -175,6 +175,7 @@ export const MOCK_LIVE: Live = {
     { id: "w4", trigger: { kind: "cc", number: 23 }, short: { do: "tap" }, long: { do: "none" }, releases: true },
   ],
   position: { patch: "p1", scene: "s1", setlist: null, at: 0 },
+  draft: false,
   boost: false,
   learning: false,
   midi: {

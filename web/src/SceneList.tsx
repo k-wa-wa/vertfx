@@ -1,4 +1,4 @@
-import { Chip, IconButton, ListItem, ListSection, Modal } from "@nuage/ui";
+import { IconButton, ListItem, ListSection, Modal } from "@nuage/ui";
 import { Pencil, CopyPlus } from "lucide-react";
 import type { Live, LiveOp, PatchInfo } from "./api";
 import { useT } from "./i18n/t";
@@ -40,7 +40,6 @@ export function SceneList({
             selected={s.id === current?.id}
             start={<span className={`scene-dot ${sceneColorClass(s.color)}`} />}
             title={s.name}
-            end={s.id === current?.id ? <Chip tone="accent">{t("sceneList.playingText")}</Chip> : undefined}
             onClick={() => onOpen(s.id)}
             actions={
               <IconButton
@@ -55,7 +54,6 @@ export function SceneList({
       <ListItem
         start={<CopyPlus size={18} aria-hidden="true" />}
         title={t("sceneList.addLabel")}
-        subtitle={current && t("sceneList.copyText", { name: current.name })}
         onClick={() => onOp({ op: "scene_add", patch: patch.id })}
       />
     </ListSection>

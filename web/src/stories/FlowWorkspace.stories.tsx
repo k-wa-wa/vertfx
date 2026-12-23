@@ -1049,6 +1049,65 @@ export const SceneListFromBar: Story = {
   },
 };
 
+/** シーンの一覧から「ソロ」を消して下書きにする（そのあと「サビ」へ移って一覧を閉じる） */
+async function removeSoloScene(canvasElement: HTMLElement) {
+  const canvas = within(canvasElement);
+  const body = within(document.body);
+  await userEvent.click(await canvas.findByRole("button", { name: "シーンの一覧" }));
+  const dialog = await body.findByRole("dialog", { name: "歪み（直列） のシーン" });
+  await userEvent.click(within(dialog).getByRole("button", { name: "ソロ を編集" }));
+  await userEvent.click(await body.findByRole("button", { name: "削除" }));
+  await userEvent.click(await body.findByRole("button", { name: "削除する" }));
+  await waitFor(() => expect(within(dialog).queryByText("ソロ")).toBeNull());
+  await userEvent.click(within(dialog).getByText("サビ"));
+  await waitFor(() => expect(body.queryByRole("dialog", { name: "歪み（直列） のシーン" })).toBeNull());
+  await waitFor(() => expect(canvas.getByRole("button", { name: "保存" })).toBeEnabled());
+}
+
+/** 下のバーにシーン「ソロ」があるか */
+function hasSolo(canvasElement: HTMLElement) {
+  const scenes = within(canvasElement).getByRole("group", { name: "シーン" });
+  return within(scenes).queryByRole("button", { name: /ソロ/ }) !== null;
+}
+
+/** 保存していない変更は、パッチ名の隣の保存ボタンを押すとすぐ保存される。保存すると押せなくなる */
+export const SaveDraft: Story = {
+  name: "保存 / パッチ名の隣のボタンから、保存していない変更を保存する",
+  args: {
+    onSend: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByRole("button", { name: "保存" })).toBeDisabled();
+    await removeSoloScene(canvasElement);
+    // 押せばその場で保存する（選ばせる画面もトーストも出さず、ボタンが押せなくなることで分かる）
+    await userEvent.click(canvas.getByRole("button", { name: "保存" }));
+    await expect(args.onSend).toHaveBeenCalledWith({ t: "live", op: { op: "patch_save", patch: "p1" } });
+    await waitFor(() => expect(canvas.getByRole("button", { name: "保存" })).toBeDisabled());
+    await expect(hasSolo(canvasElement)).toBe(false);
+  },
+};
+
+/** 保存せずに別のパッチへ移ると変更は捨てられる。戻ると保存した姿になっている */
+export const DraftDroppedOnLeave: Story = {
+  name: "保存 / 保存せずに別のパッチへ移ると、変更を捨てる",
+  args: {
+    onSend: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const body = within(document.body);
+    await removeSoloScene(canvasElement);
+    await userEvent.click(canvas.getByRole("button", { name: "パッチとセットリスト" }));
+    await userEvent.click(await body.findByText("広がり（並列）"));
+    await expect(args.onSend).toHaveBeenCalledWith({ t: "live", op: { op: "goto_patch", patch: "p2" } });
+    await waitFor(() => expect(canvas.getByRole("button", { name: "保存" })).toBeDisabled());
+    await userEvent.click(canvas.getByRole("button", { name: "パッチとセットリスト" }));
+    await userEvent.click(await body.findByText("歪み（直列）"));
+    await waitFor(() => expect(hasSolo(canvasElement)).toBe(true));
+  },
+};
+
 export const SpreadToAllScenes: Story = {
   name: "シーン / 面板から、設定を全シーンに反映する",
   args: {
@@ -1056,8 +1115,6 @@ export const SpreadToAllScenes: Story = {
   },
   play: async ({ args, canvasElement }) => {
     const panel = await openPanel(canvasElement, ".product-ts808");
-    // シーンが複数あるので、変更が入るシーンを示す
-    await expect(within(panel).getByText("つまみと ON/OFF の変更は「クリーン」だけに保存されます。")).toBeVisible();
     await userEvent.click(within(panel).getByRole("button", { name: "設定を全シーンに反映" }));
     await expect(args.onSend).not.toHaveBeenCalledWith({ t: "live", op: { op: "scene_spread", node: "ts1" } });
     await userEvent.click(await within(document.body).findByRole("button", { name: "上書きする" }));

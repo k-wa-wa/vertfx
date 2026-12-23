@@ -474,7 +474,6 @@ export function InspectorPanel({
 
         {sceneName !== undefined && !node.missing && Boolean(product?.params.length) && (
           <section className="inspector-section inspector-scene">
-            <p className="note">{t("inspector.scene.noteText", { scene: sceneName })}</p>
             <Button size="sm" variant="secondary" onClick={() => setSpread(true)}>
               {t("inspector.scene.spreadLabel")}
             </Button>

@@ -15,7 +15,7 @@ use vertfx_dsp::circuits::dm2::delay_and_clock;
 
 use super::foot::Registered;
 use super::library::{
-    Action, COLORS, Nav, Patch, Press, Scene, Setlist, Switch, Trigger, has_scene_power,
+    Action, COLORS, Nav, Patch, Position, Press, Scene, Setlist, Switch, Trigger, has_scene_power,
 };
 use super::model::{BROWSER, INPUT, NodeDesc, OUTPUT, SWITCHER, WAV};
 use super::store::{GraphStore, Inner, Live, make_shared, send};
@@ -61,6 +61,10 @@ pub enum LiveOp {
     PatchRename {
         id: String,
         name: String,
+    },
+    /// 今のパッチの下書きを保存する。patch は画面で開いていたパッチで、今のパッチと違えば何もせずエラーにする
+    PatchSave {
+        patch: String,
     },
     /// セットリストで使っているパッチは、with_setlists が true のときだけ消す（セットリストからも外す）
     PatchRemove {
@@ -133,24 +137,43 @@ pub enum LiveOp {
     },
 }
 
-/// 短押しで行ったことの取り消し方
+/// 短押しで行ったことの取り消し方。fresh は、その操作で下書きが始まったこと（取り消すと下書きも消す）
 #[derive(Clone, Debug)]
 pub enum Undo {
-    Nav(Nav),
+    /// 元の位置。別のパッチへ移って下書きを捨てたなら、その下書きも持つ（戻るときに戻す）
+    Nav(Nav, Option<Box<HeldDraft>>),
     Power {
         node: String,
         bypass: bool,
+        fresh: bool,
     },
     Param {
         node: String,
         param: String,
         v: f64,
+        fresh: bool,
     },
     Boost(f32),
     Tap {
         beats: Vec<Instant>,
         params: Vec<(String, &'static str, f64)>,
+        fresh: bool,
     },
+}
+
+/// 別のパッチへ移るときに捨てた下書き（作業中の姿と保存した姿）
+#[derive(Clone, Debug)]
+pub struct HeldDraft {
+    work: Patch,
+    saved: Patch,
+}
+
+/// パッチを替えるときの、下書きの扱いと WAV の鳴らし方
+enum How {
+    /// 別のパッチへ移る。今のパッチの下書きは捨てる
+    Move,
+    /// 短押しで移ったのを取り消して戻る。そのとき捨てた下書きを戻す
+    Restore(Box<HeldDraft>),
 }
 
 /// スイッチを覚えようとした結果
@@ -205,19 +228,46 @@ impl GraphStore {
                 }
             }
             LiveOp::PatchRemove { id, with_setlists } => self.remove_patch(&id, with_setlists)?,
-            LiveOp::SceneRemove { id } => self.remove_scene(&id)?,
+            LiveOp::PatchSave { patch } => {
+                self.check_here(&patch)?;
+                return self.save_patch();
+            }
+            LiveOp::SceneRemove { id } => {
+                let mut g = self.inner();
+                // 最後のシーンは消せない（下書きを始めずにエラーにする）
+                let here = g.patch();
+                if here.scene(&id).is_some() && here.scenes.len() > 1 {
+                    self.begin_draft(&mut g);
+                }
+                drop(g);
+                self.remove_scene(&id)?;
+            }
             LiveOp::SceneSpread { node } => {
                 let mut g = self.inner();
                 if !g.patch().nodes.iter().any(|n| n.id == node) {
                     bail!("対象の機材が見つかりません: {node}");
                 }
+                self.begin_draft(&mut g);
                 g.patch_mut().spread_node(&node);
             }
             LiveOp::Learn { on } => {
                 self.inner().learn_until = on.then(|| Instant::now() + LEARN_WAIT);
                 return Ok(());
             }
-            op => edit(&mut self.inner(), op)?,
+            op => {
+                let mut g = self.inner();
+                let fresh = edits_current(&g, &op) && g.saved.is_none();
+                if fresh {
+                    self.begin_draft(&mut g);
+                }
+                if let Err(e) = edit(&mut g, op) {
+                    // 確かめて断った操作では、下書きを始めない
+                    if fresh {
+                        self.cancel_draft(&mut g);
+                    }
+                    return Err(e);
+                }
+            }
         }
         self.save();
         Ok(())
@@ -233,11 +283,24 @@ impl GraphStore {
         Ok(Nav::at(pos))
     }
 
+    /// 画面で開いていたパッチが、今のパッチであることを確かめる（足元で移った直後の保存などを防ぐ）
+    fn check_here(&self, patch: &str) -> Result<()> {
+        if self.inner().nav.pos.patch != patch {
+            bail!("別のパッチに移ったため、取りやめました");
+        }
+        Ok(())
+    }
+
     /// 位置を移し、音に反映する（`ops` を取ってから呼ぶ）
     fn go(&self, nav: Nav) -> Result<()> {
+        self.go_with(nav, None)
+    }
+
+    /// 位置を移す。restore があれば、行き先のパッチにその下書きを戻す（短押しの取り消し）
+    fn go_with(&self, nav: Nav, restore: Option<Box<HeldDraft>>) -> Result<()> {
         let same_patch = {
             let mut g = self.inner();
-            if !g.lib.is_valid(&nav.pos) {
+            if !reachable(&g, &nav.pos, restore.as_deref()) {
                 bail!("存在しない場所へは移れません");
             }
             let same = g.nav.pos.patch == nav.pos.patch;
@@ -248,7 +311,11 @@ impl GraphStore {
             same
         };
         if !same_patch {
-            self.switch_patch(nav)?;
+            let how = match restore {
+                Some(d) if d.work.id == nav.pos.patch => How::Restore(d),
+                _ => How::Move,
+            };
+            self.switch_patch(nav, how)?;
         }
         self.mark_dirty();
         Ok(())
@@ -274,10 +341,13 @@ impl GraphStore {
         }
     }
 
-    /// 別のパッチへ替える。部品を作る間は前のパッチが鳴り続ける
-    fn switch_patch(&self, nav: Nav) -> Result<()> {
-        let (nodes, epoch) = {
-            let mut g = self.inner();
+    /// 別のパッチへ替える。部品を作る間は前のパッチが鳴り続ける。
+    /// 今のパッチの保存していない変更は捨てる。行き先のシーンが無ければ最初のシーンにする。
+    /// 行き先は写しで用意し、部品ができてから同じロックの中で差し替える（その間のメーターの読み出しや
+    /// つまみの操作が、鳴っている部品と食い違う一覧を見ないように）
+    fn switch_patch(&self, mut nav: Nav, how: How) -> Result<()> {
+        let (target, restore, nodes, epoch) = {
+            let g = self.inner();
             // WAV の入力は、鳴っていれば替えた先でも鳴らす
             let playing: HashMap<String, u64> = g
                 .patch()
@@ -289,7 +359,16 @@ impl GraphStore {
                     (n.sample.clone(), wav.position.load(Ordering::Relaxed))
                 })
                 .collect();
-            let p = g.lib.patch_mut(&nav.pos.patch).expect("確かめてある");
+            let (mut p, restore) = match how {
+                How::Restore(d) => (d.work, Some(d.saved)),
+                How::Move => {
+                    let p = g.lib.patch(&nav.pos.patch).expect("確かめてある");
+                    (p.clone(), None)
+                }
+            };
+            if p.scene(&nav.pos.scene).is_none() {
+                nav.pos.scene.clone_from(&p.scenes[0].id);
+            }
             p.load_scene(&nav.pos.scene);
             let mut nodes: Vec<(NodeDesc, Option<u64>)> = Vec::new();
             for n in &mut p.nodes {
@@ -300,7 +379,7 @@ impl GraphStore {
                 let pos = playing.get(&n.sample).copied().filter(|_| is_wav);
                 nodes.push((n.clone(), pos));
             }
-            (nodes, g.epoch + 1)
+            (p, restore, nodes, g.epoch + 1)
         };
 
         let mut parts: Vec<(String, Live, Box<Slot>)> = Vec::new();
@@ -317,6 +396,11 @@ impl GraphStore {
         }
 
         let mut g = self.inner();
+        // 今のパッチ（nav はまだ前の位置）を保存した姿に戻してから、行き先を差し替える
+        g.drop_draft();
+        let slot = g.lib.patch_mut(&target.id).expect("確かめてある");
+        *slot = target;
+        g.saved = restore;
         let old: Vec<u16> = g.live.drain().map(|(_, l)| l.slot).collect();
         let mut installs = Vec::with_capacity(parts.len());
         for (id, mut live, slot) in parts {
@@ -350,6 +434,10 @@ impl GraphStore {
         let name = clean_name(name)?;
         let mut g = self.inner();
         let mut p = match from {
+            // 下書きのあるパッチは、保存した姿を複製する
+            Some(id) if id == g.nav.pos.patch && g.saved.is_some() => {
+                g.saved.clone().expect("確かめてある")
+            }
             Some(id) => {
                 let p = g.lib.patch(id);
                 p.ok_or_else(|| anyhow!("指定したパッチが見つかりません: {id}"))?
@@ -381,6 +469,19 @@ impl GraphStore {
         Ok(id)
     }
 
+    /// 下書きを保存する。ファイルに書けなければ下書きのまま残してエラーにする
+    fn save_patch(&self) -> Result<()> {
+        let saved = self.inner().saved.take();
+        let Some(saved) = saved else {
+            return Ok(());
+        };
+        if let Err(e) = self.try_save() {
+            self.inner().saved = Some(saved);
+            return Err(e.context("保存できませんでした"));
+        }
+        Ok(())
+    }
+
     fn remove_patch(&self, id: &str, with_setlists: bool) -> Result<()> {
         let next = {
             let g = self.inner();
@@ -405,7 +506,8 @@ impl GraphStore {
             })
         };
         if let Some(next) = next {
-            self.go(self.first_scene_of(&next)?)?;
+            // 消すパッチの下書きを捨てたとは知らせない
+            self.go_with(self.first_scene_of(&next)?, None)?;
         }
         let mut g = self.inner();
         g.lib.patches.retain(|p| p.id != id);
@@ -455,9 +557,13 @@ impl GraphStore {
     ) -> Result<Option<Undo>> {
         let _ops = self.ops.lock().unwrap();
         let mut nav = self.inner().nav.clone();
+        let mut back = None;
         match undo {
             // 位置は、行き先が決まってから 1 回だけ音に反映する
-            Some(Undo::Nav(n)) if self.inner().lib.is_valid(&n.pos) => nav = n,
+            Some(Undo::Nav(n, held)) if reachable(&self.inner(), &n.pos, held.as_deref()) => {
+                nav = n;
+                back = held;
+            }
             Some(u) => self.revert(u),
             None => {}
         }
@@ -475,11 +581,24 @@ impl GraphStore {
                 _ => false,
             }
         };
+        // 別のパッチへ移ると下書きは捨てられるので、取り消して戻れるように持っておく
+        let held = {
+            let g = self.inner();
+            g.saved
+                .clone()
+                .filter(|_| nav.pos.patch != g.nav.pos.patch)
+                .map(|saved| {
+                    Box::new(HeldDraft {
+                        work: g.patch().clone(),
+                        saved,
+                    })
+                })
+        };
         if nav != self.inner().nav {
-            self.go(nav)?;
+            self.go_with(nav, back)?;
         }
         if moved {
-            done = Some(Undo::Nav(before));
+            done = Some(Undo::Nav(before, held));
         }
         match action {
             Action::Node { node, param } => done = Some(self.toggle_node(node, param)?),
@@ -498,22 +617,50 @@ impl GraphStore {
 
     fn revert(&self, undo: Undo) {
         let mut g = self.inner();
-        match undo {
-            Undo::Nav(_) => {}
-            Undo::Power { node, bypass } => set_power(&mut g, &node, bypass),
-            Undo::Param { node, param, v } => self.write_param(&mut g, &node, &param, v),
-            Undo::Boost(v) => self.boost.store(v),
-            Undo::Tap { beats, params } => {
+        let fresh = match undo {
+            Undo::Nav(..) => false,
+            Undo::Boost(v) => {
+                self.boost.store(v);
+                false
+            }
+            Undo::Power {
+                node,
+                bypass,
+                fresh,
+            } => {
+                set_power(&mut g, &node, bypass);
+                fresh
+            }
+            Undo::Param {
+                node,
+                param,
+                v,
+                fresh,
+            } => {
+                self.write_param(&mut g, &node, &param, v);
+                fresh
+            }
+            Undo::Tap {
+                beats,
+                params,
+                fresh,
+            } => {
                 g.beats = beats;
                 for (node, param, v) in params {
                     self.write_param(&mut g, &node, param, v);
                 }
+                fresh
             }
+        };
+        // 短押しで始まった下書きは、元に戻したので消す
+        if fresh {
+            g.saved = None;
         }
     }
 
     fn toggle_node(&self, id: &str, param: &str) -> Result<Undo> {
         let mut g = self.inner();
+        let fresh = g.saved.is_none();
         let n = g.patch().nodes.iter().find(|n| n.id == id);
         let n = n.ok_or_else(|| anyhow!("割り当てた機材が今のパッチにありません"))?;
         if !param.is_empty() {
@@ -524,22 +671,26 @@ impl GraphStore {
                 node: id.to_string(),
                 param: param.to_string(),
                 v,
+                fresh,
             });
         }
         if n.kind == SWITCHER || (n.kind == OUTPUT && n.port == BROWSER) {
             bail!("この機材は ON / OFF を切り替えられません");
         }
         let bypass = n.bypass;
+        self.begin_draft(&mut g);
         set_power(&mut g, id, !bypass);
         Ok(Undo::Power {
             node: id.to_string(),
             bypass,
+            fresh,
         })
     }
 
     /// 踏んだ間隔の平均を、今のパッチのディレイの時間にする
     fn tap(&self, at: Instant) -> Undo {
         let mut g = self.inner();
+        let fresh = g.saved.is_none();
         let beats = g.beats.clone();
         if g.beats
             .last()
@@ -562,7 +713,11 @@ impl GraphStore {
                 self.write_param(&mut g, &n.id, param, v);
             }
         }
-        Undo::Tap { beats, params }
+        Undo::Tap {
+            beats,
+            params,
+            fresh: fresh && g.saved.is_some(),
+        }
     }
 
     /// 今のシーンのつまみを書く（範囲に丸める）。無ければ何もしない
@@ -575,6 +730,13 @@ impl GraphStore {
             return;
         };
         let v = specs[i].clamp(v);
+        self.begin_draft(g);
+        let n = g
+            .patch_mut()
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == id)
+            .expect("ある");
         n.params.insert(param.to_string(), v);
         g.live[id].shared.set(i, v);
         g.record(id);
@@ -665,9 +827,35 @@ impl GraphStore {
             "setlists": g.lib.setlists,
             "switches": g.lib.switches,
             "position": g.nav.pos,
+            "draft": g.saved.is_some(),
             "boost": self.boost.load() > 1.0,
             "learning": g.learn_until.is_some(),
         })
+    }
+}
+
+/// その位置へ移れるか。restore があれば、行き先のパッチは下書きの姿で確かめる（下書きにだけあるシーンがある）
+fn reachable(g: &Inner, pos: &Position, restore: Option<&HeldDraft>) -> bool {
+    match restore {
+        Some(d) if d.work.id == pos.patch => {
+            d.work.scene(&pos.scene).is_some()
+                && g.lib.is_valid(&Position {
+                    scene: d.saved.scenes[0].id.clone(),
+                    ..pos.clone()
+                })
+        }
+        _ => g.lib.is_valid(pos),
+    }
+}
+
+/// 今のパッチの中身（シーン・パッチごとの割り当て）を変える操作か。変えるものは下書きに入る
+fn edits_current(g: &Inner, op: &LiveOp) -> bool {
+    let here = g.patch();
+    match op {
+        LiveOp::SceneAdd { patch } => *patch == here.id,
+        LiveOp::SceneUpdate { id, .. } | LiveOp::SceneMove { id, .. } => here.scene(id).is_some(),
+        LiveOp::SwitchAssign { patch: Some(p), .. } => *p == here.id,
+        _ => false,
     }
 }
 
@@ -675,7 +863,14 @@ impl GraphStore {
 fn edit(g: &mut Inner, op: LiveOp) -> Result<()> {
     match op {
         LiveOp::PatchRename { id, name } => {
-            find(&mut g.lib.patches, |p| p.id == id, "パッチ")?.name = clean_name(&name)?;
+            // 名前は下書きにせず、すぐ保存する
+            let name = clean_name(&name)?;
+            find(&mut g.lib.patches, |p| p.id == id, "パッチ")?
+                .name
+                .clone_from(&name);
+            if let Some(saved) = g.saved.as_mut().filter(|p| p.id == id) {
+                saved.name = name;
+            }
         }
         LiveOp::SceneAdd { patch } => {
             let mut here = g.nav.pos.clone();
@@ -815,7 +1010,7 @@ fn edit(g: &mut Inner, op: LiveOp) -> Result<()> {
         LiveOp::SwitchRemove { id } => {
             find(&mut g.lib.switches, |w| w.id == id, "スイッチ")?;
             g.lib.switches.retain(|w| w.id != id);
-            for p in &mut g.lib.patches {
+            for p in g.lib.patches.iter_mut().chain(g.saved.as_mut()) {
                 p.assigns.remove(&id);
             }
         }

@@ -234,6 +234,8 @@ fn everything_made_on_screen_survives_a_restart() {
             json!({"op": "scene_update", "id": s2, "name": "ソロ", "color": "red"}),
         )
         .unwrap();
+        // 複製するのは保存した姿なので、先に保存する
+        op(&g, json!({"op": "patch_save", "patch": "p1"})).unwrap();
         op(&g, json!({"op": "patch_add", "name": "複製", "from": "p1"})).unwrap();
         let p2 = patch(&g, 1);
         let (id, scene) = (&p2["id"], &p2["scenes"][1]["id"]);
@@ -257,12 +259,14 @@ fn everything_made_on_screen_survives_a_restart() {
         // 複製した機材は別物なので、片方を変えても元は変わらない
         let copied = p2["nodes"][0]["id"].as_str().unwrap();
         assert_ne!(copied, bd2);
+        // 保存していないつまみも、下書きとして再起動の後に残る
         g.set_param(copied, "gain", 0.95).unwrap();
         g.save_if_dirty();
         (g.view(), g.live_view())
     };
     assert_eq!(live["setlists"][0]["patches"].as_array().unwrap().len(), 2);
     assert_eq!(live["position"]["at"], 1);
+    assert_eq!(live["draft"], true);
     let g = store(Some(&d.graph()));
     assert_eq!(g.view(), view);
     assert_eq!(g.live_view(), live);
@@ -449,6 +453,7 @@ fn sound_follows_scenes_patches_and_boost() {
     g.run_action(&Action::Boost, None, Instant::now()).unwrap();
 
     // 何度替えても（枠を使い切らず）、替えた先のパッチの出力だけが鳴る
+    op(&g, json!({"op": "patch_save", "patch": "p1"})).unwrap();
     op(&g, json!({"op": "patch_add", "name": "2", "from": "p1"})).unwrap();
     let p2 = patch(&g, 1)["id"].clone();
     for _ in 0..40 {
@@ -547,4 +552,208 @@ fn copying_a_patch_with_assignments_to_missing_things_does_not_break() {
     // 落ちずに、次の操作も受け付ける
     assert_eq!(patch(&g, 4)["assigns"], assigns);
     op(&g, json!({"op": "goto_patch", "patch": "p31"})).unwrap();
+}
+
+fn cables(g: &GraphStore) -> usize {
+    g.view()["cables"].as_array().unwrap().len()
+}
+
+#[test]
+fn unsaved_changes_are_dropped_when_leaving_the_patch() {
+    let d = Dir::new("draft");
+    let g = store(Some(&d.graph()));
+    // WAV を流すのは下書きにしない
+    g.set_bypass("n1", false).unwrap();
+    assert_eq!(g.live_view()["draft"], false);
+    assert!(!g.take_draft_started());
+    g.connect("n1", "n2").unwrap();
+    op(&g, json!({"op": "scene_add", "patch": "p1"})).unwrap();
+    assert_eq!(g.live_view()["draft"], true);
+    assert!(g.take_draft_started());
+    assert!(!g.take_draft_started());
+    // パッチを作っても、名前を変えても、下書きは残る。名前はすぐ保存する
+    op(&g, json!({"op": "patch_add", "name": "B"})).unwrap();
+    op(
+        &g,
+        json!({"op": "patch_rename", "id": "p1", "name": "歪み"}),
+    )
+    .unwrap();
+    assert_eq!(
+        (cables(&g), g.live_view()["draft"].clone()),
+        (1, json!(true))
+    );
+    // 再起動しても下書きのまま
+    drop(g);
+    let g = store(Some(&d.graph()));
+    assert_eq!(
+        (cables(&g), g.live_view()["draft"].clone()),
+        (1, json!(true))
+    );
+    assert_eq!(patch(&g, 0)["scenes"].as_array().unwrap().len(), 2);
+
+    // 別のパッチへ移ると捨てる
+    let b = patch(&g, 1)["id"].clone();
+    op(&g, json!({"op": "goto_patch", "patch": b})).unwrap();
+    assert_eq!(g.live_view()["draft"], false);
+    op(&g, json!({"op": "goto_patch", "patch": "p1"})).unwrap();
+    assert_eq!(cables(&g), 0);
+    assert_eq!(patch(&g, 0)["scenes"].as_array().unwrap().len(), 1);
+    assert_eq!(patch(&g, 0)["name"], "歪み");
+
+    // 保存すれば、移っても再起動しても残る
+    g.connect("n1", "n2").unwrap();
+    op(&g, json!({"op": "patch_save", "patch": "p1"})).unwrap();
+    assert_eq!(g.live_view()["draft"], false);
+    op(&g, json!({"op": "goto_patch", "patch": b})).unwrap();
+    op(&g, json!({"op": "goto_patch", "patch": "p1"})).unwrap();
+    assert_eq!(cables(&g), 1);
+    drop(g);
+    let g = store(Some(&d.graph()));
+    assert_eq!(
+        (cables(&g), g.live_view()["draft"].clone()),
+        (1, json!(false))
+    );
+}
+
+fn draft(g: &GraphStore) -> bool {
+    g.live_view()["draft"] == true
+}
+
+#[test]
+fn saving_checks_the_patch_and_keeps_the_draft_on_failure() {
+    let d = Dir::new("save");
+    let g = store(Some(&d.graph()));
+    op(&g, json!({"op": "patch_add", "name": "B"})).unwrap();
+    let b = patch(&g, 1)["id"].clone();
+    g.connect("n1", "n2").unwrap();
+    // 画面が開いていたのと違うパッチへの保存は、何もせずに断る
+    assert!(op(&g, json!({"op": "patch_save", "patch": b})).is_err());
+    assert!(draft(&g));
+    assert_eq!(g.live_view()["patches"].as_array().unwrap().len(), 2);
+
+    // ファイルに書けなければ、保存したことにせず下書きのまま残す
+    let file = d.0.join("graph.patches.json");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert!(op(&g, json!({"op": "patch_save", "patch": "p1"})).is_err());
+    assert!(draft(&g));
+    std::fs::remove_dir(&file).unwrap();
+
+    op(&g, json!({"op": "patch_save", "patch": "p1"})).unwrap();
+    assert!(!draft(&g));
+    op(&g, json!({"op": "goto_patch", "patch": b})).unwrap();
+    op(&g, json!({"op": "goto_patch", "patch": "p1"})).unwrap();
+    assert_eq!(cables(&g), 1);
+}
+
+#[test]
+fn a_cancelled_short_press_keeps_the_draft() {
+    let g = demo_store(None);
+    let now = Instant::now();
+    let assign = |press: &str, action: Value| {
+        let v = json!({"op": "switch_assign", "id": "w3", "press": press, "action": action});
+        op(&g, v).unwrap();
+    };
+    // 短押しで次のパッチへ移り、長押しでブーストにするスイッチ
+    assign("short", json!({"do": "next_patch"}));
+    assign("long", json!({"do": "boost"}));
+    // 下書きにだけあるシーンを開いておく
+    op(&g, json!({"op": "scene_add", "patch": "p31"})).unwrap();
+    let added = scene(&g);
+    let here = pos(&g)["patch"].clone();
+    let i = g.live_view()["patches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|p| p["id"] == here)
+        .unwrap();
+    let scenes = patch(&g, i)["scenes"].as_array().unwrap().len();
+    let undo = g
+        .run_action(&g.resolve("w3", Press::Short), None, now)
+        .unwrap();
+    assert_ne!(pos(&g)["patch"], here);
+    g.run_action(&g.resolve("w3", Press::Long), undo, now)
+        .unwrap();
+    // 長押しで短押しを取り消して戻ると、捨てた下書きも戻る
+    let live = g.live_view();
+    assert_eq!((&live["position"]["patch"], scene(&g)), (&here, added));
+    assert_eq!(
+        (&live["draft"], &live["boost"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(patch(&g, i)["scenes"].as_array().unwrap().len(), scenes);
+
+    // 短押しの ON / OFF を長押しで取り消すと、短押しで始まった下書きも消える
+    let fx = patch(&g, i)["nodes"][0]["id"].as_str().unwrap().to_string();
+    let v = json!({"op": "switch_assign", "id": "w4", "press": "short",
+        "action": {"do": "node", "node": fx}, "patch": here});
+    op(&g, v).unwrap();
+    op(&g, json!({"op": "patch_save", "patch": here})).unwrap();
+    let before = node(&g, &fx)["bypass"].clone();
+    let undo = g
+        .run_action(&g.resolve("w4", Press::Short), None, now)
+        .unwrap();
+    assert!(draft(&g));
+    g.run_action(&Action::Boost, undo, now).unwrap();
+    assert!(!draft(&g));
+    assert_eq!(node(&g, &fx)["bypass"], before);
+}
+
+#[test]
+fn refused_edits_do_not_start_a_draft() {
+    let g = store(None);
+    let s1 = scene(&g);
+    assert!(op(&g, json!({"op": "scene_remove", "id": s1})).is_err());
+    assert!(
+        op(
+            &g,
+            json!({"op": "scene_update", "id": s1, "color": "purple"})
+        )
+        .is_err()
+    );
+    assert!(!draft(&g));
+    assert!(!g.take_draft_started());
+
+    // 下書きの間に消したスイッチは、移って下書きを捨てた後の割り当てにも戻らない
+    op(&g, json!({"op": "patch_add", "name": "B"})).unwrap();
+    let b = patch(&g, 1)["id"].clone();
+    let v = json!({"op": "switch_assign", "id": "w4", "press": "short",
+        "action": {"do": "scene", "scene": s1}, "patch": "p1"});
+    op(&g, v).unwrap();
+    op(&g, json!({"op": "patch_save", "patch": "p1"})).unwrap();
+    op(&g, json!({"op": "scene_add", "patch": "p1"})).unwrap();
+    op(&g, json!({"op": "switch_remove", "id": "w4"})).unwrap();
+    op(&g, json!({"op": "goto_patch", "patch": b})).unwrap();
+    op(&g, json!({"op": "goto_patch", "patch": "p1"})).unwrap();
+    assert_eq!(patch(&g, 0)["scenes"].as_array().unwrap().len(), 1);
+    assert!(patch(&g, 0)["assigns"].get("w4").is_none());
+}
+
+#[test]
+fn a_draft_left_behind_by_a_moved_position_is_dropped() {
+    let d = Dir::new("moved");
+    let b = {
+        let g = store(Some(&d.graph()));
+        op(&g, json!({"op": "patch_add", "name": "B"})).unwrap();
+        let b = patch(&g, 1)["id"].clone();
+        op(&g, json!({"op": "goto_patch", "patch": b})).unwrap();
+        let ids: Vec<String> = g.view()["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["id"].as_str().unwrap().to_string())
+            .collect();
+        g.connect(&ids[0], &ids[1]).unwrap();
+        assert!(draft(&g));
+        b
+    };
+    // 開いていた場所が読めないと先頭のパッチを開くので、B の下書きは捨てる
+    let file = d.0.join("graph.patches.json");
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    v["position"]["setlist"] = json!("l999");
+    std::fs::write(&file, v.to_string()).unwrap();
+    let g = store(Some(&d.graph()));
+    assert_eq!((pos(&g)["patch"].clone(), draft(&g)), (json!("p1"), false));
+    op(&g, json!({"op": "goto_patch", "patch": b})).unwrap();
+    assert_eq!(cables(&g), 0);
 }

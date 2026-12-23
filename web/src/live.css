@@ -61,6 +61,11 @@
   font-weight: 600;
 }
 
+/* 保存。パッチ名が長くても縮めない */
+.topbar-save {
+  flex-shrink: 0;
+}
+
 .stage-mode {
   white-space: nowrap;
   color: var(--accent);
@@ -498,15 +503,14 @@
   background: var(--card);
   color: var(--fg);
   text-align: left;
+  /* 長押しを取るので、nui-pressable の manipulation より強く止める */
   touch-action: none;
-  transition: transform var(--duration-release) var(--ease-spring);
 }
 
+/* 押した動きは nui-pressable に任せる。キーボードで踏んだときも同じに縮める */
 .demo-pedal.is-down {
-  border-color: var(--accent);
   transform: scale(var(--scale-button-active));
-  transition-duration: var(--duration-press);
-  transition-timing-function: var(--ease-snappy);
+  transition: transform var(--duration-press) var(--ease-snappy);
 }
 
 .demo-pedal-cap {

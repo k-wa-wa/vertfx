@@ -38,7 +38,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {
-  name: "一覧（今のシーンに「演奏中」）",
+  name: "一覧（今のシーンの行を色で示す）",
 };
 
 export const EditScene: Story = {
@@ -81,7 +81,7 @@ export const AddScene: Story = {
     const dialog = await body.findByRole("dialog", { name: "歪み（直列） のシーン" });
     await userEvent.click(within(dialog).getByText("シーンを追加"));
     await expect(args.onOp).toHaveBeenCalledWith({ op: "scene_add", patch: "p1" });
-    const added = await within(dialog).findByRole("button", { name: /シーン 5.*演奏中/ });
+    const added = await within(dialog).findByRole("button", { name: "シーン 5" });
     await expect(added).toHaveAttribute("aria-pressed", "true");
   },
 };

@@ -85,7 +85,7 @@ export const ReorderByKeyboard: Story = {
     // モーダルは開いた直後に中へ注目を移すので、≡ へ直に矢印キーを送る
     fireEvent.keyDown(await body.findByRole("button", { name: "歪み（直列） を並べ替え" }), { key: "ArrowDown" });
     await expect(args.onOp).toHaveBeenCalledWith({ op: "setlist_move", id: "l1", from: 0, to: 1 });
-    // 演奏中の印は、動かしたパッチに付いたまま
+    // 並べ替えた順に並ぶ
     const order = () =>
       [...document.querySelectorAll(".nui-sort-handle")].map(
         (h) => h.closest(".nui-list-row")?.querySelector(".nui-list-item-title")?.textContent,
@@ -120,9 +120,9 @@ export const DropFromSetlist: Story = {
     await userEvent.click(await body.findByRole("button", { name: "編集" }));
     await userEvent.click(await body.findByRole("button", { name: "広がり（並列） をセットリストから外す" }));
     await expect(args.onOp).toHaveBeenCalledWith({ op: "setlist_drop", id: "l1", at: 1 });
-    // お知らせは現れる動きの間は透明である
+    // 知らせは出さず、曲順から消えることで分かる
     await waitFor(() =>
-      expect(body.getByText("「広がり（並列）」をセットリストから外しました。パッチは残っています")).toBeVisible(),
+      expect(body.queryByRole("button", { name: "広がり（並列） をセットリストから外す" })).toBeNull(),
     );
   },
 };

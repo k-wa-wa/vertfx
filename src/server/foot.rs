@@ -111,6 +111,8 @@ fn send_error(app: &App, message: &str) {
 
 /// 位置と、その位置での配線（つまみ・ON / OFF）をまとめて配る
 pub(super) fn send_live(app: &App) {
+    // 下書きを始めたことも、これで伝わる
+    app.shared.graph.take_draft_started();
     publish(
         app,
         || json!({"t": "live", "live": live_json(app), "graph": app.shared.graph.view()}),
