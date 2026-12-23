@@ -3,11 +3,11 @@ import rawCatalog from "../stories/catalog.generated.json";
 
 export const BUNDLED_CATALOG: Catalog = rawCatalog as Catalog;
 
-/** ローカルの .nam ファイルに依存するため、見本帳ではサンプル 1 件を補完する。 */
-export const DEMO_NAM_PRODUCT: Product = {
-  id: "nam:Demo Amp",
+/** ローカルの .nam ファイルに依存するため、見本帳ではサンプル 2 件（Fender 風外観と既定外観）を補完する。 */
+export const DEMO_FENDER_NAM_PRODUCT: Product = {
+  id: "nam:Demo Fender",
   genre: "amp",
-  name: "Demo Amp",
+  name: "Fender Twin Reverb",
   subtitle: "NAM（WaveNet）",
   params: [
     {
@@ -36,6 +36,15 @@ export const DEMO_NAM_PRODUCT: Product = {
   presets: [],
 };
 
+export const DEMO_NAM_PRODUCT: Product = {
+  id: "nam:Demo Amp",
+  genre: "amp",
+  name: "Demo Amp",
+  subtitle: "NAM（WaveNet）",
+  params: DEMO_FENDER_NAM_PRODUCT.params,
+  presets: [],
+};
+
 /** 同梱 IR はすべて Marshall 風外観になるため、既定のキャビ外観（1 発スピーカー）も見本帳で補完する。 */
 export const DEMO_CAB_PRODUCT: Product = {
   id: "ir:Demo 1x12",
@@ -54,7 +63,7 @@ export const STORYBOOK_CATALOG: Catalog = {
     let insertedCab = false;
     for (const p of BUNDLED_CATALOG.products) {
       if (!insertedNam && p.genre === "cab") {
-        out.push(DEMO_NAM_PRODUCT);
+        out.push(DEMO_FENDER_NAM_PRODUCT, DEMO_NAM_PRODUCT);
         insertedNam = true;
       }
       if (!insertedCab && insertedNam && p.genre !== "cab") {
@@ -64,7 +73,7 @@ export const STORYBOOK_CATALOG: Catalog = {
       out.push(p);
     }
     if (!insertedNam) {
-      out.push(DEMO_NAM_PRODUCT);
+      out.push(DEMO_FENDER_NAM_PRODUCT, DEMO_NAM_PRODUCT);
     }
     if (!insertedCab) {
       out.push(DEMO_CAB_PRODUCT);

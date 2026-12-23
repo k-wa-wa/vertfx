@@ -17,6 +17,8 @@ use serde_json::Value;
 const REWIND_FACTOR: usize = 8;
 /// 既定のサンプリング周波数（古い形式のモデルには書かれていない）
 pub const DEFAULT_SAMPLE_RATE: f64 = 48000.0;
+/// 受け入れるサンプリング周波数の上限（異常値によるメモリ確保の溢れを防ぐ）
+const MAX_SAMPLE_RATE: f64 = 384_000.0;
 
 /// 音量を測る試験信号のピーク（ボルト）。既定の BD-2 の出力（ギターの単音・和音で 0.2V 前後）に合わせる
 pub const PROBE_PEAK_VOLTS: f64 = 0.25;
@@ -58,20 +60,41 @@ enum Net {
 
 impl NamModel {
     pub fn from_json(name: &str, text: &str, max_block: usize) -> Result<Self> {
+        Self::from_json_inner(name, text, max_block, None)
+    }
+
+    /// 期待するサンプリング周波数を指定して読み込む。不一致ならネットワーク構築・音量測定の前にエラーにする
+    pub fn from_json_at_rate(
+        name: &str,
+        text: &str,
+        max_block: usize,
+        required_sr: f64,
+    ) -> Result<Self> {
+        Self::from_json_inner(name, text, max_block, Some(required_sr))
+    }
+
+    fn from_json_inner(
+        name: &str,
+        text: &str,
+        max_block: usize,
+        required_sr: Option<f64>,
+    ) -> Result<Self> {
         let v: Value = serde_json::from_str(text).context("JSON として読めない")?;
         let arch = v["architecture"]
             .as_str()
             .context("architecture が無い")?
             .to_string();
         let meta = &v["metadata"];
+        let sample_rate = parse_sample_rate(&v, "モデル")?;
         let mut info = NamInfo {
             input_level_dbu: meta["input_level_dbu"].as_f64(),
             output_level_dbu: meta["output_level_dbu"].as_f64(),
             loudness: meta["loudness"].as_f64(),
-            sample_rate: v["sample_rate"].as_f64(),
+            sample_rate,
             architecture: arch.clone(),
         };
-        let (net, prewarm, effective_sr) = parse_top_model(&v, info.sample_rate, max_block)?;
+        let (net, prewarm, effective_sr) =
+            parse_top_model(&v, info.sample_rate, required_sr, max_block)?;
         info.sample_rate = effective_sr;
         let mut m = Self {
             name: name.to_string(),
@@ -229,9 +252,36 @@ fn parse_leaf_model(v: &Value, sample_rate: Option<f64>, max_block: usize) -> Re
     }
 }
 
+fn parse_sample_rate(v: &Value, what: &str) -> Result<Option<f64>> {
+    match v.get("sample_rate") {
+        None | Some(Value::Null) => Ok(None),
+        Some(raw) => {
+            let sr = raw
+                .as_f64()
+                .filter(|x| x.is_finite() && *x > 0.0 && *x <= MAX_SAMPLE_RATE)
+                .with_context(|| {
+                    format!(
+                        "{what} の sample_rate ({raw}) が有効な正の数値でない（上限 {MAX_SAMPLE_RATE}Hz）"
+                    )
+                })?;
+            Ok(Some(sr))
+        }
+    }
+}
+
+fn check_required_sample_rate(actual: Option<f64>, required: Option<f64>) -> Result<()> {
+    if let (Some(req), Some(sr)) = (required, actual)
+        && (sr - req).abs() > 0.5
+    {
+        bail!("{sr}Hz のモデル（{req}Hz のものだけを使う）");
+    }
+    Ok(())
+}
+
 fn parse_top_model(
     v: &Value,
     sample_rate: Option<f64>,
+    required_sr: Option<f64>,
     max_block: usize,
 ) -> Result<(Net, usize, Option<f64>)> {
     let arch = v["architecture"].as_str().context("architecture が無い")?;
@@ -243,8 +293,9 @@ fn parse_top_model(
                 weights.len()
             );
         }
-        return parse_slimmable_container(&v["config"], sample_rate, max_block);
+        return parse_slimmable_container(&v["config"], sample_rate, required_sr, max_block);
     }
+    check_required_sample_rate(sample_rate, required_sr)?;
     let (net, prewarm) = parse_leaf_model(v, sample_rate, max_block)?;
     Ok((net, prewarm, sample_rate))
 }
@@ -252,6 +303,7 @@ fn parse_top_model(
 fn parse_slimmable_container(
     config: &Value,
     expected_sample_rate: Option<f64>,
+    required_sr: Option<f64>,
     max_block: usize,
 ) -> Result<(Net, usize, Option<f64>)> {
     check_keys(config, &["submodels"], "SlimmableContainer の設定")?;
@@ -285,7 +337,9 @@ fn parse_slimmable_container(
         if model["architecture"].as_str() == Some("SlimmableContainer") {
             bail!("SlimmableContainer の入れ子は未対応");
         }
-        if let Some(sr) = model["sample_rate"].as_f64() {
+        if let Some(sr) =
+            parse_sample_rate(model, &format!("SlimmableContainer の submodels[{i}]"))?
+        {
             match ref_sr {
                 Some(exp) if (sr - exp).abs() > 0.5 => {
                     if ref_from_top {
@@ -310,8 +364,9 @@ fn parse_slimmable_container(
     }
     let full = &submodels.last().expect("空でないことを確認済み")["model"];
     let sr = expected_sample_rate
-        .or_else(|| full["sample_rate"].as_f64())
+        .or(parse_sample_rate(full, "SlimmableContainer の Full model")?)
         .or(ref_sr);
+    check_required_sample_rate(sr, required_sr)?;
     let (net, prewarm) = parse_leaf_model(full, sr, max_block)?;
     Ok((net, prewarm, sr))
 }
@@ -1868,6 +1923,28 @@ mod tests {
             },
         );
 
+        reject("submodel の sample_rate が過大（1e18）", &|v| {
+            v.as_object_mut().unwrap().remove("sample_rate");
+            v["config"]["submodels"][0]["model"]["sample_rate"] = serde_json::json!(1e18);
+            v["config"]["submodels"][1]["model"]["sample_rate"] = serde_json::json!(1e18);
+        });
+        reject("最上位の sample_rate が過大（1e18）", &|v| {
+            v["sample_rate"] = serde_json::json!(1e18);
+        });
+        reject("最上位の sample_rate が 0", &|v| {
+            v["sample_rate"] = serde_json::json!(0);
+        });
+        reject("最上位の sample_rate が負", &|v| {
+            v["sample_rate"] = serde_json::json!(-48000);
+        });
+        reject("最上位の sample_rate が文字列", &|v| {
+            v["sample_rate"] = serde_json::json!("48000");
+        });
+        reject("submodel の sample_rate が負", &|v| {
+            v.as_object_mut().unwrap().remove("sample_rate");
+            v["config"]["submodels"][0]["model"]["sample_rate"] = serde_json::json!(-1);
+        });
+
         // 最上位に sample_rate が無くても、submodel 側の sample_rate を info に引き継ぐ
         let mut no_top_sr = base.clone();
         no_top_sr.as_object_mut().unwrap().remove("sample_rate");
@@ -1876,6 +1953,7 @@ mod tests {
         let s = serde_json::to_string(&no_top_sr).unwrap();
         let m44 = NamModel::from_json("A2_44", &s, 64).unwrap();
         assert_eq!(m44.info.sample_rate, Some(44100.0));
+        assert!(NamModel::from_json_at_rate("A2_44", &s, 64, 48000.0).is_err());
 
         // Full に sample_rate が無く Lite だけにある場合も引き継ぐ
         let mut lite_only_sr = base.clone();

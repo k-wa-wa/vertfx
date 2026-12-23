@@ -49,7 +49,7 @@ GitHub のモデル集から取った 5 つ（下記）とアンプ OFF に、�
 | 形式 | 扱う設定 |
 | :-- | :-- |
 | WaveNet | 層の並び（`layers`）が入力の 1x1 → 膨張畳み込みの層 → ヘッドの畳み込み（1x1 または因果 Conv1D）のもの。A1（Standard・Lite・Feather・Nano など、`gated` を含む）と、A2（層ごとの `kernel_sizes`・`activation`、`head: {out_channels, kernel_size, bias}`）を扱う |
-| SlimmableContainer | A2 などの入れ物。公式の既定と同じく、最後の `submodels`（`max_value` が最大のもの = Full）だけを使う。付加情報（`input_level_dbu` や `sample_rate`）は最上位を使う |
+| SlimmableContainer | A2 などの入れ物。公式の既定と同じく、最後の `submodels`（`max_value` が最大のもの = Full）だけを使う。付加情報（`input_level_dbu` など）は最上位を使う。`sample_rate` は最上位にあればそれを使い、無ければ submodel の値を使う（submodel どうしや最上位との不一致、非有限・非正・過大な値はエラー） |
 | LSTM | 層の数・隠れ状態の大きさは任意。入力は 1 チャンネル |
 
 - 活性化関数は Tanh・Hardtanh・ReLU・LeakyReLU（オブジェクト形式と `negative_slope` を含む）・Sigmoid を扱う。Fasttanh は Tanh と同じに扱う（下の近似を使う）。

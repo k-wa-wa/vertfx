@@ -61,7 +61,7 @@ export const GRAPH_SERIAL: Graph = {
   nodes: [
     makeNode("in1", "input", 40, 140),
     makeNode("ts1", "ts808", 270, 100, { params: { drive: 0.55, tone: 0.5, level: 0.7 } }),
-    makeNode("amp1", "nam:Demo Amp", 460, 118, { params: { input_db: 0, output_db: 0 } }),
+    makeNode("amp1", "nam:Demo Fender", 460, 118, { params: { input_db: 0, output_db: 0 } }),
     makeNode("cab1", "ir:01-greenback-sm57-a", 720, 122),
     makeNode("rev1", "reverb", 930, 100, { params: { decay: 0.42, tone: 0.58, mix: 0.28 } }),
     makeNode("out1", "output", 1120, 140),

@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use vertfx_dsp::core::BASE_RATE;
 use vertfx_dsp::nam::NamModel;
 
 /// `.nam` のファイル名（拡張子なし）をモデル名として返す。
@@ -17,6 +18,6 @@ pub fn load_nam(path: &Path, max_block: usize) -> Result<NamModel> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("NAM のモデルを読めない: {}", path.display()))?;
     let name = nam_name(path);
-    NamModel::from_json(&name, &text, max_block)
+    NamModel::from_json_at_rate(&name, &text, max_block, BASE_RATE as f64)
         .with_context(|| format!("NAM のモデルを使えない: {}", path.display()))
 }

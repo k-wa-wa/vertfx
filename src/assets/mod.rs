@@ -256,6 +256,17 @@ mod tests {
             serde_json::to_string(&v).unwrap(),
         )
         .unwrap();
+        // 最上位 sample_rate 無しで submodel が異常な sample_rate (1e18) でも panic せず外れる
+        let a2_raw = std::fs::read_to_string(fixture("A2.nam")).unwrap();
+        let mut a2_bad: serde_json::Value = serde_json::from_str(&a2_raw).unwrap();
+        a2_bad.as_object_mut().unwrap().remove("sample_rate");
+        a2_bad["config"]["submodels"][0]["model"]["sample_rate"] = serde_json::json!(1e18);
+        a2_bad["config"]["submodels"][1]["model"]["sample_rate"] = serde_json::json!(1e18);
+        std::fs::write(
+            extra.path().join("02b-sr-huge.nam"),
+            serde_json::to_string(&a2_bad).unwrap(),
+        )
+        .unwrap();
         std::fs::copy(fixture("lstm.nam"), extra.path().join("03-good.nam")).unwrap();
 
         let models = load_nams(bundled.path(), extra.path(), MAX_BLOCK).unwrap();

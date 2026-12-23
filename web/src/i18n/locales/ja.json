@@ -59,7 +59,7 @@
   "inspector.input.underrunsText": "入力の途切れ {count} サンプル",
   "inspector.missingEffectNote": "このエフェクトのモデルやファイルが見つからないため、音が出ません。不要な場合は削除できます。",
   "inspector.missingProductSubtitle": "見つからない製品",
-  "inspector.output.ampFailuresWarningText": "アンプ計算エラー {count}",
+  "inspector.output.ampFailuresWarningText": "計算エラー {count}",
   "inspector.output.bufferLabel": "バッファ",
   "inspector.output.bufferStatsBufferingText": "バッファ {bufferMs}ms · 途切れ {underruns} · バッファ中",
   "inspector.output.bufferStatsText": "バッファ {bufferMs}ms · 途切れ {underruns}",
