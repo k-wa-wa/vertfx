@@ -50,7 +50,7 @@ function PatchGear({ patch, catalog }: { patch: PatchInfo; catalog: Catalog }) {
     <span className="library-gear" aria-hidden="true">
       {products.map((p, i) => (
         <span key={i} className="library-gear-item">
-          <GearPreview product={p} stageW={40} stageH={48} align="center" />
+          <GearPreview product={p} stageW={40} stageH={48} />
         </span>
       ))}
     </span>

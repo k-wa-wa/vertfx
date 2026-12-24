@@ -127,7 +127,7 @@ pub fn library() -> Library {
         node("n1", INPUT, 40.0, 200.0, "riff1"),
         node("n2", "ts808", 270.0, 150.0, ""),
         node("n3", "bd2", 450.0, 150.0, ""),
-        node("n4", "cab_eq", 630.0, 180.0, ""),
+        node("n4", "ir:04-greenback-e606", 630.0, 180.0, ""),
         node("n5", "delay", 860.0, 150.0, ""),
         node("n6", "reverb", 1040.0, 150.0, ""),
         node("n7", OUTPUT, 1220.0, 200.0, ""),
@@ -182,7 +182,7 @@ pub fn library() -> Library {
     let space = vec![
         node("n8", INPUT, 40.0, 260.0, "riff3"),
         node("n9", "rcbooster", 270.0, 60.0, ""),
-        node("n10", "cab_eq", 450.0, 110.0, ""),
+        node("n10", "ir:04-greenback-e606", 450.0, 110.0, ""),
         node("n11", "dm2", 270.0, 330.0, ""),
         node("n12", "spring", 450.0, 330.0, ""),
         node("n13", OUTPUT, 700.0, 260.0, ""),

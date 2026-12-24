@@ -32,6 +32,7 @@ use crate::audio_io::{AudioManager, AudioPacket, DeviceInfo, FailureRx, list_dev
 use crate::control::NO_INTERFACE;
 use crate::control::engine::Shared;
 use crate::midi;
+use crate::realtime::{AudioRtSnapshot, CpuSet, RtState};
 use crate::system::{ApplyUpdateRequest, DeveloperSettingsPatch, SystemManager};
 use crate::wifi::{self, ConnectRequest, UseSavedRequest, WifiConfig};
 
@@ -610,23 +611,78 @@ async fn device_watch_loop(app: Arc<App>, mut fail_rx: FailureRx) {
     }
 }
 
+fn log_audio_rt_change(snap: &AudioRtSnapshot) {
+    let cpus = snap.cpus.as_deref().unwrap_or("指定なし");
+    let thread = snap.thread.as_str();
+    match snap.state {
+        RtState::Pending => {}
+        RtState::Active => {
+            let prio = snap.priority.unwrap_or(0);
+            tracing::info!(
+                "音声スレッド（{thread}）を SCHED_FIFO（優先度 {prio}）に設定した（コア: {cpus}）"
+            );
+        }
+        RtState::Failed => {
+            let policy = if snap.policy_ok {
+                format!("SCHED_FIFO {} 成功", snap.priority.unwrap_or(0))
+            } else {
+                format!(
+                    "SCHED_FIFO 失敗: {}",
+                    snap.policy_error.as_deref().unwrap_or("不明なエラー")
+                )
+            };
+            let affinity = if !snap.affinity_configured {
+                "コア固定なし".to_string()
+            } else if snap.affinity_ok {
+                format!("コア {cpus} 固定成功")
+            } else {
+                format!(
+                    "コア {cpus} 固定失敗: {}",
+                    snap.affinity_error.as_deref().unwrap_or("不明なエラー")
+                )
+            };
+            tracing::warn!(
+                "音声スレッド（{thread}）のリアルタイム設定に失敗した: {policy} / {affinity}"
+            );
+        }
+        RtState::Unsupported => {
+            tracing::info!(
+                "音声スレッド（{thread}）のリアルタイム設定はこの OS では OS 側に任せる"
+            );
+        }
+    }
+}
+
 /// 計測値を 10Hz で全クライアントに配る
 async fn status_loop(app: Arc<App>) {
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut last_amp_failures = 0u64;
     let mut last_underruns = 0u64;
+    let mut last_rt_gen = 0u64;
+    let mut last_input_rt_gen = 0u64;
     let mut tick_count = 0u64;
     loop {
         tick.tick().await;
+        let sh = &app.shared;
         // 画面を開いていなくても、足元のスイッチで動いた位置を保存する
         tick_count += 1;
         if tick_count.is_multiple_of(10) {
-            app.shared.graph.save_if_dirty();
+            sh.graph.save_if_dirty();
+        }
+        let audio_cpus = sh.rt_config.audio_cpus().map(CpuSet::as_str);
+        let rt_gen = sh.audio_rt.generation();
+        if rt_gen != last_rt_gen {
+            last_rt_gen = rt_gen;
+            log_audio_rt_change(&sh.audio_rt.snapshot(audio_cpus));
+        }
+        let input_rt_gen = sh.audio_input_rt.generation();
+        if input_rt_gen != last_input_rt_gen {
+            last_input_rt_gen = input_rt_gen;
+            log_audio_rt_change(&sh.audio_input_rt.snapshot(audio_cpus));
         }
         if app.events_tx.receiver_count() == 0 {
             continue;
         }
-        let sh = &app.shared;
         let m = &sh.meters;
         // 前回の配信からの増分（エンジンが作り直されて累計が減ったときは今の値）
         let fails = m.amp_failures.load(Ordering::Relaxed);
@@ -637,6 +693,8 @@ async fn status_loop(app: Arc<App>) {
         last_underruns = underruns;
         let node_loads = sh.graph.take_loads();
         let node_meters = sh.graph.take_meters();
+        let audio_rt = sh.audio_rt.snapshot(audio_cpus);
+        let audio_input_rt = sh.audio_input_rt.snapshot(audio_cpus);
         let msg = json!({
             "t": "status",
             "dsp_load": m.dsp_load.take(0.0),
@@ -645,6 +703,8 @@ async fn status_loop(app: Arc<App>) {
             "node_loads": node_loads,
             "node_meters": node_meters,
             "clients": app.audio_tx.receiver_count(),
+            "audio_rt": audio_rt,
+            "audio_input_rt": audio_input_rt,
         });
         let _ = app.events_tx.send(msg.to_string());
     }

@@ -17,7 +17,7 @@ use crate::control::{GraphStore, NO_INTERFACE, Shared, demo};
 use crate::nodes::{GENRES, Resources};
 use crate::offline::chain::Chain;
 use crate::offline::params::{self, PARAMS, SharedParams};
-use crate::realtime::MAX_BLOCK;
+use crate::realtime::{AudioRtConfig, MAX_BLOCK, apply_process_affinity};
 use crate::server::{self, App};
 use crate::system::{SystemConfig, SystemManager};
 use crate::wifi::WifiConfig;
@@ -47,11 +47,14 @@ fn fit_amp_type(params: &SharedParams, nam_count: usize) {
     params.set(i, if nam_count > 0 { 1.0 } else { 0.0 });
 }
 
-/// IR が無いときは、キャビの種類を簡易 EQ にしておく
-fn fit_cab_type(params: &SharedParams, ir_count: usize) {
-    let i = params::find("cab_type").expect("cab_type はある");
-    if params.get(i).round() as usize > ir_count {
-        params.set(i, 0.0);
+fn log_selected_ir(params: &SharedParams, irs: &[Arc<Ir>]) {
+    let cab_i = params::find("cab").expect("cab はある");
+    if params.get(cab_i) >= 0.5 {
+        let type_i = params::find("cab_type").expect("cab_type はある");
+        let idx = params.get(type_i).round().max(0.0) as usize;
+        if let Some(ir) = irs.get(idx) {
+            tracing::info!("IR 選択: [{idx}] {}", ir.name);
+        }
     }
 }
 
@@ -72,7 +75,13 @@ pub fn serve(
     nams_dir: &Path,
     graph_path: &Path,
     buffer_size: Option<u32>,
+    rt_config: AudioRtConfig,
 ) -> Result<()> {
+    // 他のスレッド（tokio・音声スレッド）を作る前に、音声以外のスレッドが引き継ぐコアを固定する
+    if let Some(cpus) = rt_config.other_cpus() {
+        apply_process_affinity(cpus)?;
+        tracing::info!("音声以外のスレッドをコア {cpus} に固定した");
+    }
     let t0 = Instant::now();
     let samples = wav::load_dir(samples_dir)?;
     if samples.is_empty() {
@@ -114,7 +123,7 @@ pub fn serve(
     let initial_buffer_size = buffer_size
         .or_else(|| graph.buffer_size())
         .unwrap_or(DEFAULT_BUFFER_SIZE);
-    let shared = Arc::new(Shared::new(graph));
+    let shared = Arc::new(Shared::with_rt(graph, rt_config));
     let (audio_tx, _) = broadcast::channel(256);
     let (events_tx, _) = broadcast::channel(256);
     let (audio, fail_rx) = AudioManager::new(shared.clone(), audio_tx.clone(), initial_buffer_size);
@@ -160,11 +169,11 @@ pub fn render(
     let irs: Vec<Arc<Ir>> = load_irs(irs_dir)?.into_iter().map(Arc::new).collect();
     let nams = load_nams(nams_dir, MAX_BLOCK)?;
     let params = SharedParams::new();
-    fit_cab_type(&params, irs.len());
     fit_amp_type(&params, nams.len());
     apply_sets(&params, sets)?;
     let mut chain = Chain::new(MAX_BLOCK, &irs, &nams);
-    chain.apply_params(&params);
+    chain.apply_params(&params)?;
+    log_selected_ir(&params, &irs);
 
     // 末尾に 0.5 秒の無音を足して、余韻まで書き出す
     let mut src = sample.frames.clone();
@@ -204,11 +213,11 @@ pub fn bench(seconds: f64, irs_dir: &Path, nams_dir: &Path, sets: &[String]) -> 
     let irs: Vec<Arc<Ir>> = load_irs(irs_dir)?.into_iter().map(Arc::new).collect();
     let nams = load_nams(nams_dir, MAX_BLOCK)?;
     let params = SharedParams::new();
-    fit_cab_type(&params, irs.len());
     fit_amp_type(&params, nams.len());
     apply_sets(&params, sets)?;
     let mut chain = Chain::new(MAX_BLOCK, &irs, &nams);
-    chain.apply_params(&params);
+    chain.apply_params(&params)?;
+    log_selected_ir(&params, &irs);
     let n = (seconds * BASE_RATE as f64) as usize;
     // 220Hz の正弦波＋少しの倍音（ギターの単音に近い負荷）
     let input: Vec<f32> = (0..n)

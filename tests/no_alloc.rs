@@ -11,8 +11,8 @@ use vertfx::assets::wav::Sample;
 use vertfx::control::library::Action;
 use vertfx::control::{Engine, GraphStore, LiveOp, Shared, demo};
 use vertfx::nodes::Resources;
-use vertfx::realtime::MAX_BLOCK;
 use vertfx::realtime::rig::Capture;
+use vertfx::realtime::{AudioRtConfig, CpuSet, MAX_BLOCK, RtThreadKind, apply_audio_thread_rt};
 use vertfx_dsp::core::convolver::Ir;
 
 struct CountingAlloc;
@@ -84,18 +84,18 @@ fn render_does_not_allocate() {
     ]);
     let graph = GraphStore::load(None, res, samples, MAX_BLOCK).unwrap();
     let (input, out) = ("n1", "n2");
-    // WAV → BD-2 → NAM → IR → ブラウザ出力 と、WAV → 簡易キャビ → ブラウザ出力 の並列。
+    // WAV → BD-2 → NAM → IR → ブラウザ出力 と、WAV → 2 つ目の IR → ブラウザ出力 の並列。
     // インターフェースの入力 2 → インターフェースの出力 1
     let bd2 = graph.add_node("bd2", 0.0, 0.0).unwrap();
     let amp = graph.add_node("nam:wavenet_a1_standard", 0.0, 0.0).unwrap();
     let cab = graph.add_node("ir:x", 0.0, 0.0).unwrap();
-    let eq = graph.add_node("cab_eq", 0.0, 0.0).unwrap();
+    let eq = graph.add_node("ir:y", 0.0, 0.0).unwrap();
     graph.connect(input, &bd2).unwrap();
     graph.connect(&bd2, &amp).unwrap();
     graph.connect(&amp, &cab).unwrap();
     graph.connect(&cab, out).unwrap();
     graph.connect(input, &eq).unwrap();
-    // 簡易キャビの後ろにディレイとリバーブを直列に挟む
+    // 2 つ目の IR の後ろにディレイとリバーブを直列に挟む
     // ディレイの前に TS808 と Jan Ray と Xotic 3 兄弟と Stella（推定）と monica（推定）と Zendrive と Dumbloid と DM-2 と Octavia と Big Muff を挟む
     let ts = graph.add_node("ts808", 0.0, 0.0).unwrap();
     let janray = graph.add_node("janray", 0.0, 0.0).unwrap();
@@ -128,7 +128,7 @@ fn render_does_not_allocate() {
     graph.connect(&delay, &reverb).unwrap();
     graph.connect(&reverb, &spring).unwrap();
     graph.connect(&spring, out).unwrap();
-    // 簡易キャビの出口をループスイッチャーにも通す: ループ 1 に IR、ループ 2 は SEND と RETURN を直結
+    // 2 つ目の IR の出口をループスイッチャーにも通す: ループ 1 に IR、ループ 2 は SEND と RETURN を直結
     let sw = graph.add_node("switcher", 0.0, 0.0).unwrap();
     let loop_ir = graph.add_node("ir:y", 0.0, 0.0).unwrap();
     graph.connect(&eq, &sw).unwrap();
@@ -143,7 +143,9 @@ fn render_does_not_allocate() {
     graph.connect(&dev_in, &dev_out).unwrap();
 
     let (mut rec, cons) = rtrb::RingBuffer::new(48000 * 2);
-    let shared = Arc::new(Shared::new(graph));
+    // 音声スレッドの RT 設定（失敗時の errno 記録を含む）がヒープを確保しないことも計数区間で確かめる
+    let rt_config = AudioRtConfig::new(Some(CpuSet::parse("1023").unwrap()), None).unwrap();
+    let shared = Arc::new(Shared::with_rt(graph, rt_config));
     let mut engine = Engine::new(
         shared.clone(),
         Some(Capture {
@@ -268,6 +270,9 @@ fn render_does_not_allocate() {
         }
         buf.fill(0.0);
         COUNTING.with(|c| c.set(true));
+        if i == 0 {
+            apply_audio_thread_rt(&shared.rt_config, &shared.audio_rt, RtThreadKind::Device);
+        }
         engine.render(480, Some((&mut buf, 2)));
         COUNTING.with(|c| c.set(false));
         heard = heard.max(buf.iter().fold(0f32, |m, v| m.max(v.abs())));
@@ -293,9 +298,12 @@ fn render_does_not_allocate() {
 
 #[test]
 fn switching_scenes_and_patches_does_not_allocate() {
+    // 見本のパッチはキャビに IR を使う（無いと部品が作られず鳴らない）
+    let h: Vec<f64> = (0..600).map(|i| if i == 0 { 1.0 } else { 0.0 }).collect();
+    let ir = Ir::from_samples("04-greenback-e606", &h, 48000.0).unwrap();
     let res = Arc::new(Resources {
         nams: vec![],
-        irs: vec![],
+        irs: vec![Arc::new(ir)],
     });
     let samples = ["riff1", "riff3"].map(|n| Arc::new(sample(n, 48000)));
     let samples = Arc::new(samples.to_vec());

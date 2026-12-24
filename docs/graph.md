@@ -12,7 +12,7 @@
   - 出力（kind `output`）: 音の出口。入力端子だけを持つ。マスター音量とリミッターを持つ。出口（`port`）を選ぶ。
     - `browser`: ブラウザへ配る。聴く端末は、どのブラウザ出力を聴くかを選ぶ（A/B の聴き比べに使える）。
     - `ch:<n>@<デバイスの id>`: オーディオインターフェースの出力 n チャンネル目（1 始まり）。同じチャンネルの出力が 2 つあれば足す。
-  - エフェクト: カタログの製品（BD-2、NAM の各モデル、回路モデル Deluxe、IR の各キャビ、簡易 EQ）を置いたもの。
+  - エフェクト: カタログの製品（BD-2、NAM の各モデル、回路モデル Deluxe、IR の各キャビ）を置いたもの。
   - ループスイッチャー（kind `switcher`）: 4 つのループを持つ箱。下の「ループスイッチャー」を見る。
 - どのオーディオインターフェースを使うかは、入出力の箱が選んだチャンネルから決まる（全体で選ぶ欄は無い）。
   同時に使えるのは 1 台で、別のデバイスのチャンネルを選ぶとエラーにして断る（2 台の時計を合わせる仕組みが無いため）。
@@ -169,7 +169,7 @@
         "preview_size": [132, 236],  // 機材一覧の縮小に使う元の描画サイズ [幅, 高さ]
         "dk_solver": true            // DK 法の未収束カウンタをデバッグバーに出すか
       }
-      // "nam:<モデル名>", "deluxe", "ir:<IR 名>", "cab_eq", "reverb", "delay"
+      // "nam:<モデル名>", "deluxe", "ir:<IR 名>", "reverb", "delay"
     ]
   },
   "graph": { /* Graph。下記。今開いているパッチの、今のシーンの値 */ },
@@ -291,6 +291,28 @@ Live:
   "amp_failures": 0,          // 回路モデルのアンプの未収束（直近 100ms）
   "input_underruns": 0,       // インターフェースの入力が足りなかったサンプル数（直近 100ms）
   "clients": 1,               // 聴いている端末の数
+  "audio_rt": {               // 音声出力スレッドのリアルタイム優先度・コア固定の状態
+    "state": "active",        // "pending" | "active" | "failed" | "unsupported"
+    "thread": "device",       // "none" | "clock" | "device" | "fake" | "input"
+    "policy_ok": true,
+    "priority": 70,           // SCHED_FIFO 適用成功時の優先度（未適用・失敗時は null）
+    "policy_error": null,     // 優先度変更に失敗した理由
+    "affinity_configured": true,
+    "affinity_ok": true,
+    "affinity_error": null,   // コア固定に失敗した理由
+    "cpus": "2"               // 指定した cpulist（未設定なら null）
+  },
+  "audio_input_rt": {         // 音声入力（録音）スレッドのリアルタイム優先度・コア固定の状態（形式は audio_rt と同じ）
+    "state": "active",
+    "thread": "input",
+    "policy_ok": true,
+    "priority": 71,
+    "policy_error": null,
+    "affinity_configured": true,
+    "affinity_ok": true,
+    "affinity_error": null,
+    "cpus": "2"
+  },
   "node_loads": { "n3": 0.07 },   // 各ノードの処理時間の比（直近 100ms の最大）。計算していないノードは載らない
   "node_meters": {
     "n1": { "peak_db": -12.0, "position": 3.2 },  // WAV の入力

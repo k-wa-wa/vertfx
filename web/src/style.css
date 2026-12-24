@@ -2506,13 +2506,6 @@
   overflow: hidden;
 }
 
-.gear-modal-title {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
 .gear-browser-body {
   flex: 1;
   min-height: 0;
@@ -2533,13 +2526,8 @@
   padding: var(--space-3) 0 calc(var(--space-5) + var(--safe-bottom));
 }
 
-.gear-search-wrap,
-.gear-group-wrap {
+.gear-search-wrap {
   padding: 0 var(--space-4) var(--space-4);
-}
-
-.gear-group-section {
-  margin: 0;
 }
 
 .gear-search-card {
@@ -2800,15 +2788,6 @@
   }
 }
 
-.nui-chip.gear-tile-badge {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  z-index: 5;
-  font-variant-numeric: tabular-nums;
-  background: rgba(15, 19, 24, 0.92);
-}
-
 .gear-preview-stage {
   position: relative;
   width: 100%;
@@ -2927,21 +2906,6 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   min-height: calc(11px * 1.35 * 2);
-}
-
-.gear-group-thumb {
-  flex-shrink: 0;
-  width: 48px;
-  height: 48px;
-}
-
-.gear-group-thumb .gear-preview-stage {
-  width: 48px;
-  height: 48px;
-}
-
-.gear-group-thumb .gear-preview-stage::after {
-  display: none;
 }
 
 /* ---------------------------------------------------------------- 回路図（改造）画面 */

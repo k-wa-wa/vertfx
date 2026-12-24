@@ -30,7 +30,10 @@ anyhow = { workspace = true }
 axum = { version = "0.8.9", features = ["ws"] }
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive", "env"] }
-cpal = { version = "0.18.2", features = ["realtime"] }
+# realtime 機能は Linux では audio_thread_priority のスタブ（no-op）になるため外し、
+# src/realtime/sched.rs から libc で直接 SCHED_FIFO と CPU 固定を設定する。
+# macOS では CoreAudio が音声スレッドを自動でリアルタイム優先度にする。
+cpal = "0.18.2"
 futures-util = "0.3.34"
 hound = { workspace = true }
 mime_guess = "2.0.5"
@@ -43,9 +46,10 @@ tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
 vertfx-dsp = { workspace = true }
 
-# MIDI 入力。cpal が使うものと同じ版にそろえる
 [target.'cfg(target_os = "linux")'.dependencies]
+# MIDI 入力。cpal が使うものと同じ版にそろえる
 alsa = "0.11.0"
+libc = "0.2.191"
 
 [build-dependencies]
 serde = { workspace = true }
