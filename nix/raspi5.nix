@@ -62,7 +62,9 @@ in
 
   imports = [
     ./wifi.nix
+    ./plymouth.nix
     ./kiosk.nix
+    ./realtime.nix
     ./ota.nix
   ];
 
@@ -93,11 +95,9 @@ in
     "rpi-panel-attiny-regulator"
   ];
 
-  # 低遅延音声処理向け（PREEMPT_RT カーネルは見送り、最小限の調整を入れる）
+  # 低遅延音声処理向け（threadirqs・irqaffinity・nohz_full・rcu_nocbs は nix/realtime.nix に集約）
   powerManagement.cpuFreqGovernor = "performance";
   boot.kernelParams = [
-    "threadirqs"
-    "irqaffinity=0-1"
     "cfg80211.ieee80211_regdom=JP"
   ];
 

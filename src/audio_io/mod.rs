@@ -14,7 +14,11 @@ pub use output::{AudioManager, FailureRx};
 
 pub(crate) type FailureTx = tokio::sync::mpsc::Sender<(u64, String)>;
 
-/// cpal のエラー種別ごとにログ出力と再接続通知を振り分ける
+/// cpal のエラー種別ごとにログ出力と再接続通知を振り分ける。
+///
+/// Linux では cpal の `realtime` 機能を外し（`audio_thread_priority` に `with_dbus` が入らず
+/// 何もしないスタブになるため）、`crate::realtime::sched::apply_audio_thread_rt` で
+/// `SCHED_FIFO` と CPU 固定を直接設定する。`RealtimeDenied` は将来のバックエンド互換のため残す。
 pub(super) fn report_stream_error(e: &cpal::Error, side: &str, epoch: u64, fail_tx: &FailureTx) {
     match e.kind() {
         cpal::ErrorKind::RealtimeDenied => {

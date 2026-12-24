@@ -408,7 +408,7 @@ pkgs.testers.runNixOSTest {
       channels = {c["id"]: c for c in checked["update"]["channels"]}
       assert "master" in channels and "pr-18" in channels, checked
       assert channels["master"]["commit"] == "${commitGen2}", channels
-      assert channels["pr-18"]["label"] == "#18: 壊れたテスト PR", channels
+      assert channels["pr-18"]["label"] == "PR #18: 壊れたテスト PR", channels
 
       apply_res = json.loads(
           pi.succeed(

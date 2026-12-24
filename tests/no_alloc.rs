@@ -10,8 +10,8 @@ use vertfx::assets::nam::load_nam;
 use vertfx::assets::wav::Sample;
 use vertfx::control::{Engine, GraphStore, Shared};
 use vertfx::nodes::Resources;
-use vertfx::realtime::MAX_BLOCK;
 use vertfx::realtime::rig::Capture;
+use vertfx::realtime::{AudioRtConfig, CpuSet, MAX_BLOCK, RtThreadKind, apply_audio_thread_rt};
 use vertfx_dsp::core::convolver::Ir;
 
 struct CountingAlloc;
@@ -149,7 +149,9 @@ fn render_does_not_allocate() {
     graph.connect(&dev_in, &dev_out).unwrap();
 
     let (mut rec, cons) = rtrb::RingBuffer::new(48000 * 2);
-    let shared = Arc::new(Shared::new(graph));
+    // 音声スレッドの RT 設定（失敗時の errno 記録を含む）がヒープを確保しないことも計数区間で確かめる
+    let rt_config = AudioRtConfig::new(Some(CpuSet::parse("1023").unwrap()), None).unwrap();
+    let shared = Arc::new(Shared::with_rt(graph, rt_config));
     let mut engine = Engine::new(
         shared.clone(),
         Some(Capture {
@@ -276,6 +278,9 @@ fn render_does_not_allocate() {
         }
         buf.fill(0.0);
         COUNTING.with(|c| c.set(true));
+        if i == 0 {
+            apply_audio_thread_rt(&shared.rt_config, &shared.audio_rt, RtThreadKind::Device);
+        }
         engine.render(480, Some((&mut buf, 2)));
         COUNTING.with(|c| c.set(false));
         heard = heard.max(buf.iter().fold(0f32, |m, v| m.max(v.abs())));

@@ -17,7 +17,7 @@ use crate::control::{GraphStore, NO_INTERFACE, Shared};
 use crate::nodes::{GENRES, Resources};
 use crate::offline::chain::Chain;
 use crate::offline::params::{self, PARAMS, SharedParams};
-use crate::realtime::MAX_BLOCK;
+use crate::realtime::{AudioRtConfig, MAX_BLOCK, apply_process_affinity};
 use crate::server::{self, App};
 use crate::system::{SystemConfig, SystemManager};
 use crate::wifi::WifiConfig;
@@ -58,21 +58,34 @@ fn log_selected_ir(params: &SharedParams, irs: &[Arc<Ir>]) {
     }
 }
 
+/// `serve` が読む素材の置き場。
+pub struct AssetDirs<'a> {
+    pub samples: &'a Path,
+    pub irs: &'a Path,
+    /// 同梱の NAM。
+    pub bundled_nams: &'a Path,
+    /// 追加した NAM。
+    pub nams: &'a Path,
+}
+
 pub fn serve(
     listen: SocketAddr,
-    samples_dir: &Path,
-    irs_dir: &Path,
-    bundled_nams_dir: &Path,
-    nams_dir: &Path,
+    dirs: &AssetDirs<'_>,
     graph_path: &Path,
     buffer_size: Option<u32>,
+    rt_config: AudioRtConfig,
 ) -> Result<()> {
+    // 他のスレッド（tokio・音声スレッド）を作る前に、音声以外のスレッドが引き継ぐコアを固定する
+    if let Some(cpus) = rt_config.other_cpus() {
+        apply_process_affinity(cpus)?;
+        tracing::info!("音声以外のスレッドをコア {cpus} に固定した");
+    }
     let t0 = Instant::now();
-    let samples = wav::load_dir(samples_dir)?;
+    let samples = wav::load_dir(dirs.samples)?;
     if samples.is_empty() {
         bail!(
             "{} に WAV が無い（scripts/fetch_samples.sh で取得できる）",
-            samples_dir.display()
+            dirs.samples.display()
         );
     }
     for s in &samples {
@@ -86,8 +99,8 @@ pub fn serve(
     }
     tracing::info!("音源の読み込み: {:.1} 秒", t0.elapsed().as_secs_f64());
 
-    let irs = load_irs(irs_dir)?;
-    let nams = load_nams(bundled_nams_dir, nams_dir, MAX_BLOCK)?;
+    let irs = load_irs(dirs.irs)?;
+    let nams = load_nams(dirs.bundled_nams, dirs.nams, MAX_BLOCK)?;
     let res = Arc::new(Resources {
         nams,
         irs: irs.into_iter().map(Arc::new).collect(),
@@ -102,7 +115,7 @@ pub fn serve(
     let initial_buffer_size = buffer_size
         .or_else(|| graph.buffer_size())
         .unwrap_or(DEFAULT_BUFFER_SIZE);
-    let shared = Arc::new(Shared::new(graph));
+    let shared = Arc::new(Shared::with_rt(graph, rt_config));
     let (audio_tx, _) = broadcast::channel(256);
     let (events_tx, _) = broadcast::channel(256);
     let (audio, fail_rx) = AudioManager::new(shared.clone(), audio_tx.clone(), initial_buffer_size);

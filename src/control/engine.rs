@@ -7,20 +7,33 @@ use std::sync::atomic::Ordering;
 
 use super::store::GraphStore;
 use crate::realtime::rig::{Capture, Rig};
-use crate::realtime::{MAX_BLOCK, Meters};
+use crate::realtime::{AudioRtConfig, AudioRtStatus, MAX_BLOCK, Meters};
 
 /// 制御スレッドと音声スレッドで共有する状態
 pub struct Shared {
     /// 配線（ノード・ケーブル・つまみの値・音源）
     pub graph: GraphStore,
     pub meters: Meters,
+    /// 音声スレッドのリアルタイム優先度・コア固定の設定
+    pub rt_config: AudioRtConfig,
+    /// 音声出力スレッドのリアルタイム優先度・コア固定の適用結果
+    pub audio_rt: AudioRtStatus,
+    /// 音声入力（録音）スレッドのリアルタイム優先度・コア固定の適用結果
+    pub audio_input_rt: AudioRtStatus,
 }
 
 impl Shared {
     pub fn new(graph: GraphStore) -> Self {
+        Self::with_rt(graph, AudioRtConfig::default())
+    }
+
+    pub fn with_rt(graph: GraphStore, rt_config: AudioRtConfig) -> Self {
         Self {
             graph,
             meters: Meters::default(),
+            rt_config,
+            audio_rt: AudioRtStatus::default(),
+            audio_input_rt: AudioRtStatus::default(),
         }
     }
 }

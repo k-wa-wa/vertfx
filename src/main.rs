@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 use vertfx::app;
 use vertfx::audio_io::list_devices;
 use vertfx::offline::params::PARAMS;
-use vertfx::realtime::MAX_BUFFER_SIZE;
+use vertfx::realtime::{AudioRtConfig, CpuSet, MAX_BUFFER_SIZE};
 use vertfx::system::{SystemConfig, ops};
 use vertfx::wifi::{DEFAULT_IFACE, DEFAULT_RUN_DIR, watch};
 
@@ -52,6 +52,12 @@ enum Cmd {
             value_parser = clap::value_parser!(u32).range(..=MAX_BUFFER_SIZE as i64)
         )]
         buffer_size: Option<u32>,
+        /// 音声スレッドを固定する CPU コア（例: 2）
+        #[arg(long, env = "VERTFX_AUDIO_CPUS")]
+        audio_cpus: Option<String>,
+        /// 音声以外のスレッドを固定する CPU コア（例: 0-1）
+        #[arg(long, env = "VERTFX_OTHER_CPUS")]
+        other_cpus: Option<String>,
     },
     /// WAV をオフラインで処理する（48kHz・モノラル・32bit float で書き出す）
     Render {
@@ -146,15 +152,26 @@ fn main() -> Result<()> {
             nams,
             graph,
             buffer_size,
-        } => app::serve(
-            listen,
-            &samples,
-            &irs,
-            &bundled_nams,
-            &nams,
-            &graph,
-            buffer_size,
-        ),
+            audio_cpus,
+            other_cpus,
+        } => {
+            let rt_config = AudioRtConfig::new(
+                audio_cpus.as_deref().map(CpuSet::parse).transpose()?,
+                other_cpus.as_deref().map(CpuSet::parse).transpose()?,
+            )?;
+            app::serve(
+                listen,
+                &app::AssetDirs {
+                    samples: &samples,
+                    irs: &irs,
+                    bundled_nams: &bundled_nams,
+                    nams: &nams,
+                },
+                &graph,
+                buffer_size,
+                rt_config,
+            )
+        }
         Cmd::Render {
             input,
             output,
