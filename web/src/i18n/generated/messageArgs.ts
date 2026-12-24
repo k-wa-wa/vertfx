@@ -105,14 +105,13 @@ export type MessageArgs = {
 	'live.trigger.pcText': { number: string }
 	'lock.lockAriaLabel': {}
 	'lock.unlockLabel': {}
+	'midi.assign.commonGroupLabel': {}
 	'midi.assign.gearGroupLabel': {}
-	'midi.assign.keepCommonLabel': { action: string }
 	'midi.assign.scenesGroupLabel': {}
 	'midi.assign.switcherLoopLabel': { number: string }
 	'midi.devices.connectedText': {}
 	'midi.devices.disconnectedText': {}
 	'midi.devices.emptyTitle': {}
-	'midi.devices.footerNote': {}
 	'midi.devices.lastSignalText': { trigger: string; value: string }
 	'midi.devices.lastSignalTitle': {}
 	'midi.devices.title': {}
@@ -121,14 +120,14 @@ export type MessageArgs = {
 	'midi.press.longLabel': {}
 	'midi.press.shortLabel': {}
 	'midi.scope.commonLabel': {}
-	'midi.scope.commonNote': {}
 	'midi.scope.label': {}
-	'midi.scope.patchLabel': { name: string }
-	'midi.scope.patchNote': {}
 	'midi.summary.disconnectedText': {}
 	'midi.summary.unavailableText': {}
-	'midi.switch.ariaLabel': { number: string }
+	'midi.switch.editorTitle': { name: string; scope: string }
+	'midi.switch.longText': { action: string }
 	'midi.switch.noReleaseNote': {}
+	'midi.switch.remove.submitLabel': {}
+	'midi.switch.remove.text': { name: string }
 	'midi.switch.removeAriaLabel': { number: string }
 	'midi.switch.title': { number: string }
 	'modifyModal.closeAriaLabel': {}

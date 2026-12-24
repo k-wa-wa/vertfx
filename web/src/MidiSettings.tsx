@@ -1,7 +1,18 @@
-import { Alert, Button, Chip, IconButton, ListItem, ListSection, SelectField } from "@nuage/ui";
-import { Trash2 } from "lucide-react";
+import {
+  Alert,
+  Button,
+  Chip,
+  IconButton,
+  ListItem,
+  ListSection,
+  Modal,
+  Segmented,
+  SelectField,
+  Stack,
+} from "@nuage/ui";
+import { Check, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { Catalog, FootSwitch, Live, LiveOp, Press, SwitchAction, Trigger } from "./api";
+import type { Catalog, FootSwitch, Live, LiveOp, PatchInfo, Press, SwitchAction, Trigger } from "./api";
 import { t as staticT, useT, type NoArgMessageId, type TFunction } from "./i18n/t";
 import { actionLabel, COMMON_ACTIONS, gearName, triggerLabel } from "./live";
 import { LOOPS } from "./SwitcherNode";
@@ -20,7 +31,6 @@ interface Props {
   onOp: (op: LiveOp) => void;
 }
 
-const COMMON = "common";
 const PRESS_LABEL_IDS = {
   short: "midi.press.shortLabel",
   long: "midi.press.longLabel",
@@ -34,12 +44,14 @@ export function summarizeMidi(live: Live, t: TFunction = staticT): string {
   return on.length > 0 ? on.map((d) => d.name).join("、") : t("midi.summary.disconnectedText");
 }
 
-/** MIDI の機器と、足元スイッチの割り当て */
+/** MIDI の機器と、足元スイッチの割り当て。スイッチを押すと、短押し・長押しと削除の画面が開く */
 export function MidiSettings({ live, catalog, signal, onOp }: Props) {
   const t = useT();
-  // 上書きを選ぶパッチ。全パッチ共通なら COMMON
-  const [scope, setScope] = useState<string>(COMMON);
-  const patch = live.patches.find((p) => p.id === scope);
+  // 共通の割り当てを見るか、今開いているパッチの割り当てを見るか
+  const [scope, setScope] = useState<"common" | "patch">("common");
+  const here = live.patches.find((p) => p.id === live.position.patch);
+  const patch = scope === "patch" ? here : undefined;
+  const [editing, setEditing] = useState<string | null>(null);
 
   // 待ったまま画面を離れて、演奏の踏みを登録してしまわないようにする
   const learning = useRef(live.learning);
@@ -53,13 +65,135 @@ export function MidiSettings({ live, catalog, signal, onOp }: Props) {
     [],
   );
 
-  const select = (sw: FootSwitch, press: Press) => {
-    const value = patch ? patch.assigns[sw.id]?.[press] : sw[press];
+  const number = (sw: FootSwitch) => String(live.switches.indexOf(sw) + 1);
+  /** 行に出す割り当て。パッチの割り当てで共通のままのものは薄くする */
+  const summary = (sw: FootSwitch) =>
+    PRESSES.flatMap((press, i) => {
+      const own = patch?.assigns[sw.id]?.[press];
+      const action = own ?? sw[press];
+      const label = actionLabel(action, patch ?? here, catalog);
+      const part = (
+        <span key={press} className={patch ? (own ? "midi-own" : "midi-inherited") : undefined}>
+          {press === "long" ? t("midi.switch.longText", { action: label }) : label}
+        </span>
+      );
+      return i === 0 ? [part] : [" · ", part];
+    });
+  const open = live.switches.find((s) => s.id === editing);
+
+  return (
+    <div className="settings-stack">
+      {live.midi.unavailable_reason && <Alert tone="warn">{live.midi.unavailable_reason}</Alert>}
+      <ListSection title={t("midi.devices.title")}>
+        {live.midi.devices.map((d) => (
+          <ListItem
+            key={d.name}
+            title={d.name}
+            subtitle={d.error}
+            end={
+              <Chip tone={d.connected ? "success" : "warn"}>{d.connected ? t("midi.devices.connectedText") : t("midi.devices.disconnectedText")}</Chip>
+            }
+          />
+        ))}
+        {live.midi.devices.length === 0 && <ListItem title={t("midi.devices.emptyTitle")} />}
+        <ListItem
+          title={t("midi.devices.lastSignalTitle")}
+          end={
+            signal
+              ? t("midi.devices.lastSignalText", {
+                  trigger: triggerLabel(signal.trigger),
+                  value: String(signal.value),
+                })
+              : "—"
+          }
+        />
+      </ListSection>
+
+      {/* スイッチの一覧の見出しを兼ねる */}
+      {here && (
+        <Segmented
+          className="midi-scope"
+          label={t("midi.scope.label")}
+          options={[
+            { value: "common", label: t("midi.scope.commonLabel") },
+            { value: "patch", label: here.name },
+          ]}
+          value={scope}
+          onChange={setScope}
+        />
+      )}
+      <ListSection>
+        {live.switches.map((sw) => (
+          <ListItem
+            key={sw.id}
+            title={t("midi.switch.title", { number: number(sw) })}
+            subtitle={<span className="midi-switch-summary">{summary(sw)}</span>}
+            end={triggerLabel(sw.trigger)}
+            chevron
+            onClick={() => setEditing(sw.id)}
+          />
+        ))}
+      </ListSection>
+
+      {live.learning ? (
+        <div className="midi-learn">
+          <Button variant="primary" loading aria-live="polite">
+            {t("midi.learn.waitingLabel")}
+          </Button>
+          <Button variant="secondary" onClick={() => onOp({ op: "learn", on: false })}>
+            {t("common.action.cancel")}
+          </Button>
+        </div>
+      ) : (
+        <Button variant="secondary" block onClick={() => onOp({ op: "learn", on: true })}>
+          {t("midi.learn.addLabel")}
+        </Button>
+      )}
+
+      {open && (
+        <SwitchEditor
+          key={open.id}
+          sw={open}
+          number={number(open)}
+          patch={patch}
+          catalog={catalog}
+          onOp={onOp}
+          onClose={() => setEditing(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** 1 つのスイッチの短押し・長押しと削除（削除は確かめてから行う） */
+function SwitchEditor({
+  sw,
+  number,
+  patch,
+  catalog,
+  onOp,
+  onClose,
+}: {
+  sw: FootSwitch;
+  number: string;
+  /** パッチの割り当てを編集するときのパッチ。無ければ共通 */
+  patch: PatchInfo | undefined;
+  catalog: Catalog;
+  onOp: (op: LiveOp) => void;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const [confirming, setConfirming] = useState(false);
+  const name = t("midi.switch.title", { number });
+
+  const select = (press: Press) => {
+    const own = patch?.assigns[sw.id]?.[press];
+    const value = patch ? own : sw[press];
     return (
       <SelectField
         key={press}
-        inline
         label={t(PRESS_LABEL_IDS[press])}
+        className={patch && !own ? "midi-inherited" : undefined}
         value={value ? JSON.stringify(value) : ""}
         onChange={(e) =>
           onOp({
@@ -72,9 +206,9 @@ export function MidiSettings({ live, catalog, signal, onOp }: Props) {
         }
       >
         {patch && (
-          <option value="">
-            {t("midi.assign.keepCommonLabel", { action: actionLabel(sw[press], patch, catalog) })}
-          </option>
+          <optgroup label={t("midi.assign.commonGroupLabel")}>
+            <option value="">{actionLabel(sw[press], patch, catalog)}</option>
+          </optgroup>
         )}
         <ActionOptions actions={COMMON_ACTIONS} />
         {patch && (
@@ -106,86 +240,58 @@ export function MidiSettings({ live, catalog, signal, onOp }: Props) {
   };
 
   return (
-    <div className="settings-stack">
-      {live.midi.unavailable_reason && <Alert tone="warn">{live.midi.unavailable_reason}</Alert>}
-      <ListSection
-        title={t("midi.devices.title")}
-        footer={t("midi.devices.footerNote")}
-      >
-        {live.midi.devices.map((d) => (
-          <ListItem
-            key={d.name}
-            title={d.name}
-            subtitle={d.error}
-            end={
-              <Chip tone={d.connected ? "success" : "warn"}>{d.connected ? t("midi.devices.connectedText") : t("midi.devices.disconnectedText")}</Chip>
-            }
-          />
-        ))}
-        {live.midi.devices.length === 0 && <ListItem title={t("midi.devices.emptyTitle")} />}
-        <ListItem
-          title={t("midi.devices.lastSignalTitle")}
-          end={
-            signal
-              ? t("midi.devices.lastSignalText", {
-                  trigger: triggerLabel(signal.trigger),
-                  value: String(signal.value),
-                })
-              : "—"
-          }
-        />
-      </ListSection>
-
-      <SelectField
-        label={t("midi.scope.label")}
-        value={patch ? patch.id : COMMON}
-        onChange={(e) => setScope(e.target.value)}
-      >
-        <option value={COMMON}>{t("midi.scope.commonLabel")}</option>
-        {live.patches.map((p) => (
-          <option key={p.id} value={p.id}>
-            {t("midi.scope.patchLabel", { name: p.name })}
-          </option>
-        ))}
-      </SelectField>
-      <p className="settings-muted-text">
-        {patch
-          ? t("midi.scope.patchNote")
-          : t("midi.scope.commonNote")}
-      </p>
-
-      {live.switches.map((sw, i) => (
-        <section key={sw.id} className="midi-switch" aria-label={t("midi.switch.ariaLabel", { number: String(i + 1) })}
-        >
-          <div className="midi-switch-head">
-            <span className="midi-switch-title">
-              {t("midi.switch.title", { number: String(i + 1) })}
-            </span>
-            <span className="settings-muted-text">{triggerLabel(sw.trigger)}</span>
+    <Modal
+      open
+      elevated
+      size="sm"
+      title={t("midi.switch.editorTitle", {
+        name,
+        scope: patch ? patch.name : t("midi.scope.commonLabel"),
+      })}
+      onClose={onClose}
+      footer={
+        confirming ? (
+          <>
+            <Button variant="secondary" onClick={() => setConfirming(false)}>
+              {t("common.action.cancel")}
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                onOp({ op: "switch_remove", id: sw.id });
+                onClose();
+              }}
+            >
+              {t("midi.switch.remove.submitLabel")}
+            </Button>
+          </>
+        ) : (
+          <div className="library-actions">
             <IconButton
-              label={t("midi.switch.removeAriaLabel", { number: String(i + 1) })}
-              icon={<Trash2 size={18} aria-hidden="true" />}
-              onClick={() => onOp({ op: "switch_remove", id: sw.id })}
+              label={t("midi.switch.removeAriaLabel", { number })}
+              icon={<Trash2 size={20} aria-hidden="true" />}
+              variant="danger"
+              onClick={() => setConfirming(true)}
+            />
+            <IconButton
+              label={t("sceneEditor.doneLabel")}
+              icon={<Check size={20} aria-hidden="true" />}
+              variant="filled"
+              onClick={onClose}
             />
           </div>
-          {PRESSES.map((p) => select(sw, p))}
-          {!sw.releases && (
-            <p className="settings-muted-text">
-              {t("midi.switch.noReleaseNote")}
-            </p>
-          )}
-        </section>
-      ))}
-
-      <Button
-        variant={live.learning ? "primary" : "secondary"}
-        block
-        aria-pressed={live.learning}
-        onClick={() => onOp({ op: "learn", on: !live.learning })}
-      >
-        {live.learning ? t("midi.learn.waitingLabel") : t("midi.learn.addLabel")}
-      </Button>
-    </div>
+        )
+      }
+    >
+      {confirming ? (
+        <p className="settings-confirm-text">{t("midi.switch.remove.text", { name })}</p>
+      ) : (
+        <Stack gap="md">
+          {PRESSES.map(select)}
+          {!sw.releases && <Alert tone="warn">{t("midi.switch.noReleaseNote")}</Alert>}
+        </Stack>
+      )}
+    </Modal>
   );
 }
 
