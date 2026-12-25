@@ -7,11 +7,197 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
-use super::nmcli::{self, DeviceStatus};
+use super::nmcli::{self, DeviceStatus, ProbeResult};
 use super::{
     AP_CON_NAME, AP_IP_CIDR, WifiConfig, WifiErrorInfo, clear_error_info, load_error_info,
     save_scan_cache, set_ap_active_marker, switching_to,
 };
+
+pub const DEFAULT_GW_PROBE_INTERVAL: Duration = Duration::from_secs(30);
+pub const DEFAULT_GW_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+pub const DEFAULT_GW_FAIL_THRESHOLD: u32 = 3;
+// 1 回の失敗に約 40 秒（確認 30 秒 + 応答待ち 10 秒）、3 回で約 2 分かかるため、
+// 初回の待機も 3 回分の所要時間を超える 180 秒（3 分）から始める。
+pub const DEFAULT_GW_BACKOFF_INITIAL: Duration = Duration::from_secs(180);
+pub const DEFAULT_GW_BACKOFF_MAX: Duration = Duration::from_secs(600);
+
+/// 既定ゲートウェイ疎通監視の設定。
+#[derive(Clone, Debug)]
+pub struct GatewayWatchConfig {
+    pub probe_interval: Duration,
+    pub probe_timeout: Duration,
+    pub fail_threshold: u32,
+    pub backoff_initial: Duration,
+    pub backoff_max: Duration,
+}
+
+impl Default for GatewayWatchConfig {
+    fn default() -> Self {
+        Self {
+            probe_interval: DEFAULT_GW_PROBE_INTERVAL,
+            probe_timeout: DEFAULT_GW_PROBE_TIMEOUT,
+            fail_threshold: DEFAULT_GW_FAIL_THRESHOLD,
+            backoff_initial: DEFAULT_GW_BACKOFF_INITIAL,
+            backoff_max: DEFAULT_GW_BACKOFF_MAX,
+        }
+    }
+}
+
+impl GatewayWatchConfig {
+    fn backoff_for(&self, reconnects: u32) -> Duration {
+        let shift = reconnects.min(16);
+        let mult = 1u32.checked_shl(shift).unwrap_or(u32::MAX);
+        self.backoff_initial
+            .saturating_mul(mult)
+            .min(self.backoff_max)
+    }
+}
+
+/// クライアント接続中に既定ゲートウェイの ARP 疎通を見張る状態。
+struct GatewayWatch {
+    cfg: GatewayWatchConfig,
+    conn: Option<String>,
+    next_probe_at: Option<Instant>,
+    probe_started_at: Option<Instant>,
+    consecutive_failures: u32,
+    reconnects: u32,
+    next_reconnect_at: Option<Instant>,
+    degraded: bool,
+    last_unavailable: Option<String>,
+}
+
+impl GatewayWatch {
+    fn new(cfg: GatewayWatchConfig) -> Self {
+        Self {
+            cfg,
+            conn: None,
+            next_probe_at: None,
+            probe_started_at: None,
+            consecutive_failures: 0,
+            reconnects: 0,
+            next_reconnect_at: None,
+            degraded: false,
+            last_unavailable: None,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.conn = None;
+        self.next_probe_at = None;
+        self.probe_started_at = None;
+        self.consecutive_failures = 0;
+        self.reconnects = 0;
+        self.next_reconnect_at = None;
+        self.degraded = false;
+        self.last_unavailable = None;
+    }
+
+    /// 一時切断では同じ接続先への再接続バックオフを保持し、進行中のプローブだけを捨てる。
+    fn on_disconnected(&mut self) {
+        self.next_probe_at = None;
+        self.probe_started_at = None;
+    }
+
+    fn step_client<B: WatchBackend>(&mut self, conn: &str, backend: &mut B, now: Instant) {
+        if self.conn.as_deref() != Some(conn) {
+            self.reset();
+            self.conn = Some(conn.to_string());
+            self.next_probe_at = Some(now + self.cfg.probe_interval);
+        } else if self.next_probe_at.is_none() && self.probe_started_at.is_none() {
+            // 同じ接続先へ一時切断から復帰した直後も、確認間隔を空けてから見始める
+            self.next_probe_at = Some(now + self.cfg.probe_interval);
+        }
+
+        let result = if let Some(started) = self.probe_started_at {
+            if now.duration_since(started) < self.cfg.probe_timeout {
+                return;
+            }
+            self.probe_started_at = None;
+            backend.probe_gateway(true)
+        } else {
+            let due = self.next_probe_at.unwrap_or(now);
+            if now < due {
+                return;
+            }
+            backend.probe_gateway(false)
+        };
+
+        match result {
+            ProbeResult::Reachable => {
+                if self.degraded || self.reconnects > 0 {
+                    tracing::info!(
+                        "Wi-Fi（{conn}）のゲートウェイへの疎通が復旧した（つなぎ直し {} 回）",
+                        self.reconnects
+                    );
+                }
+                self.consecutive_failures = 0;
+                self.reconnects = 0;
+                self.next_reconnect_at = None;
+                self.degraded = false;
+                self.last_unavailable = None;
+                self.next_probe_at = Some(now + self.cfg.probe_interval);
+            }
+            ProbeResult::Pending => {
+                self.probe_started_at = Some(now);
+                self.last_unavailable = None;
+            }
+            ProbeResult::Unavailable(reason) => {
+                if self.last_unavailable.as_deref() != Some(reason.as_str()) {
+                    tracing::warn!(
+                        "Wi-Fi（{conn}）のゲートウェイ疎通を確認できないため監視を見送る: {reason}"
+                    );
+                    self.last_unavailable = Some(reason);
+                }
+                self.next_probe_at = Some(now + self.cfg.probe_interval);
+            }
+            ProbeResult::Unreachable(reason) => {
+                self.last_unavailable = None;
+                self.degraded = true;
+                self.consecutive_failures += 1;
+                tracing::warn!(
+                    "Wi-Fi（{conn}）のゲートウェイへの疎通に失敗した（{}/{}）: {reason}",
+                    self.consecutive_failures,
+                    self.cfg.fail_threshold
+                );
+                let can_reconnect = self.consecutive_failures >= self.cfg.fail_threshold
+                    && self.next_reconnect_at.is_none_or(|t| now >= t);
+                if can_reconnect {
+                    // 疎通確認のコマンド実行中に利用者が切り替えや手動 AP を始めたら割り込まない
+                    if backend.is_switching() {
+                        self.reset();
+                        return;
+                    }
+                    match backend.manual_ap_request() {
+                        Ok(Some(_)) => {
+                            self.reset();
+                            return;
+                        }
+                        Ok(None) => {}
+                        Err(e) => {
+                            tracing::error!("{e:#}");
+                            return;
+                        }
+                    }
+                    let backoff = self.cfg.backoff_for(self.reconnects);
+                    self.reconnects = self.reconnects.saturating_add(1);
+                    self.consecutive_failures = 0;
+                    self.next_reconnect_at = Some(now + backoff);
+                    self.next_probe_at = Some(now + self.cfg.probe_interval);
+                    tracing::warn!(
+                        "Wi-Fi（{conn}）のゲートウェイ疎通が続けて失敗したためつなぎ直す（{} 回目、次の再接続待機 {} 秒）",
+                        self.reconnects,
+                        backoff.as_secs()
+                    );
+                    if let Err(e) = backend.reconnect_wifi(conn) {
+                        tracing::error!("Wi-Fi（{conn}）のつなぎ直しに失敗: {e:#}");
+                    }
+                } else {
+                    self.next_probe_at = Some(now + self.cfg.probe_interval);
+                }
+            }
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkState {
@@ -36,6 +222,7 @@ pub struct WatchOptions {
     pub boot_wait: Duration,
     pub ap_idle: Duration,
     pub poll_interval: Duration,
+    pub gw_probe_interval: Duration,
 }
 
 /// 監視ループが外部コマンドを差し替えられるようにする抽象（単体テスト用）。
@@ -52,6 +239,8 @@ pub trait WatchBackend {
     fn is_switching(&self) -> bool;
     fn latest_error(&self) -> Option<WifiErrorInfo>;
     fn mark_ap_active(&self, active: bool);
+    fn probe_gateway(&mut self, follow_up: bool) -> ProbeResult;
+    fn reconnect_wifi(&mut self, conn: &str) -> Result<()>;
 }
 
 pub struct NmWatchBackend {
@@ -230,6 +419,14 @@ impl WatchBackend for NmWatchBackend {
             super::clear_ap_error(&self.cfg.run_dir);
         }
     }
+
+    fn probe_gateway(&mut self, follow_up: bool) -> ProbeResult {
+        nmcli::probe_gateway_arp(&self.cfg.iface, follow_up)
+    }
+
+    fn reconnect_wifi(&mut self, conn: &str) -> Result<()> {
+        nmcli::reconnect_wifi_profile(&self.cfg.iface, conn)
+    }
 }
 
 /// 状態機械を 1 ステップ進める（単体テストしやすいよう純粋な遷移として切り出す）。
@@ -239,21 +436,40 @@ pub struct WatchMachine {
     pub boot_wait: Duration,
     pub ap_idle: Duration,
     pub last_error_at: u64,
+    gw: GatewayWatch,
 }
 
 impl WatchMachine {
     pub fn new(ap_ssid: String, boot_wait: Duration, ap_idle: Duration, now: Instant) -> Self {
+        Self::with_gateway_config(
+            ap_ssid,
+            boot_wait,
+            ap_idle,
+            GatewayWatchConfig::default(),
+            now,
+        )
+    }
+
+    pub fn with_gateway_config(
+        ap_ssid: String,
+        boot_wait: Duration,
+        ap_idle: Duration,
+        gw_cfg: GatewayWatchConfig,
+        now: Instant,
+    ) -> Self {
         Self {
             phase: WatchPhase::Searching { since: now },
             ap_ssid,
             boot_wait,
             ap_idle,
             last_error_at: 0,
+            gw: GatewayWatch::new(gw_cfg),
         }
     }
 
     pub fn step<B: WatchBackend>(&mut self, backend: &mut B, now: Instant) {
         if backend.is_switching() {
+            self.gw.reset();
             return;
         }
 
@@ -274,6 +490,7 @@ impl WatchMachine {
             }
         };
         if let Some(request) = request {
+            self.gw.reset();
             if link == LinkState::Ap {
                 backend.mark_ap_active(true);
                 self.phase = WatchPhase::ManualAp;
@@ -338,11 +555,14 @@ impl WatchMachine {
                 }
                 backend.mark_ap_active(false);
                 self.phase = WatchPhase::Client;
+                self.gw.step_client(&conn, backend, now);
             }
             (WatchPhase::ManualAp, LinkState::Ap) => {
+                self.gw.reset();
                 self.stop_ap(backend, now);
             }
             (WatchPhase::Ap { idle_since }, LinkState::Ap) => {
+                self.gw.reset();
                 backend.mark_ap_active(true);
                 let clients = match backend.ap_clients() {
                     Ok(c) => c,
@@ -372,6 +592,7 @@ impl WatchMachine {
                 }
             }
             (_, LinkState::Ap) => {
+                self.gw.reset();
                 tracing::info!("AP（{}）が稼働中になった", self.ap_ssid);
                 backend.mark_ap_active(true);
                 self.phase = WatchPhase::Ap { idle_since: None };
@@ -380,11 +601,13 @@ impl WatchMachine {
                 WatchPhase::Client | WatchPhase::ManualAp | WatchPhase::ManualApFailed { .. },
                 LinkState::Disconnected,
             ) => {
+                self.gw.on_disconnected();
                 tracing::warn!("Wi-Fi が切断されたため、保存済み Wi-Fi の再接続を待つ");
                 backend.mark_ap_active(false);
                 self.phase = WatchPhase::Searching { since: now };
             }
             (WatchPhase::Ap { .. }, LinkState::Disconnected) => {
+                self.gw.reset();
                 backend.mark_ap_active(false);
                 if let Some(err) = backend.latest_error()
                     && err.at > self.last_error_at
@@ -402,6 +625,7 @@ impl WatchMachine {
                 }
             }
             (WatchPhase::Searching { since }, LinkState::Disconnected) => {
+                self.gw.on_disconnected();
                 backend.mark_ap_active(false);
                 if let Some(err) = backend.latest_error()
                     && err.at > self.last_error_at
@@ -436,6 +660,7 @@ impl WatchMachine {
     }
 
     fn enter_ap<B: WatchBackend>(&mut self, backend: &mut B, now: Instant, request: Option<u128>) {
+        self.gw.reset();
         let ap_ssid = self.ap_ssid.clone();
         match backend.activate_ap(&ap_ssid) {
             Ok(()) => {
@@ -492,17 +717,28 @@ pub fn run(opts: WatchOptions) -> Result<()> {
         }
     };
 
+    let gw_cfg = GatewayWatchConfig {
+        probe_interval: opts.gw_probe_interval,
+        ..GatewayWatchConfig::default()
+    };
     tracing::info!(
-        "Wi-Fi 監視を開始する（デバイス: {}, AP SSID: {}, 接続待ち: {}秒, AP 無通信タイムアウト: {}秒）",
+        "Wi-Fi 監視を開始する（デバイス: {}, AP SSID: {}, 接続待ち: {}秒, AP 無通信タイムアウト: {}秒, ゲートウェイ確認間隔: {}秒）",
         cfg.iface,
         ap_ssid,
         opts.boot_wait.as_secs(),
-        opts.ap_idle.as_secs()
+        opts.ap_idle.as_secs(),
+        gw_cfg.probe_interval.as_secs()
     );
 
     // 既に直前の接続に失敗していなければ、起動直後の接続状態を見守る
     clear_error_info(&cfg.run_dir);
-    let mut machine = WatchMachine::new(ap_ssid, opts.boot_wait, opts.ap_idle, Instant::now());
+    let mut machine = WatchMachine::with_gateway_config(
+        ap_ssid,
+        opts.boot_wait,
+        opts.ap_idle,
+        gw_cfg,
+        Instant::now(),
+    );
     loop {
         machine.step(&mut backend, Instant::now());
         std::thread::sleep(opts.poll_interval);
@@ -528,6 +764,12 @@ mod tests {
         activated: usize,
         deactivated: usize,
         scanned: usize,
+        probe_initial: ProbeResult,
+        probe_follow_up: ProbeResult,
+        probe_calls: Vec<bool>,
+        reconnected: Vec<String>,
+        switch_during_probe: bool,
+        manual_during_probe: Option<u128>,
     }
 
     impl MockBackend {
@@ -544,6 +786,12 @@ mod tests {
                 activated: 0,
                 deactivated: 0,
                 scanned: 0,
+                probe_initial: ProbeResult::Reachable,
+                probe_follow_up: ProbeResult::Reachable,
+                probe_calls: Vec::new(),
+                reconnected: Vec::new(),
+                switch_during_probe: false,
+                manual_during_probe: None,
             }
         }
     }
@@ -594,6 +842,24 @@ mod tests {
         }
         fn mark_ap_active(&self, active: bool) {
             self.ap_active_marked.set(active);
+        }
+        fn probe_gateway(&mut self, follow_up: bool) -> ProbeResult {
+            self.probe_calls.push(follow_up);
+            if self.switch_during_probe {
+                self.switching = true;
+            }
+            if let Some(req) = self.manual_during_probe {
+                self.manual = Some(req);
+            }
+            if follow_up {
+                self.probe_follow_up.clone()
+            } else {
+                self.probe_initial.clone()
+            }
+        }
+        fn reconnect_wifi(&mut self, conn: &str) -> Result<()> {
+            self.reconnected.push(conn.to_string());
+            Ok(())
         }
     }
 
@@ -844,5 +1110,209 @@ mod tests {
         m.step(&mut b, t0 + Duration::from_secs(40));
         assert_eq!(b.activated, 2);
         assert!(matches!(m.phase, WatchPhase::Ap { .. }));
+    }
+
+    #[test]
+    fn gateway_watch_reconnects_after_consecutive_failures_from_initial_connect() {
+        let t0 = Instant::now();
+        let mut m = WatchMachine::new(
+            "vertfx-1234".into(),
+            Duration::from_secs(30),
+            Duration::from_secs(120),
+            t0,
+        );
+        let mut b = MockBackend::new();
+        b.link = LinkState::Client("HomeWiFi".into());
+        b.probe_initial = ProbeResult::Pending;
+        b.probe_follow_up = ProbeResult::Unreachable("FAILED".into());
+
+        // 一度も疎通していない接続直後から監視を始める
+        m.step(&mut b, t0);
+        assert!(b.probe_calls.is_empty());
+
+        // 1 回目の失敗では切らない
+        m.step(&mut b, t0 + Duration::from_secs(30));
+        assert_eq!(b.probe_calls, vec![false]);
+        m.step(&mut b, t0 + Duration::from_secs(39));
+        assert_eq!(b.probe_calls, vec![false]);
+        m.step(&mut b, t0 + Duration::from_secs(40));
+        assert_eq!(b.probe_calls, vec![false, true]);
+        assert!(b.reconnected.is_empty());
+
+        // 2 回目の失敗でも切らない
+        m.step(&mut b, t0 + Duration::from_secs(70));
+        m.step(&mut b, t0 + Duration::from_secs(80));
+        assert!(b.reconnected.is_empty());
+
+        // 3 回目の失敗でつなぎ直す
+        m.step(&mut b, t0 + Duration::from_secs(110));
+        m.step(&mut b, t0 + Duration::from_secs(120));
+        assert_eq!(b.reconnected, vec!["HomeWiFi"]);
+        assert_eq!(m.phase, WatchPhase::Client);
+    }
+
+    #[test]
+    fn gateway_watch_backs_off_repeated_reconnects_and_resets_on_recovery() {
+        let t0 = Instant::now();
+        let mut m = WatchMachine::new(
+            "vertfx-1234".into(),
+            Duration::from_secs(30),
+            Duration::from_secs(120),
+            t0,
+        );
+        let mut b = MockBackend::new();
+        b.link = LinkState::Client("HomeWiFi".into());
+        // 実機と同じ Pending -> Unreachable（1 回あたり 30 秒 + 10 秒 = 40 秒）で検証する
+        b.probe_initial = ProbeResult::Pending;
+        b.probe_follow_up = ProbeResult::Unreachable("FAILED".into());
+
+        let mut now = t0;
+        m.step(&mut b, now);
+
+        let fail_once = |m: &mut WatchMachine, b: &mut MockBackend, now: &mut Instant| {
+            *now += Duration::from_secs(30);
+            m.step(b, *now);
+            *now += Duration::from_secs(10);
+            m.step(b, *now);
+        };
+
+        // 3 回失敗（120 秒）で 1 回目つなぎ直し（次は 180 秒待機）
+        for _ in 0..3 {
+            fail_once(&mut m, &mut b, &mut now);
+        }
+        assert_eq!(b.reconnected.len(), 1);
+
+        // 一時切断しても同じプロファイルならバックオフを維持する
+        b.link = LinkState::Disconnected;
+        now += Duration::from_secs(5);
+        m.step(&mut b, now);
+        b.link = LinkState::Client("HomeWiFi".into());
+        now += Duration::from_secs(5);
+        m.step(&mut b, now);
+
+        // さらに 3 回失敗（120 秒）しても待機 180 秒に満たないので切らない
+        for _ in 0..3 {
+            fail_once(&mut m, &mut b, &mut now);
+        }
+        assert_eq!(b.reconnected.len(), 1);
+
+        // 4 回目（160 秒）でもまだ切らない
+        fail_once(&mut m, &mut b, &mut now);
+        assert_eq!(b.reconnected.len(), 1);
+
+        // 5 回目（200 秒 >= 180 秒）で 2 回目つなぎ直し（次は 360 秒待機）
+        fail_once(&mut m, &mut b, &mut now);
+        assert_eq!(b.reconnected.len(), 2);
+
+        // 疎通が復旧するとバックオフがリセットされ、再び 3 回失敗で即つなぎ直せる
+        b.probe_initial = ProbeResult::Reachable;
+        now += Duration::from_secs(30);
+        m.step(&mut b, now);
+
+        b.probe_initial = ProbeResult::Pending;
+        b.probe_follow_up = ProbeResult::Unreachable("FAILED".into());
+        for _ in 0..3 {
+            fail_once(&mut m, &mut b, &mut now);
+        }
+        assert_eq!(b.reconnected.len(), 3);
+    }
+
+    #[test]
+    fn gateway_watch_aborts_reconnect_if_switching_or_manual_ap_starts_during_probe() {
+        for manual in [false, true] {
+            let t0 = Instant::now();
+            let mut m = WatchMachine::new(
+                "vertfx-1234".into(),
+                Duration::from_secs(30),
+                Duration::from_secs(120),
+                t0,
+            );
+            let mut b = MockBackend::new();
+            b.link = LinkState::Client("HomeWiFi".into());
+            b.probe_initial = ProbeResult::Unreachable("FAILED".into());
+
+            let mut now = t0;
+            m.step(&mut b, now);
+            now += Duration::from_secs(30);
+            m.step(&mut b, now);
+            now += Duration::from_secs(30);
+            m.step(&mut b, now);
+
+            // 3 回目のプローブ実行中に切り替えまたは手動 AP 依頼が入る
+            if manual {
+                b.manual_during_probe = Some(1);
+            } else {
+                b.switch_during_probe = true;
+            }
+            now += Duration::from_secs(30);
+            m.step(&mut b, now);
+            assert!(
+                b.reconnected.is_empty(),
+                "切り替え/手動 AP 中につなぎ直してはいけない (manual={manual})"
+            );
+        }
+    }
+
+    #[test]
+    fn gateway_watch_does_not_reconnect_when_unavailable_or_inactive_modes() {
+        let t0 = Instant::now();
+        let mut m = WatchMachine::new(
+            "vertfx-1234".into(),
+            Duration::from_secs(30),
+            Duration::from_secs(120),
+            t0,
+        );
+        let mut b = MockBackend::new();
+        b.link = LinkState::Client("HomeWiFi".into());
+        b.probe_initial = ProbeResult::Unavailable("ゲートウェイ無し".into());
+
+        // ゲートウェイ無し・コマンド失敗では何度続いてもつなぎ直さない
+        let mut now = t0;
+        for _ in 0..10 {
+            m.step(&mut b, now);
+            now += Duration::from_secs(30);
+        }
+        assert!(b.reconnected.is_empty());
+
+        // 切り替え中・手動 AP・AP モード中はゲートウェイ確認を呼ばない
+        b.probe_initial = ProbeResult::Unreachable("FAILED".into());
+        b.probe_calls.clear();
+        b.switching = true;
+        m.step(&mut b, now);
+        b.switching = false;
+        b.manual = Some(1);
+        m.step(&mut b, now + Duration::from_secs(30));
+        b.manual = None;
+        b.link = LinkState::Ap;
+        m.step(&mut b, now + Duration::from_secs(60));
+        assert!(b.probe_calls.is_empty());
+        assert!(b.reconnected.is_empty());
+    }
+
+    #[test]
+    fn gateway_watch_single_failure_recovers_without_reconnect() {
+        let t0 = Instant::now();
+        let mut m = WatchMachine::new(
+            "vertfx-1234".into(),
+            Duration::from_secs(30),
+            Duration::from_secs(120),
+            t0,
+        );
+        let mut b = MockBackend::new();
+        b.link = LinkState::Client("HomeWiFi".into());
+        m.step(&mut b, t0);
+
+        b.probe_initial = ProbeResult::Unreachable("一時的".into());
+        m.step(&mut b, t0 + Duration::from_secs(30));
+        m.step(&mut b, t0 + Duration::from_secs(60));
+        assert!(b.reconnected.is_empty());
+
+        // 一度成功したら失敗数が戻り、次の 2 回失敗でも切らない
+        b.probe_initial = ProbeResult::Reachable;
+        m.step(&mut b, t0 + Duration::from_secs(90));
+        b.probe_initial = ProbeResult::Unreachable("一時的".into());
+        m.step(&mut b, t0 + Duration::from_secs(120));
+        m.step(&mut b, t0 + Duration::from_secs(150));
+        assert!(b.reconnected.is_empty());
     }
 }

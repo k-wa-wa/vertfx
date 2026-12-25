@@ -12,7 +12,9 @@ use vertfx_dsp::core::BASE_RATE;
 use vertfx_dsp::core::convolver::Ir;
 
 use crate::assets::{ir::load_ir, load_irs, load_nams, wav};
-use crate::audio_io::{AudioManager, DEFAULT_BUFFER_SIZE, fake, list_devices};
+use crate::audio_io::{
+    AudioManager, DEFAULT_BUFFER_SIZE, alsa_topology_signature, fake, list_devices,
+};
 use crate::control::{GraphStore, NO_INTERFACE, Shared, demo};
 use crate::nodes::{GENRES, Resources};
 use crate::offline::chain::Chain;
@@ -116,6 +118,7 @@ pub fn serve(
         GraphStore::load(Some(graph_path), res, samples, MAX_BLOCK)?
     };
     tracing::info!("配線: {}", graph_path.display());
+    let initial_topology = alsa_topology_signature();
     let devices = list_devices(graph.required_device().as_deref());
     let interface = graph
         .required_device()
@@ -155,7 +158,13 @@ pub fn serve(
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    rt.block_on(server::serve(app, listen, fail_rx, foot_rx))
+    rt.block_on(server::serve(
+        app,
+        listen,
+        fail_rx,
+        foot_rx,
+        initial_topology,
+    ))
 }
 
 pub fn render(
