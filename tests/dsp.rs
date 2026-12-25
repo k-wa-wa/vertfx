@@ -202,7 +202,7 @@ fn fixture_nam(name: &str) -> vertfx_dsp::nam::NamModel {
     vertfx::assets::nam::load_nam(std::path::Path::new(&path), MAX_BLOCK).unwrap()
 }
 
-/// NAM を選ぶと音が変わり、OFF・NAM・回路モデルの切り替えで音が跳ねない
+/// NAM を選ぶと音が変わり、OFF・NAM の切り替えで音が跳ねない
 #[test]
 fn amp_type_switches_smoothly() {
     let nams = [fixture_nam("wavenet_a1_standard"), fixture_nam("lstm")];
@@ -216,8 +216,8 @@ fn amp_type_switches_smoothly() {
     let mut y = vec![0f32; x.len()];
     let block = 256;
     let amp = params::find("amp_type").unwrap();
-    // 0.4 秒ごとに OFF → NAM 1 → NAM 2 → 回路モデル → NAM 1
-    let plan = [0.0, 1.0, 2.0, 3.0, 1.0];
+    // 0.4 秒ごとに OFF → NAM 1 → NAM 2 → OFF → NAM 1
+    let plan = [0.0, 1.0, 2.0, 0.0, 1.0];
     for (k, (xi, yi)) in x.chunks(block).zip(y.chunks_mut(block)).enumerate() {
         let t = k * block;
         params.set(amp, plan[(t / 19200).min(plan.len() - 1)]);
@@ -250,6 +250,122 @@ fn amp_type_switches_smoothly() {
             jump < 3.0 * steady,
             "{edge} での切り替えで音が跳ねた（{jump} > 3 × {steady}）"
         );
+    }
+}
+
+/// 同梱の NAM モデルがすべて読み込めて、サンプル音源を通した出力が有限で無音でない
+#[test]
+fn bundled_nams_load_and_render() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut nams =
+        vertfx::assets::load_bundled_nams(&root.join("resources/nams/bundled"), MAX_BLOCK).unwrap();
+    assert!(!nams.is_empty(), "同梱の NAM モデルが 1 本も無い");
+    let sample = vertfx::assets::wav::load(&root.join("resources/samples/riff1.wav")).unwrap();
+    for m in &mut nams {
+        let mut y = vec![0f32; sample.frames.len()];
+        for (xi, yi) in sample.frames.chunks(MAX_BLOCK).zip(y.chunks_mut(MAX_BLOCK)) {
+            m.process(xi, yi);
+        }
+        assert!(
+            y.iter().all(|v| v.is_finite()),
+            "{}: 出力に非有限値がある",
+            m.name
+        );
+        let r = rms(&y);
+        assert!(r > 1e-4, "{}: 出力が無音に近い（rms={r}）", m.name);
+    }
+}
+
+/// 同梱の NAM を箱として作り、つまみ（番号と値）を動かしながら音を通す
+fn bundled_nam_node(name: &str) -> Box<dyn vertfx::nodes::NodeDsp> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let res = vertfx::nodes::Resources {
+        nams: vertfx::assets::load_bundled_nams(&root.join("resources/nams/bundled"), MAX_BLOCK)
+            .unwrap(),
+        irs: vec![],
+    };
+    let kind = format!("nam:{name}");
+    let specs = res.params_of(&kind).unwrap();
+    let mut node = res.create(&kind, MAX_BLOCK).unwrap();
+    assert_eq!(
+        (specs[CHANNEL].id, specs[CHANNEL].default),
+        ("channel", 0.0)
+    );
+    for (i, s) in specs.iter().enumerate() {
+        node.set_param(i, s.default);
+    }
+    node
+}
+
+fn run_node(node: &mut dyn vertfx::nodes::NodeDsp, x: &[f32]) -> Vec<f32> {
+    let x: Vec<f64> = x.iter().map(|v| *v as f64).collect();
+    let mut y = vec![0f64; x.len()];
+    for (xi, yi) in x.chunks(MAX_BLOCK).zip(y.chunks_mut(MAX_BLOCK)) {
+        node.process(xi, yi);
+    }
+    y.iter().map(|v| *v as f32).collect()
+}
+
+const CHANNEL: usize = 2;
+const CHANNEL_NAMS: [&str; 2] = ["fender-deluxe-reverb", "marshall-jcm800"];
+
+/// CLEAN は強く弾いた大きさ（ピーク 0.5V）でもほとんど歪まず、LEAD は歪む。小さめの音での音量は近い
+#[test]
+fn nam_clean_channel_is_clean() {
+    for name in CHANNEL_NAMS {
+        let measure = |channel: f64| {
+            let mut node = bundled_nam_node(name);
+            node.set_param(CHANNEL, channel);
+            let y = run_node(node.as_mut(), &sine(330.0, 0.5, 1.0));
+            let y = &y[24000..];
+            let fund = amplitude(y, 330.0);
+            let harm = (2..=30)
+                .map(|k| amplitude(y, 330.0 * k as f64).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            let mut node = bundled_nam_node(name);
+            node.set_param(CHANNEL, channel);
+            let probe = vertfx_dsp::nam::probe_signal(FS);
+            let x: Vec<f32> = probe.iter().map(|v| *v as f32).collect();
+            (harm / fund, db(rms(&run_node(node.as_mut(), &x)) / rms(&x)))
+        };
+        let (clean, clean_db) = measure(0.0);
+        let (lead, lead_db) = measure(1.0);
+        println!(
+            "{name}: 歪み率 CLEAN {clean:.3} LEAD {lead:.3}、音量 {clean_db:.2} / {lead_db:.2} dB"
+        );
+        assert!(clean < 0.04, "{name}: CLEAN の歪み率 {clean:.3}");
+        assert!(lead > 0.2, "{name}: LEAD の歪み率 {lead:.3}");
+        // 音量をそろえる倍率が上下限（±30dB）で止まると、ここがずれる
+        assert!(
+            clean_db.abs() < 0.3 && lead_db.abs() < 0.3,
+            "{name}: 音量がそろっていない"
+        );
+    }
+}
+
+/// 弾いている途中でチャンネルを替えても、大きな音が飛び出さない
+#[test]
+fn nam_channel_switch_does_not_burst() {
+    for name in CHANNEL_NAMS {
+        let mut node = bundled_nam_node(name);
+        let x = sine(110.0, 0.3, 0.5);
+        let peak = |y: &[f32]| y.iter().fold(0f32, |m, v| m.max(v.abs()));
+        node.set_param(CHANNEL, 1.0);
+        let lead = run_node(node.as_mut(), &x);
+        node.set_param(CHANNEL, 0.0);
+        let to_clean = run_node(node.as_mut(), &x);
+        node.set_param(CHANNEL, 1.0);
+        let to_lead = run_node(node.as_mut(), &x);
+        // 後ろの半分は落ち着いている
+        let steady = peak(&lead[12000..]).max(peak(&to_clean[12000..]));
+        for (dir, y) in [("CLEAN", &to_clean), ("LEAD", &to_lead)] {
+            let p = peak(&y[..12000]);
+            assert!(
+                p < 1.6 * steady,
+                "{name}: {dir} への切り替えで {p}（普段は {steady}）"
+            );
+        }
     }
 }
 
@@ -336,5 +452,55 @@ fn cab_type_selects_matching_ir_and_rejects_out_of_range() {
         })
     );
     params.set(params::find("cab").unwrap(), 0.0);
+    assert_eq!(chain.apply_params(&params), Ok(()));
+}
+
+/// 範囲外の `amp_type` は黙って OFF や別アンプに読み替えずエラーにする
+#[test]
+fn amp_type_rejects_out_of_range() {
+    let amp = params::find("amp_type").unwrap();
+    let cab = params::find("cab").unwrap();
+
+    // NAM が無いときは 0 だけ通る
+    let params = SharedParams::new();
+    params.set(cab, 0.0);
+    let mut chain = Chain::new(MAX_BLOCK, &[], &[]);
+    assert_eq!(chain.apply_params(&params), Ok(()));
+    params.set(amp, 1.0);
+    assert_eq!(
+        chain.apply_params(&params),
+        Err(ChainError::AmpTypeOutOfRange { index: 1, count: 0 })
+    );
+    params.set(amp, 40.0);
+    assert_eq!(
+        chain.apply_params(&params),
+        Err(ChainError::AmpTypeOutOfRange {
+            index: 40,
+            count: 0
+        })
+    );
+
+    // NAM が 2 本あるときは 0..=2 が通り、3 以上はエラーになる
+    let nams = [fixture_nam("wavenet_a1_standard"), fixture_nam("lstm")];
+    let params = SharedParams::new();
+    params.set(cab, 0.0);
+    let mut chain = Chain::new(MAX_BLOCK, &[], &nams);
+    for v in [0.0, 1.0, 2.0] {
+        params.set(amp, v);
+        assert_eq!(chain.apply_params(&params), Ok(()));
+    }
+    params.set(amp, 3.0);
+    assert_eq!(
+        chain.apply_params(&params),
+        Err(ChainError::AmpTypeOutOfRange { index: 3, count: 2 })
+    );
+    // エラー時に他パラメータが部分反映されない
+    let bypass = params::find("bypass").unwrap();
+    params.set(bypass, 1.0);
+    assert_eq!(
+        chain.apply_params(&params),
+        Err(ChainError::AmpTypeOutOfRange { index: 3, count: 2 })
+    );
+    params.set(amp, 0.0);
     assert_eq!(chain.apply_params(&params), Ok(()));
 }

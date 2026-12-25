@@ -1,6 +1,6 @@
 //! 各製品のつまみ・パラメータ定義（`*_PARAMS`）。
 
-use super::{Display, ParamSpec, Scale, db, dial, spec, switch};
+use super::{Display, ParamSpec, Scale, choice, db, dial, spec, switch};
 
 pub const INPUT_PARAMS: &[ParamSpec] = &[db("input_db", "入力レベル", -24.0, 18.0)];
 pub const OUTPUT_PARAMS: &[ParamSpec] = &[db("master_db", "マスター", -40.0, 6.0)];
@@ -68,11 +68,11 @@ pub const NAM_PARAMS: &[ParamSpec] = &[
     db("input_db", "INPUT", -24.0, 24.0),
     db("output_db", "OUTPUT", -24.0, 24.0),
 ];
-
-pub const DELUXE_PARAMS: &[ParamSpec] = &[
-    dial("volume", "VOLUME", 0.4),
-    dial("treble", "TREBLE", 0.6),
-    dial("bass", "BASS", 0.4),
+/// クリーンチャンネルを持つ NAM のつまみ。並びは NamNode::set_param の番号と合わせる
+pub const NAM_CHANNEL_PARAMS: &[ParamSpec] = &[
+    NAM_PARAMS[0],
+    NAM_PARAMS[1],
+    choice("channel", "CHANNEL", ["CLEAN", "LEAD"], 0.0),
 ];
 
 /// TS808 のつまみ。並びは Ts808Node::set_param の番号と合わせる

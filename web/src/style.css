@@ -948,6 +948,56 @@
   opacity: 0.9;
 }
 
+/* チャンネルの表示灯。配線画面では、押して切り替えるボタンになる */
+.amp-channel {
+  position: relative;
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.amp-channel span {
+  padding: 1.5px 5px;
+  border-radius: 2px;
+  font-size: 6.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.55);
+  background: #1b1e23;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
+}
+
+.amp-channel span.active {
+  color: #1a0f04;
+  background: #ffb84a;
+}
+
+button.amp-channel {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform var(--duration-release) var(--ease-spring);
+}
+
+/* 表示灯は小さいので、押せる範囲を周りへ広げる */
+button.amp-channel::before {
+  content: "";
+  position: absolute;
+  inset: -8px -6px;
+}
+
+button.amp-channel:active {
+  transform: scale(0.94);
+  transition-duration: var(--duration-press);
+  transition-timing-function: var(--ease-snappy);
+}
+
 .amp-grille {
   position: relative;
   flex: 1;

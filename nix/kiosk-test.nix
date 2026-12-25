@@ -663,6 +663,7 @@ pkgs.testers.runNixOSTest {
             "-p", "WorkingDirectory=/tmp/vertfx-fake-test",
             "--setenv=VERTFX_LISTEN=127.0.0.1:8788",
             "--setenv=VERTFX_GRAPH=/tmp/vertfx-fake-test/graph.json",
+            "--setenv=VERTFX_BUNDLED_NAMS=/run/current-system/sw/share/vertfx/nams/bundled",
             "--setenv=VERTFX_NAMS=/tmp/vertfx-fake-test/nams",
             "--setenv=VERTFX_SAMPLES=/run/current-system/sw/share/vertfx/samples",
             "--setenv=VERTFX_IRS=/run/current-system/sw/share/vertfx/irs",

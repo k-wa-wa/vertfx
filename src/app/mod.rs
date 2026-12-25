@@ -70,11 +70,19 @@ fn live_demo() -> Result<bool> {
     }
 }
 
+/// `serve` が読む素材の置き場。
+pub struct AssetDirs<'a> {
+    pub samples: &'a Path,
+    pub irs: &'a Path,
+    /// 同梱の NAM。
+    pub bundled_nams: &'a Path,
+    /// 追加した NAM。
+    pub nams: &'a Path,
+}
+
 pub fn serve(
     listen: SocketAddr,
-    samples_dir: &Path,
-    irs_dir: &Path,
-    nams_dir: &Path,
+    dirs: &AssetDirs<'_>,
     graph_path: &Path,
     buffer_size: Option<u32>,
     rt_config: AudioRtConfig,
@@ -85,11 +93,11 @@ pub fn serve(
         tracing::info!("音声以外のスレッドをコア {cpus} に固定した");
     }
     let t0 = Instant::now();
-    let samples = wav::load_dir(samples_dir)?;
+    let samples = wav::load_dir(dirs.samples)?;
     if samples.is_empty() {
         bail!(
             "{} に WAV が無い（scripts/fetch_samples.sh で取得できる）",
-            samples_dir.display()
+            dirs.samples.display()
         );
     }
     for s in &samples {
@@ -103,8 +111,8 @@ pub fn serve(
     }
     tracing::info!("音源の読み込み: {:.1} 秒", t0.elapsed().as_secs_f64());
 
-    let irs = load_irs(irs_dir)?;
-    let nams = load_nams(nams_dir, MAX_BLOCK)?;
+    let irs = load_irs(dirs.irs)?;
+    let nams = load_nams(dirs.bundled_nams, dirs.nams, MAX_BLOCK)?;
     let res = Arc::new(Resources {
         nams,
         irs: irs.into_iter().map(Arc::new).collect(),
@@ -174,12 +182,13 @@ pub fn render(
     input: &Path,
     out_path: &Path,
     irs_dir: &Path,
+    bundled_nams_dir: &Path,
     nams_dir: &Path,
     sets: &[String],
 ) -> Result<()> {
     let sample = wav::load(input)?;
     let irs: Vec<Arc<Ir>> = load_irs(irs_dir)?.into_iter().map(Arc::new).collect();
-    let nams = load_nams(nams_dir, MAX_BLOCK)?;
+    let nams = load_nams(bundled_nams_dir, nams_dir, MAX_BLOCK)?;
     let params = SharedParams::new();
     fit_amp_type(&params, nams.len());
     apply_sets(&params, sets)?;
@@ -221,9 +230,15 @@ pub fn render(
     Ok(())
 }
 
-pub fn bench(seconds: f64, irs_dir: &Path, nams_dir: &Path, sets: &[String]) -> Result<()> {
+pub fn bench(
+    seconds: f64,
+    irs_dir: &Path,
+    bundled_nams_dir: &Path,
+    nams_dir: &Path,
+    sets: &[String],
+) -> Result<()> {
     let irs: Vec<Arc<Ir>> = load_irs(irs_dir)?.into_iter().map(Arc::new).collect();
-    let nams = load_nams(nams_dir, MAX_BLOCK)?;
+    let nams = load_nams(bundled_nams_dir, nams_dir, MAX_BLOCK)?;
     let params = SharedParams::new();
     fit_amp_type(&params, nams.len());
     apply_sets(&params, sets)?;

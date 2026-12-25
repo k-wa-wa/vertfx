@@ -383,6 +383,42 @@ function defaultNodeForProduct(product: Product): GraphNode {
   };
 }
 
+/** アンプのチャンネル。押すたびにもう一方へ替わる。一覧と配置モードでは表示だけにする */
+function AmpChannel({
+  node,
+  spec,
+  ends,
+  title,
+  onParam,
+}: Pick<PedalNodeData, "node" | "onParam"> & {
+  spec: ParamSpec;
+  ends: [string, string];
+  title: string;
+}) {
+  const t = useT();
+  const current = (node.params[spec.id] ?? spec.default) >= 0.5 ? 1 : 0;
+  const next = 1 - current;
+  const labels = ends.map((label, i) => (
+    <span key={label} className={i === current ? "active" : ""}>
+      {label}
+    </span>
+  ));
+  if (!onParam) return <div className="amp-channel">{labels}</div>;
+  return (
+    <button
+      type="button"
+      className="amp-channel"
+      aria-label={t("pedalNode.channelAriaLabel", { title, channel: ends[next] })}
+      onClick={(e) => {
+        e.stopPropagation();
+        onParam(node.id, spec.id, next);
+      }}
+    >
+      {labels}
+    </button>
+  );
+}
+
 /** キャンバスの箱と一覧の見本で共有するペダル・アンプ・キャビ・入出力の描画 */
 function PedalBox({
   node,
@@ -423,6 +459,7 @@ function PedalBox({
   const switchParams = isPedal
     ? (product?.params ?? []).filter((p) => !p.advanced && p.display === "switch")
     : [];
+  const ampChannel = isAmp ? product?.params.find((p) => p.ends) : undefined;
   const knobTicks: KnobTicks =
     product?.knob_ticks ?? (ampSkin === "fender" ? "numbers" : "none");
 
@@ -646,6 +683,15 @@ function PedalBox({
                     ticks={knobTicks}
                   />
                 ))}
+                {ampChannel?.ends && (
+                  <AmpChannel
+                    node={node}
+                    spec={ampChannel}
+                    ends={ampChannel.ends}
+                    title={title}
+                    onParam={onParam}
+                  />
+                )}
               </div>
             </div>
             <div className="amp-grille" aria-hidden="true">

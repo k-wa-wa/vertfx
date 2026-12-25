@@ -1,21 +1,22 @@
 //! 固定のエフェクトチェーン:
-//! 入力レベル → [BD-2 | バイパス]（クロスフェード）→ アンプ（OFF・NAM・回路モデルを選ぶ。切替をクロスフェード）
+//! 入力レベル → [BD-2 | バイパス]（クロスフェード）→ アンプ（OFF・NAM を選ぶ。切替をクロスフェード）
 //! → キャビ（IR。ON/OFF・種類の切替をクロスフェード）→ マスター → リミッター
-//! 入出力はデジタル値（フルスケール ±1.0）。BD-2 とアンプの中はボルトで扱う。
+//! 入出力はデジタル値（フルスケール ±1.0）。BD-2 の中はボルトで扱う。
 
 use std::sync::Arc;
 
 use vertfx_dsp::circuits::bd2::Bd2;
-use vertfx_dsp::circuits::deluxe::{Deluxe, DeluxeKnobs};
 use vertfx_dsp::core::BASE_RATE;
 use vertfx_dsp::core::convolver::{Convolver, Ir};
 use vertfx_dsp::nam::NamModel;
 
-use super::params::{AmpKnob, PARAMS, SharedParams, Target};
+use super::params::{PARAMS, SharedParams, Target};
 
 /// `Chain::apply_params` が返すエラー（ヒープを確保しない）
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ChainError {
+    /// `amp_type` が 0（OFF）でも読み込んだ NAM の番号（1..=count）でもない
+    AmpTypeOutOfRange { index: usize, count: usize },
     /// IR が 1 つも無いのにキャビネットが ON になっている
     NoIr,
     /// キャビネットが ON のとき、`cab_type` が読み込んだ IR の本数の範囲外になっている
@@ -25,6 +26,10 @@ pub enum ChainError {
 impl std::fmt::Display for ChainError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::AmpTypeOutOfRange { index, count } => write!(
+                f,
+                "amp_type={index} は読み込んだ NAM の範囲外である（0..={count} を指定する）"
+            ),
             Self::NoIr => write!(
                 f,
                 "IR が無いためキャビネットを有効にできない（--set cab=0 でオフにするか、scripts/fetch_irs.sh で IR を取得できる）"
@@ -43,11 +48,6 @@ impl std::error::Error for ChainError {}
 pub const VOLTS_PER_FS: f64 = 1.0;
 /// BD-2 の出力電圧をデジタルに戻すときの換算（このボルトがフルスケール 1.0）
 pub const OUT_VOLTS_PER_FS: f64 = 1.0;
-/// アンプのスピーカー端子の電圧をデジタルに戻すときの換算（このボルトがフルスケール 1.0）。
-/// クリーンで 30V 前後、フルアップで 50〜75V のピークになる
-pub const AMP_VOLTS_PER_FS: f64 = 100.0;
-/// 起動時にアンプの電源・結合コンデンサを落ち着かせる時間
-const AMP_PREROLL_SEC: f64 = 0.3;
 /// バイパス・キャビ切替のクロスフェード時間
 const XFADE_SEC: f64 = 0.01;
 /// リミッターのしきい値（-1 dBFS）
@@ -65,8 +65,6 @@ pub struct BlockMeters {
     pub out_peak: f32,
     /// リミッターの最小ゲイン（1.0 = 効いていない）
     pub limiter_gain: f32,
-    /// アンプの回路の解が収束しなかった回数（起動からの累計）
-    pub amp_failures: u64,
 }
 
 /// アンプの段で選べるもの
@@ -74,13 +72,10 @@ pub struct BlockMeters {
 enum AmpSel {
     Off,
     Nam(usize),
-    Deluxe,
 }
 
 pub struct Chain {
     bd2: Bd2,
-    amp: Box<Deluxe>,
-    amp_knobs: DeluxeKnobs,
     nams: Vec<NamModel>,
     /// 今のアンプと、クロスフェードで消していく前のアンプ
     amp_cur: AmpSel,
@@ -127,8 +122,6 @@ impl Chain {
         let has_ir = conv.is_some();
         let mut chain = Self {
             bd2: Bd2::new(max_block),
-            amp: Box::new(Deluxe::new(fs, max_block)),
-            amp_knobs: DeluxeKnobs::default(),
             nams: nams.to_vec(),
             amp_cur: AmpSel::Off,
             amp_prev: AmpSel::Off,
@@ -168,8 +161,6 @@ impl Chain {
             .expect("初期パラメータは整合している");
         chain.bypass_mix = chain.bypass_target;
         chain.amp_fade = 1.0;
-        // つまみの値で動作点を落ち着かせてから使う
-        chain.amp.preroll(AMP_PREROLL_SEC, fs);
         chain.cab_mix = chain.cab_target;
         chain.master = chain.master_target;
         chain
@@ -180,16 +171,25 @@ impl Chain {
     }
 
     /// 変わったパラメータだけ DSP に反映する。ヒープを確保しない。
-    /// IR が無いのにキャビネットが ON のときや、`cab_type` が範囲外のときは、何も反映せず `Err` を返す。
+    /// `amp_type` が範囲外のとき、または IR が無いのにキャビネットが ON のときや
+    /// `cab_type` が範囲外のときは、何も反映せず `Err` を返す。
     pub fn apply_params(&mut self, params: &SharedParams) -> Result<(), ChainError> {
+        let mut amp_type = 0usize;
         let mut cab_on = false;
         let mut cab_type = 0usize;
         for (i, spec) in PARAMS.iter().enumerate() {
             match spec.target {
+                Target::AmpType => amp_type = params.get(i).round().max(0.0) as usize,
                 Target::Cab => cab_on = params.get(i) >= 0.5,
                 Target::CabType => cab_type = params.get(i).round().max(0.0) as usize,
                 _ => {}
             }
+        }
+        if amp_type > self.nams.len() {
+            return Err(ChainError::AmpTypeOutOfRange {
+                index: amp_type,
+                count: self.nams.len(),
+            });
         }
         if cab_on {
             let Some(conv) = &self.conv else {
@@ -215,14 +215,6 @@ impl Chain {
                 Target::AmpType => self.set_amp_type(v),
                 Target::NamInputDb => self.nam_in_gain = db_to_lin(v),
                 Target::NamOutputDb => self.nam_out_gain = db_to_lin(v),
-                Target::Amp(k) => {
-                    match k {
-                        AmpKnob::Volume => self.amp_knobs.volume = v,
-                        AmpKnob::Treble => self.amp_knobs.treble = v,
-                        AmpKnob::Bass => self.amp_knobs.bass = v,
-                    }
-                    self.amp.set_knobs(self.amp_knobs);
-                }
                 Target::Cab => self.cab_target = v,
                 Target::CabType => self.set_cab_type(v),
                 Target::MasterDb => self.master_target = db_to_lin(v),
@@ -231,14 +223,15 @@ impl Chain {
         Ok(())
     }
 
-    /// 0 は OFF、1..=N は NAM の番号 + 1、N + 1（以上）は回路モデル
+    /// 0 は OFF、1..=N は NAM の番号 + 1。範囲外のときは呼び出し前の検証で弾く
     fn set_amp_type(&mut self, v: f64) {
         let t = v.round().max(0.0) as usize;
-        let n = self.nams.len();
         let sel = match t {
             0 => AmpSel::Off,
-            t if t <= n => AmpSel::Nam(t - 1),
-            _ => AmpSel::Deluxe,
+            t => {
+                debug_assert!(t <= self.nams.len(), "amp_type={t} は範囲外");
+                AmpSel::Nam(t - 1)
+            }
         };
         if sel == self.amp_cur {
             return;
@@ -272,12 +265,6 @@ impl Chain {
                 let g = self.nam_out_gain * m.loudness_gain();
                 for (a, b) in y.iter_mut().zip(&self.nam_y[..n]) {
                     *a = *b as f64 * g;
-                }
-            }
-            AmpSel::Deluxe => {
-                self.amp.process(x, y);
-                for a in y.iter_mut() {
-                    *a /= AMP_VOLTS_PER_FS;
                 }
             }
         }
@@ -317,7 +304,7 @@ impl Chain {
             self.mixed[i] = wet * (1.0 - self.bypass_mix) + self.dry[i] * self.bypass_mix;
         }
 
-        // アンプ。選んでいないものは計算しない（回路モデルは、戻したときに止めたときの状態から続く）
+        // アンプ。選んでいないものは計算しない
         self.run_amp(self.amp_cur, n, AmpBuf::Cur);
         if self.amp_fade < 1.0 {
             self.run_amp(self.amp_prev, n, AmpBuf::Prev);
@@ -328,7 +315,6 @@ impl Chain {
             }
         }
         self.mixed[..n].copy_from_slice(&self.amped[..n]);
-        meters.amp_failures = self.amp.newton_failures();
 
         if let Some(conv) = &mut self.conv {
             conv.process(&self.mixed[..n], &mut self.cabbed[..n]);

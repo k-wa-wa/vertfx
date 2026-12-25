@@ -147,6 +147,7 @@ export type MessageArgs = {
 	'modifyModal.part.slidersTitle': {}
 	'modifyModal.resetAllLabel': {}
 	'modifyModal.title': { name: string }
+	'pedalNode.channelAriaLabel': { channel: string; title: string }
 	'pedalNode.fallbackEffectSubtitle': {}
 	'pedalNode.handle.inputAriaLabel': {}
 	'pedalNode.handle.outputAriaLabel': {}

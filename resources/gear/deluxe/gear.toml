@@ -1,7 +1,0 @@
-[[product]]
-id = "deluxe"
-name = "Deluxe Reverb（実験的）"
-subtitle = "AB763 Normal ch · 真空管回路モデル"
-genre = "amp"
-order = 110
-dk_solver = true

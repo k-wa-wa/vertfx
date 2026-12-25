@@ -44,7 +44,7 @@ B2 ─(Q2 エミッタフォロワ)─ E2 ─R14 10k─ GND、 E2 ─RB 100─ C
 
 | つまみ | ポット | カーブ |
 | :-- | :-- | :-- |
-| OVERDRIVE | 500k | A（`deluxe::audio_taper`） |
+| OVERDRIVE | 500k | A（`taper::audio_taper`） |
 | TONE | 20k | G（S 字）。`ts808::g_taper` で、A カーブを中央で折り返して近似した |
 | LEVEL | 100k | A |
 

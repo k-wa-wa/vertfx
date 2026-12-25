@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { launchResolvedChromium } from "./lib.mjs";
 
-async function startServer(t) {
+async function startServer(t, extraNodes = []) {
   const dir = await mkdtemp(join(tmpdir(), "vertfx-canvas-"));
   const graph = join(dir, "graph.json");
   const node = (id, kind, x, port, params) => ({
@@ -22,6 +22,7 @@ async function startServer(t) {
       node("n2", "output", 420, "browser", { master_db: 0 }),
       node("n3", "ts808", 255, "", { drive: 0.5, level: 0.7, tone: 0.5 }),
       { ...node("n4", "switcher", 150, "", { loop1: 0, loop2: 0, loop3: 0, loop4: 0 }), y: 520 },
+      ...extraNodes,
     ],
     cables: [],
     next_id: 4,
@@ -383,3 +384,59 @@ test("通常の動きで面板の切り替え・閉じる途中の再選択・�
   await page.locator(".settings-overlay, .nui-modal-backdrop").first().waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
 });
+
+for (const touch of [false, true]) {
+  test(`アンプのチャンネル（${touch ? "タッチ" : "マウス"}）`, { timeout: 60000 }, async t => {
+    // channel を持たない箱は、既定の CLEAN で始まる
+    const url = await startServer(t, [{
+      id: "n9", kind: "nam:marshall-jcm800", x: 255, y: 40, port: "", sample: "", bypass: false,
+      params: { input_db: 0, output_db: 0 },
+    }]);
+    const { browser } = await launchResolvedChromium();
+    t.after(() => browser.close());
+    const page = await browser.newPage({
+      viewport: touch ? { width: 390, height: 844 } : { width: 1280, height: 760 },
+      hasTouch: touch, isMobile: touch,
+    });
+    page.setDefaultTimeout(5000);
+    const { stroke, tap } = await gestures(page, touch);
+    await page.goto(url);
+    const amp = page.locator(".pedal-node.is-amp");
+    const channel = amp.locator(".amp-channel");
+    const close = page.getByRole("button", { name: "パネルを閉じる" });
+    const lit = name => channel.locator(".active", { hasText: name }).waitFor();
+    await lit("CLEAN");
+
+    await tap(channel);
+    await lit("LEAD");
+    assert.equal(await close.count(), 0, "チャンネルを押すと面板が開いた");
+    assert.equal(await amp.locator("[data-power]").getAttribute("aria-pressed"), "true", "電源が切り替わった");
+
+    // 引けば箱が動き、長押しすれば面板が開く。どちらもチャンネルは替わらない
+    const before = await point(amp);
+    await stroke(await point(channel), 0, 40);
+    assert.ok((await point(amp)).y - before.y > 20, "チャンネルを掴んでも箱が動かない");
+    await lit("LEAD");
+    await stroke(await point(channel), 0, 0, () => close.waitFor());
+    await tap(close);
+    await close.waitFor({ state: "hidden" });
+    await lit("LEAD");
+
+    // 配置モードでは、押しても替わらない
+    const hand = page.getByRole("button", { name: "配置モード" });
+    const button = amp.getByRole("button", { name: "に切り替える" });
+    await button.waitFor();
+    await tap(hand);
+    await button.waitFor({ state: "detached" });
+    await stroke(await point(channel), 0, 0);
+    await tap(hand);
+    await button.waitFor();
+    await lit("LEAD");
+
+    // 選んだチャンネルは保存され、開き直しても残る
+    await page.reload();
+    await lit("LEAD");
+    await tap(channel);
+    await lit("CLEAN");
+  });
+}

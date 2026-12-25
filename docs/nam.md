@@ -2,25 +2,23 @@
 
 アンプとして、Neural Amp Modeler（NAM）のモデル（`.nam`）を置ける。
 NAM は、実機のアンプに信号を通して録った入出力から、ニューラルネットで学習したモデルである。
-回路のモデル（[resources/gear/deluxe/model.md](../resources/gear/deluxe/model.md)）は、強く歪ませたときの収束と処理の重さに課題が残った。
-そのため、アンプとキャビは NAM と IR に任せ、回路のモデルはコンパクトエフェクターに絞る方針にした。
-回路モデルの Deluxe Reverb は消さず、「回路モデル Deluxe（実験的）」として選べるまま残す。
+以前試作した真空管アンプの回路モデルは、強く歪ませたときの収束と処理の重さに課題が残ったため削除した。
+アンプとキャビは NAM と IR に任せ、回路のモデルはコンパクトエフェクターに絞る方針である。
 
 コードは `crates/vertfx-dsp/src/nam.rs`（モデルの読み込みと計算）と `src/nodes/`（配線に置く部品）にある。
 
 ## 置き方
 
-画面（キャンバス）の「＋」からジャンル「アンプ」を選ぶと、`resources/nams/` から読んだ NAM（ファイル名の順）と回路モデル Deluxe が並ぶ。
+画面（キャンバス）の「＋」からジャンル「アンプ」を選ぶと、`resources/nams/bundled/`（同梱用）と `resources/nams/`（追加用）から読んだ NAM（同梱の名前順 → 追加用の名前順）が並ぶ。同じ名前のモデルが両方にある場合は同梱を使い、追加側は警告して外す。
 選ぶと箱が置かれ、パッチケーブルでつなぐ（[graph.md](graph.md)）。同じモデルを何個置いてもよい（それぞれ別の状態を持つ）。
 
 オフライン処理（`vertfx render` / `bench`）の固定の連結では、従来どおり `amp_type` で選ぶ。
-0 が OFF（スルー）、1〜N が NAM、N + 1 が回路モデルで、既定は NAM があれば最初の NAM、無ければ OFF である。
+0 が OFF（スルー）、1〜N が NAM で、既定は NAM があれば最初の NAM、無ければ OFF である。範囲外の番号はエラーにする。
 以下の「切り替え」は、この固定の連結での動きである。
 
 - 切り替えは 10ms のクロスフェードにする。選んでいないアンプは計算しない。
 - NAM は、選んだときに読み込み直後（無音で落ち着かせた状態）へ戻してから使う。前に使ったときの履歴を引きずらない。
-  回路モデルは従来どおり、止めたときの状態から続ける。
-- UI では、NAM を選ぶと INPUT・OUTPUT（どちらも ±24dB）、回路モデルを選ぶと VOLUME・TREBLE・BASS のつまみが出る。
+- UI では、NAM を選ぶと INPUT・OUTPUT（どちらも ±24dB）のつまみが出る。
   INPUT・OUTPUT は全部の NAM で共通の値である。
 - キャビの段は今までどおり後ろにある。キャビまで含めて録ったモデル（Full rig）では、キャビネットを OFF にする。
 
@@ -31,6 +29,7 @@ NAM は、実機のアンプに信号を通して録った入出力から、ニ�
 - モデルに `metadata.input_level_dbu` があれば、それを「フルスケールの正弦波の RMS が何 dBu か」として使う。
   フルスケールのピークは 0.7746V × 10^(dBu/20) × √2 である（例: 18.3dBu なら 9.0V）。
 - 無ければ 1V をフルスケールとする（BD-2 の出力を、そのままデジタルの値として渡すことになる）。
+- 同梱モデルの箱には、CLEAN と LEAD を選ぶ CHANNEL がある（既定は CLEAN）。アンプの表面か詳細パネルで切り替える。CLEAN は同じモデルに入力を下げて渡し、歪みを減らす。音量はチャンネルごとに測ってそろえる。替えるときは 5ms で絞り、モデルの履歴を戻してから 5ms で戻す。固定の連結（`vertfx render` / `bench`）は LEAD だけを使う。
 - どちらでも、INPUT のつまみでさらに足し引きする。
 
 出力は、読み込み時に試験信号で音量を測り、アンプ OFF と同じ大きさにそろえる。
@@ -45,18 +44,19 @@ GitHub のモデル集から取った 5 つ（下記）とアンプ OFF に、�
 
 ## 対応する形式
 
-公式の実装 [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore)（MIT、コミット `c52bc01`）の計算を Rust に移した。
-出回っているモデルの大半を占める、次の 2 つだけを扱う。
+公式の実装 [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore)（MIT、A1・LSTM はコミット `c52bc01`、A2 はコミット `98e6836`）の計算を Rust に移した。
+次の形式を扱う。
 
 | 形式 | 扱う設定 |
 | :-- | :-- |
-| WaveNet | 層の並び（`layers`）が入力の 1x1 → 膨張畳み込みの層 → ヘッドの 1x1 のもの。Standard・Lite・Feather・Nano など。`gated` も扱う |
+| WaveNet | 層の並び（`layers`）が入力の 1x1 → 膨張畳み込みの層 → ヘッドの畳み込み（1x1 または因果 Conv1D）のもの。A1（Standard・Lite・Feather・Nano など、`gated` を含む）と、A2（層ごとの `kernel_sizes`・`activation`、`head: {out_channels, kernel_size, bias}`）を扱う |
+| SlimmableContainer | A2 などの入れ物。公式の既定と同じく、最後の `submodels`（`max_value` が最大のもの = Full）だけを使う。付加情報（`input_level_dbu` など）は最上位を使う。`sample_rate` は最上位にあればそれを使い、無ければ submodel の値を使う（submodel どうしや最上位との不一致、非有限・非正・過大な値はエラー） |
 | LSTM | 層の数・隠れ状態の大きさは任意。入力は 1 チャンネル |
 
-- 活性化関数は Tanh・Hardtanh・ReLU・LeakyReLU・Sigmoid を扱う。Fasttanh は Tanh と同じに扱う（下の近似を使う）。
-- A2・slimmable・FiLM・ヘッドの畳み込み（`head`）など新しい設定は、読み込み時にエラーにする。設定に知らないキーがあってもエラーにする（黙って無視しない）。
+- 活性化関数は Tanh・Hardtanh・ReLU・LeakyReLU（オブジェクト形式と `negative_slope` を含む）・Sigmoid を扱う。Fasttanh は Tanh と同じに扱う（下の近似を使う）。
+- FiLM・`gating_mode`（`"none"` 以外）・`head1x1`・`slimmable`・`layer1x1` の無効化・`bottleneck != channels`・`groups != 1`・`secondary_activation` の有効化などは、有効になっていれば読み込み時にエラーにする。無効（`active: false`・`"none"`・`null` など）で書かれているものは受け入れる。設定に知らないキーがあってもエラーにする（黙って無視しない）。
 - 48kHz で学習したモデルだけを使う。サンプリング周波数が書かれていない古いモデルは 48kHz とみなす。
-  それ以外は警告を出して一覧から外す（サンプリング周波数の変換はしない）。
+  それ以外は、追加用なら警告を出して一覧から外し、同梱用なら起動エラーにする（サンプリング周波数の変換はしない）。
 
 ## 計算
 
@@ -65,33 +65,44 @@ GitHub のモデル集から取った 5 つ（下記）とアンプ OFF に、�
   畳み込みも 1x1 も、内側のループがフレーム方向の長い積和になるので、コンパイラが SIMD にできる。
   最初は 1 サンプルずつ内積で計算していたが、浮動小数点の足す順を変えられないため SIMD にならず、公式の 4 分の 1 の速さだった。
 - 各層の入力の履歴は、受容野 + 8 ブロックぶんの長さを持ち、書き進めて端に来たら直近の受容野ぶんを先頭へ移す。
+  ヘッドの畳み込み（`head.kernel_size > 1`）も同じく履歴バッファを持ち、`compact`・`reset`・受容野（`prewarm`）の対象に含める。
+  `kernel_size == 1` のとき（A1）は履歴を持たず 1x1 と同じ計算になる。
+- 活性化関数はループの外で分岐してスライス単位で適用する。
 - LSTM は 1 サンプルずつ進める。重みは列優先に並べ替え、出力の向きに足し込む。
 - tanh は Eigen と同じ有理式の近似（13 次 / 6 次）で計算する。誤差は 1e-6 未満である。
 - 読み込むとき、受容野ぶん（LSTM は 0.5 秒）の無音を流して落ち着かせ、その状態を控えておく（切り替え時に戻す）。
-- 音声スレッドではヒープを確保しない（`tests/no_alloc.rs` で NAM の切り替えも含めて確かめている）。
+- 音声スレッドではヒープを確保しない（`tests/no_alloc.rs` で A1・A2・LSTM の切り替えも含めて確かめている）。
 
 ## 確かめたこと
 
-- 公式の実装の `tools/render` の出力と、サンプル 3 つ（極小の WaveNet、極小の LSTM、標準の WaveNet）で一致する。
-  最大誤差はピークの 1e-4 未満である。ブロックの長さ（1・37・256）を変えても同じである（`crates/vertfx-dsp/src/nam.rs` のテスト）。
+- 公式の実装の `tools/render` の出力と、サンプル 5 つ（極小の WaveNet、極小の LSTM、標準の WaveNet、A2-Full、A2-Lite）で一致する。
+  最大誤差はピークの 1e-4 未満である。ブロックの長さ（1・16・37・256）を変えても同じである（`crates/vertfx-dsp/src/nam.rs` のテスト）。
   モデル・入力・参照の出力は `tests/fixtures/nam/` にある（MIT。出典は同じ場所の README）。
-- 読み込み直後へ戻すと、同じ入力に同じ出力を返す。
-- OFF・NAM・回路モデルの切り替えで、音が跳ねない（`tests/dsp.rs` の `amp_type_switches_smoothly`。クロスフェードを外すと失敗することを確かめた）。
+- A2 の `prewarm_samples()` にヘッド畳み込みの履歴長が含まれること、`compact` が走る長さを通した後の `reset` で読み込み直後へ戻ること、
+  最上位の `metadata`（`input_level_dbu`・`sample_rate`）が読めること、有効な FiLM などの未対応設定がエラーになることを確かめている。
+- OFF・NAM の切り替えで、音が跳ねない（`tests/dsp.rs` の `amp_type_switches_smoothly`。クロスフェードを外すと失敗することを確かめた）。
 
 ## 速さ
 
-atelier（x86_64、AVX2 を持つが、ビルドは汎用の x86_64 向け）で測った。
+x86_64 環境で同じ条件で測った（ビルドは汎用の x86_64 向け）。
 
 | 測ったもの | 実時間の何倍か | 1 コアに占める割合 |
 | :-- | --: | --: |
-| 標準 WaveNet の単体（ブロック 256） | 16.3 倍 | 6% |
-| 同じモデルの公式の C++ 実装（`benchmodel`、`-Ofast`、速い tanh） | 15.6 倍 | 6% |
+| 標準 WaveNet（A1）の単体（ブロック 256） | 17.5 倍 | 6% |
+| A2-Full の単体（ブロック 256） | 21.1 倍 | 5% |
+| 標準 WaveNet（A1）の公式 C++ 実装（`benchmodel`、`-Ofast`、速い tanh、ブロック 64） | 15.0 倍 | 7% |
+| A2-Full の公式 C++ 実装（`benchmodel`、`-Ofast`、速い tanh、A2 高速経路 ON、ブロック 64） | 16.6 倍 | 6% |
+
+A2-Full の単体処理は標準 WaveNet（A1）より速く、A1 の速さも従来の測定値（16.3 倍）から悪化していない。
+
+参考: 以前 atelier で測った連結全体（`--bundled-nams` 分離前の `vertfx bench --nams tests/fixtures/nam --set amp_type=…`、ブロック 512）の値。
+
+| 測ったもの | 実時間の何倍か | 1 コアに占める割合 |
+| :-- | --: | --: |
 | 連結全体、アンプ OFF（BD-2・IR を含む） | 4.6 倍 | 22% |
 | 連結全体、標準 WaveNet | 3.5 倍 | 28% |
-| 連結全体、回路モデル Deluxe | 1.7 倍 | 59% |
 
-連結全体は `vertfx bench --nams tests/fixtures/nam --set amp_type=…`（ブロック 512）の値である。
-標準 WaveNet をアンプにしても、アンプ OFF より 1 コアの 6〜7% しか増えない。回路モデルは 37% 増える。
+標準 WaveNet をアンプにしても、アンプ OFF より 1 コアの 6〜7% しか増えない。
 
 ## 分かっている制約
 
