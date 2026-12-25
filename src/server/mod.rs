@@ -68,10 +68,17 @@ pub fn register_system_listener(app: &Arc<App>) {
     });
 }
 
-pub async fn serve(app: Arc<App>, addr: SocketAddr, fail_rx: FailureRx) -> Result<()> {
+pub async fn serve(
+    app: Arc<App>,
+    addr: SocketAddr,
+    fail_rx: FailureRx,
+    initial_topology: Option<String>,
+) -> Result<()> {
     register_system_listener(&app);
+    let waiting = is_waiting_for_unlisted_device(&app);
+    let poll = DevicePollState::after_initial_listing(initial_topology, waiting);
     tokio::spawn(status_loop(app.clone()));
-    tokio::spawn(device_watch_loop(app.clone(), fail_rx));
+    tokio::spawn(device_watch_loop(app.clone(), fail_rx, poll));
     let router = build_router(app.clone());
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let local_addr = listener.local_addr()?;
@@ -516,19 +523,39 @@ async fn reconcile_devices(app: &App, force_broadcast: bool) {
     .await;
 }
 
+/// 構成変化（および起動・切断直後）に目当ての機器がまだ一覧に出てこないとき、
+/// udev の権限付与などの遅れに追従するため再列挙を続ける回数（2 秒 × 5 回 = 10 秒）。
+const RELIST_RETRIES_AFTER_CHANGE: u8 = 5;
+
 #[derive(Default)]
 struct DevicePollState {
     last_topology: Option<String>,
     initialized: bool,
+    relist_retries_left: u8,
 }
 
 impl DevicePollState {
-    fn from_current() -> Self {
+    fn after_initial_listing(topology: Option<String>, waiting_unlisted: bool) -> Self {
         Self {
-            last_topology: alsa_topology_signature(),
+            last_topology: topology,
             initialized: true,
+            relist_retries_left: if waiting_unlisted {
+                RELIST_RETRIES_AFTER_CHANGE
+            } else {
+                0
+            },
         }
     }
+}
+
+fn is_waiting_for_unlisted_device(app: &App) -> bool {
+    if !needs_device_poll(app) {
+        return false;
+    }
+    let Some(want) = app.shared.graph.required_device() else {
+        return false;
+    };
+    !app.devices.read().unwrap().iter().any(|d| d.id == want)
 }
 
 fn select_required_device<S>(app: &App, want: &str, select_fn: S) -> bool
@@ -539,6 +566,15 @@ where
     let res = select_fn(want);
     match res {
         Ok(()) => {
+            // 列挙時に使用中で 0ch のまま載っていた機器も、開けた時点の実測チャンネル数へ更新する
+            let (ch_in, ch_out) = app.audio.channels();
+            if ch_out > 0 {
+                let mut devices = app.devices.write().unwrap();
+                if let Some(d) = devices.iter_mut().find(|d| d.id == want) {
+                    d.inputs = ch_in;
+                    d.outputs = ch_out;
+                }
+            }
             tracing::info!("待機していたインターフェース {want} を開いた");
             true
         }
@@ -599,8 +635,10 @@ async fn poll_devices_with<T, L, S>(
     S: FnOnce(&str) -> Result<()>,
 {
     if !needs_device_poll(app) {
+        poll.relist_retries_left = 0;
         return;
     }
+    // 列挙前に構成を読むことで、列挙中に機器が挿さっても次の拍で変化として拾える
     let topology = topology_fn();
     let topology_changed = match (&topology, poll.initialized) {
         (None, _) | (Some(_), false) => true,
@@ -615,13 +653,19 @@ async fn poll_devices_with<T, L, S>(
         .required_device()
         .unwrap_or_else(|| NO_INTERFACE.to_string());
 
-    if topology_changed {
+    let should_relist = topology_changed || poll.relist_retries_left > 0;
+    if should_relist {
         let mut changed = refresh_devices_with(app, list_fn).await;
-        if want != NO_INTERFACE && app.audio.current() != want {
-            let present = app.devices.read().unwrap().iter().any(|d| d.id == want);
-            if present {
-                changed |= select_required_device(app, &want, select_fn);
-            }
+        let present = app.devices.read().unwrap().iter().any(|d| d.id == want);
+        if present && app.audio.current() != want {
+            changed |= select_required_device(app, &want, select_fn);
+        }
+        if app.audio.current() == want || present {
+            poll.relist_retries_left = 0;
+        } else if topology_changed {
+            poll.relist_retries_left = RELIST_RETRIES_AFTER_CHANGE;
+        } else {
+            poll.relist_retries_left = poll.relist_retries_left.saturating_sub(1);
         }
         if changed {
             let _ = app.events_tx.send(state_json(app).to_string());
@@ -637,10 +681,9 @@ async fn poll_devices_with<T, L, S>(
 }
 
 /// デバイスの抜き差しや遅れて見えた USB オーディオに追従する
-async fn device_watch_loop(app: Arc<App>, mut fail_rx: FailureRx) {
+async fn device_watch_loop(app: Arc<App>, mut fail_rx: FailureRx, mut poll: DevicePollState) {
     let mut tick = tokio::time::interval(Duration::from_secs(2));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut poll = DevicePollState::from_current();
     // 起動直後は app::serve で列挙済みなので、最初の 1 拍目は飛ばす
     tick.tick().await;
     loop {
@@ -651,8 +694,12 @@ async fn device_watch_loop(app: Arc<App>, mut fail_rx: FailureRx) {
                     let _ = app
                         .events_tx
                         .send(json!({"t": "error", "message": msg}).to_string());
+                    let before = alsa_topology_signature();
                     reconcile_devices(&app, true).await;
-                    poll = DevicePollState::from_current();
+                    poll = DevicePollState::after_initial_listing(
+                        before,
+                        is_waiting_for_unlisted_device(&app),
+                    );
                 }
             }
             _ = tick.tick() => {
@@ -1042,6 +1089,7 @@ mod tests {
         let mut poll = DevicePollState {
             last_topology: Some("cards:\n0 [hdmi]\npcm:\n".into()),
             initialized: true,
+            relist_retries_left: 0,
         };
         let list_calls = Arc::new(AtomicU16::new(0));
         let select_calls = Arc::new(AtomicU16::new(0));
@@ -1115,6 +1163,7 @@ mod tests {
         let mut poll = DevicePollState {
             last_topology: Some("cards:\n0 [hdmi]\n1 [hx]\npcm:\n".into()),
             initialized: true,
+            relist_retries_left: 0,
         };
         let list_calls = Arc::new(AtomicU16::new(0));
         let select_calls = Arc::new(AtomicU16::new(0));
@@ -1176,6 +1225,7 @@ mod tests {
         let mut poll = DevicePollState {
             last_topology: None,
             initialized: true,
+            relist_retries_left: 0,
         };
         let list_calls = Arc::new(AtomicU16::new(0));
         poll_devices_with(
@@ -1193,6 +1243,153 @@ mod tests {
         )
         .await;
         assert_eq!(list_calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn poll_devices_keeps_relisting_briefly_when_changed_device_appears_late() {
+        let app = test_app();
+        app.shared
+            .graph
+            .set_port("n1", "ch:1@device:hx")
+            .expect("n1 is input");
+
+        let mut poll = DevicePollState {
+            last_topology: Some("cards:\n0 [hdmi]\npcm:\n".into()),
+            initialized: true,
+            relist_retries_left: 0,
+        };
+        let list_calls = Arc::new(AtomicU16::new(0));
+
+        // 1 拍目: 構成は変わったが、udev 権限待ち等でまだ一覧に出てこない
+        poll_devices_with(
+            &app,
+            &mut poll,
+            || Some("cards:\n0 [hdmi]\n1 [hx]\npcm:\n".into()),
+            {
+                let c = list_calls.clone();
+                move || {
+                    c.fetch_add(1, Ordering::Relaxed);
+                    vec![]
+                }
+            },
+            |_| Ok(()),
+        )
+        .await;
+        assert_eq!(list_calls.load(Ordering::Relaxed), 1);
+        assert!(poll.relist_retries_left > 0);
+
+        // 2 拍目: 構成は同じだが再列挙を続け、権限が付いた機器を見つけて開く
+        poll_devices_with(
+            &app,
+            &mut poll,
+            || Some("cards:\n0 [hdmi]\n1 [hx]\npcm:\n".into()),
+            {
+                let c = list_calls.clone();
+                move || {
+                    c.fetch_add(1, Ordering::Relaxed);
+                    vec![DeviceInfo {
+                        id: "device:hx".into(),
+                        label: "HX Stomp".into(),
+                        inputs: 2,
+                        outputs: 2,
+                        aliases: vec![],
+                    }]
+                }
+            },
+            |id| {
+                app.audio.set_open_device_with_channels_for_test(id, 2, 2);
+                Ok(())
+            },
+        )
+        .await;
+        assert_eq!(list_calls.load(Ordering::Relaxed), 2);
+        assert_eq!(app.audio.current(), "device:hx");
+        assert_eq!(poll.relist_retries_left, 0);
+    }
+
+    #[tokio::test]
+    async fn poll_devices_updates_zero_channels_after_opening_busy_device() {
+        let app = test_app();
+        app.shared
+            .graph
+            .set_port("n1", "ch:1@device:hx")
+            .expect("n1 is input");
+        *app.devices.write().unwrap() = vec![DeviceInfo {
+            id: "device:hx".into(),
+            label: "HX Stomp".into(),
+            inputs: 0,
+            outputs: 0,
+            aliases: vec![],
+        }];
+
+        let mut poll = DevicePollState {
+            last_topology: Some("cards:\n0 [hdmi]\n1 [hx]\npcm:\n".into()),
+            initialized: true,
+            relist_retries_left: 0,
+        };
+        let list_calls = Arc::new(AtomicU16::new(0));
+        poll_devices_with(
+            &app,
+            &mut poll,
+            || Some("cards:\n0 [hdmi]\n1 [hx]\npcm:\n".into()),
+            {
+                let c = list_calls.clone();
+                move || {
+                    c.fetch_add(1, Ordering::Relaxed);
+                    vec![]
+                }
+            },
+            |id| {
+                app.audio.set_open_device_with_channels_for_test(id, 8, 8);
+                Ok(())
+            },
+        )
+        .await;
+        assert_eq!(list_calls.load(Ordering::Relaxed), 0);
+        assert_eq!(app.audio.current(), "device:hx");
+        let dev = app.devices.read().unwrap()[0].clone();
+        assert_eq!((dev.inputs, dev.outputs), (8, 8));
+    }
+
+    #[tokio::test]
+    async fn poll_devices_catches_topology_change_occurring_during_listing() {
+        let app = test_app();
+        app.shared
+            .graph
+            .set_port("n1", "ch:1@device:hx")
+            .expect("n1 is input");
+
+        // 起動時や切断直後の列挙前に読んだ構成（まだ挿さっていない）
+        let mut poll =
+            DevicePollState::after_initial_listing(Some("cards:\n0 [hdmi]\npcm:\n".into()), false);
+        let list_calls = Arc::new(AtomicU16::new(0));
+
+        // 次の拍では、前の列挙中に挿さった変化を確実に検知して列挙・オープンする
+        poll_devices_with(
+            &app,
+            &mut poll,
+            || Some("cards:\n0 [hdmi]\n1 [hx]\npcm:\n".into()),
+            {
+                let c = list_calls.clone();
+                move || {
+                    c.fetch_add(1, Ordering::Relaxed);
+                    vec![DeviceInfo {
+                        id: "device:hx".into(),
+                        label: "HX Stomp".into(),
+                        inputs: 2,
+                        outputs: 2,
+                        aliases: vec![],
+                    }]
+                }
+            },
+            |id| {
+                app.audio.set_open_device_with_channels_for_test(id, 2, 2);
+                Ok(())
+            },
+        )
+        .await;
+        assert_eq!(list_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(app.audio.current(), "device:hx");
     }
 
     #[test]

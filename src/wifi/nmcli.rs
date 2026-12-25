@@ -565,12 +565,9 @@ pub fn probe_gateway_arp(iface: &str, follow_up: bool) -> ProbeResult {
     }
 }
 
-/// 保存済みプロファイルを `autoconnect` を落とさずに切断→再接続する。
+/// 保存済みプロファイルを再アクティブ化する（有効なプロファイルへの `up` は再接続となり、自動接続設定も止めない）。
 pub fn reconnect_wifi_profile(iface: &str, conn: &str) -> Result<()> {
-    if let Err(e) = run_nmcli(&["connection", "down", conn]) {
-        tracing::warn!("Wi-Fi（{conn}）の一時切断時の警告: {e:#}");
-    }
-    run_nmcli(&["connection", "up", conn, "ifname", iface])?;
+    run_nmcli(&["--wait", "25", "connection", "up", conn, "ifname", iface])?;
     Ok(())
 }
 

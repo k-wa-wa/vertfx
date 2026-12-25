@@ -16,7 +16,9 @@ use super::{
 pub const DEFAULT_GW_PROBE_INTERVAL: Duration = Duration::from_secs(30);
 pub const DEFAULT_GW_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const DEFAULT_GW_FAIL_THRESHOLD: u32 = 3;
-pub const DEFAULT_GW_BACKOFF_INITIAL: Duration = Duration::from_secs(60);
+// 1 回の失敗に約 40 秒（確認 30 秒 + 応答待ち 10 秒）、3 回で約 2 分かかるため、
+// 初回の待機も 3 回分の所要時間を超える 180 秒（3 分）から始める。
+pub const DEFAULT_GW_BACKOFF_INITIAL: Duration = Duration::from_secs(180);
 pub const DEFAULT_GW_BACKOFF_MAX: Duration = Duration::from_secs(600);
 
 /// 既定ゲートウェイ疎通監視の設定。
@@ -160,6 +162,22 @@ impl GatewayWatch {
                 let can_reconnect = self.consecutive_failures >= self.cfg.fail_threshold
                     && self.next_reconnect_at.is_none_or(|t| now >= t);
                 if can_reconnect {
+                    // 疎通確認のコマンド実行中に利用者が切り替えや手動 AP を始めたら割り込まない
+                    if backend.is_switching() {
+                        self.reset();
+                        return;
+                    }
+                    match backend.manual_ap_request() {
+                        Ok(Some(_)) => {
+                            self.reset();
+                            return;
+                        }
+                        Ok(None) => {}
+                        Err(e) => {
+                            tracing::error!("{e:#}");
+                            return;
+                        }
+                    }
                     let backoff = self.cfg.backoff_for(self.reconnects);
                     self.reconnects = self.reconnects.saturating_add(1);
                     self.consecutive_failures = 0;
@@ -750,6 +768,8 @@ mod tests {
         probe_follow_up: ProbeResult,
         probe_calls: Vec<bool>,
         reconnected: Vec<String>,
+        switch_during_probe: bool,
+        manual_during_probe: Option<u128>,
     }
 
     impl MockBackend {
@@ -770,6 +790,8 @@ mod tests {
                 probe_follow_up: ProbeResult::Reachable,
                 probe_calls: Vec::new(),
                 reconnected: Vec::new(),
+                switch_during_probe: false,
+                manual_during_probe: None,
             }
         }
     }
@@ -823,6 +845,12 @@ mod tests {
         }
         fn probe_gateway(&mut self, follow_up: bool) -> ProbeResult {
             self.probe_calls.push(follow_up);
+            if self.switch_during_probe {
+                self.switching = true;
+            }
+            if let Some(req) = self.manual_during_probe {
+                self.manual = Some(req);
+            }
             if follow_up {
                 self.probe_follow_up.clone()
             } else {
@@ -1134,15 +1162,23 @@ mod tests {
         );
         let mut b = MockBackend::new();
         b.link = LinkState::Client("HomeWiFi".into());
-        b.probe_initial = ProbeResult::Unreachable("FAILED".into());
+        // 実機と同じ Pending -> Unreachable（1 回あたり 30 秒 + 10 秒 = 40 秒）で検証する
+        b.probe_initial = ProbeResult::Pending;
+        b.probe_follow_up = ProbeResult::Unreachable("FAILED".into());
 
         let mut now = t0;
         m.step(&mut b, now);
 
-        // 3 回失敗（30, 60, 90 秒）で 1 回目つなぎ直し（次は +60 秒待機）
+        let fail_once = |m: &mut WatchMachine, b: &mut MockBackend, now: &mut Instant| {
+            *now += Duration::from_secs(30);
+            m.step(b, *now);
+            *now += Duration::from_secs(10);
+            m.step(b, *now);
+        };
+
+        // 3 回失敗（120 秒）で 1 回目つなぎ直し（次は 180 秒待機）
         for _ in 0..3 {
-            now += Duration::from_secs(30);
-            m.step(&mut b, now);
+            fail_once(&mut m, &mut b, &mut now);
         }
         assert_eq!(b.reconnected.len(), 1);
 
@@ -1154,36 +1190,67 @@ mod tests {
         now += Duration::from_secs(5);
         m.step(&mut b, now);
 
-        // さらに 3 回失敗（90 秒経過 > 60 秒）で 2 回目つなぎ直し（次は +120 秒待機）
+        // さらに 3 回失敗（120 秒）しても待機 180 秒に満たないので切らない
         for _ in 0..3 {
-            now += Duration::from_secs(30);
-            m.step(&mut b, now);
+            fail_once(&mut m, &mut b, &mut now);
         }
-        assert_eq!(b.reconnected.len(), 2);
+        assert_eq!(b.reconnected.len(), 1);
 
-        // 3 回目つなぎ直しの前に 3 回失敗（90 秒）しても、待機 120 秒に満たないので切らない
-        for _ in 0..3 {
-            now += Duration::from_secs(30);
-            m.step(&mut b, now);
-        }
-        assert_eq!(b.reconnected.len(), 2);
+        // 4 回目（160 秒）でもまだ切らない
+        fail_once(&mut m, &mut b, &mut now);
+        assert_eq!(b.reconnected.len(), 1);
 
-        // 120 秒到達後の失敗で 3 回目つなぎ直し
-        now += Duration::from_secs(30);
-        m.step(&mut b, now);
-        assert_eq!(b.reconnected.len(), 3);
+        // 5 回目（200 秒 >= 180 秒）で 2 回目つなぎ直し（次は 360 秒待機）
+        fail_once(&mut m, &mut b, &mut now);
+        assert_eq!(b.reconnected.len(), 2);
 
         // 疎通が復旧するとバックオフがリセットされ、再び 3 回失敗で即つなぎ直せる
         b.probe_initial = ProbeResult::Reachable;
         now += Duration::from_secs(30);
         m.step(&mut b, now);
 
-        b.probe_initial = ProbeResult::Unreachable("FAILED".into());
+        b.probe_initial = ProbeResult::Pending;
+        b.probe_follow_up = ProbeResult::Unreachable("FAILED".into());
         for _ in 0..3 {
+            fail_once(&mut m, &mut b, &mut now);
+        }
+        assert_eq!(b.reconnected.len(), 3);
+    }
+
+    #[test]
+    fn gateway_watch_aborts_reconnect_if_switching_or_manual_ap_starts_during_probe() {
+        for manual in [false, true] {
+            let t0 = Instant::now();
+            let mut m = WatchMachine::new(
+                "vertfx-1234".into(),
+                Duration::from_secs(30),
+                Duration::from_secs(120),
+                t0,
+            );
+            let mut b = MockBackend::new();
+            b.link = LinkState::Client("HomeWiFi".into());
+            b.probe_initial = ProbeResult::Unreachable("FAILED".into());
+
+            let mut now = t0;
+            m.step(&mut b, now);
             now += Duration::from_secs(30);
             m.step(&mut b, now);
+            now += Duration::from_secs(30);
+            m.step(&mut b, now);
+
+            // 3 回目のプローブ実行中に切り替えまたは手動 AP 依頼が入る
+            if manual {
+                b.manual_during_probe = Some(1);
+            } else {
+                b.switch_during_probe = true;
+            }
+            now += Duration::from_secs(30);
+            m.step(&mut b, now);
+            assert!(
+                b.reconnected.is_empty(),
+                "切り替え/手動 AP 中につなぎ直してはいけない (manual={manual})"
+            );
         }
-        assert_eq!(b.reconnected.len(), 4);
     }
 
     #[test]
