@@ -38,6 +38,28 @@ pub(super) struct RawDevice {
     pub usable: bool,
 }
 
+/// `/proc/asound` のカード・PCM の構成を表す文字列を返す（PCM を開かないためエラーログが出ない）。
+/// `/proc/asound` が無い環境（macOS など）や擬似モードでは `None` を返す。
+pub fn alsa_topology_signature() -> Option<String> {
+    if matches!(fake::enabled(), Ok(true)) {
+        return None;
+    }
+    alsa_topology_signature_from(std::path::Path::new("/proc/asound"))
+}
+
+fn alsa_topology_signature_from(dir: &std::path::Path) -> Option<String> {
+    let cards = std::fs::read_to_string(dir.join("cards")).ok();
+    let pcm = std::fs::read_to_string(dir.join("pcm")).ok();
+    if cards.is_none() && pcm.is_none() {
+        return None;
+    }
+    Some(format!(
+        "cards:\n{}\npcm:\n{}",
+        cards.unwrap_or_default(),
+        pcm.unwrap_or_default()
+    ))
+}
+
 /// 使えるオーディオインターフェースの一覧（サーバーの出力デバイス。入力のチャンネル数は同じ id の入力デバイスから取る）。
 /// `in_use` は配線が使っているデバイスの id（`merge` を見る）
 pub fn list_devices(in_use: Option<&str>) -> Vec<DeviceInfo> {
@@ -193,7 +215,7 @@ fn pcm_rank(id: &str) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::{RawDevice, merge};
+    use super::{RawDevice, alsa_topology_signature_from, merge};
 
     fn raw(id: &str, label: &str, ch: usize, usable: bool) -> RawDevice {
         RawDevice {
@@ -273,5 +295,29 @@ mod tests {
         assert_eq!(list.len(), 4);
         assert_eq!(list[0].label, "HDA, Analog");
         assert_eq!(list[1].label, "HDA, HDMI 0");
+    }
+
+    #[test]
+    fn alsa_topology_signature_tracks_cards_and_pcm_and_returns_none_when_missing() {
+        let dir = std::env::temp_dir().join(format!("vertfx-asound-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(alsa_topology_signature_from(&dir), None);
+
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("cards"), "0 [vc4hdmi0]\n").unwrap();
+        let s1 = alsa_topology_signature_from(&dir).expect("cards があれば Some");
+
+        std::fs::write(dir.join("pcm"), "00-00: MAI PCM : playback 1\n").unwrap();
+        let s2 = alsa_topology_signature_from(&dir).expect("pcm が足された");
+        assert_ne!(s1, s2);
+
+        let s2_again = alsa_topology_signature_from(&dir).expect("同じなら一致");
+        assert_eq!(s2, s2_again);
+
+        std::fs::write(dir.join("cards"), "0 [vc4hdmi0]\n1 [XL] : USB-Audio - XL\n").unwrap();
+        let s3 = alsa_topology_signature_from(&dir).expect("cards が増えた");
+        assert_ne!(s2, s3);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

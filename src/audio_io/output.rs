@@ -123,6 +123,19 @@ impl AudioManager {
         st.id = id.to_string();
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_open_device_with_channels_for_test(
+        &self,
+        id: &str,
+        channels_in: usize,
+        channels_out: usize,
+    ) {
+        let mut st = self.state.lock().unwrap();
+        st.id = id.to_string();
+        st.channels_in = channels_in;
+        st.channels_out = channels_out;
+    }
+
     /// 今のバッファサイズ（サンプル数。0 はデバイスの既定値）
     pub fn buffer_size(&self) -> u32 {
         self.state.lock().unwrap().buffer_size

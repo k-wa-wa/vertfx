@@ -52,8 +52,11 @@ pkgs.testers.runNixOSTest {
         };
       };
 
-      # AP 無通信での再探索ループもテスト内で 15 秒で検証できるように短縮する（接続待ちは本番どおり 30 秒）
-      systemd.services.vertfx-wifi-watch.environment.VERTFX_WIFI_AP_IDLE_SECS = "15";
+      # AP 無通信での再探索ループとゲートウェイ疎通監視もテスト内で検証できるように短縮する（接続待ちは本番どおり 30 秒）
+      systemd.services.vertfx-wifi-watch.environment = {
+        VERTFX_WIFI_AP_IDLE_SECS = "15";
+        VERTFX_WIFI_GW_PROBE_SECS = "5";
+      };
 
       environment.systemPackages = with pkgs; [
         curl
@@ -225,6 +228,29 @@ pkgs.testers.runNixOSTest {
     pi.wait_until_succeeds(
         "curl -fsS http://127.0.0.1:8787/api/wifi | "
         "jq -e '.mode == \"client\" and .active_ssid == \"HomeWiFi\" and .manual_ap == false'",
+        timeout=40,
+    )
+
+    # 3c. リンクが接続中のままゲートウェイが ARP に答えなくなった場合、1 回では切らず 3 回連続失敗でつなぎ直し、復帰を検知すること
+    pi.succeed("ip netns exec sim ip addr del 10.42.0.1/24 dev wlan1")
+    pi.succeed("ip neigh del 10.42.0.1 dev wlan0 || true")
+    pi.wait_until_succeeds(
+        "journalctl -u vertfx-wifi-watch --no-pager | grep -q 'ゲートウェイへの疎通に失敗した（1/3）'",
+        timeout=40,
+    )
+    pi.fail("journalctl -u vertfx-wifi-watch --no-pager | grep -q 'つなぎ直す'")
+    pi.wait_until_succeeds(
+        "journalctl -u vertfx-wifi-watch --no-pager | grep -q 'つなぎ直す（1 回目'",
+        timeout=60,
+    )
+    pi.succeed("ip netns exec sim ip addr add 10.42.0.1/24 dev wlan1")
+    pi.wait_until_succeeds(
+        "nmcli -t -f DEVICE,STATE,CONNECTION device status | grep -q '^wlan0:connected:' && "
+        "! nmcli -t -f DEVICE,STATE,CONNECTION device status | grep -q '^wlan0:connected:vertfx-ap$'",
+        timeout=60,
+    )
+    pi.wait_until_succeeds(
+        "journalctl -u vertfx-wifi-watch --no-pager | grep -q 'ゲートウェイへの疎通が復旧した'",
         timeout=40,
     )
 
