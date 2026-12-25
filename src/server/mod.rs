@@ -57,8 +57,6 @@ pub struct App {
     pub midi: Arc<midi::Status>,
     /// 足元のスイッチの信号を、`foot` のスレッドへ渡す
     pub foot_tx: midi::Sink,
-    /// 画面から踏む擬似スイッチを使えるようにする（`VERTFX_LIVE_DEMO=1`）
-    pub live_demo: bool,
     /// 状態を読んで配るまでを 1 つずつ行う（古い状態が後から届かないようにする）
     pub publishing: Mutex<()>,
 }
@@ -915,7 +913,8 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
         };
         match cmd {
             Command::MidiSim { bytes } => {
-                if app.live_demo {
+                // 画面から踏む擬似スイッチは、開発者設定の「足元スイッチ（試用）」のときだけ受ける
+                if app.system.foot_demo() {
                     let at = Instant::now();
                     for msg in bytes.into_iter().filter_map(|b| sim.push(b)) {
                         let _ = app.foot_tx.send(midi::Input::Message {
@@ -1045,7 +1044,6 @@ mod tests {
             listen_port: AtomicU16::new(8787),
             midi: Arc::default(),
             foot_tx: std::sync::mpsc::channel().0,
-            live_demo: true,
             publishing: std::sync::Mutex::new(()),
         }
     }

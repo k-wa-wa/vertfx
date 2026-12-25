@@ -1040,7 +1040,8 @@ export const SceneListFromBar: Story = {
     const dialog = await body.findByRole("dialog", { name: "歪み（直列） のシーン" });
     await userEvent.click(within(dialog).getByRole("button", { name: "ソロ を編集" }));
     await userEvent.click(await body.findByRole("button", { name: "削除" }));
-    await userEvent.click(await body.findByRole("button", { name: "削除する" }));
+    await expect(await body.findByText("「ソロ」を削除しますか？")).toBeInTheDocument();
+    await userEvent.click(await body.findByRole("button", { name: "削除" }));
     await expect(args.onSend).toHaveBeenCalledWith({ t: "live", op: { op: "scene_remove", id: "s4" } });
     await waitFor(() => expect(within(dialog).queryByText("ソロ")).toBeNull());
     await userEvent.click(within(dialog).getByText("サビ"));
@@ -1057,7 +1058,8 @@ async function removeSoloScene(canvasElement: HTMLElement) {
   const dialog = await body.findByRole("dialog", { name: "歪み（直列） のシーン" });
   await userEvent.click(within(dialog).getByRole("button", { name: "ソロ を編集" }));
   await userEvent.click(await body.findByRole("button", { name: "削除" }));
-  await userEvent.click(await body.findByRole("button", { name: "削除する" }));
+  await body.findByText("「ソロ」を削除しますか？");
+  await userEvent.click(await body.findByRole("button", { name: "削除" }));
   await waitFor(() => expect(within(dialog).queryByText("ソロ")).toBeNull());
   await userEvent.click(within(dialog).getByText("サビ"));
   await waitFor(() => expect(body.queryByRole("dialog", { name: "歪み（直列） のシーン" })).toBeNull());
@@ -1117,7 +1119,9 @@ export const SpreadToAllScenes: Story = {
     const panel = await openPanel(canvasElement, ".product-ts808");
     await userEvent.click(within(panel).getByRole("button", { name: "設定を全シーンに反映" }));
     await expect(args.onSend).not.toHaveBeenCalledWith({ t: "live", op: { op: "scene_spread", node: "ts1" } });
-    await userEvent.click(await within(document.body).findByRole("button", { name: "上書きする" }));
+    const confirm = await within(document.body).findByRole("dialog", { name: "全シーンに反映しますか？" });
+    await expect(within(confirm).getByText("「クリーン」の設定でほかのシーンを上書きします。")).toBeInTheDocument();
+    await userEvent.click(within(confirm).getByRole("button", { name: "反映" }));
     await expect(args.onSend).toHaveBeenCalledWith({ t: "live", op: { op: "scene_spread", node: "ts1" } });
   },
 };
@@ -1173,7 +1177,8 @@ export const Unlock: Story = {
 export const LiveDemoPedals: Story = {
   name: "試用 / 足元スイッチは MIDI と同じ番号を送る",
   args: {
-    initialLive: { ...liveInSetlist("l1", 0), demo: true },
+    initialLive: liveInSetlist("l1", 0),
+    initialSystem: { ...SYSTEM_LATEST, developer: { ...SYSTEM_LATEST.developer, foot_demo: true } },
     onSend: fn(),
   },
   play: async ({ args, canvasElement }) => {
@@ -1191,5 +1196,35 @@ export const LiveDemoPedals: Story = {
       "aria-pressed",
       "true",
     );
+  },
+};
+
+/** 足元スイッチ（試用）は開発者設定で出す */
+export const LiveDemoPedalsFromDeveloperSettings: Story = {
+  name: "試用 / 開発者設定で足元スイッチを出す",
+  args: {
+    initialLive: liveInSetlist("l1", 0),
+    initialSystem: { ...SYSTEM_LATEST, developer: { ...SYSTEM_LATEST.developer, foot_demo: true } },
+    onSend: fn(),
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(document.body);
+    await expect(await body.findByRole("group", { name: "足元スイッチ（試用）" })).toBeInTheDocument();
+    await expect(within(canvasElement).getByRole("button", { name: "足元スイッチ（試用）" })).toBeVisible();
+  },
+};
+
+/** 開発者設定でオフなら、足元スイッチを出さない */
+export const NoLiveDemoPedals: Story = {
+  name: "試用 / 開発者設定でオフなら足元スイッチを出さない",
+  args: {
+    initialLive: liveInSetlist("l1", 0),
+    onSend: fn(),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByRole("button", { name: "画面を固定" });
+    await expect(within(document.body).queryByRole("group", { name: "足元スイッチ（試用）" })).toBeNull();
+    await expect(canvas.queryByRole("button", { name: "足元スイッチ（試用）" })).toBeNull();
   },
 };

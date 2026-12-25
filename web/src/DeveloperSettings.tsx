@@ -1,7 +1,16 @@
-import { Alert, Button, ListItem, ListSection, LoadingState, NuageProvider, Toggle } from "@nuage/ui";
+import {
+  Alert,
+  Button,
+  ListItem,
+  ListSection,
+  LoadingState,
+  Modal,
+  NuageProvider,
+  Toggle,
+} from "@nuage/ui";
 import { ExternalLink } from "lucide-react";
 import { useRef, useState } from "react";
-import { formatApiError, updateDeveloperSettings, type SystemState } from "./api";
+import { formatApiError, updateDeveloperSettings, type LiveOp, type SystemState } from "./api";
 import { useT, type NoArgMessageId } from "./i18n/t";
 
 const SCREEN_EXAMPLES: Array<
@@ -18,7 +27,12 @@ interface Props {
   systemError: string | null;
   onRetrySystem: () => void;
   onSystemChange: (s: SystemState) => void;
+  /** 見本のパッチかセットリストが入っている */
+  samples: boolean;
+  onLiveOp: (op: LiveOp) => void;
 }
+
+type SettingKey = "metrics" | "ssh_enabled" | "foot_demo";
 
 export function DeveloperSettings({
   isKiosk,
@@ -26,11 +40,14 @@ export function DeveloperSettings({
   systemError,
   onRetrySystem,
   onSystemChange,
+  samples,
+  onLiveOp,
 }: Props) {
   const t = useT();
   const saving = useRef(false);
-  const [busyKey, setBusyKey] = useState<"metrics" | "ssh_enabled" | null>(null);
+  const [busyKey, setBusyKey] = useState<SettingKey | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
 
   if (!system) {
     if (systemError) {
@@ -53,8 +70,8 @@ export function DeveloperSettings({
   }
 
   const handlePatch = async (
-    key: "metrics" | "ssh_enabled",
-    patch: { metrics?: boolean; ssh_enabled?: boolean },
+    key: SettingKey,
+    patch: { metrics?: boolean; ssh_enabled?: boolean; foot_demo?: boolean },
   ) => {
     if (saving.current) return;
     saving.current = true;
@@ -131,6 +148,61 @@ export function DeveloperSettings({
           }
         />
       </ListSection>
+
+      {/* 試すためのもの: 画面から踏む足元スイッチと、見本のパッチ・セットリスト */}
+      <ListSection title={t("developer.trial.title")}>
+        <ListItem
+          title={t("developer.trial.footDemoTitle")}
+          end={
+            <Toggle
+              label={t("developer.trial.footDemoTitle")}
+              checked={system.developer.foot_demo}
+              loading={busyKey === "foot_demo"}
+              disabled={busyKey !== null}
+              onChange={(checked) => void handlePatch("foot_demo", { foot_demo: checked })}
+            />
+          }
+        />
+        <ListItem
+          title={t("developer.trial.samplesTitle")}
+          end={
+            samples ? (
+              <Button size="sm" variant="secondary" onClick={() => setRemoving(true)}>
+                {t("developer.trial.removeLabel")}
+              </Button>
+            ) : (
+              <Button size="sm" variant="secondary" onClick={() => onLiveOp({ op: "sample_add" })}>
+                {t("developer.trial.addLabel")}
+              </Button>
+            )
+          }
+        />
+      </ListSection>
+      <Modal
+        open={removing}
+        elevated
+        size="sm"
+        title={t("developer.trial.remove.title")}
+        onClose={() => setRemoving(false)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setRemoving(false)}>
+              {t("common.action.cancel")}
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                onLiveOp({ op: "sample_remove" });
+                setRemoving(false);
+              }}
+            >
+              {t("developer.trial.remove.submitLabel")}
+            </Button>
+          </>
+        }
+      >
+        <p className="settings-confirm-text">{t("developer.trial.remove.text")}</p>
+      </Modal>
 
       {!isKiosk && (
         <ListSection title={t("developer.examples.title")}>

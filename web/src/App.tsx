@@ -211,6 +211,8 @@ export function FlowWorkspace({
   const [editSceneId, setEditSceneId] = useState<string | null>(null);
   const [demoOpen, setDemoOpen] = useState(() => localStorage.getItem(DEMO_KEY) !== "closed");
   const [modNodeId, setModNodeId] = useState<string | null>(null);
+  // 足元スイッチ（試用）は開発者設定で出す（試用モードの起動では最初からオン）
+  const footDemo = Boolean(system?.developer.foot_demo);
   const metricsDebug = useMemo(
     () => Boolean(system?.developer.metrics) || hasDebugQueryParam(),
     [system?.developer.metrics],
@@ -835,6 +837,7 @@ export function FlowWorkspace({
         graph={graph}
         live={live}
         locked={locked}
+        footDemo={footDemo}
         demoOpen={demoOpen}
         status={status}
         connected={connected}
@@ -848,6 +851,7 @@ export function FlowWorkspace({
           setSelectedNodeId(null);
           setLibraryOpen(true);
         }}
+        onRename={(name) => sendLive({ op: "patch_rename", id: live.position.patch, name })}
         onSave={() => sendLive({ op: "patch_save", patch: live.position.patch })}
         onLock={(on) => {
           setSelectedNodeId(null);
@@ -1025,7 +1029,7 @@ export function FlowWorkspace({
         }
       />
 
-      {live.demo && demoOpen && (
+      {footDemo && demoOpen && (
         <DemoPedals live={live} catalog={state.catalog} onSend={onSend} />
       )}
 

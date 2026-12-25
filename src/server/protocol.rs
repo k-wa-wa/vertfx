@@ -97,7 +97,6 @@ pub(super) fn live_json(app: &App) -> Value {
         "unavailable_reason": midi::unavailable_reason(),
         "devices": app.midi.devices(),
     });
-    v["demo"] = json!(app.live_demo);
     v
 }
 

@@ -44,6 +44,9 @@ pub struct Patch {
     /// スイッチの割り当ての上書き（スイッチの id → 割り当て）
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub assigns: BTreeMap<String, Assign>,
+    /// 試すために足した見本。開発者設定の「見本を消す」で、これだけを消す
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sample: bool,
 }
 
 /// ライブ 1 本ぶんの、パッチの演奏順。同じパッチを複数のセットリストで使える
@@ -53,6 +56,9 @@ pub struct Setlist {
     pub name: String,
     /// パッチの id の並び（同じパッチを 2 回置いてもよい）
     pub patches: Vec<String>,
+    /// 試すために足した見本。開発者設定の「見本を消す」で、これだけを消す
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sample: bool,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -315,6 +321,7 @@ impl Library {
                 cables: file.cables,
                 scenes: vec![scene],
                 assigns: BTreeMap::new(),
+                sample: false,
             }],
             setlists: vec![],
             switches: default_switches(),
@@ -326,6 +333,11 @@ impl Library {
     pub fn new_id(&mut self, prefix: &str) -> String {
         self.next_id += 1;
         format!("{prefix}{}", self.next_id)
+    }
+
+    /// 見本のパッチかセットリストが入っているか
+    pub fn has_samples(&self) -> bool {
+        self.patches.iter().any(|p| p.sample) || self.setlists.iter().any(|l| l.sample)
     }
 
     pub fn patch(&self, id: &str) -> Option<&Patch> {
@@ -499,6 +511,7 @@ mod tests {
             id: id.into(),
             name: id.into(),
             patches: patches.iter().map(ToString::to_string).collect(),
+            sample: false,
         };
         let mut lib = Library::from_graph(GraphFile::default());
         lib.patches = vec![

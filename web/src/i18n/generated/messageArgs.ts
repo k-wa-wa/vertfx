@@ -49,6 +49,14 @@ export type MessageArgs = {
 	'developer.metrics.title': {}
 	'developer.ssh.subtitle': {}
 	'developer.ssh.title': {}
+	'developer.trial.addLabel': {}
+	'developer.trial.footDemoTitle': {}
+	'developer.trial.remove.submitLabel': {}
+	'developer.trial.remove.text': {}
+	'developer.trial.remove.title': {}
+	'developer.trial.removeLabel': {}
+	'developer.trial.samplesTitle': {}
+	'developer.trial.title': {}
 	'gearBrowser.searchEmpty': {}
 	'gearBrowser.searchPlaceholder': {}
 	'gearBrowser.title': {}
@@ -81,6 +89,7 @@ export type MessageArgs = {
 	'inspector.powerAriaLabel': { title: string }
 	'inspector.scene.confirmLabel': {}
 	'inspector.scene.confirmText': { scene: string }
+	'inspector.scene.confirmTitle': {}
 	'inspector.scene.spreadLabel': {}
 	'live.action.boostLabel': {}
 	'live.action.gearPowerText': { name: string }
@@ -125,7 +134,7 @@ export type MessageArgs = {
 	'midi.switch.longText': { action: string }
 	'midi.switch.noReleaseNote': {}
 	'midi.switch.remove.submitLabel': {}
-	'midi.switch.remove.text': { name: string }
+	'midi.switch.remove.title': { name: string }
 	'midi.switch.removeAriaLabel': { number: string }
 	'midi.switch.title': { number: string }
 	'modifyModal.closeAriaLabel': {}
@@ -153,7 +162,7 @@ export type MessageArgs = {
 	'sceneBar.scenesAriaLabel': {}
 	'sceneEditor.colorAriaLabel': {}
 	'sceneEditor.confirm.submitLabel': {}
-	'sceneEditor.confirm.text': { name: string }
+	'sceneEditor.confirm.title': { name: string }
 	'sceneEditor.deleteLabel': {}
 	'sceneEditor.doneLabel': {}
 	'sceneEditor.nameLabel': {}
@@ -166,39 +175,27 @@ export type MessageArgs = {
 	'seekBar.valueText': { seconds: string }
 	'setlist.addLabel': {}
 	'setlist.addPatchLabel': {}
-	'setlist.allTitle': {}
-	'setlist.browseLabel': {}
 	'setlist.detail.addBlankLabel': {}
 	'setlist.detail.addPatchLabel': {}
 	'setlist.detail.addPatchTitle': {}
 	'setlist.detail.dropAriaLabel': { name: string }
-	'setlist.detail.editNote': {}
-	'setlist.detail.emptyNote': {}
 	'setlist.detail.nameLabel': {}
-	'setlist.detail.orderTitle': {}
 	'setlist.detail.remove.submitLabel': {}
-	'setlist.detail.remove.text': { name: string }
 	'setlist.detail.remove.title': {}
 	'setlist.detail.removeLabel': {}
-	'setlist.doneLabel': {}
-	'setlist.editAriaLabel': { name: string }
-	'setlist.editLabel': {}
 	'setlist.emptyText': {}
-	'setlist.listTitle': {}
 	'setlist.newNameText': { number: string }
 	'setlist.newPatchNameText': { number: string }
-	'setlist.patch.copyLabel': {}
+	'setlist.patch.copyAriaLabel': { name: string }
 	'setlist.patch.copyNameText': { name: string }
-	'setlist.patch.nameLabel': {}
-	'setlist.patch.openLabel': {}
 	'setlist.patch.remove.submitLabel': {}
-	'setlist.patch.remove.text': { name: string }
 	'setlist.patch.remove.title': {}
-	'setlist.patch.remove.usedText': { name: string; setlists: string }
-	'setlist.patch.removeLabel': {}
-	'setlist.patch.unusedText': {}
-	'setlist.patch.usedTitle': {}
+	'setlist.patch.remove.usedText': { setlists: string }
+	'setlist.patch.removeAriaLabel': { name: string }
 	'setlist.patchCountText': { count: string }
+	'setlist.remove.nameText': { name: string }
+	'setlist.tabs.patchesLabel': {}
+	'setlist.tabs.setlistsLabel': {}
 	'setlist.title': {}
 	'settings.audio.bufferDefaultLabel': {}
 	'settings.audio.bufferPreset128Label': {}
@@ -265,6 +262,7 @@ export type MessageArgs = {
 	'topBar.metrics.rtUnsupportedText': {}
 	'topBar.metrics.underrunsText': { count: string }
 	'topBar.patch.ariaLabel': {}
+	'topBar.patch.nameLabel': {}
 	'topBar.playingLabel': {}
 	'topBar.saveLabel': {}
 	'topBar.settings.rollbackDotAriaLabel': {}

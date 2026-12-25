@@ -182,7 +182,7 @@ export const MOCK_LIVE: Live = {
     unavailable_reason: null,
     devices: [{ name: "Pisound MIDI PS-1", connected: true }],
   },
-  demo: false,
+  samples: false,
 };
 
 /** セットリストを開いて、その at 番目のパッチの最初のシーンにいる見本 */
@@ -319,6 +319,7 @@ export const SYSTEM_LATEST: SystemState = {
     metrics: false,
     ssh_enabled: true,
     channel: "master",
+    foot_demo: false,
   },
   ssh: {
     available: true,
@@ -432,6 +433,7 @@ export const SYSTEM_SSH_UNAVAILABLE: SystemState = {
     metrics: true,
     ssh_enabled: false,
     channel: "master",
+    foot_demo: false,
   },
   ssh: {
     available: false,

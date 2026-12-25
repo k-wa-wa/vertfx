@@ -17,5 +17,6 @@
 /graph.json
 /graph.patches.json
 /live-demo.patches.json
+/system-settings.json
 __pycache__/
 *.pyc

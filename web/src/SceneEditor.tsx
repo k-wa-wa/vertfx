@@ -68,7 +68,7 @@ export function SceneEditor({
     >
       {confirming ? (
         <p className="settings-confirm-text">
-          {t("sceneEditor.confirm.text", { name: scene.name })}
+          {t("sceneEditor.confirm.title", { name: scene.name })}
         </p>
       ) : (
         <Stack gap="md">

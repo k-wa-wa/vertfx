@@ -137,6 +137,8 @@ export interface Setlist {
   name: string;
   /** パッチの id の並び（同じパッチが 2 回出てもよい） */
   patches: string[];
+  /** 開発者設定から足した見本（「見本を消す」で消す） */
+  sample?: boolean;
 }
 
 export interface FootSwitch {
@@ -173,8 +175,8 @@ export interface Live {
   /** 足すスイッチが踏まれるのを待っている */
   learning: boolean;
   midi: { unavailable_reason: string | null; devices: MidiDevice[] };
-  /** 擬似スイッチを使える（VERTFX_LIVE_DEMO=1） */
-  demo: boolean;
+  /** 開発者設定から足した見本のパッチかセットリストが入っている */
+  samples: boolean;
 }
 
 export type LiveOp =
@@ -203,7 +205,9 @@ export type LiveOp =
   /** patch があればそのパッチだけの割り当て。その action を省くと「全パッチ共通」に戻す */
   | { op: "switch_assign"; id: string; press: Press; action?: SwitchAction; patch?: string }
   | { op: "switch_remove"; id: string }
-  | { op: "learn"; on: boolean };
+  | { op: "learn"; on: boolean }
+  | { op: "sample_add" }
+  | { op: "sample_remove" };
 
 export interface ServerState {
   t: "state";
@@ -319,12 +323,15 @@ export interface DeveloperSettings {
   metrics: boolean;
   ssh_enabled: boolean;
   channel: string;
+  /** 画面に足元スイッチ（試用）を出す */
+  foot_demo: boolean;
 }
 
 export interface DeveloperSettingsPatch {
   metrics?: boolean;
   ssh_enabled?: boolean;
   channel?: string;
+  foot_demo?: boolean;
 }
 
 export interface SshState {

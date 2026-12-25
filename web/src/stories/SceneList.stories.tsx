@@ -66,7 +66,8 @@ export const ConfirmRemoval: Story = {
     await userEvent.click(await body.findByRole("button", { name: "クランチ を編集" }));
     await userEvent.click(await body.findByRole("button", { name: "削除" }));
     await expect(args.onOp).not.toHaveBeenCalled();
-    await userEvent.click(await body.findByRole("button", { name: "削除する" }));
+    await expect(await body.findByText("「クランチ」を削除しますか？")).toBeInTheDocument();
+    await userEvent.click(await body.findByRole("button", { name: "削除" }));
     await expect(args.onOp).toHaveBeenCalledWith({ op: "scene_remove", id: "s2" });
     await waitFor(() => expect(body.queryByText("クランチ")).toBeNull());
     await userEvent.click(await body.findByRole("button", { name: "クリーン を編集" }));

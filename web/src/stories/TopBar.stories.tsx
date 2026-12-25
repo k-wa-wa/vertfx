@@ -25,10 +25,12 @@ const meta = {
     hasRollback: false,
     live: MOCK_LIVE,
     locked: false,
+    footDemo: false,
     demoOpen: false,
     onOpenSettings: noop,
     onLock: noop,
-    onOpenLibrary: noop,
+    onOpenLibrary: fn(),
+    onRename: fn(),
     onSave: fn(),
     onToggleDemo: noop,
   },
@@ -148,10 +150,11 @@ export const InSetlist: Story = {
     live: liveInSetlist("l1", 1),
   },
   play: async ({ canvasElement }) => {
-    const button = within(canvasElement).getByRole("button", { name: "パッチとセットリスト" });
-    await expect(within(button).getByText("1/12 下北沢")).toBeVisible();
-    await expect(button.querySelector(".topbar-patch-name")).toHaveTextContent(/^2広がり（並列）$/);
-    await expect(button).not.toHaveTextContent("2/2");
+    const patch = canvasElement.querySelector(".topbar-patch") as HTMLElement;
+    await expect(within(patch).getByText("1/12 下北沢")).toBeVisible();
+    await expect(within(patch).getByRole("textbox", { name: "パッチ名" })).toHaveValue("広がり（並列）");
+    await expect(patch.querySelector(".patch-number")).toHaveTextContent(/^2$/);
+    await expect(patch).not.toHaveTextContent("2/2");
   },
 };
 
@@ -159,9 +162,10 @@ export const InSetlist: Story = {
 export const OutsideSetlist: Story = {
   name: "セットリストの外（パッチ名だけ）",
   play: async ({ canvasElement }) => {
-    const button = within(canvasElement).getByRole("button", { name: "パッチとセットリスト" });
-    await expect(button.querySelector(".patch-number")).toBeNull();
-    await expect(button.querySelector(".topbar-patch-where")).toBeNull();
+    const patch = canvasElement.querySelector(".topbar-patch") as HTMLElement;
+    await expect(within(patch).getByRole("textbox", { name: "パッチ名" })).toHaveValue("歪み（直列）");
+    await expect(patch.querySelector(".patch-number")).toBeNull();
+    await expect(patch.querySelector(".topbar-patch-where")).toBeNull();
   },
 };
 
@@ -216,7 +220,46 @@ export const LockedAtLast: Story = {
 export const LiveDemo: Story = {
   name: "試用モード（足元スイッチの開閉ボタン）",
   args: {
+    footDemo: true,
     demoOpen: true,
-    live: { ...MOCK_LIVE, demo: true },
+  },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByRole("button", { name: "足元スイッチ（試用）" })).toBeVisible();
+  },
+};
+
+/** 足元スイッチ（試用）を使えないときは、開閉ボタンを出さない */
+export const NoLiveDemo: Story = {
+  name: "試用でないとき（足元スイッチの開閉ボタンなし）",
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).queryByRole("button", { name: "足元スイッチ（試用）" })).toBeNull();
+  },
+};
+
+/** パッチ名はいつも入力欄で、その場で書き換えて Enter で確定する。一覧は ⌄ で開く */
+export const RenamePatch: Story = {
+  name: "パッチ名をその場で書き換える（一覧は ⌄ で開く）",
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    const field = canvas.getByRole("textbox", { name: "パッチ名" });
+    await expect(field).toHaveValue("歪み（直列）");
+    await userEvent.clear(field);
+    await userEvent.type(field, " クランチ {Enter}");
+    await expect(args.onRename).toHaveBeenCalledWith("クランチ");
+    await expect(field).not.toHaveFocus();
+    await expect(args.onOpenLibrary).not.toHaveBeenCalled();
+    await userEvent.click(canvas.getByRole("button", { name: "パッチとセットリスト" }));
+    await expect(args.onOpenLibrary).toHaveBeenCalledTimes(1);
+  },
+};
+
+/** Esc では書いた分を捨てて元の名前に戻す */
+export const RenameCancelled: Story = {
+  name: "パッチ名の書き換えを Esc で取り消す",
+  play: async ({ canvasElement, args }) => {
+    const field = within(canvasElement).getByRole("textbox", { name: "パッチ名" });
+    await userEvent.type(field, "やめる{Escape}");
+    await expect(args.onRename).not.toHaveBeenCalled();
+    await expect(field).toHaveValue("歪み（直列）");
   },
 };

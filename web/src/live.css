@@ -20,32 +20,45 @@
   flex: 1 1 0;
 }
 
+/* パッチ名（押すとその場で書き換える）と、一覧を開く ⌄ */
 .topbar-patch {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
-  min-height: 40px;
-  padding: 2px 6px;
-  border-radius: 8px;
-  color: var(--fg);
-  text-align: left;
-}
-
-.topbar-patch > svg {
-  flex-shrink: 0;
-  color: var(--muted);
 }
 
 .topbar-patch-text {
   display: flex;
   flex-direction: column;
+  justify-content: center;
   min-width: 0;
   line-height: 1.25;
 }
 
-.topbar-patch-where,
-.topbar-patch-name {
+/* 上のバーに収まる、小さめの入力欄 */
+.topbar-patch-field {
+  width: min(14rem, 42vw);
+}
+
+.topbar-patch-field .nui-input {
+  padding: 2px var(--space-2);
+  font-weight: 600;
+}
+
+/* マウスで触る端末では文字も小さくする（スマホは拡大を防ぐため 16px のまま） */
+@media (hover: hover) and (pointer: fine) {
+  .topbar-patch-field .nui-input {
+    font-size: 14px;
+  }
+}
+
+.topbar-library {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.topbar-patch-where {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -57,6 +70,9 @@
 }
 
 .topbar-patch-name {
+  display: flex;
+  align-items: center;
+  min-width: 0;
   font-size: 14px;
   font-weight: 600;
 }
@@ -402,9 +418,26 @@
   gap: 8px;
 }
 
-.library-heading strong {
+/* セットリストの名前は、見出しの場所でそのまま書き換える */
+.library-heading .library-title-field {
   flex: 1;
-  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+/* パッチの行の下: 機材の見本と、使っているセットリスト */
+.library-patch-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.library-used {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .library-tabs {
@@ -600,8 +633,14 @@
 }
 
 .library-actions .nui-icon-button,
-.library-heading .nui-icon-button,
-.library-scroll .settings-stack > .nui-icon-button {
+.library-heading .nui-icon-button {
   width: 44px;
   height: 44px;
+}
+
+/* 確認のモーダルで、消すものの名前の下に添える知らせ */
+.settings-confirm-note {
+  margin: var(--space-2) 0 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
 }

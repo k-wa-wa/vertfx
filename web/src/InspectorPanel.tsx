@@ -481,7 +481,7 @@ export function InspectorPanel({
               open={spread}
               size="sm"
               elevated
-              title={t("inspector.scene.spreadLabel")}
+              title={t("inspector.scene.confirmTitle")}
               onClose={() => setSpread(false)}
               footer={
                 <>

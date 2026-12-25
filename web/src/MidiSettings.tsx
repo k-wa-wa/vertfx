@@ -284,7 +284,7 @@ function SwitchEditor({
       }
     >
       {confirming ? (
-        <p className="settings-confirm-text">{t("midi.switch.remove.text", { name })}</p>
+        <p className="settings-confirm-text">{t("midi.switch.remove.title", { name })}</p>
       ) : (
         <Stack gap="md">
           {PRESSES.map(select)}

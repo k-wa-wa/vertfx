@@ -225,6 +225,26 @@ function apply(live: Live, op: LiveOp): Live {
       return { ...live, switches: live.switches.filter((w) => w.id !== op.id) };
     case "learn":
       return { ...live, learning: op.on };
+    // 見本は、今のパッチを並べたセットリスト 1 つで代える（本物はパッチ 4 つとセットリスト 2 つ）
+    case "sample_add":
+      if (live.samples) return live;
+      return {
+        ...live,
+        samples: true,
+        setlists: [
+          ...live.setlists,
+          { id: newId("l"), name: "見本", patches: [live.position.patch], sample: true },
+        ],
+      };
+    case "sample_remove": {
+      const removed = live.setlists.find((l) => l.sample && l.id === pos.setlist);
+      return {
+        ...live,
+        samples: false,
+        setlists: live.setlists.filter((l) => !l.sample),
+        position: removed ? { ...pos, setlist: null, at: 0 } : pos,
+      };
+    }
     default:
       return live;
   }

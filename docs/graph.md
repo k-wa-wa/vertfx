@@ -103,9 +103,10 @@
       "cables": [ /* Graph の cables と同じ */ ],
       "scenes": [ { "id": "s1", "name": "シーン 1", "color": "blue",
                     "nodes": { "n3": { "bypass": false, "params": { "gain": 0.5 } } } } ],
-      "assigns": { "w3": { "short": { "do": "boost" } } } }   // 全パッチ共通の割り当ての上書き（省略可）
+      "assigns": { "w3": { "short": { "do": "boost" } } },   // 全パッチ共通の割り当ての上書き（省略可）
+      "sample": true }                                        // 開発者設定から足した見本（省略可。省略は false）
   ],
-  "setlists": [ { "id": "l2", "name": "1/12 下北沢", "patches": ["p1", "p1"] } ],
+  "setlists": [ { "id": "l2", "name": "1/12 下北沢", "patches": ["p1", "p1"], "sample": true } ],  // sample は省略可
   "switches": [ /* 下の「MIDI と足元のスイッチ」を見る */ ],
   "position": { "patch": "p1", "scene": "s1", "setlist": "l2", "at": 1 },  // 保存したときの位置（setlist は null 可）
   "draft": { "id": "p1", /* patches と同じ形 */ }   // 今のパッチの下書き（省略可）。patches には保存した姿を置く
@@ -117,7 +118,7 @@
 - 位置が変わったときは、つまみと同じく 1 秒ごとにまとめて書く（画面を開いていなくても書く）。
 - 下書きも同じファイルの `draft` に書くので、再起動しても下書きのまま残る。`draft` は `position.patch` のものだけを読み、ほかは捨てる。
   読み込んだ位置が無効で先頭のパッチを開いたときも、下書きのパッチからは移ったので下書きを捨てる。
-- `draft` は省略できる欄なので、版は 3 のままにする。前のバイナリへ戻したときは `draft` を読まずに保存した姿で起動し、次に書くときに下書きは消える
+- `draft` と `sample` は省略できる欄なので、版は 3 のままにする。前のバイナリへ戻したときは `draft` を読まずに保存した姿で起動し、次に書くときに下書きは消える
   （保存した姿は残る）。版を上げると、前のバイナリがファイルを読めずに起動できなくなるためである。
 
 ## MIDI と足元のスイッチ
@@ -138,9 +139,12 @@
 - タップテンポは、直近 4 間隔（2 秒より空いたらやり直す）の平均を、今のパッチの `delay` の `time` と DM-2 の `repeat_rate` に入れる。
   DM-2 の上限より長い拍は、半分ずつにして収める。
 - ブーストは出力ノードのマスターに掛ける倍率（`AtomicF32`）で、パッチを替えても保つ。保存しない。
-- `VERTFX_LIVE_DEMO=1`（`./scripts/dev.sh --live-demo`）では、画面から踏む擬似スイッチ（CC 20〜23）を出す。
-  押す・離すは `midi_sim` で MIDI のメッセージそのものを送り、本物の機器と同じ経路（番号の受け取り → 割り当て → 動作）を通る。
-  保存ファイルが無いときは、見本（パッチ 4 つ・セットリスト 2 つ。同梱の WAV とブラウザ出力で鳴る）で始める。
+- 画面から踏む擬似スイッチ（CC 20〜23）は、開発者設定の「足元スイッチ（試用）」（`foot_demo`）で出す。
+  `VERTFX_LIVE_DEMO=1`（`./scripts/dev.sh --live-demo`）の起動では、まだ選んだことが無ければオンにして保存する（一度選んだ後は、オフも含めて選んだ方に従う）。
+  押す・離すは `midi_sim` で MIDI のメッセージそのものを送り、本物の機器と同じ経路（番号の受け取り → 割り当て → 動作）を通る。オフのときの `midi_sim` は捨てる。
+- 見本（パッチ 4 つ・セットリスト 2 つ。同梱の WAV と IR、ブラウザ出力で鳴る）は、開発者設定の `sample_add` で新しい id を付けて足し、`sample_remove` で消す。
+  見本には `sample: true` を付け、消すときはこれだけを消す。見本を複製したパッチは自分のものにする（`sample` を付けない）。
+  `VERTFX_LIVE_DEMO=1` で保存ファイルが無いときは、見本だけで始める。
 
 ## 状態（サーバー → ブラウザ）
 
@@ -231,7 +235,7 @@ Live:
   "learning": false,                 // 足すスイッチが踏まれるのを待っている
   "midi": { "unavailable_reason": null,
             "devices": [ { "name": "Pisound MIDI PS-1", "connected": true } ] },  // error は省略可
-  "demo": false                      // VERTFX_LIVE_DEMO=1
+  "samples": false                   // 見本のパッチかセットリストが入っている
 }
 ```
 
@@ -273,6 +277,8 @@ Live:
 | `switch_assign` | `id`、`press`（`short` / `long`）、`action?`、`patch?`。`patch` があればそのパッチだけの上書きで、`action` を省くと共通に戻す |
 | `switch_remove` | `id` |
 | `learn` | `on`。次に踏まれた番号をスイッチとして覚える（30 秒で諦める） |
+| `sample_add` | なし。見本のパッチとセットリストを足す（演奏位置は変えない。もう入っていればエラー） |
+| `sample_remove` | なし。見本のパッチとセットリストを消す。今のパッチが見本なら自分のパッチ（無ければ空のパッチを作る）へ移り、見本のセットリストを開いていれば閉じる。自分のセットリストからは見本のパッチを外し、今いる場所を詰める（見本が無ければエラー） |
 
 失敗したときは、送った端末へ `{ t: "error", message }` を返す（ループになるケーブル、2 台目のインターフェース、範囲外のチャンネル、開けないインターフェースなど）。
 
@@ -356,7 +362,7 @@ AP 動作中（`/run/vertfx-wifi/ap-active` が存在するとき）および各
 | メソッド・パス | 役割 | 返すもの |
 | :-- | :-- | :-- |
 | `GET /api/system` | 現在の commit・開発者設定・SSH 稼働状態・チャンネル一覧・更新進捗・自動ロールバック通知・電源オフ状態（`poweroff`）を返す | `SystemState` JSON |
-| `POST /api/system/settings` | `{ metrics?, ssh_enabled?, channel? }` を更新して保存し、`ssh_enabled` は systemd の path ユニット経由で `sshd.service` に反映する | `SystemState` JSON（SSH 制御非対応環境で `ssh_enabled` を変えようとした場合は HTTP 501 `{ error }`） |
+| `POST /api/system/settings` | `{ metrics?, ssh_enabled?, channel?, foot_demo? }` を更新して保存し、`ssh_enabled` は systemd の path ユニット経由で `sshd.service` に反映する | `SystemState` JSON（SSH 制御非対応環境で `ssh_enabled` を変えようとした場合は HTTP 501 `{ error }`） |
 | `POST /api/system/update/check` | 公開 Release API から `channel-master-*.json` / `channel-pr-<番号>-*.json` 一覧を取得して最新の版を返す | `SystemState` JSON（取得失敗時は HTTP 502 `{ error }`） |
 | `POST /api/system/update/apply` | `{ channel, commit, toplevel }` の更新要求を書き出し、root 権限の `vertfx-update.service`（`/boot/firmware` 確認・署名付き取得・`switch-to-configuration boot`・再起動）を起動する | `{ ok: true, system }`（非対応環境は 501、実行中は 409） |
 | `POST /api/system/rollback/dismiss` | 直前の自動ロールバック通知を消す | `{ ok: true, system }` |

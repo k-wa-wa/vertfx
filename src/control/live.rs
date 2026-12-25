@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use vertfx_dsp::circuits::dm2::delay_and_clock;
 
+use super::demo;
 use super::foot::Registered;
 use super::library::{
     Action, COLORS, Nav, Patch, Position, Press, Scene, Setlist, Switch, Trigger, has_scene_power,
@@ -135,6 +136,10 @@ pub enum LiveOp {
     Learn {
         on: bool,
     },
+    /// 見本のパッチとセットリストを足す（開発者設定）。もう入っていればエラーにする
+    SampleAdd,
+    /// 見本のパッチとセットリストを消す。今のパッチが見本なら、自分のパッチへ移る
+    SampleRemove,
 }
 
 /// 短押しで行ったことの取り消し方。fresh は、その操作で下書きが始まったこと（取り消すと下書きも消す）
@@ -228,6 +233,8 @@ impl GraphStore {
                 }
             }
             LiveOp::PatchRemove { id, with_setlists } => self.remove_patch(&id, with_setlists)?,
+            LiveOp::SampleAdd => self.add_samples()?,
+            LiveOp::SampleRemove => self.remove_samples()?,
             LiveOp::PatchSave { patch } => {
                 self.check_here(&patch)?;
                 return self.save_patch();
@@ -464,6 +471,8 @@ impl GraphStore {
         };
         renumber(&mut p, |prefix| g.lib.new_id(prefix));
         p.name = name;
+        // 見本から作ったものは自分のパッチにする（「見本を消す」で消さない）
+        p.sample = false;
         let id = p.id.clone();
         g.lib.patches.push(p);
         Ok(id)
@@ -479,6 +488,92 @@ impl GraphStore {
             self.inner().saved = Some(saved);
             return Err(e.context("保存できませんでした"));
         }
+        Ok(())
+    }
+
+    /// 見本（`demo::library` のパッチとセットリスト）を、新しい id で足す。演奏位置は変えない
+    fn add_samples(&self) -> Result<()> {
+        let mut g = self.inner();
+        if g.lib.has_samples() {
+            bail!("見本はもう入っています");
+        }
+        let demo = demo::library();
+        let mut ids: HashMap<String, String> = HashMap::new();
+        for mut p in demo.patches {
+            let old = p.id.clone();
+            renumber(&mut p, |prefix| g.lib.new_id(prefix));
+            p.sample = true;
+            ids.insert(old, p.id.clone());
+            g.lib.patches.push(p);
+        }
+        for mut l in demo.setlists {
+            l.id = g.lib.new_id("l");
+            l.patches = l
+                .patches
+                .iter()
+                .filter_map(|p| ids.get(p).cloned())
+                .collect();
+            l.sample = true;
+            g.lib.setlists.push(l);
+        }
+        Ok(())
+    }
+
+    /// 見本を消す。今のパッチが見本なら自分のパッチ（無ければ空のパッチを作る）へ移り、
+    /// 見本のセットリストを開いていれば閉じる。自分のセットリストからは見本のパッチを外す
+    fn remove_samples(&self) -> Result<()> {
+        let (here_sample, list_sample, own) = {
+            let g = self.inner();
+            if !g.lib.has_samples() {
+                bail!("見本は入っていません");
+            }
+            let pos = &g.nav.pos;
+            let here = g.lib.patch(&pos.patch).is_some_and(|p| p.sample);
+            let list = pos.setlist.as_deref().and_then(|l| g.lib.setlist(l));
+            let own = g
+                .lib
+                .patches
+                .iter()
+                .find(|p| !p.sample)
+                .map(|p| p.id.clone());
+            (here, list.is_some_and(|l| l.sample), own)
+        };
+        if here_sample {
+            let next = match own {
+                Some(id) => id,
+                None => self.add_patch("パッチ 1", None)?,
+            };
+            self.go(self.first_scene_of(&next)?)?;
+        } else if list_sample {
+            let mut pos = self.inner().nav.pos.clone();
+            pos.setlist = None;
+            pos.at = 0;
+            self.go(Nav::at(pos))?;
+        }
+        let mut g = self.inner();
+        let samples: Vec<String> = g
+            .lib
+            .patches
+            .iter()
+            .filter(|p| p.sample)
+            .map(|p| p.id.clone())
+            .collect();
+        g.lib.patches.retain(|p| !p.sample);
+        g.lib.setlists.retain(|l| !l.sample);
+        let mut pos = g.nav.pos.clone();
+        for l in &mut g.lib.setlists {
+            if pos.setlist.as_ref() == Some(&l.id) {
+                // 外した分だけ、今の場所を前へ詰める
+                pos.at -= l
+                    .patches
+                    .iter()
+                    .take(pos.at)
+                    .filter(|p| samples.contains(p))
+                    .count();
+            }
+            l.patches.retain(|p| !samples.contains(p));
+        }
+        g.nav = Nav::at(pos);
         Ok(())
     }
 
@@ -830,6 +925,7 @@ impl GraphStore {
             "draft": g.saved.is_some(),
             "boost": self.boost.load() > 1.0,
             "learning": g.learn_until.is_some(),
+            "samples": g.lib.has_samples(),
         })
     }
 }
@@ -918,6 +1014,7 @@ fn edit(g: &mut Inner, op: LiveOp) -> Result<()> {
                 id,
                 name,
                 patches: vec![],
+                sample: false,
             });
         }
         LiveOp::SetlistRename { id, name } => {
@@ -1142,6 +1239,7 @@ mod tests {
         let mut p = Patch {
             id: "p1".into(),
             name: "p".into(),
+            sample: false,
             nodes: vec![desc("n1"), desc("n2")],
             cables: vec![cable("n1", "n2"), cable("n1", "n9")],
             scenes: vec![Scene {

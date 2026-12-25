@@ -757,3 +757,103 @@ fn a_draft_left_behind_by_a_moved_position_is_dropped() {
     op(&g, json!({"op": "goto_patch", "patch": b})).unwrap();
     assert_eq!(cables(&g), 0);
 }
+
+fn ids(g: &GraphStore, key: &str) -> Vec<String> {
+    let v = g.live_view();
+    let list = v[key].as_array().unwrap();
+    list.iter()
+        .map(|x| x["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn names(g: &GraphStore, key: &str) -> Vec<String> {
+    let v = g.live_view();
+    let list = v[key].as_array().unwrap();
+    list.iter()
+        .map(|x| x["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn samples_come_and_go_without_touching_own_patches() {
+    let dir = Dir::new("samples");
+    let g = store(Some(&dir.graph()));
+    let own = ids(&g, "patches")[0].clone();
+    assert_eq!(g.live_view()["samples"], false);
+
+    op(&g, json!({"op": "sample_add"})).unwrap();
+    assert_eq!(g.live_view()["samples"], true);
+    assert_eq!(names(&g, "patches").len(), 5);
+    assert_eq!(names(&g, "setlists"), ["1/12 下北沢", "2/3 渋谷"]);
+    // 2 回足すと同じ見本が並ぶので断る
+    assert!(op(&g, json!({"op": "sample_add"})).is_err());
+    assert_eq!(names(&g, "patches").len(), 5);
+    // 見本のセットリストは、足した見本のパッチを指す
+    let v = g.live_view();
+    let sample_ids = &ids(&g, "patches")[1..];
+    for l in v["setlists"].as_array().unwrap() {
+        for p in l["patches"].as_array().unwrap() {
+            assert!(
+                sample_ids.iter().any(|id| id == p),
+                "見本のセットリストが見本以外を指す: {p}"
+            );
+        }
+    }
+
+    // 見本の複製と、自分のセットリスト（見本・自分・見本の順）は自分のもの
+    let sample = sample_ids[0].clone();
+    op(
+        &g,
+        json!({"op": "patch_add", "name": "写し", "from": sample}),
+    )
+    .unwrap();
+    op(&g, json!({"op": "setlist_add", "name": "自分"})).unwrap();
+    let mine = ids(&g, "setlists")[2].clone();
+    for p in [&sample, &own, &sample] {
+        op(&g, json!({"op": "setlist_push", "id": mine, "patch": p})).unwrap();
+    }
+    op(&g, json!({"op": "goto_setlist", "setlist": mine, "at": 1})).unwrap();
+
+    op(&g, json!({"op": "sample_remove"})).unwrap();
+    assert_eq!(g.live_view()["samples"], false);
+    assert_eq!(names(&g, "patches"), ["パッチ 1", "写し"]);
+    assert_eq!(names(&g, "setlists"), ["自分"]);
+    assert_eq!(g.live_view()["setlists"][0]["patches"], json!([own]));
+    // 前にあった見本の分だけ、今の場所を詰める
+    assert_eq!(pos(&g)["setlist"], json!(mine));
+    assert_eq!(pos(&g)["at"], 0);
+    assert_eq!(pos(&g)["patch"], json!(own));
+    assert!(op(&g, json!({"op": "sample_remove"})).is_err());
+
+    // 消したことは再起動しても残る
+    drop(g);
+    let g = store(Some(&dir.graph()));
+    assert_eq!(names(&g, "patches"), ["パッチ 1", "写し"]);
+    assert_eq!(g.live_view()["samples"], false);
+}
+
+#[test]
+fn removing_samples_while_playing_one_moves_to_a_patch_of_your_own() {
+    // 見本だけで始めた試用の状態（見本のセットリストで見本のパッチを開いている）
+    let g = demo_store(None);
+    assert_eq!(g.live_view()["samples"], true);
+    assert!(pos(&g)["setlist"].is_string());
+    op(&g, json!({"op": "scene_add", "patch": pos(&g)["patch"]})).unwrap();
+    assert!(draft(&g));
+
+    op(&g, json!({"op": "sample_remove"})).unwrap();
+    // 自分のパッチが無いので、今の入出力だけを置いた空のパッチを作って移る
+    assert_eq!(names(&g, "patches"), ["パッチ 1"]);
+    assert_eq!(ids(&g, "setlists").len(), 0);
+    assert_eq!(pos(&g)["patch"], json!(ids(&g, "patches")[0]));
+    assert_eq!(pos(&g)["setlist"], Value::Null);
+    assert!(!draft(&g));
+    let v = g.view();
+    let kinds: Vec<&str> = v["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds.len(), 2, "入出力だけのはず: {kinds:?}");
+}

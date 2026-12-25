@@ -4,6 +4,7 @@ import type { AudioRtStatus, Graph, Live, ServerState, Status } from "./api";
 import { useT } from "./i18n/t";
 import { patchOf, setlistOf } from "./live";
 import { LockButton } from "./LockButton";
+import { CommitTextField } from "./ui/CommitTextField";
 import "./live.css";
 
 interface Props {
@@ -12,6 +13,8 @@ interface Props {
   live: Live;
   /** 画面を固定している間は、錠と足元スイッチの開閉のほかは押せない */
   locked: boolean;
+  /** 足元スイッチ（試用）を使える（`VERTFX_LIVE_DEMO=1` か開発者設定） */
+  footDemo: boolean;
   demoOpen: boolean;
   status: Status | null;
   connected: boolean;
@@ -21,7 +24,9 @@ interface Props {
   hasRollback?: boolean;
   onOpenSettings: () => void;
   onOpenLibrary: () => void;
-  /** 保存していない変更の扱い（保存・別のパッチとして保存・破棄）を開く */
+  /** 今のパッチの名前を変える */
+  onRename: (name: string) => void;
+  /** 今のパッチの下書きを保存する */
   onSave: () => void;
   onLock: (locked: boolean) => void;
   onToggleDemo: () => void;
@@ -32,6 +37,7 @@ export function TopBar({
   graph,
   live,
   locked,
+  footDemo,
   demoOpen,
   status,
   connected,
@@ -39,6 +45,7 @@ export function TopBar({
   hasRollback = false,
   onOpenSettings,
   onOpenLibrary,
+  onRename,
   onSave,
   onLock,
   onToggleDemo,
@@ -105,6 +112,7 @@ export function TopBar({
   const inRt = describeRt(status?.audio_input_rt);
 
   const setlist = setlistOf(live);
+  const patch = patchOf(live);
 
   // 計測値はヘッダーの下の別の行に出す（値の長さでヘッダーが 2 行に折り返さないように）
   return (
@@ -123,23 +131,33 @@ export function TopBar({
           {locked ? (
             <strong className="stage-mode">{t("topBar.playingLabel")}</strong>
           ) : (
-            <button
-              type="button"
-              className="topbar-patch nui-pressable"
-              aria-label={t("topBar.patch.ariaLabel")}
-              onClick={onOpenLibrary}
-            >
+            <span className="topbar-patch">
+              {/* パッチ名はいつも入力欄にし、その場で書き換える。一覧は右の ⌄ で開く。
+                  セットリストの中にいるときだけ、セットリストの名前と、名前の頭に何曲目かを添える。
+                  名前に日付（「2/3」など）が入っても位置と見分けられるよう、位置は分数にしない */}
               <span className="topbar-patch-text">
-                {/* セットリストの中にいるときだけ、セットリストの名前と、パッチ名の頭に何曲目かを添える。
-                    名前に日付（「2/3」など）が入っても位置と見分けられるよう、位置は分数にしない */}
                 {setlist && <span className="topbar-patch-where">{setlist.name}</span>}
                 <span className="topbar-patch-name">
                   {setlist && <span className="patch-number">{live.position.at + 1}</span>}
-                  <span>{patchOf(live)?.name}</span>
+                  {patch && (
+                    <CommitTextField
+                      key={patch.id}
+                      className="topbar-patch-field"
+                      label={t("topBar.patch.nameLabel")}
+                      hideLabel
+                      value={patch.name}
+                      onCommit={onRename}
+                    />
+                  )}
                 </span>
               </span>
-              <ChevronDown size={16} aria-hidden="true" />
-            </button>
+              <IconButton
+                className="topbar-library"
+                label={t("topBar.patch.ariaLabel")}
+                icon={<ChevronDown size={18} aria-hidden="true" />}
+                onClick={onOpenLibrary}
+              />
+            </span>
           )}
           {/* 保存はパッチに対する操作なので、パッチ名の隣に置く。押せばすぐ保存する。
               出し入れせずいつも置き、保存していない変更が無いあいだは押せなくする。
@@ -161,7 +179,7 @@ export function TopBar({
           <span className={`topbar-boost ${live.boost ? "on" : ""}`} aria-hidden={!live.boost}>
             BOOST
           </span>
-          {live.demo && (
+          {footDemo && (
             <IconButton
               label={t("topBar.demoPedalsAriaLabel")}
               icon={<Footprints size={20} aria-hidden="true" />}

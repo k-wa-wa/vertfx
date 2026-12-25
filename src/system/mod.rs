@@ -183,6 +183,9 @@ pub struct DeveloperSettings {
     pub ssh_enabled: bool,
     #[serde(default = "default_channel")]
     pub channel: String,
+    /// 画面に足元スイッチ（試用）を出し、画面から踏めるようにする
+    #[serde(default)]
+    pub foot_demo: bool,
 }
 
 fn default_channel() -> String {
@@ -195,6 +198,7 @@ impl Default for DeveloperSettings {
             metrics: false,
             ssh_enabled: false,
             channel: default_channel(),
+            foot_demo: false,
         }
     }
 }
@@ -205,6 +209,7 @@ pub struct DeveloperSettingsPatch {
     pub metrics: Option<bool>,
     pub ssh_enabled: Option<bool>,
     pub channel: Option<String>,
+    pub foot_demo: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -526,6 +531,32 @@ impl SystemManager {
         }
     }
 
+    /// 足元スイッチ（試用）を開発者設定で出しているか
+    pub fn foot_demo(&self) -> bool {
+        self.settings.read().unwrap().foot_demo
+    }
+
+    /// 足元スイッチ（試用）をまだ選んだことがなければオンにして保存する（`VERTFX_LIVE_DEMO=1` の起動）。
+    /// 一度選んだ後は、オフにしたことも含めて選んだ方に従う
+    pub fn default_foot_demo_on(&self) -> Result<()> {
+        let path = self.config.state_dir.join(SETTINGS_FILE);
+        let chosen = fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .is_some_and(|v| v.get("foot_demo").is_some());
+        if chosen {
+            return Ok(());
+        }
+        let patch = DeveloperSettingsPatch {
+            foot_demo: Some(true),
+            ..DeveloperSettingsPatch::default()
+        };
+        match self.update_settings(patch) {
+            Ok(_) => Ok(()),
+            Err((_, e)) => bail!("{e}"),
+        }
+    }
+
     /// 開発者モード設定を更新して永続化し、必要なら SSH 状態を同期する。
     pub fn update_settings(
         &self,
@@ -535,6 +566,9 @@ impl SystemManager {
 
         if let Some(metrics) = patch.metrics {
             next.metrics = metrics;
+        }
+        if let Some(foot_demo) = patch.foot_demo {
+            next.foot_demo = foot_demo;
         }
         if let Some(ch) = patch.channel {
             let trimmed = ch.trim();
@@ -1326,6 +1360,32 @@ mod tests {
     }
 
     #[test]
+    fn live_demo_turns_the_foot_demo_on_only_until_it_is_chosen() {
+        let dir = std::env::temp_dir().join(format!("vertfx-sys-foot-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // 選んだことが無ければ、試用モードの起動でオンにして残す
+        let mgr = SystemManager::for_test(&dir);
+        assert!(!mgr.foot_demo());
+        mgr.default_foot_demo_on().unwrap();
+        assert!(mgr.foot_demo());
+        assert!(SystemManager::for_test(&dir).foot_demo());
+
+        // 開発者設定でオフにしたら、次の試用モードの起動でもオフのまま
+        mgr.update_settings(DeveloperSettingsPatch {
+            foot_demo: Some(false),
+            ..DeveloperSettingsPatch::default()
+        })
+        .unwrap();
+        let mgr = SystemManager::for_test(&dir);
+        mgr.default_foot_demo_on().unwrap();
+        assert!(!mgr.foot_demo());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn settings_persist_and_reject_unavailable_ssh_toggle() {
         let dir = std::env::temp_dir().join(format!("vertfx-sys-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -1337,6 +1397,7 @@ mod tests {
                 metrics: Some(true),
                 ssh_enabled: None,
                 channel: Some("pr-18".to_string()),
+                foot_demo: Some(true),
             })
             .unwrap();
         assert!(st.developer.metrics);
@@ -1347,6 +1408,8 @@ mod tests {
         let st2 = mgr2.snapshot();
         assert!(st2.developer.metrics);
         assert_eq!(st2.developer.channel, "pr-18");
+        assert!(st2.developer.foot_demo);
+        assert!(mgr2.foot_demo());
 
         // SSH 制御非対応環境では 501 を返す
         let err = mgr2
@@ -1354,6 +1417,7 @@ mod tests {
                 metrics: None,
                 ssh_enabled: Some(true),
                 channel: None,
+                foot_demo: None,
             })
             .unwrap_err();
         assert_eq!(err.0, 501);
@@ -1394,6 +1458,7 @@ mod tests {
                 metrics: None,
                 ssh_enabled: Some(true),
                 channel: None,
+                foot_demo: None,
             })
             .unwrap();
         assert!(enabled.ssh.available);
@@ -1413,6 +1478,7 @@ mod tests {
                 metrics: None,
                 ssh_enabled: Some(false),
                 channel: None,
+                foot_demo: None,
             })
             .unwrap();
         assert!(!disabled.ssh.active);

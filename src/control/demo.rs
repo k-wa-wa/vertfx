@@ -118,6 +118,7 @@ fn copy(from: &Patch, id: &str, name: &str, offset: u64, scenes: &[(&str, &str)]
         cables,
         scenes,
         assigns: BTreeMap::new(),
+        sample: true,
     }
 }
 
@@ -236,6 +237,7 @@ pub fn library() -> Library {
                 nodes: drive,
                 scenes: drive_scenes,
                 assigns: BTreeMap::new(),
+                sample: true,
             },
             Patch {
                 id: "p32".into(),
@@ -254,6 +256,7 @@ pub fn library() -> Library {
                 nodes: space,
                 scenes: space_scenes,
                 assigns: BTreeMap::new(),
+                sample: true,
             },
         ],
         setlists: vec![
@@ -261,11 +264,13 @@ pub fn library() -> Library {
                 id: "l40".into(),
                 name: "1/12 下北沢".into(),
                 patches: ["p31", "p32", "p33"].map(String::from).to_vec(),
+                sample: true,
             },
             Setlist {
                 id: "l41".into(),
                 name: "2/3 渋谷".into(),
                 patches: ["p34", "p33", "p31"].map(String::from).to_vec(),
+                sample: true,
             },
         ],
         switches: default_switches(),

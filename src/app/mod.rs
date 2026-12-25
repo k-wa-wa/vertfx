@@ -135,6 +135,10 @@ pub fn serve(
     }
     let wifi = WifiConfig::from_env()?;
     let system = SystemManager::load(SystemConfig::from_env(Some(graph_path)));
+    if live_demo {
+        // 試用モードでは足元スイッチ（試用）を最初から出す。消すのは開発者設定から
+        system.default_foot_demo_on()?;
+    }
     let (foot_tx, foot_rx) = std::sync::mpsc::channel();
     let app = Arc::new(App {
         shared,
@@ -147,7 +151,6 @@ pub fn serve(
         listen_port: AtomicU16::new(listen.port()),
         midi: Arc::default(),
         foot_tx,
-        live_demo,
         publishing: std::sync::Mutex::new(()),
     });
     // 開けなければ「なし」で回し、数秒ごとに再試行して見えたら開く（箱の選択は書き換えない）

@@ -195,8 +195,8 @@ export const MidiRemoveSwitch: Story = {
     await userEvent.click(await screen.findByRole("button", { name: /^スイッチ 4/ }));
     const dialog = await screen.findByRole("dialog", { name: "スイッチ 4 · 全パッチ共通" });
     await userEvent.click(within(dialog).getByRole("button", { name: "スイッチ 4 を削除" }));
-    await expect(within(dialog).getByText("「スイッチ 4」を削除します。パッチごとの割り当ても消えます。")).toBeVisible();
-    await userEvent.click(within(dialog).getByRole("button", { name: "削除する" }));
+    await expect(within(dialog).getByText("「スイッチ 4」を削除しますか？")).toBeVisible();
+    await userEvent.click(within(dialog).getByRole("button", { name: "削除" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /^スイッチ 4/ })).toBeNull());
   },
 };
@@ -743,6 +743,36 @@ export const DeveloperSshUnavailable: Story = {
     msw: {
       handlers: createApiHandlers({ system: SYSTEM_SSH_UNAVAILABLE, wifi: WIFI_AP }),
     },
+  },
+};
+
+/** 試用: 足元スイッチ（試用）のオン・オフと、見本の追加・確認してから消す */
+export const DeveloperTrial: Story = {
+  name: "開発者設定 / 試用（足元スイッチと見本）",
+  args: {
+    initialCategory: "developer",
+    initialSystem: SYSTEM_LATEST,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_AP }),
+    },
+  },
+  play: async () => {
+    // 広い画面では設定がモーダルとして body に開く
+    const canvas = within(document.body);
+    const toggle = await canvas.findByRole("switch", { name: "足元スイッチ（試用）" });
+    await expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+
+    const row = () => canvas.getByText("見本のパッチとセットリスト").closest(".nui-list-item") as HTMLElement;
+    await userEvent.click(within(row()).getByRole("button", { name: "追加" }));
+    await userEvent.click(within(row()).getByRole("button", { name: "削除" }));
+    const body = within(document.body);
+    const confirm = await body.findByRole("dialog", { name: "見本を削除しますか？" });
+    await userEvent.click(within(confirm).getByRole("button", { name: "削除" }));
+    await waitFor(() => expect(within(row()).getByRole("button", { name: "追加" })).toBeVisible());
   },
 };
 

@@ -334,6 +334,8 @@ export function SettingsModal({
             systemError={systemError}
             onRetrySystem={loadSystem}
             onSystemChange={onSystemChange}
+            samples={live.samples}
+            onLiveOp={onLiveOp}
           />
         );
     }
