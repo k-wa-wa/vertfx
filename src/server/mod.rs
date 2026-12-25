@@ -27,7 +27,9 @@ use tokio::sync::broadcast;
 
 use self::commands::apply_command;
 use self::protocol::{Command, state_json};
-use crate::audio_io::{AudioManager, AudioPacket, DeviceInfo, FailureRx, list_devices};
+use crate::audio_io::{
+    AudioManager, AudioPacket, DeviceInfo, FailureRx, alsa_topology_signature, list_devices,
+};
 use crate::control::NO_INTERFACE;
 use crate::control::engine::Shared;
 use crate::realtime::{AudioRtSnapshot, CpuSet, RtState};
@@ -514,6 +516,47 @@ async fn reconcile_devices(app: &App, force_broadcast: bool) {
     .await;
 }
 
+#[derive(Default)]
+struct DevicePollState {
+    last_topology: Option<String>,
+    initialized: bool,
+}
+
+impl DevicePollState {
+    fn from_current() -> Self {
+        Self {
+            last_topology: alsa_topology_signature(),
+            initialized: true,
+        }
+    }
+}
+
+fn select_required_device<S>(app: &App, want: &str, select_fn: S) -> bool
+where
+    S: FnOnce(&str) -> Result<()>,
+{
+    let prev_err = app.audio.last_error();
+    let res = select_fn(want);
+    match res {
+        Ok(()) => {
+            tracing::info!("待機していたインターフェース {want} を開いた");
+            true
+        }
+        Err(e) => {
+            let msg = format!("{e:#}");
+            if prev_err.as_deref() != Some(msg.as_str()) {
+                tracing::warn!("インターフェース {want} を開けなかった: {msg}");
+                let _ = app
+                    .events_tx
+                    .send(json!({"t": "error", "message": e.to_string()}).to_string());
+                true
+            } else {
+                false
+            }
+        }
+    }
+}
+
 async fn reconcile_devices_with<F>(app: &App, force_broadcast: bool, list_fn: F)
 where
     F: FnOnce() -> Vec<DeviceInfo> + Send + 'static,
@@ -534,27 +577,61 @@ where
     if want != NO_INTERFACE && app.audio.current() != want {
         let present = app.devices.read().unwrap().iter().any(|d| d.id == want);
         if present {
-            let prev_err = app.audio.last_error();
-            let res = tokio::task::block_in_place(|| app.audio.select(&want));
-            match res {
-                Ok(()) => {
-                    tracing::info!("待機していたインターフェース {want} を開いた");
-                    changed = true;
-                }
-                Err(e) => {
-                    let msg = format!("{e:#}");
-                    if prev_err.as_deref() != Some(msg.as_str()) {
-                        tracing::warn!("インターフェース {want} を開けなかった: {msg}");
-                        let _ = app
-                            .events_tx
-                            .send(json!({"t": "error", "message": e.to_string()}).to_string());
-                        changed = true;
-                    }
-                }
-            }
+            changed |= select_required_device(app, &want, |id| {
+                tokio::task::block_in_place(|| app.audio.select(id))
+            });
         }
     }
     if force_broadcast || changed {
+        let _ = app.events_tx.send(state_json(app).to_string());
+    }
+}
+
+async fn poll_devices_with<T, L, S>(
+    app: &App,
+    poll: &mut DevicePollState,
+    topology_fn: T,
+    list_fn: L,
+    select_fn: S,
+) where
+    T: FnOnce() -> Option<String>,
+    L: FnOnce() -> Vec<DeviceInfo> + Send + 'static,
+    S: FnOnce(&str) -> Result<()>,
+{
+    if !needs_device_poll(app) {
+        return;
+    }
+    let topology = topology_fn();
+    let topology_changed = match (&topology, poll.initialized) {
+        (None, _) | (Some(_), false) => true,
+        (Some(cur), true) => poll.last_topology.as_ref() != Some(cur),
+    };
+    poll.last_topology = topology;
+    poll.initialized = true;
+
+    let want = app
+        .shared
+        .graph
+        .required_device()
+        .unwrap_or_else(|| NO_INTERFACE.to_string());
+
+    if topology_changed {
+        let mut changed = refresh_devices_with(app, list_fn).await;
+        if want != NO_INTERFACE && app.audio.current() != want {
+            let present = app.devices.read().unwrap().iter().any(|d| d.id == want);
+            if present {
+                changed |= select_required_device(app, &want, select_fn);
+            }
+        }
+        if changed {
+            let _ = app.events_tx.send(state_json(app).to_string());
+        }
+        return;
+    }
+
+    // 構成が変わらなくても、既に一覧にある機器（使用中などで開けなかった機器）は列挙せずに開き直す
+    let present = app.devices.read().unwrap().iter().any(|d| d.id == want);
+    if present && select_required_device(app, &want, select_fn) {
         let _ = app.events_tx.send(state_json(app).to_string());
     }
 }
@@ -563,6 +640,7 @@ where
 async fn device_watch_loop(app: Arc<App>, mut fail_rx: FailureRx) {
     let mut tick = tokio::time::interval(Duration::from_secs(2));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut poll = DevicePollState::from_current();
     // 起動直後は app::serve で列挙済みなので、最初の 1 拍目は飛ばす
     tick.tick().await;
     loop {
@@ -574,12 +652,19 @@ async fn device_watch_loop(app: Arc<App>, mut fail_rx: FailureRx) {
                         .events_tx
                         .send(json!({"t": "error", "message": msg}).to_string());
                     reconcile_devices(&app, true).await;
+                    poll = DevicePollState::from_current();
                 }
             }
             _ = tick.tick() => {
-                if needs_device_poll(&app) {
-                    reconcile_devices(&app, false).await;
-                }
+                let in_use = app.shared.graph.required_device();
+                poll_devices_with(
+                    &app,
+                    &mut poll,
+                    alsa_topology_signature,
+                    move || list_devices(in_use.as_deref()),
+                    |id| tokio::task::block_in_place(|| app.audio.select(id)),
+                )
+                .await;
             }
         }
     }
@@ -799,7 +884,10 @@ mod tests {
 
     use tokio::sync::broadcast;
 
-    use super::{App, is_captive_redirect, needs_device_poll, reconcile_devices_with};
+    use super::{
+        App, DevicePollState, is_captive_redirect, needs_device_poll, poll_devices_with,
+        reconcile_devices_with,
+    };
     use crate::assets::wav::Sample;
     use crate::audio_io::{AudioManager, DeviceInfo};
     use crate::control::{GraphStore, Shared};
@@ -941,6 +1029,170 @@ mod tests {
 
         app.audio.set_open_device_for_test("device:hx");
         assert!(!needs_device_poll(&app));
+    }
+
+    #[tokio::test]
+    async fn poll_devices_skips_enumeration_without_topology_change_and_opens_on_change() {
+        let app = test_app();
+        app.shared
+            .graph
+            .set_port("n1", "ch:1@device:hx")
+            .expect("n1 is input");
+
+        let mut poll = DevicePollState {
+            last_topology: Some("cards:\n0 [hdmi]\npcm:\n".into()),
+            initialized: true,
+        };
+        let list_calls = Arc::new(AtomicU16::new(0));
+        let select_calls = Arc::new(AtomicU16::new(0));
+
+        // 変化が無ければ列挙も選択もしない
+        poll_devices_with(
+            &app,
+            &mut poll,
+            || Some("cards:\n0 [hdmi]\npcm:\n".into()),
+            {
+                let c = list_calls.clone();
+                move || {
+                    c.fetch_add(1, Ordering::Relaxed);
+                    vec![]
+                }
+            },
+            |_| {
+                select_calls.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            },
+        )
+        .await;
+        assert_eq!(list_calls.load(Ordering::Relaxed), 0);
+        assert_eq!(select_calls.load(Ordering::Relaxed), 0);
+
+        // 構成が変わったら列挙して開く
+        poll_devices_with(
+            &app,
+            &mut poll,
+            || Some("cards:\n0 [hdmi]\n1 [hx]\npcm:\n".into()),
+            {
+                let c = list_calls.clone();
+                move || {
+                    c.fetch_add(1, Ordering::Relaxed);
+                    vec![DeviceInfo {
+                        id: "device:hx".into(),
+                        label: "HX Stomp".into(),
+                        inputs: 2,
+                        outputs: 2,
+                        aliases: vec![],
+                    }]
+                }
+            },
+            |id| {
+                select_calls.fetch_add(1, Ordering::Relaxed);
+                app.audio.set_open_device_for_test(id);
+                Ok(())
+            },
+        )
+        .await;
+        assert_eq!(list_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(select_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(app.audio.current(), "device:hx");
+    }
+
+    #[tokio::test]
+    async fn poll_devices_retries_open_without_relisting_when_device_already_present() {
+        let app = test_app();
+        app.shared
+            .graph
+            .set_port("n1", "ch:1@device:hx")
+            .expect("n1 is input");
+        *app.devices.write().unwrap() = vec![DeviceInfo {
+            id: "device:hx".into(),
+            label: "HX Stomp".into(),
+            inputs: 2,
+            outputs: 2,
+            aliases: vec![],
+        }];
+
+        let mut poll = DevicePollState {
+            last_topology: Some("cards:\n0 [hdmi]\n1 [hx]\npcm:\n".into()),
+            initialized: true,
+        };
+        let list_calls = Arc::new(AtomicU16::new(0));
+        let select_calls = Arc::new(AtomicU16::new(0));
+
+        // 最初は使用中で開くのに失敗するが、列挙はしない
+        poll_devices_with(
+            &app,
+            &mut poll,
+            || Some("cards:\n0 [hdmi]\n1 [hx]\npcm:\n".into()),
+            {
+                let c = list_calls.clone();
+                move || {
+                    c.fetch_add(1, Ordering::Relaxed);
+                    vec![]
+                }
+            },
+            |_| {
+                select_calls.fetch_add(1, Ordering::Relaxed);
+                anyhow::bail!("device busy")
+            },
+        )
+        .await;
+        assert_eq!(list_calls.load(Ordering::Relaxed), 0);
+        assert_eq!(select_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(app.audio.current(), "none");
+
+        // 次の拍でも変化なしのまま開き直しを試み、解放されていれば開く
+        poll_devices_with(
+            &app,
+            &mut poll,
+            || Some("cards:\n0 [hdmi]\n1 [hx]\npcm:\n".into()),
+            {
+                let c = list_calls.clone();
+                move || {
+                    c.fetch_add(1, Ordering::Relaxed);
+                    vec![]
+                }
+            },
+            |id| {
+                select_calls.fetch_add(1, Ordering::Relaxed);
+                app.audio.set_open_device_for_test(id);
+                Ok(())
+            },
+        )
+        .await;
+        assert_eq!(list_calls.load(Ordering::Relaxed), 0);
+        assert_eq!(select_calls.load(Ordering::Relaxed), 2);
+        assert_eq!(app.audio.current(), "device:hx");
+    }
+
+    #[tokio::test]
+    async fn poll_devices_enumerates_when_topology_unavailable() {
+        let app = test_app();
+        app.shared
+            .graph
+            .set_port("n1", "ch:1@device:hx")
+            .expect("n1 is input");
+
+        let mut poll = DevicePollState {
+            last_topology: None,
+            initialized: true,
+        };
+        let list_calls = Arc::new(AtomicU16::new(0));
+        poll_devices_with(
+            &app,
+            &mut poll,
+            || None,
+            {
+                let c = list_calls.clone();
+                move || {
+                    c.fetch_add(1, Ordering::Relaxed);
+                    vec![]
+                }
+            },
+            |_| Ok(()),
+        )
+        .await;
+        assert_eq!(list_calls.load(Ordering::Relaxed), 1);
     }
 
     #[test]

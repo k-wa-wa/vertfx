@@ -9,7 +9,7 @@ pub mod output;
 
 pub use buffer::{DEFAULT_BUFFER_SIZE, resolve_buffer_size};
 pub use clock::{AudioPacket, AudioTx, FRAME_SAMPLES, distribute};
-pub use devices::{DeviceInfo, list_devices};
+pub use devices::{DeviceInfo, alsa_topology_signature, list_devices};
 pub use output::{AudioManager, FailureRx};
 
 pub(crate) type FailureTx = tokio::sync::mpsc::Sender<(u64, String)>;

@@ -360,6 +360,220 @@ pub fn ensure_wifi_radio_on() {
     let _ = run_nmcli(&["radio", "wifi", "on"]);
 }
 
+/// 既定ゲートウェイの ARP 疎通確認の結果。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProbeResult {
+    /// 近隣テーブルで到達可能状態にある。
+    Reachable,
+    /// 能動的な ARP 確認を開始した（待機後に結果を見る）。
+    Pending,
+    /// ARP 解決に失敗している。
+    Unreachable(String),
+    /// ゲートウェイが無い・確認コマンドが失敗した等で判定できない。
+    Unavailable(String),
+}
+
+/// `ip -4 neigh show` の 1 エントリを分類した結果。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NeighState {
+    Reachable,
+    Stale {
+        lladdr: Option<String>,
+    },
+    /// `DELAY` / `PROBE`（カーネルが既にユニキャスト確認を進めている）。
+    InProgress,
+    /// `INCOMPLETE`（ARP 要求を送って応答を待っている）。
+    Incomplete,
+    Failed,
+    Missing,
+    Other(String),
+}
+
+/// `ip -4 route show default dev <iface>` の出力から最初の既定ゲートウェイ IPv4 を取り出す。
+pub fn parse_default_gateway_ipv4(output: &str) -> Option<String> {
+    for line in output.lines() {
+        let mut tokens = line.split_whitespace();
+        let Some(first) = tokens.next() else {
+            continue;
+        };
+        if first != "default" {
+            continue;
+        }
+        while let Some(tok) = tokens.next() {
+            if tok == "via"
+                && let Some(gw) = tokens.next()
+                && !gw.is_empty()
+            {
+                return Some(gw.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// `ip -4 neigh show <gw> dev <iface>` の出力から対象 IP の近隣状態を判定する。
+pub fn parse_neigh_state(output: &str, gw: &str) -> NeighState {
+    for line in output.lines() {
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        if tokens.first().copied() != Some(gw) {
+            continue;
+        }
+        let lladdr = tokens
+            .windows(2)
+            .find(|w| w[0] == "lladdr")
+            .map(|w| w[1].to_string());
+        let Some(&state) = tokens.last() else {
+            return NeighState::Other(line.trim().to_string());
+        };
+        return match state {
+            "REACHABLE" | "PERMANENT" | "NOARP" => NeighState::Reachable,
+            "STALE" => NeighState::Stale { lladdr },
+            "DELAY" | "PROBE" => NeighState::InProgress,
+            "INCOMPLETE" => NeighState::Incomplete,
+            "FAILED" => NeighState::Failed,
+            other => NeighState::Other(other.to_string()),
+        };
+    }
+    NeighState::Missing
+}
+
+/// 指定インターフェースの IPv4 既定ゲートウェイを `ip` コマンドで取得する。
+pub fn default_gateway_ipv4(iface: &str) -> Result<Option<String>> {
+    let out = Command::new("ip")
+        .args(["-4", "route", "show", "default", "dev", iface])
+        .output()
+        .context("ip -4 route show の実行に失敗")?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        bail!("ip -4 route show が失敗した: {stderr}");
+    }
+    Ok(parse_default_gateway_ipv4(&String::from_utf8_lossy(
+        &out.stdout,
+    )))
+}
+
+fn read_neigh_state(iface: &str, gw: &str) -> Result<NeighState> {
+    let out = Command::new("ip")
+        .args(["-4", "neigh", "show", gw, "dev", iface])
+        .output()
+        .context("ip -4 neigh show の実行に失敗")?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        bail!("ip -4 neigh show が失敗した: {stderr}");
+    }
+    Ok(parse_neigh_state(&String::from_utf8_lossy(&out.stdout), gw))
+}
+
+#[cfg(target_os = "linux")]
+fn send_udp_probe_on_iface(iface: &str, gw: &str) -> Result<()> {
+    use std::ffi::CString;
+    use std::net::{IpAddr, SocketAddr, UdpSocket};
+    use std::os::unix::io::AsRawFd;
+
+    let ip: IpAddr = gw
+        .parse()
+        .with_context(|| format!("ゲートウェイ IP を解釈できない: {gw}"))?;
+    let sock = UdpSocket::bind("0.0.0.0:0").context("ARP 確認用 UDP ソケットの作成に失敗")?;
+    let c_iface = CString::new(iface).context("インターフェース名に NUL 文字が含まれる")?;
+    // SAFETY: sock は有効なソケット fd であり、c_iface は NUL 終端された有効なバッファである。
+    let rc = unsafe {
+        libc::setsockopt(
+            sock.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_BINDTODEVICE,
+            c_iface.as_ptr().cast(),
+            c_iface.as_bytes_with_nul().len() as libc::socklen_t,
+        )
+    };
+    if rc != 0 {
+        let err = std::io::Error::last_os_error();
+        bail!("SO_BINDTODEVICE({iface}) に失敗: {err}");
+    }
+    let addr = SocketAddr::new(ip, 9);
+    sock.send_to(&[0], addr)
+        .with_context(|| format!("ARP 確認用 UDP 送信に失敗 ({addr} on {iface})"))?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn send_udp_probe_on_iface(_iface: &str, _gw: &str) -> Result<()> {
+    bail!("この OS では SO_BINDTODEVICE による ARP 確認に対応していない")
+}
+
+/// 既存 MAC を消さずに `nud probe` で確認を促し、MAC が無いときは UDP 1 バイトで ARP 解決を始める。
+fn trigger_arp_probe(iface: &str, gw: &str, lladdr: Option<&str>) -> Result<()> {
+    if let Some(mac) = lladdr {
+        let out = Command::new("ip")
+            .args([
+                "-4", "neigh", "replace", gw, "lladdr", mac, "dev", iface, "nud", "probe",
+            ])
+            .output()
+            .context("ip -4 neigh replace の実行に失敗")?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            bail!("ip -4 neigh replace が失敗した: {stderr}");
+        }
+        return Ok(());
+    }
+    send_udp_probe_on_iface(iface, gw)
+}
+
+/// 既定ゲートウェイへの ARP（近隣テーブル）疎通を確かめる。
+///
+/// `follow_up == false` のときは到達可能ならそのまま返し、必要なら非同期の ARP 確認を開始して `Pending` を返す。
+/// `follow_up == true` のときは待機後の近隣テーブルだけを読み直して判定する。
+pub fn probe_gateway_arp(iface: &str, follow_up: bool) -> ProbeResult {
+    let gw = match default_gateway_ipv4(iface) {
+        Ok(Some(gw)) => gw,
+        Ok(None) => return ProbeResult::Unavailable("IPv4 の既定ゲートウェイが無い".into()),
+        Err(e) => return ProbeResult::Unavailable(format!("{e:#}")),
+    };
+    let state = match read_neigh_state(iface, &gw) {
+        Ok(s) => s,
+        Err(e) => return ProbeResult::Unavailable(format!("{e:#}")),
+    };
+    if follow_up {
+        return match state {
+            NeighState::Reachable => ProbeResult::Reachable,
+            NeighState::Failed => {
+                ProbeResult::Unreachable(format!("{gw} の ARP 解決に失敗した (FAILED)"))
+            }
+            NeighState::Incomplete => {
+                ProbeResult::Unreachable(format!("{gw} の ARP 応答が無かった (INCOMPLETE)"))
+            }
+            NeighState::Missing => {
+                ProbeResult::Unreachable(format!("{gw} の近隣エントリが作られなかった"))
+            }
+            NeighState::InProgress | NeighState::Stale { .. } => {
+                ProbeResult::Unavailable(format!("{gw} の ARP 確認がまだ決着していない"))
+            }
+            NeighState::Other(s) => ProbeResult::Unavailable(format!("未知の近隣状態: {s}")),
+        };
+    }
+    match state {
+        NeighState::Reachable => ProbeResult::Reachable,
+        NeighState::InProgress | NeighState::Incomplete => ProbeResult::Pending,
+        NeighState::Stale { lladdr } => match trigger_arp_probe(iface, &gw, lladdr.as_deref()) {
+            Ok(()) => ProbeResult::Pending,
+            Err(e) => ProbeResult::Unavailable(format!("{e:#}")),
+        },
+        NeighState::Failed | NeighState::Missing => match trigger_arp_probe(iface, &gw, None) {
+            Ok(()) => ProbeResult::Pending,
+            Err(e) => ProbeResult::Unavailable(format!("{e:#}")),
+        },
+        NeighState::Other(s) => ProbeResult::Unavailable(format!("未知の近隣状態: {s}")),
+    }
+}
+
+/// 保存済みプロファイルを `autoconnect` を落とさずに切断→再接続する。
+pub fn reconnect_wifi_profile(iface: &str, conn: &str) -> Result<()> {
+    if let Err(e) = run_nmcli(&["connection", "down", conn]) {
+        tracing::warn!("Wi-Fi（{conn}）の一時切断時の警告: {e:#}");
+    }
+    run_nmcli(&["connection", "up", conn, "ifname", iface])?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -463,5 +677,56 @@ Station 11:22:33:44:55:66 (on wlan0)
         let empty_msg = format!("{empty_err:#}");
         assert_eq!(empty_msg, "nmcli が終了コード 4 で終了しました");
         assert!(!empty_msg.contains("exit status"), "{empty_msg}");
+    }
+
+    #[test]
+    fn parse_default_gateway_extracts_via_ip_only() {
+        assert_eq!(
+            parse_default_gateway_ipv4("default via 10.42.0.1 proto dhcp metric 600\n").as_deref(),
+            Some("10.42.0.1")
+        );
+        assert_eq!(parse_default_gateway_ipv4("default scope link\n"), None);
+        assert_eq!(parse_default_gateway_ipv4(""), None);
+    }
+
+    #[test]
+    fn parse_neigh_state_classifies_arp_entries() {
+        assert_eq!(
+            parse_neigh_state(
+                "10.42.0.1 lladdr aa:bb:cc:dd:ee:ff REACHABLE\n",
+                "10.42.0.1"
+            ),
+            NeighState::Reachable
+        );
+        assert_eq!(
+            parse_neigh_state("10.42.0.1 lladdr aa:bb:cc:dd:ee:ff STALE\n", "10.42.0.1"),
+            NeighState::Stale {
+                lladdr: Some("aa:bb:cc:dd:ee:ff".into())
+            }
+        );
+        assert_eq!(
+            parse_neigh_state("10.42.0.1 lladdr aa:bb:cc:dd:ee:ff DELAY\n", "10.42.0.1"),
+            NeighState::InProgress
+        );
+        assert_eq!(
+            parse_neigh_state("10.42.0.1 lladdr aa:bb:cc:dd:ee:ff PROBE\n", "10.42.0.1"),
+            NeighState::InProgress
+        );
+        assert_eq!(
+            parse_neigh_state("10.42.0.1 INCOMPLETE\n", "10.42.0.1"),
+            NeighState::Incomplete
+        );
+        assert_eq!(
+            parse_neigh_state("10.42.0.1 FAILED\n", "10.42.0.1"),
+            NeighState::Failed
+        );
+        assert_eq!(parse_neigh_state("", "10.42.0.1"), NeighState::Missing);
+        assert_eq!(
+            parse_neigh_state(
+                "10.42.0.2 lladdr aa:bb:cc:dd:ee:ff REACHABLE\n",
+                "10.42.0.1"
+            ),
+            NeighState::Missing
+        );
     }
 }

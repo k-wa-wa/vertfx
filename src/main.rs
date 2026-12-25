@@ -100,6 +100,9 @@ enum Cmd {
         /// 監視のポーリング間隔（秒）
         #[arg(long, default_value_t = 2)]
         poll_secs: u64,
+        /// クライアント接続中に既定ゲートウェイの ARP 疎通を確認する間隔（秒）
+        #[arg(long, env = "VERTFX_WIFI_GW_PROBE_SECS", default_value_t = 30)]
+        gw_probe_secs: u64,
     },
     /// 開発者モードの SSH 設定を sshd.service へ反映する（systemd 用）
     #[command(hide = true)]
@@ -190,6 +193,7 @@ fn main() -> Result<()> {
             boot_wait_secs,
             ap_idle_secs,
             poll_secs,
+            gw_probe_secs,
         } => watch::run(watch::WatchOptions {
             iface,
             run_dir,
@@ -197,6 +201,7 @@ fn main() -> Result<()> {
             boot_wait: Duration::from_secs(boot_wait_secs),
             ap_idle: Duration::from_secs(ap_idle_secs),
             poll_interval: Duration::from_secs(poll_secs.max(1)),
+            gw_probe_interval: Duration::from_secs(gw_probe_secs.max(1)),
         }),
         Cmd::SystemSshSync => ops::run_ssh_sync(&SystemConfig::from_env(None)),
         Cmd::SystemPoweroff => ops::run_poweroff(&SystemConfig::from_env(None)),

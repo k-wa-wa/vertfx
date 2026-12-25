@@ -176,6 +176,7 @@ in
     wants = [ "NetworkManager.service" ];
     path = [
       nmPackage
+      pkgs.iproute2
       pkgs.iw
       pkgs.util-linux
     ];
