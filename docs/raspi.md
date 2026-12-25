@@ -107,7 +107,7 @@ vertfx devices
 
 ### NAM モデルを `scp` で置く
 
-NAM モデルは著作権の都合でイメージに同梱していない。`.nam` ファイル（48kHz）を `/var/lib/vertfx/nams` にコピーし、サービスを再起動すると一覧に現れる。
+既定の A2 モデル 2 本はイメージの `/run/current-system/sw/share/vertfx/nams/bundled` から直接読む（`/var/lib/vertfx/nams` にはコピーしない）。モデルを足すときは `.nam` ファイル（48kHz）を `/var/lib/vertfx/nams` にコピーし、サービスを再起動すると一覧に現れる。同梱モデルと同じ名前のファイルを置いた場合は同梱モデルを使い、追加側は警告を出して外す。
 
 ```sh
 scp MyAmp.nam root@vertfx.local:/var/lib/vertfx/nams/
@@ -125,7 +125,10 @@ Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数�
 - 設定画面の「開発者設定」で「計測表示」を有効にするか URL に `?debug` を付けて開き、上部バーの `DSP %`・`計算エラー`・`入力の途切れ` を見る。
 - SSH 上でベンチマークを実行し、実時間の何倍で処理できるか測る。
   ```sh
-  VERTFX_IRS=/run/current-system/sw/share/vertfx/irs vertfx bench
+  VERTFX_IRS=/run/current-system/sw/share/vertfx/irs \
+  VERTFX_BUNDLED_NAMS=/run/current-system/sw/share/vertfx/nams/bundled \
+  VERTFX_NAMS=/var/lib/vertfx/nams \
+  vertfx bench
   ```
 
 ## 8. 画面（キオスク）・tty2 の QR・コア分け・メモリ設定

@@ -2,7 +2,6 @@
 
 use vertfx_dsp::circuits::bd2::{Bd2, Bd2Param};
 use vertfx_dsp::circuits::bigmuff::{BigMuff, BigMuffKnobs, BigMuffMods, PART_COUNT};
-use vertfx_dsp::circuits::deluxe::{Deluxe, DeluxeKnobs};
 use vertfx_dsp::circuits::dm2::{Dm2, Dm2Knobs};
 use vertfx_dsp::circuits::dumbloid::{Dumbloid, DumbloidKnobs};
 use vertfx_dsp::circuits::janray::{JanRay, JanRayKnobs};
@@ -12,6 +11,7 @@ use vertfx_dsp::circuits::stella::{Stella, StellaKnobs};
 use vertfx_dsp::circuits::ts808::{Ts808, Ts808Knobs};
 use vertfx_dsp::circuits::xotic::{XoticKnobs, XoticPedal};
 use vertfx_dsp::circuits::zendrive::{Zendrive, ZendriveKnobs};
+use vertfx_dsp::core::BASE_RATE;
 use vertfx_dsp::core::convolver::Convolver;
 use vertfx_dsp::core::faust::ParamIndex;
 use vertfx_dsp::core::faust::delay::Delay;
@@ -19,7 +19,7 @@ use vertfx_dsp::core::faust::reverb::Reverb;
 use vertfx_dsp::nam::NamModel;
 use vertfx_dsp::spring::{Spring, SpringKnobs};
 
-use super::{AMP_VOLTS_PER_FS, NodeDsp};
+use super::NodeDsp;
 
 fn db_to_lin(db: f64) -> f64 {
     10f64.powf(db / 20.0)
@@ -50,12 +50,37 @@ impl NodeDsp for Bd2Node {
     }
 }
 
+/// チャンネルを切り替えるときに絞る・戻す時間（秒）
+const NAM_CHANNEL_FADE_SECS: f64 = 0.005;
+
 pub(crate) struct NamNode {
-    pub(crate) model: NamModel,
-    pub(crate) in_gain: f64,
-    pub(crate) out_gain: f64,
-    pub(crate) x: Vec<f32>,
-    pub(crate) y: Vec<f32>,
+    model: NamModel,
+    in_gain: f64,
+    out_gain: f64,
+    /// 今鳴らしているチャンネルと、つまみで選ばれたチャンネル
+    clean: bool,
+    clean_target: bool,
+    /// 切り替え用の音量（1 で普段どおり）
+    fade: f64,
+    started: bool,
+    x: Vec<f32>,
+    y: Vec<f32>,
+}
+
+impl NamNode {
+    pub(crate) fn new(model: NamModel, max_block: usize) -> Self {
+        Self {
+            model,
+            in_gain: 1.0,
+            out_gain: 1.0,
+            clean: false,
+            clean_target: false,
+            fade: 1.0,
+            started: false,
+            x: vec![0.0; max_block],
+            y: vec![0.0; max_block],
+        }
+    }
 }
 
 impl NodeDsp for NamNode {
@@ -63,49 +88,42 @@ impl NodeDsp for NamNode {
         match idx {
             0 => self.in_gain = db_to_lin(v),
             1 => self.out_gain = db_to_lin(v),
+            2 => {
+                self.clean_target = v < 0.5;
+                if !self.started {
+                    self.clean = self.clean_target;
+                }
+            }
             _ => {}
         }
     }
 
     fn process(&mut self, input: &[f64], output: &mut [f64]) {
         let n = input.len();
-        let g = self.in_gain / self.model.volts_per_fs();
+        self.started = true;
+        // 絞りきってから切り替える。前のチャンネルの大きさの履歴が残っていると、
+        // 新しい倍率で大きな音になるので、履歴も戻す
+        if self.clean != self.clean_target && self.fade <= 0.0 {
+            self.clean = self.clean_target;
+            self.model.reset();
+        }
+        let (g_in, g_out) = self.model.channel_gains(self.clean);
+        let g = self.in_gain * g_in;
         for (a, b) in self.x[..n].iter_mut().zip(input) {
             *a = (b * g) as f32;
         }
         self.model.process(&self.x[..n], &mut self.y[..n]);
-        let g = self.out_gain * self.model.loudness_gain();
+        let g = self.out_gain * g_out;
+        let step = 1.0 / (NAM_CHANNEL_FADE_SECS * BASE_RATE as f64);
+        let step = if self.clean == self.clean_target {
+            step
+        } else {
+            -step
+        };
         for (a, b) in output.iter_mut().zip(&self.y[..n]) {
-            *a = *b as f64 * g;
+            self.fade = (self.fade + step).clamp(0.0, 1.0);
+            *a = *b as f64 * g * self.fade;
         }
-    }
-}
-
-pub(crate) struct DeluxeNode {
-    pub(crate) amp: Box<Deluxe>,
-    pub(crate) knobs: DeluxeKnobs,
-}
-
-impl NodeDsp for DeluxeNode {
-    fn set_param(&mut self, idx: usize, v: f64) {
-        match idx {
-            0 => self.knobs.volume = v,
-            1 => self.knobs.treble = v,
-            2 => self.knobs.bass = v,
-            _ => return,
-        }
-        self.amp.set_knobs(self.knobs);
-    }
-
-    fn process(&mut self, input: &[f64], output: &mut [f64]) {
-        self.amp.process(input, output);
-        for v in output.iter_mut() {
-            *v /= AMP_VOLTS_PER_FS;
-        }
-    }
-
-    fn failures(&self) -> u64 {
-        self.amp.newton_failures()
     }
 }
 

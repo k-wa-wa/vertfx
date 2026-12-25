@@ -212,6 +212,7 @@ in
       VERTFX_LISTEN = "0.0.0.0:8787";
       VERTFX_AP_PASSPHRASE = apPassphrase;
       VERTFX_GRAPH = "/var/lib/vertfx/graph.json";
+      VERTFX_BUNDLED_NAMS = "${vertfx}/share/vertfx/nams/bundled";
       VERTFX_NAMS = "/var/lib/vertfx/nams";
       VERTFX_SAMPLES = "${vertfx}/share/vertfx/samples";
       VERTFX_IRS = "${vertfx}/share/vertfx/irs";

@@ -14,7 +14,6 @@ vertfx で作業するエージェント向けのルールである。
 | サンプル音源の再取得・検証 | `./scripts/fetch_samples.sh` |
 | キャビの IR の再取得・検証 | `./scripts/fetch_irs.sh` |
 | NAM の速さ（標準 WaveNet の単体） | `cargo test --release -p vertfx-dsp --lib bench_standard -- --ignored --nocapture` |
-| アンプの測定（出力・THD・速さ・未収束） | `cargo test --release --test amp_probe -- --ignored --nocapture` |
 | TS808 と SPICE の突き合わせ（表を出す） | `cargo test --release -p vertfx-dsp --test spice_ts808 -- --nocapture` |
 | TS808 の速さ | `cargo test --release -p vertfx-dsp --lib bench_ts808 -- --ignored --nocapture` |
 | スプリングリバーブの速さ | `cargo test --release -p vertfx-dsp --lib bench_spring -- --ignored --nocapture` |
@@ -112,17 +111,17 @@ sync.rs          AtomicF32（どの層からも使う下回り）
   計測値で要素を出し入れするのも同じ理由で避ける。確かめるときは、URL に `?debug` を付けて開くと、
   タップの前後に届いたイベントと画面の変化がサーバーのログ（`タップ:`）に出る。
 - `src/offline/chain.rs` と `src/offline/params.rs` は、`vertfx render` / `bench` と `tests/dsp.rs` が使う固定の連結である。サーバーは使わない。
-- 回路の定数や近似を変えたら、`resources/gear/<モデル>/model.md`（例: `resources/gear/bd2/model.md`・`resources/gear/deluxe/model.md`・`resources/gear/ts808/model.md`・`resources/gear/dm2/model.md`）を合わせて直す。参照した資料と、近似した理由を必ず残す。
+- 回路の定数や近似を変えたら、`resources/gear/<モデル>/model.md`（例: `resources/gear/bd2/model.md`・`resources/gear/ts808/model.md`・`resources/gear/dm2/model.md`）を合わせて直す。参照した資料と、近似した理由を必ず残す。
 - 回路図からペダルを足すときは、スキル `.agents/skills/pedal-add/SKILL.md` の手順に従う。参照回路（`resources/gear/<モデル>/<id>.cir`）との突き合わせのテストを通すまでを一つの仕事とする。
 - 推定で作ったペダルを、写真・資料・録音などの新しい証拠で直すときは、スキル `.agents/skills/pedal-refine/SKILL.md` に従う。
 - TS808 の部品の定数を変えたら、`resources/gear/ts808/ts808.cir` も合わせて直す（突き合わせのテストが外れる）。
-- アンプのソルバー（`crates/vertfx-dsp/src/solver/dk.rs`）を変えたら、`amp_probe` の `probe` と `real_riffs` で、出力・THD・未収束の回数・速さが悪くなっていないことを確かめる。
+- 回路のソルバー（`crates/vertfx-dsp/src/solver/dk.rs`）を変えたら、使う各ペダルの SPICE との突き合わせのテスト（`spice_*`）と速さの測定（`bench_*`）で、出力・歪み・未収束の回数・速さが悪くなっていないことを確かめる。
 - NAM の計算（`crates/vertfx-dsp/src/nam.rs`）を変えたら、公式の実装との一致のテスト（`cargo test --release -p vertfx-dsp --lib nam`）を通し、`docs/nam.md` の速さを測り直す。
   参照の出力（`tests/fixtures/nam/out_*.wav`）は、NeuralAmpModelerCore の `tools/render` で `in.wav` を処理して作り直せる。
-- NAM のモデル（`resources/nams/*.nam`）はコミットしない。作者ごとにライセンスが違う。
 - サンプル音源と IR はライセンスが確かなもの（CC0 など）だけを使い、出典を `resources/samples/README.md`・`resources/irs/README.md` に書く。同梱対象として確認済みの CC0 ファイル（`.gitignore` で例外許可したもの）だけをコミットし、私用やライセンス不明な WAV はコミットしない。
 - 文書とコメントは日本語の、である・する調で書く。
 - 周辺の画面を足したり状態を増やしたりしたら、対応する Storybook のストーリー（`web/src/stories/*.stories.tsx`）も追加する（機材外観一覧はカタログから自動生成される）。
 - 機材・つまみ定義（`src/nodes/params.rs`）・プリセット（`src/nodes/presets.rs`）・ジャンル（`GENRES`）を追加・変更したときは、`./scripts/gen_catalog.sh` で `web/src/stories/catalog.generated.json` を再生成する。
 - ケースの寸法は `hardware/enclosure/dimensions.scad` だけに書き、値ごとに出どころの区分（公式・有志・販売店・仮・設計）を付ける。形や寸法を変えたら `./scripts/build_enclosure.sh` を通し、`hardware/enclosure/README.md` を合わせて直す。
 - lint の設定はルート `Cargo.toml` の `[workspace.lints]` にある。警告を残さない（CI で `-D warnings` にしている）。
+- 未リリースなので、後方互換のためのコード（旧形式の読み込み・別名・移行期間）は足さない。ただし、テスト機（Raspberry Pi）は OTA で更新して使い続ける。更新で起動しなくなる変更や、`/var/lib/vertfx` の配線・追加した NAM、Wi-Fi 設定を失う変更はしない。避けられないときは、作業の前に人間に確かめる。

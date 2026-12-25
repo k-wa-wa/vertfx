@@ -1,6 +1,6 @@
 //! 配線で置けるエフェクトの部品（ノード）と、その製品の一覧（カタログ）。
 //!
-//! 製品は `kind` の文字列で指す: `bd2`・`nam:<モデル名>`・`deluxe`・`ir:<IR 名>`。
+//! 製品は `kind` の文字列で指す: `bd2`・`nam:<モデル名>`・`ir:<IR 名>`。
 //! 入力（`input`）と出力（`output`）もカタログに載せるが、音の処理はエンジン（`crate::realtime`）が受け持つ。
 //! 信号は f64 のモノラルで、単位はボルト（1V = デジタルのフルスケール 1.0）とする。
 
@@ -14,11 +14,6 @@ pub use params::*;
 pub use presets::{GENRES, Genre, Preset};
 
 use serde::Serialize;
-
-/// 回路モデルのアンプのスピーカー端子の電圧を、デジタルに戻すときの換算（このボルトがフルスケール 1.0）
-pub const AMP_VOLTS_PER_FS: f64 = 100.0;
-/// 回路モデルのアンプを作ったとき、動作点を落ち着かせる時間
-pub const AMP_PREROLL_SEC: f64 = 0.3;
 
 /// 音声スレッドで動く部品。どのメソッドもヒープを確保しない
 pub trait NodeDsp: Send {
@@ -75,6 +70,9 @@ pub struct ParamSpec {
     pub display: Display,
     /// 普段は畳んでおく項目（改造など）
     pub advanced: bool,
+    /// Switch の 0 と 1 の名前（チャンネル切り替えなど）。無ければ label の ON / OFF として見せる
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ends: Option<[&'static str; 2]>,
 }
 
 impl ParamSpec {
@@ -106,6 +104,7 @@ pub(crate) const fn spec(
         scale,
         display,
         advanced,
+        ends: None,
     }
 }
 
@@ -131,6 +130,19 @@ pub(crate) const fn switch(id: &'static str, label: &'static str) -> ParamSpec {
         Display::Switch,
         false,
     )
+}
+
+/// 2 つから選ぶ切り替え。ends は 0 と 1 の名前
+pub(crate) const fn choice(
+    id: &'static str,
+    label: &'static str,
+    ends: [&'static str; 2],
+    default: f64,
+) -> ParamSpec {
+    let mut s = switch(id, label);
+    s.ends = Some(ends);
+    s.default = default;
+    s
 }
 
 pub(crate) const fn db(id: &'static str, label: &'static str, min: f64, max: f64) -> ParamSpec {

@@ -26,8 +26,9 @@ tests
 *.md
 !resources/samples/README.md
 !resources/irs/README.md
+!resources/nams/README.md
 
-# サンプル音源・IR は同梱対象の CC0 ファイルのみ許可し、NAM モデルは除外する
+# サンプル音源・IR・NAM は同梱対象として確認済みのファイルのみ許可する
 resources/samples/*.wav
 !resources/samples/riff1.wav
 !resources/samples/riff2.wav
@@ -36,4 +37,4 @@ resources/samples/*.wav
 resources/irs/*.wav
 !resources/irs/01-greenback-sm57-a.wav
 !resources/irs/04-greenback-e606.wav
-resources/nams
+resources/nams/*.nam

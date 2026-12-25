@@ -16,14 +16,6 @@ pub enum Scale {
     Select,
 }
 
-/// アンプのつまみ
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum AmpKnob {
-    Volume,
-    Treble,
-    Bass,
-}
-
 /// パラメータの行き先
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -31,10 +23,8 @@ pub enum Target {
     Bd2(Bd2Param),
     InputDb,
     Bypass,
-    /// アンプの種類（0 = OFF、1..=N = 読み込んだ NAM、N + 1 = 回路モデル）
+    /// アンプの種類（0 = OFF、1..=N = 読み込んだ NAM）
     AmpType,
-    /// 回路モデルのつまみ
-    Amp(AmpKnob),
     /// NAM の入力・出力のゲイン（dB）
     NamInputDb,
     NamOutputDb,
@@ -247,42 +237,6 @@ pub const PARAMS: &[ParamSpec] = &[
         1.0,
         NamOutputDb,
     ),
-    p(
-        "amp_volume",
-        "VOLUME",
-        "amp",
-        "",
-        0.0,
-        1.0,
-        0.4,
-        Linear,
-        1.0,
-        Amp(AmpKnob::Volume),
-    ),
-    p(
-        "amp_treble",
-        "TREBLE",
-        "amp",
-        "",
-        0.0,
-        1.0,
-        0.6,
-        Linear,
-        1.0,
-        Amp(AmpKnob::Treble),
-    ),
-    p(
-        "amp_bass",
-        "BASS",
-        "amp",
-        "",
-        0.0,
-        1.0,
-        0.4,
-        Linear,
-        1.0,
-        Amp(AmpKnob::Bass),
-    ),
     p("cab", "キャビ", "io", "", 0.0, 1.0, 1.0, Toggle, 1.0, Cab),
     p(
         "cab_type",
@@ -310,7 +264,7 @@ pub const PARAMS: &[ParamSpec] = &[
     ),
 ];
 
-/// amp_type の上限（読み込める NAM の数の上限 + 1）
+/// amp_type の上限（読み込める NAM の数の上限）
 pub const AMP_TYPE_MAX: f64 = 64.0;
 
 /// cab_type の上限（読み込める IR の数の上限 - 1）

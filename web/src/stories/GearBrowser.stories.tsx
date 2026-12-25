@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { ComponentProps } from "react";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { GearBrowser } from "../GearBrowser";
-import { BUNDLED_CATALOG } from "../mocks/catalog";
+import { STORYBOOK_CATALOG } from "../mocks/catalog";
 import { PedalDefs } from "../PedalNode";
 
 const noop = () => {};
@@ -20,7 +20,7 @@ const meta = {
   title: "周辺画面/機材を追加 (GearBrowser)",
   component: GearBrowserHarness,
   args: {
-    catalog: BUNDLED_CATALOG,
+    catalog: STORYBOOK_CATALOG,
     onSelect: noop,
     onClose: noop,
   },

@@ -804,3 +804,66 @@ fn output_power_is_kept_but_cleared_for_the_browser() {
     assert!(!bypass_of(&g, OUT), "ブラウザへ替えると ON");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn missing_product_node_loads_and_preserves_other_nodes_and_cables() {
+    let dir = std::env::temp_dir().join(format!("vertfx-missing-node-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("graph.json");
+
+    // 削除された製品（deluxe）を含む配線を読み込む
+    let json = r#"{
+  "nodes": [
+    { "id": "n1", "kind": "input", "x": 40, "y": 140, "bypass": false, "params": { "input_db": 0 }, "port": "wav", "sample": "loud" },
+    { "id": "n2", "kind": "bd2", "x": 220, "y": 140, "bypass": false, "params": { "gain": 0.5, "tone": 0.5, "level": 0.5 } },
+    { "id": "n3", "kind": "deluxe", "x": 400, "y": 140, "bypass": false, "params": { "volume": 0.4, "treble": 0.6, "bass": 0.4 } },
+    { "id": "n4", "kind": "output", "x": 580, "y": 140, "bypass": false, "params": { "master_db": 0 }, "port": "browser" }
+  ],
+  "cables": [
+    { "id": "c1", "from": "n1", "to": "n2" },
+    { "id": "c2", "from": "n2", "to": "n3" },
+    { "id": "c3", "from": "n3", "to": "n4" }
+  ],
+  "next_id": 4
+}"#;
+    std::fs::write(&path, json).unwrap();
+
+    let g = store(Some(&path));
+    let view = g.view();
+    let nodes = view["nodes"].as_array().unwrap();
+    let cables = view["cables"].as_array().unwrap();
+    assert_eq!(nodes.len(), 4);
+    assert_eq!(cables.len(), 3);
+
+    for (id, expected_missing) in [("n1", false), ("n2", false), ("n3", true), ("n4", false)] {
+        let node = nodes.iter().find(|n| n["id"] == id).unwrap();
+        assert_eq!(
+            node["missing"].as_bool().unwrap_or(false),
+            expected_missing,
+            "{id} の missing が想定と違う: {node}"
+        );
+    }
+
+    // 見つからない製品に付いていたパラメータも残す
+    let deluxe = nodes.iter().find(|n| n["id"] == "n3").unwrap();
+    assert_eq!(deluxe["params"]["volume"], 0.4);
+    assert_eq!(deluxe["params"]["treble"], 0.6);
+    assert_eq!(deluxe["params"]["bass"], 0.4);
+
+    // ケーブルがそのまま残っている
+    for (cid, from, to) in [("c1", "n1", "n2"), ("c2", "n2", "n3"), ("c3", "n3", "n4")] {
+        let cable = cables.iter().find(|c| c["id"] == cid).unwrap();
+        assert_eq!(cable["from"], from);
+        assert_eq!(cable["to"], to);
+    }
+
+    // Rig を組んで音を通しても落ちず、missing の箱を通った出力は無音になる
+    let mut rig = g.build_rig(None);
+    g.set_bypass("n1", false).unwrap();
+    let out = run(&g, &mut rig, 0.2);
+    assert!(out["n4"].iter().all(|v| v.is_finite()));
+    assert!(rms(&out["n4"]) < 1e-6, "missing の箱を通った出力は無音");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

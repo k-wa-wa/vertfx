@@ -94,7 +94,7 @@ q1_s ─C10 1µ─ VOLUME 100k(A)─ GND、 ワイパー ─ 出力
 
 | つまみ | ポット | カーブ | 既定値 | 配置 |
 | :-- | :-- | :-- | :-- | :-- |
-| Volume | 100kΩ | A（`deluxe::audio_taper`） | 0.35 | 左上 |
+| Volume | 100kΩ | A（`taper::audio_taper`） | 0.35 | 左上 |
 | Gain | 100kΩ | A（RAT の DISTORTION 相当） | 0.5 | 右上 |
 | Treble | 50kΩ | B（リニア） | 0.5 | 左下 |
 | Bass | 50kΩ | B（リニア） | 0.5 | 右下 |

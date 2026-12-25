@@ -23,7 +23,7 @@ function GearCatalogGallery() {
       <div className="story-catalog-header">
         <h1 className="story-catalog-title">機材の外観一覧（自動生成）</h1>
         <p className="story-catalog-sub">
-          catalog.generated.json（{products.length} 製品、NAM サンプル 1 件・キャビサンプル 1 件補完）からジャンルごとに自動配置。
+          catalog.generated.json（{products.length} 製品、NAM サンプル 2 件・キャビサンプル 1 件補完）からジャンルごとに自動配置。
         </p>
       </div>
 

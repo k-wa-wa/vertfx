@@ -9,7 +9,7 @@ import type {
   WifiState,
 } from "../api";
 import type { PlayerStats } from "../audio";
-import { BUNDLED_CATALOG, defaultParamsFor } from "./catalog";
+import { STORYBOOK_CATALOG, defaultParamsFor } from "./catalog";
 
 export const FIXED_NOW_SEC = 1734326400;
 
@@ -61,7 +61,7 @@ export const GRAPH_SERIAL: Graph = {
   nodes: [
     makeNode("in1", "input", 40, 140),
     makeNode("ts1", "ts808", 270, 100, { params: { drive: 0.55, tone: 0.5, level: 0.7 } }),
-    makeNode("amp1", "deluxe", 460, 118, { params: { volume: 0.45, treble: 0.62, bass: 0.42 } }),
+    makeNode("amp1", "nam:Demo Fender", 460, 118, { params: { input_db: 0, output_db: 0 } }),
     makeNode("cab1", "ir:01-greenback-sm57-a", 720, 122),
     makeNode("rev1", "reverb", 930, 100, { params: { decay: 0.42, tone: 0.58, mix: 0.28 } }),
     makeNode("out1", "output", 1120, 140),
@@ -127,7 +127,7 @@ export const GRAPH_WITH_MISSING: Graph = {
 export function makeServerState(overrides: Partial<ServerState> = {}): ServerState {
   return {
     t: "state",
-    catalog: BUNDLED_CATALOG,
+    catalog: STORYBOOK_CATALOG,
     graph: GRAPH_SERIAL,
     samples: MOCK_SAMPLES,
     devices: MOCK_DEVICES,
