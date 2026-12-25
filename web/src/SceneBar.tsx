@@ -134,14 +134,11 @@ export function Stage({ live }: { live: Live }) {
   return (
     <section className={`stage ${sceneColorClass(current.color)}`} aria-live="polite">
       <div className="stage-song">
-        {setlist && (
-          <span>
-            {t("topBar.patch.setlistText", {
-              name: setlist.name, number: String(live.position.at + 1), count: String(setlist.patches.length),
-            })}
-          </span>
-        )}
-        <strong>{patch.name}</strong>
+        {setlist && <span>{setlist.name}</span>}
+        <strong>
+          {setlist && <span className="patch-number">{live.position.at + 1}</span>}
+          <span>{patch.name}</span>
+        </strong>
       </div>
       <div className="stage-current">
         <span>{t("stage.sceneText", { number: String(index + 1), count: String(scenes.length) })}</span>

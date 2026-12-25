@@ -141,10 +141,27 @@ export const Disconnected: Story = {
 };
 
 /** セットリストを開いていないときは、パッチ名の上に「パッチ」とだけ出す */
+/** 何曲目かはパッチ名の頭に番号で出す（名前の日付「1/12」と見分けられるよう分数にしない） */
 export const InSetlist: Story = {
   name: "セットリストの中（名前と何曲目か）",
   args: {
-    live: liveInSetlist("l1", 0),
+    live: liveInSetlist("l1", 1),
+  },
+  play: async ({ canvasElement }) => {
+    const button = within(canvasElement).getByRole("button", { name: "パッチとセットリスト" });
+    await expect(within(button).getByText("1/12 下北沢")).toBeVisible();
+    await expect(button.querySelector(".topbar-patch-name")).toHaveTextContent(/^2広がり（並列）$/);
+    await expect(button).not.toHaveTextContent("2/2");
+  },
+};
+
+/** セットリストの外では番号を付けない */
+export const OutsideSetlist: Story = {
+  name: "セットリストの外（パッチ名だけ）",
+  play: async ({ canvasElement }) => {
+    const button = within(canvasElement).getByRole("button", { name: "パッチとセットリスト" });
+    await expect(button.querySelector(".patch-number")).toBeNull();
+    await expect(button.querySelector(".topbar-patch-where")).toBeNull();
   },
 };
 

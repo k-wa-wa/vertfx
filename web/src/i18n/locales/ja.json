@@ -263,7 +263,6 @@
   "topBar.metrics.rtUnsupportedText": "RT 非対応",
   "topBar.metrics.underrunsText": "入力の途切れ {count}",
   "topBar.patch.ariaLabel": "パッチとセットリスト",
-  "topBar.patch.setlistText": "{name} · {number}/{count}",
   "topBar.playingLabel": "演奏中",
   "topBar.saveLabel": "保存",
   "topBar.settings.rollbackDotAriaLabel": "更新の通知あり",

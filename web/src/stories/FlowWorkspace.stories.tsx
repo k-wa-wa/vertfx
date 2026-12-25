@@ -1136,6 +1136,10 @@ export const Locked: Story = {
     await expect(canvas.queryByRole("button", { name: "シーンの一覧" })).toBeNull();
     await expect(canvas.getByText("歪み（直列）")).toBeVisible();
     await expect(canvas.getByText("広がり（並列）")).toBeVisible();
+    // セットリストの名前と、パッチ名の頭の何曲目か
+    const song = canvasElement.querySelector(".stage-song") as HTMLElement;
+    await expect(within(song).getByText("1/12 下北沢")).toBeVisible();
+    await expect(song.querySelector("strong")).toHaveTextContent(/^1歪み（直列）$/);
     await expect(canvas.getByText("シーン 1 / 4")).toBeVisible();
     // 次のシーンは下の列にだけ表示し、横向きでも列を残す
     await expect(canvas.getByText("クランチ")).toBeVisible();

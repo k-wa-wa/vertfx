@@ -265,7 +265,6 @@ export type MessageArgs = {
 	'topBar.metrics.rtUnsupportedText': {}
 	'topBar.metrics.underrunsText': { count: string }
 	'topBar.patch.ariaLabel': {}
-	'topBar.patch.setlistText': { count: string; name: string; number: string }
 	'topBar.playingLabel': {}
 	'topBar.saveLabel': {}
 	'topBar.settings.rollbackDotAriaLabel': {}

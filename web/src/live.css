@@ -61,6 +61,15 @@
   font-weight: 600;
 }
 
+/* セットリストの中で、パッチ名の頭に付ける何曲目か（上のバーと演奏画面） */
+.patch-number {
+  margin-inline-end: 0.5em;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
 /* 保存。パッチ名が長くても縮めない */
 .topbar-save {
   flex-shrink: 0;

@@ -130,18 +130,12 @@ export function TopBar({
               onClick={onOpenLibrary}
             >
               <span className="topbar-patch-text">
-                {/* セットリストの中にいるときだけ、どのセットリストの何曲目かを添える */}
-                {setlist && (
-                  <span className="topbar-patch-where">
-                    {t("topBar.patch.setlistText", {
-                      name: setlist.name,
-                      number: String(live.position.at + 1),
-                      count: String(setlist.patches.length),
-                    })}
-                  </span>
-                )}
+                {/* セットリストの中にいるときだけ、セットリストの名前と、パッチ名の頭に何曲目かを添える。
+                    名前に日付（「2/3」など）が入っても位置と見分けられるよう、位置は分数にしない */}
+                {setlist && <span className="topbar-patch-where">{setlist.name}</span>}
                 <span className="topbar-patch-name">
-                  {patchOf(live)?.name}
+                  {setlist && <span className="patch-number">{live.position.at + 1}</span>}
+                  <span>{patchOf(live)?.name}</span>
                 </span>
               </span>
               <ChevronDown size={16} aria-hidden="true" />
