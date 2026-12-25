@@ -287,8 +287,10 @@ fn bundled_nam_node(name: &str) -> Box<dyn vertfx::nodes::NodeDsp> {
     let kind = format!("nam:{name}");
     let specs = res.params_of(&kind).unwrap();
     let mut node = res.create(&kind, MAX_BLOCK).unwrap();
-    // 既定は LEAD（チャンネルを足す前に置いた箱の音を変えない）
-    assert_eq!((specs[2].id, specs[2].default), ("channel", 1.0));
+    assert_eq!(
+        (specs[CHANNEL].id, specs[CHANNEL].default),
+        ("channel", 0.0)
+    );
     for (i, s) in specs.iter().enumerate() {
         node.set_param(i, s.default);
     }
@@ -349,6 +351,7 @@ fn nam_channel_switch_does_not_burst() {
         let mut node = bundled_nam_node(name);
         let x = sine(110.0, 0.3, 0.5);
         let peak = |y: &[f32]| y.iter().fold(0f32, |m, v| m.max(v.abs()));
+        node.set_param(CHANNEL, 1.0);
         let lead = run_node(node.as_mut(), &x);
         node.set_param(CHANNEL, 0.0);
         let to_clean = run_node(node.as_mut(), &x);

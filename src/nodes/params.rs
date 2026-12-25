@@ -72,7 +72,7 @@ pub const NAM_PARAMS: &[ParamSpec] = &[
 pub const NAM_CHANNEL_PARAMS: &[ParamSpec] = &[
     NAM_PARAMS[0],
     NAM_PARAMS[1],
-    choice("channel", "CHANNEL", ["CLEAN", "LEAD"], 1.0),
+    choice("channel", "CHANNEL", ["CLEAN", "LEAD"], 0.0),
 ];
 
 /// TS808 のつまみ。並びは Ts808Node::set_param の番号と合わせる

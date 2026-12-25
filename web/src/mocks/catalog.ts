@@ -38,7 +38,7 @@ export const DEMO_FENDER_NAM_PRODUCT: Product = {
       unit: "",
       min: 0,
       max: 1,
-      default: 1,
+      default: 0,
       scale: "linear",
       display: "switch",
       advanced: false,
