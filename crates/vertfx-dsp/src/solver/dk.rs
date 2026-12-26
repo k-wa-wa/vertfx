@@ -236,12 +236,12 @@ const THETA: f64 = 0.55;
 const DC_SHORT: f64 = 1e4;
 /// 連続して収束しなかったときに直流の動作点へ復帰するまでの時間（秒）
 const RECOVERY_SECS: f64 = 0.001;
-/// 一定時間内の失敗割合が高い（間欠的に壊れ続けている）ときに自動復帰する窓の長さ（秒）
-const RECOVERY_WINDOW_SECS: f64 = 0.020;
 /// 直流の動作点へ復帰するときに直前の出力から滑らかにつなぐ時間（秒）
 const RECOVERY_FADE_SECS: f64 = 0.005;
 /// 無音で安定した状態を検知して直流の動作点の控えを更新する条件
 const DC_SETTLE_SECS: f64 = 0.05;
+/// 無音時の積算を間引く間隔（サンプル数、2 の冪）。毎サンプル積算する負荷を抑える
+const DC_SETTLE_STRIDE: u64 = 8;
 /// 無音とみなす入力振幅の上限（約 -66dB）。実機の無音ノイズ（約 -80dB）でも更新を止めない
 const DC_SETTLE_INPUT: f64 = 5e-4;
 /// 連続する 2 つの無音窓の平均値で許容する電圧の変化（V）とコイル電流の変化（A）
@@ -336,14 +336,6 @@ pub struct Dk<D: Devices> {
     /// 連続して失敗したときに自動復帰する回数
     recovery_threshold: u64,
     consecutive_failures: u64,
-    /// 一定時間内の失敗割合で自動復帰する窓（間欠的に壊れ続ける状態も拾う）。
-    /// 窓復帰した後は、失敗率が再アームしきい値未満の健全な窓を通過するまで再復帰を抑止する
-    window_len: u64,
-    window_fail_threshold: u64,
-    window_rearm_threshold: u64,
-    window_samples: u64,
-    window_failures: u64,
-    window_armed: bool,
     /// 無音で安定した状態を 2 つの窓の平均値の差で判定し、直流の動作点の控えを更新する
     dc_settle_len: u64,
     dc_settle_inv: f64,
@@ -405,8 +397,8 @@ impl<D: Devices> Dk<D> {
             }
         }
         let res = circuit.resistors.iter().map(|r| r.2).collect();
-        let window_len = (RECOVERY_WINDOW_SECS * fs).round().max(1.0) as u64;
-        let dc_settle_len = (DC_SETTLE_SECS * fs).round().max(1.0) as u64;
+        let dc_settle_raw = (DC_SETTLE_SECS * fs).round().max(1.0) as u64;
+        let dc_settle_len = (dc_settle_raw + DC_SETTLE_STRIDE - 1) & !(DC_SETTLE_STRIDE - 1);
         let mut dk = Self {
             devices,
             fs,
@@ -473,14 +465,8 @@ impl<D: Devices> Dk<D> {
             fade_left: 0,
             recovery_threshold: (RECOVERY_SECS * fs).round().max(1.0) as u64,
             consecutive_failures: 0,
-            window_len,
-            window_fail_threshold: (window_len / 4).max(1),
-            window_rearm_threshold: (window_len / 20).max(1),
-            window_samples: 0,
-            window_failures: 0,
-            window_armed: true,
             dc_settle_len,
-            dc_settle_inv: 1.0 / dc_settle_len as f64,
+            dc_settle_inv: DC_SETTLE_STRIDE as f64 / dc_settle_len as f64,
             dc_settle_count: 0,
             dc_prev_valid: false,
             dc_acc_x: vec![0.0; ns],
@@ -1135,9 +1121,6 @@ impl<D: Devices> Dk<D> {
         self.v_last.copy_from_slice(&self.v);
         self.i_last.copy_from_slice(&self.i);
         self.consecutive_failures = 0;
-        self.window_samples = 0;
-        self.window_failures = 0;
-        self.window_armed = true;
         self.reset_dc_settle();
         self.fade_left = 0;
     }
@@ -1177,8 +1160,6 @@ impl<D: Devices> Dk<D> {
         self.p_prev2.copy_from_slice(&self.v_dc);
         self.need_factor = true;
         self.consecutive_failures = 0;
-        self.window_samples = 0;
-        self.window_failures = 0;
         self.reset_dc_settle();
         self.recoveries += 1;
     }
@@ -1196,40 +1177,15 @@ impl<D: Devices> Dk<D> {
         }
     }
 
-    /// 窓を 1 サンプル進め、満了時に窓復帰の発火または再アームを判定する
-    #[inline]
-    fn advance_window(&mut self) -> bool {
-        self.window_samples += 1;
-        if self.window_samples < self.window_len {
-            return false;
-        }
-        let failures = self.window_failures;
-        self.window_samples = 0;
-        self.window_failures = 0;
-        if failures >= self.window_fail_threshold {
-            if self.window_armed {
-                self.window_armed = false;
-                return true;
-            }
-        } else if failures < self.window_rearm_threshold {
-            self.window_armed = true;
-        }
-        false
-    }
-
-    /// 失敗を記録し、連続回数または窓満了時の失敗割合がしきい値を超えたら true を返す。
-    /// 窓による復帰が一度発火した後は、再アームしきい値未満の健全な窓を通過するまで
-    /// 窓による再復帰を抑止し、強い高音の持続中に直流への巻き戻しを繰り返すのを防ぐ
+    /// 失敗を記録し、連続回数がしきい値を超えたら true を返す
     #[inline]
     fn record_failure(&mut self) -> bool {
         self.newton_failures += 1;
         self.consecutive_failures += 1;
-        self.window_failures += 1;
-        let window_tripped = self.advance_window();
-        self.consecutive_failures >= self.recovery_threshold || window_tripped
+        self.consecutive_failures >= self.recovery_threshold
     }
 
-    /// 無音中の状態平均を積算し、連続する 2 窓の差が小さければ直流の動作点の控えを更新する
+    /// 無音中の状態平均を間引いて積算し、連続する 2 窓の差が小さければ直流の動作点の控えを更新する
     #[inline]
     fn update_dc_snapshot(&mut self) {
         for (a, &v) in self.dc_acc_x.iter_mut().zip(&self.x_next) {
@@ -1247,7 +1203,6 @@ impl<D: Devices> Dk<D> {
         for (a, &v) in self.dc_acc_y.iter_mut().zip(&self.y_raw) {
             *a += v;
         }
-        self.dc_settle_count += 1;
         if self.dc_settle_count < self.dc_settle_len {
             return;
         }
@@ -1413,13 +1368,11 @@ impl<D: Devices> Dk<D> {
             return;
         }
         self.consecutive_failures = 0;
-        if (nn > 0 || self.window_samples > 0) && self.advance_window() {
-            self.recover_to_dc();
-            self.finish_fade();
-            return;
-        }
         if u.abs() < DC_SETTLE_INPUT && self.fade_left == 0 {
-            self.update_dc_snapshot();
+            self.dc_settle_count += 1;
+            if (self.dc_settle_count & (DC_SETTLE_STRIDE - 1)) == 0 {
+                self.update_dc_snapshot();
+            }
         } else if self.dc_settle_count > 0 || self.dc_prev_valid {
             self.reset_dc_settle();
         }
@@ -1720,7 +1673,7 @@ mod tests {
     }
 
     #[test]
-    fn recovers_after_consecutive_and_intermittent_finite_failures() {
+    fn recovers_after_consecutive_finite_failures() {
         use std::sync::atomic::{AtomicBool, Ordering};
         struct FiniteStuck {
             stuck: AtomicBool,
@@ -1742,26 +1695,23 @@ mod tests {
                 0.1
             }
         }
-        let make = || {
-            let mut c = Circuit::new();
-            let i = c.node("in");
-            let o = c.node("out");
-            c.vsource(i, GND, Source::Input);
-            c.resistor(i, o, 2.2e3);
-            c.capacitor(o, GND, 10e-9);
-            c.port(o, GND);
-            c.output(o, GND);
-            Dk::new(
-                c,
-                FiniteStuck {
-                    stuck: AtomicBool::new(false),
-                },
-                48000.0,
-            )
-        };
+        let mut c = Circuit::new();
+        let i = c.node("in");
+        let o = c.node("out");
+        c.vsource(i, GND, Source::Input);
+        c.resistor(i, o, 2.2e3);
+        c.capacitor(o, GND, 10e-9);
+        c.port(o, GND);
+        c.output(o, GND);
+        let mut dk = Dk::new(
+            c,
+            FiniteStuck {
+                stuck: AtomicBool::new(false),
+            },
+            48000.0,
+        );
 
-        // 1) 連続 1ms（48kHz で 48 サンプル）の有限失敗で自動復帰する
-        let mut dk = make();
+        // 連続 1ms（48kHz で 48 サンプル）の有限失敗で自動復帰する
         dk.devices.stuck.store(true, Ordering::Relaxed);
         for _ in 0..dk.recovery_threshold {
             dk.step(0.2);
@@ -1774,49 +1724,6 @@ mod tests {
             dk.step(0.0);
         }
         assert_eq!(dk.newton_failures, dk.recovery_threshold);
-        assert!(dk.output(0).abs() < 1e-9);
-
-        // 2) 成功を挟む間欠的（50%）な有限失敗でも窓の割合で自動復帰し、
-        // 再アームしきい値（5%）未満の健全な窓を通るまで再発火しない
-        let mut dk = make();
-        for t in 0..dk.window_len {
-            dk.devices.stuck.store(t % 2 == 0, Ordering::Relaxed);
-            dk.step(0.1);
-            assert!(dk.output(0).is_finite());
-        }
-        assert_eq!(dk.recoveries, 1, "間欠的な失敗割合でも直流へ戻る");
-        // 50% 失敗が続いても、健全な窓を通るまでは繰り返さない
-        for t in 0..dk.window_len * 3 {
-            dk.devices.stuck.store(t % 2 == 0, Ordering::Relaxed);
-            dk.step(0.1);
-        }
-        assert_eq!(dk.recoveries, 1, "失敗が続く間は窓復帰を繰り返さない");
-        // 20% 失敗（発火しきい値 25% 未満だが再アームしきい値 5% 以上）でも再アームされない
-        for t in 0..dk.window_len {
-            dk.devices.stuck.store(t % 5 == 0, Ordering::Relaxed);
-            dk.step(0.1);
-        }
-        for t in 0..dk.window_len {
-            dk.devices.stuck.store(t % 2 == 0, Ordering::Relaxed);
-            dk.step(0.1);
-        }
-        assert_eq!(dk.recoveries, 1, "境界付近の失敗率では再アームされない");
-        // 健全な窓（失敗 0）を 1 回通過すると再アームされ、次の 50% 失敗で再び復帰する
-        dk.devices.stuck.store(false, Ordering::Relaxed);
-        for _ in 0..dk.window_len {
-            dk.step(0.0);
-        }
-        for t in 0..dk.window_len {
-            dk.devices.stuck.store(t % 2 == 0, Ordering::Relaxed);
-            dk.step(0.1);
-        }
-        assert_eq!(dk.recoveries, 2, "健全な窓を通過した後は再び復帰できる");
-        dk.devices.stuck.store(false, Ordering::Relaxed);
-        let f_before = dk.newton_failures;
-        for _ in 0..500 {
-            dk.step(0.0);
-        }
-        assert_eq!(dk.newton_failures, f_before);
         assert!(dk.output(0).abs() < 1e-9);
     }
 

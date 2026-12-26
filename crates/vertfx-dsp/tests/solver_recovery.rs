@@ -101,8 +101,10 @@ fn stella_recovers_after_strong_burst() {
 
 #[test]
 fn stella_core_recovers_even_with_tiny_eval_budget() {
-    // 評価回数の上限を引き上げても、小さい上限で一度壊した状態から
-    // 自動的に回復できることを独立に確かめる。
+    // 評価回数の上限を小さくしても、状態保護（失敗したサンプルで状態 x を進めない）により
+    // 壊れたまま残らず回復できることを、上限の変更とは独立に確かめる。
+    // （連続失敗・非有限値からの自動復帰の発火自体は stella_auto_recovers_after_fault_input と
+    // dk.rs の単体テストで確かめる）
     let fs_hi = FS * STELLA_FACTOR as f64;
     let blk = 32 * STELLA_FACTOR;
     let burst = 4800 * STELLA_FACTOR; // 0.1 秒
@@ -187,8 +189,10 @@ fn stella_core_recovers_even_with_tiny_eval_budget() {
 #[test]
 fn stella_recovers_while_continuing_to_play() {
     // 一撃の後に無音ではなく中程度の演奏（振幅 0.3、196Hz）を続けても、
-    // 失敗が収まり正しい音量（参照と一致する RMS）へ戻ることを確かめる。
+    // 短時間（100ms 後）および定常（最後の 0.2 秒）で失敗が収まり正しい音量へ戻ることを確かめる。
     let play_samples = 48000usize; // 1.0 秒
+    let early_start = BURST_SAMPLES + 4800; // 一撃の 100ms 後
+    let early_end = BURST_SAMPLES + 14400; // 一撃の 300ms 後（200ms 区間）
     let check_start = BURST_SAMPLES + (play_samples - 9600); // 最後の 0.2 秒
     let rms = |s: &[f64]| (s.iter().map(|v| v * v).sum::<f64>() / s.len() as f64).sqrt();
     let mut problems = Vec::new();
@@ -213,16 +217,26 @@ fn stella_recovers_while_continuing_to_play() {
                 .map(|t| 0.3 * (2.0 * PI * 196.0 * t as f64 / FS).sin())
                 .collect();
             let mut ref_out = vec![0.0; play_samples];
+            let mut f_ref_early_start = 0;
+            let mut f_ref_early_end = 0;
             let mut f_ref_start = 0;
             let mut pos = 0;
             while pos < play_samples {
                 let end = (pos + block).min(play_samples);
                 ref_st.process(&play[pos..end], &mut ref_out[pos..end]);
+                if pos < 4800 && end >= 4800 {
+                    f_ref_early_start = ref_st.newton_failures();
+                }
+                if pos < 14400 && end >= 14400 {
+                    f_ref_early_end = ref_st.newton_failures();
+                }
                 if pos < play_samples - 9600 && end >= play_samples - 9600 {
                     f_ref_start = ref_st.newton_failures();
                 }
                 pos = end;
             }
+            let ref_early_rms = rms(&ref_out[4800..14400]);
+            let ref_early_f = f_ref_early_end - f_ref_early_start;
             let ref_rms = rms(&ref_out[play_samples - 9600..]);
             let ref_tail_f = ref_st.newton_failures() - f_ref_start;
 
@@ -241,6 +255,8 @@ fn stella_recovers_while_continuing_to_play() {
                     }
                     let mut out = vec![0.0; total];
                     let mut f_burst = 0;
+                    let mut f_early_start = 0;
+                    let mut f_early_end = 0;
                     let mut f_check_start = 0;
                     let mut pos = 0;
                     while pos < total {
@@ -249,11 +265,18 @@ fn stella_recovers_while_continuing_to_play() {
                         if pos < BURST_SAMPLES && end >= BURST_SAMPLES {
                             f_burst = st.newton_failures();
                         }
+                        if pos < early_start && end >= early_start {
+                            f_early_start = st.newton_failures();
+                        }
+                        if pos < early_end && end >= early_end {
+                            f_early_end = st.newton_failures();
+                        }
                         if pos < check_start && end >= check_start {
                             f_check_start = st.newton_failures();
                         }
                         pos = end;
                     }
+                    let early_f = f_early_end - f_early_start;
                     let tail_f = st.newton_failures() - f_check_start;
                     let overall_peak = out.iter().fold(0.0f64, |m, v| {
                         if v.is_finite() {
@@ -262,17 +285,26 @@ fn stella_recovers_while_continuing_to_play() {
                             f64::INFINITY
                         }
                     });
+                    let early_rms = rms(&out[early_start..early_end]);
+                    let early_err = (early_rms - ref_early_rms).abs() / ref_early_rms;
                     let got_rms = rms(&out[check_start..]);
                     let ratio_err = (got_rms - ref_rms).abs() / ref_rms;
-                    // 既定つまみでは最後の 0.2 秒で失敗 0、最大つまみでは参照との差が小さいことを要求する
+                    // 既定つまみでは 100ms 後・最後の 0.2 秒とも失敗 0、最大つまみでは参照との差が小さいことを要求する
+                    let early_limit = if ref_early_f == 0 {
+                        0
+                    } else {
+                        ref_early_f + 20
+                    };
                     let tail_limit = if ref_tail_f == 0 { 0 } else { ref_tail_f + 10 };
                     if !overall_peak.is_finite()
                         || overall_peak > 10.0
+                        || early_err > 0.10
+                        || early_f > early_limit
                         || ratio_err > 0.05
                         || tail_f > tail_limit
                     {
                         problems.push(format!(
-                            "stella {label} blk={block} amp={amp} freq={freq}: burst_f={f_burst} tail_f={tail_f} (ref={ref_tail_f}) peak={overall_peak:.3} rms={got_rms:.4} ref={ref_rms:.4}"
+                            "stella {label} blk={block} amp={amp} freq={freq}: burst_f={f_burst} early_f={early_f} (ref={ref_early_f}) tail_f={tail_f} (ref={ref_tail_f}) peak={overall_peak:.3} early_rms={early_rms:.4} (ref={ref_early_rms:.4}) rms={got_rms:.4} ref={ref_rms:.4}"
                         ));
                     }
                 }
@@ -541,13 +573,13 @@ fn low500_rms(s: &[f64], fs: f64) -> f64 {
 
 #[test]
 fn sustained_high_tones_do_not_repeat_recovery() {
-    // 強い高音を 0.5 秒続けたとき、20ms 窓による直流への巻き戻しを繰り返さず、
-    // RMS と 500Hz 以下の成分が窓なしの時と同程度に収まることを確かめる
+    // 強い高音を 0.5 秒続けたとき、直流への巻き戻し（自動復帰）が起きず、
+    // RMS と 500Hz 以下の成分が窓なしの時と同等に収まることを確かめる
     let n = (FS * 0.5) as usize;
     let blk = 32;
     let rms = |s: &[f64]| (s.iter().map(|v| v * v).sum::<f64>() / s.len() as f64).sqrt();
 
-    for (amp, freq, max_rms, max_low500) in [(0.5, 4000.0, 1.45, 0.45), (0.5, 2500.0, 1.45, 0.55)] {
+    for (amp, freq, max_rms, max_low500) in [(0.5, 4000.0, 1.32, 0.40), (0.5, 2500.0, 1.36, 0.50)] {
         let inp: Vec<f64> = (0..n)
             .map(|t| amp * (2.0 * PI * freq * t as f64 / FS).sin())
             .collect();
@@ -567,9 +599,10 @@ fn sustained_high_tones_do_not_repeat_recovery() {
         }
         let r = rms(&out);
         let l = low500_rms(&out, FS);
-        assert!(
-            p.recoveries() <= 1,
-            "dumbloid max {freq}Hz {amp}V: 復帰を繰り返した ({})",
+        assert_eq!(
+            p.recoveries(),
+            0,
+            "dumbloid max {freq}Hz {amp}V: 持続高音で直流へ復帰した ({})",
             p.recoveries()
         );
         assert!(
@@ -593,13 +626,14 @@ fn sustained_high_tones_do_not_repeat_recovery() {
             }
             let r = rms(&out);
             let l = low500_rms(&out, FS);
-            assert!(
-                p.recoveries() <= 1,
-                "stella def {freq}Hz {amp}V: 復帰を繰り返した ({})",
+            assert_eq!(
+                p.recoveries(),
+                0,
+                "stella def {freq}Hz {amp}V: 持続高音で直流へ復帰した ({})",
                 p.recoveries()
             );
             assert!(
-                r < 0.08 && l < 0.045,
+                r < 0.066 && l < 0.037,
                 "stella def {freq}Hz {amp}V: rms={r:.4} low500={l:.4}"
             );
         }
@@ -607,11 +641,70 @@ fn sustained_high_tones_do_not_repeat_recovery() {
 }
 
 #[test]
+fn stella_auto_recovers_after_fault_input() {
+    // 実回路の Stella に連続 1ms 超の異常入力（NaN）を与えたとき、自動復帰が実際に発火し、
+    // その後の中程度の演奏（0.3V・196Hz）で 100ms 後には失敗 0・参照 RMS 一致へ戻ることを確かめる
+    let blk = 32;
+    let fault_len = 128; // 約 2.7ms（recovery_threshold = 1ms を超える）
+    let play_samples = 24000usize; // 0.5 秒
+    let early_start = fault_len + 4800; // 100ms 後
+    let early_end = fault_len + 14400; // 300ms 後
+    let rms = |s: &[f64]| (s.iter().map(|v| v * v).sum::<f64>() / s.len() as f64).sqrt();
+
+    let play: Vec<f64> = (0..play_samples)
+        .map(|t| 0.3 * (2.0 * PI * 196.0 * t as f64 / FS).sin())
+        .collect();
+    let mut ref_st = Stella::new(FS, blk);
+    ref_st.set_knobs(StellaKnobs::default());
+    ref_st.jump_to_target();
+    let mut ref_out = vec![0.0; play_samples];
+    for pos in (0..play_samples).step_by(blk) {
+        let end = (pos + blk).min(play_samples);
+        ref_st.process(&play[pos..end], &mut ref_out[pos..end]);
+    }
+    let ref_rms = rms(&ref_out[4800..14400]);
+
+    let total = fault_len + play_samples;
+    let mut inp = vec![0.0; total];
+    inp[..fault_len].fill(f64::NAN);
+    inp[fault_len..].copy_from_slice(&play);
+    let mut out = vec![0.0; total];
+    let mut st = Stella::new(FS, blk);
+    st.set_knobs(StellaKnobs::default());
+    st.jump_to_target();
+    let mut f_early_start = 0;
+    let mut f_early_end = 0;
+    let mut pos = 0;
+    while pos < total {
+        let end = (pos + blk).min(total);
+        st.process(&inp[pos..end], &mut out[pos..end]);
+        if pos < early_start && end >= early_start {
+            f_early_start = st.newton_failures();
+        }
+        if pos < early_end && end >= early_end {
+            f_early_end = st.newton_failures();
+        }
+        pos = end;
+    }
+    assert!(st.recoveries() >= 1, "異常入力で自動復帰が発火していない");
+    assert!(st.newton_failures() > 0, "失敗数が数えられていない");
+    assert_eq!(f_early_end - f_early_start, 0, "100ms 後も失敗が続く");
+    assert!(out.iter().all(|v| v.is_finite()), "非有限出力が残った");
+    let got_rms = rms(&out[early_start..early_end]);
+    assert!(
+        (got_rms - ref_rms).abs() / ref_rms < 0.05,
+        "early_rms={got_rms:.4} ref={ref_rms:.4}"
+    );
+}
+
+#[test]
 fn stella_recovers_after_minus_3db_burst_while_playing() {
     // -3dB 相当（約 0.707V）の一撃の後、中程度の演奏（0.3V・196Hz）を続けても
-    // 短時間で失敗が 0 に戻り、参照 RMS と一致する
+    // 短時間（100ms 後）および定常（最後の 0.2 秒）で失敗が 0 に戻り、参照 RMS と一致する
     let blk = 32;
     let play_samples = 48000usize;
+    let early_start = BURST_SAMPLES + 4800; // 一撃の 100ms 後
+    let early_end = BURST_SAMPLES + 14400; // 一撃の 300ms 後
     let check_start = BURST_SAMPLES + (play_samples - 9600);
     let rms = |s: &[f64]| (s.iter().map(|v| v * v).sum::<f64>() / s.len() as f64).sqrt();
 
@@ -626,6 +719,7 @@ fn stella_recovers_after_minus_3db_burst_while_playing() {
         let end = (pos + blk).min(play_samples);
         ref_st.process(&play[pos..end], &mut ref_out[pos..end]);
     }
+    let ref_early_rms = rms(&ref_out[4800..14400]);
     let ref_rms = rms(&ref_out[play_samples - 9600..]);
 
     let total = BURST_SAMPLES + play_samples;
@@ -638,19 +732,42 @@ fn stella_recovers_after_minus_3db_burst_while_playing() {
     let mut st = Stella::new(FS, blk);
     st.set_knobs(StellaKnobs::default());
     st.jump_to_target();
+    let mut f_early_start = 0;
+    let mut f_early_end = 0;
     let mut f_check_start = 0;
     let mut pos = 0;
     while pos < total {
         let end = (pos + blk).min(total);
         st.process(&inp[pos..end], &mut out[pos..end]);
+        if pos < early_start && end >= early_start {
+            f_early_start = st.newton_failures();
+        }
+        if pos < early_end && end >= early_end {
+            f_early_end = st.newton_failures();
+        }
         if pos < check_start && end >= check_start {
             f_check_start = st.newton_failures();
         }
         pos = end;
     }
     assert!(st.newton_failures() > 0, "一撃で失敗が起きていない");
+    assert_eq!(
+        f_early_end - f_early_start,
+        0,
+        "一撃の 100ms 後も失敗が続く"
+    );
     assert_eq!(st.newton_failures() - f_check_start, 0);
-    assert!(st.recoveries() <= 2, "復帰回数が多い: {}", st.recoveries());
+    assert_eq!(
+        st.recoveries(),
+        0,
+        "不要な直流復帰が起きた: {}",
+        st.recoveries()
+    );
+    let early_rms = rms(&out[early_start..early_end]);
+    assert!(
+        (early_rms - ref_early_rms).abs() / ref_early_rms < 0.05,
+        "early_rms={early_rms:.4} ref={ref_early_rms:.4}"
+    );
     let got_rms = rms(&out[check_start..]);
     assert!(
         (got_rms - ref_rms).abs() / ref_rms < 0.05,
