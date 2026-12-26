@@ -1,21 +1,17 @@
 import { Chip, IconButton } from "@nuage/ui";
-import { ChevronDown, Footprints, Save, Settings } from "lucide-react";
+import { Save, Settings } from "lucide-react";
 import type { AudioRtStatus, Graph, Live, ServerState, Status } from "./api";
 import { useT } from "./i18n/t";
-import { patchOf, setlistOf } from "./live";
+import { patchOf, patchPositionOf } from "./live";
 import { LockButton } from "./LockButton";
-import { CommitTextField } from "./ui/CommitTextField";
 import "./live.css";
 
 interface Props {
   state: ServerState;
   graph: Graph;
   live: Live;
-  /** 画面を固定している間は、錠と足元スイッチの開閉のほかは押せない */
+  /** 画面を固定している間は、錠のほかは押せない */
   locked: boolean;
-  /** 足元スイッチ（試用）を使える（`VERTFX_LIVE_DEMO=1` か開発者設定） */
-  footDemo: boolean;
-  demoOpen: boolean;
   status: Status | null;
   connected: boolean;
   /** 計測表示。真のときだけ計測値を出す */
@@ -24,12 +20,9 @@ interface Props {
   hasRollback?: boolean;
   onOpenSettings: () => void;
   onOpenLibrary: () => void;
-  /** 今のパッチの名前を変える */
-  onRename: (name: string) => void;
   /** 今のパッチの下書きを保存する */
   onSave: () => void;
   onLock: (locked: boolean) => void;
-  onToggleDemo: () => void;
 }
 
 export function TopBar({
@@ -37,18 +30,14 @@ export function TopBar({
   graph,
   live,
   locked,
-  footDemo,
-  demoOpen,
   status,
   connected,
   debug,
   hasRollback = false,
   onOpenSettings,
   onOpenLibrary,
-  onRename,
   onSave,
   onLock,
-  onToggleDemo,
 }: Props) {
   const t = useT();
   // 入出力の音量は、それぞれの箱のメーターで見る。ここではリミッターだけを集める
@@ -111,7 +100,7 @@ export function TopBar({
   const outRt = describeRt(status?.audio_rt);
   const inRt = describeRt(status?.audio_input_rt);
 
-  const setlist = setlistOf(live);
+  const { number: patchNumber, setlist } = patchPositionOf(live);
   const patch = patchOf(live);
 
   // 計測値はヘッダーの下の別の行に出す（値の長さでヘッダーが 2 行に折り返さないように）
@@ -131,33 +120,24 @@ export function TopBar({
           {locked ? (
             <strong className="stage-mode">{t("topBar.playingLabel")}</strong>
           ) : (
-            <span className="topbar-patch">
-              {/* パッチ名はいつも入力欄にし、その場で書き換える。一覧は右の ⌄ で開く。
-                  セットリストの中にいるときだけ、セットリストの名前と、名前の頭に何曲目かを添える。
-                  名前に日付（「2/3」など）が入っても位置と見分けられるよう、位置は分数にしない */}
-              <span className="topbar-patch-text">
-                {setlist && <span className="topbar-patch-where">{setlist.name}</span>}
-                <span className="topbar-patch-name">
-                  {setlist && <span className="patch-number">{live.position.at + 1}</span>}
-                  {patch && (
-                    <CommitTextField
-                      key={patch.id}
-                      className="topbar-patch-field"
-                      label={t("topBar.patch.nameLabel")}
-                      hideLabel
-                      value={patch.name}
-                      onCommit={onRename}
-                    />
-                  )}
-                </span>
+            <button
+              type="button"
+              className="topbar-patch nui-pressable"
+              aria-haspopup="dialog"
+              data-draft={live.draft ? "true" : undefined}
+              title={
+                live.draft
+                  ? `${t("topBar.patch.ariaLabel")}（${t("topBar.patch.draftLabel")}）`
+                  : t("topBar.patch.ariaLabel")
+              }
+              onClick={onOpenLibrary}
+            >
+              {setlist && <span className="topbar-patch-where">{setlist.name}</span>}
+              <span className="topbar-patch-name">
+                <span className="patch-number">{patchNumber}</span>
+                {patch && <span className="topbar-patch-title">{patch.name}</span>}
               </span>
-              <IconButton
-                className="topbar-library"
-                label={t("topBar.patch.ariaLabel")}
-                icon={<ChevronDown size={18} aria-hidden="true" />}
-                onClick={onOpenLibrary}
-              />
-            </span>
+            </button>
           )}
           {/* 保存はパッチに対する操作なので、パッチ名の隣に置く。押せばすぐ保存する。
               出し入れせずいつも置き、保存していない変更が無いあいだは押せなくする。
@@ -179,14 +159,6 @@ export function TopBar({
           <span className={`topbar-boost ${live.boost ? "on" : ""}`} aria-hidden={!live.boost}>
             BOOST
           </span>
-          {footDemo && (
-            <IconButton
-              label={t("topBar.demoPedalsAriaLabel")}
-              icon={<Footprints size={20} aria-hidden="true" />}
-              aria-pressed={demoOpen}
-              onClick={onToggleDemo}
-            />
-          )}
           <LockButton locked={locked} onLock={onLock} />
           {!locked && (
             <div className="topbar-settings-wrap">
