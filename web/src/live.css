@@ -360,28 +360,34 @@ button.scene-tile.is-current:focus-visible {
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
-  font-size: clamp(22px, min(17cqw, 31cqh), 96px);
+  font-size: clamp(16px, min(17cqw, 31cqh), 96px);
   font-weight: 600;
   line-height: 1.24;
   padding-bottom: 0.06em;
 }
 
 .stage-grid[data-layout="1"] .stage-tile .scene-tile-name {
-  font-size: clamp(32px, min(20cqw, 42cqh), 120px);
+  font-size: clamp(20px, min(20cqw, 35cqh), 120px);
 }
 
 .stage-grid[data-layout="many"] .stage-tile .scene-tile-name {
   -webkit-line-clamp: 2;
-  font-size: clamp(14px, min(13cqw, 25cqh), 52px);
+  font-size: clamp(12px, min(13cqw, 25cqh), 52px);
 }
 
 @media (max-width: 559px) {
   .stage-tile .scene-tile-name {
     -webkit-line-clamp: 4;
+    font-size: clamp(16px, min(17cqw, 17.5cqh), 96px);
+  }
+
+  .stage-grid[data-layout="1"] .stage-tile .scene-tile-name {
+    font-size: clamp(20px, min(20cqw, 17.5cqh), 120px);
   }
 
   .stage-grid[data-layout="many"] .stage-tile .scene-tile-name {
     -webkit-line-clamp: 3;
+    font-size: clamp(12px, min(13cqw, 22cqh), 52px);
   }
 }
 

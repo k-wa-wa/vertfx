@@ -275,7 +275,7 @@ export const CopyPatch: Story = {
       name: "歪み（直列） のコピー",
       from: "p1",
     });
-    await expect(await body.findByText("歪み（直列） のコピー")).toBeVisible();
+    await waitFor(() => expect(body.getByText("歪み（直列） のコピー")).toBeVisible());
     await expect(args.onOp).not.toHaveBeenCalledWith(expect.objectContaining({ op: "goto_patch" }));
   },
 };
