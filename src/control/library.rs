@@ -108,6 +108,7 @@ pub enum Action {
     },
     Boost,
     Tap,
+    Tuner,
 }
 
 impl Action {
@@ -138,6 +139,8 @@ pub enum FootAction {
     },
     Boost,
     Tap,
+    /// 全画面チューナー
+    Tuner,
     /// ルーパーモードに入る
     Looper,
     /// 新しいトラックに録音
@@ -193,6 +196,7 @@ impl FootAction {
             },
             Self::Boost => Action::Boost,
             Self::Tap => Action::Tap,
+            Self::Tuner => Action::Tuner,
             _ => return None,
         })
     }
@@ -210,6 +214,7 @@ impl From<Action> for FootAction {
             Action::Node { node, param } => Self::Node { node, param },
             Action::Boost => Self::Boost,
             Action::Tap => Self::Tap,
+            Action::Tuner => Self::Tuner,
         }
     }
 }
@@ -574,7 +579,7 @@ pub fn default_switches() -> Vec<Switch> {
         (Action::PrevScene, Action::PrevPatch, None),
         (Action::NextScene, Action::NextPatch, None),
         (Action::None, Action::None, Some(FootAction::Looper)),
-        (Action::None, Action::None, None),
+        (Action::None, Action::Tuner, None),
     ];
     actions
         .into_iter()

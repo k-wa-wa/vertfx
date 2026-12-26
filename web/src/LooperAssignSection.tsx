@@ -29,7 +29,7 @@ function ActionOptions({ actions }: { actions: { action: SwitchAction; label: st
 }
 
 /** 編集中にすぐ 1 へ戻さないよう、確定時（blur / Enter）だけ保存を送るトラック番号欄 */
-function TrackNumberInput({
+export function TrackNumberInput({
   value,
   label,
   ariaLabel,

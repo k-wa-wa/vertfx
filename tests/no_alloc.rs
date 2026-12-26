@@ -404,6 +404,9 @@ fn switching_scenes_and_patches_does_not_allocate() {
         if i % 5 == 0 {
             g.run_action(&FootAction::Boost, None, now).unwrap();
         }
+        if i == 30 || i == 60 {
+            g.run_action(&FootAction::Tuner, None, now).unwrap();
+        }
         for _ in 0..4 {
             COUNTING.with(|c| c.set(true));
             engine.render(480, None);

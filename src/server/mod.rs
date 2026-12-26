@@ -7,6 +7,7 @@
 pub mod commands;
 mod foot;
 pub mod protocol;
+mod tuner;
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
@@ -96,6 +97,10 @@ pub async fn serve(
     std::thread::Builder::new()
         .name("foot".into())
         .spawn(move || foot::run(&foot_app, &foot_rx))?;
+    let tuner_app = Arc::downgrade(&app);
+    std::thread::Builder::new()
+        .name("tuner".into())
+        .spawn(move || tuner::run(&tuner_app))?;
     midi::spawn(app.midi.clone(), app.foot_tx.clone())?;
     tokio::spawn(status_loop(app.clone()));
     tokio::spawn(device_watch_loop(app.clone(), fail_rx, poll));

@@ -120,6 +120,7 @@ export type SwitchAction =
   | { do: "node"; node: string; param?: string }
   | { do: "boost" }
   | { do: "tap" }
+  | { do: "tuner" }
   | { do: "looper" }
   | { do: "looper_rec" }
   | { do: "looper_overdub" }
@@ -198,6 +199,8 @@ export interface Live {
   boost: boolean;
   /** ルーパーモードに入っているか */
   looper_mode: boolean;
+  /** チューナーを全画面で表示して出力をミュートしている */
+  tuner: boolean;
   /** 足すスイッチが踏まれるのを待っている */
   learning: boolean;
   midi: { unavailable_reason: string | null; devices: MidiDevice[] };
@@ -236,7 +239,8 @@ export type LiveOp =
   | { op: "switch_remove"; id: string }
   | { op: "learn"; on: boolean }
   | { op: "sample_add" }
-  | { op: "sample_remove" };
+  | { op: "sample_remove" }
+  | { op: "tuner"; open: boolean };
 
 export interface ServerState {
   t: "state";
@@ -291,6 +295,16 @@ export interface NodeMeter {
   position?: number;
   looper?: LooperMeter;
 }
+
+export type TunerReading =
+  | { detected: false }
+  | {
+      detected: true;
+      freq: number;
+      note: string;
+      octave: number;
+      cents: number;
+    };
 
 export type AudioRtState = "pending" | "active" | "failed" | "unsupported";
 export type AudioRtThread = "none" | "clock" | "device" | "fake" | "input";
@@ -368,6 +382,7 @@ export interface Handlers {
   onMidiIn: (trigger: Trigger, value: number) => void;
   onNodeParam: (id: string, param: string, v: number) => void;
   onStatus: (s: Status) => void;
+  onTuner?: (r: TunerReading) => void;
   onSystem?: (s: SystemState) => void;
   onAudio: (buf: ArrayBuffer) => void;
   onError: (message: string) => void;
@@ -701,6 +716,9 @@ export class Connection {
           break;
         case "status":
           this.h.onStatus(msg as Status);
+          break;
+        case "tuner":
+          this.h.onTuner?.(msg as TunerReading);
           break;
         case "system":
           this.h.onSystem?.(normalizeSystemState(msg.system as SystemState));

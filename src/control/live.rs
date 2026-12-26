@@ -158,6 +158,10 @@ pub enum LiveOp {
     SampleAdd,
     /// 見本のパッチとセットリストを消す。今のパッチが見本なら、自分のパッチへ移る
     SampleRemove,
+    /// チューナーを開閉する（保存しない）
+    Tuner {
+        open: bool,
+    },
 }
 
 /// 短押しで行ったことの取り消し方。fresh は、その操作で下書きが始まったこと（取り消すと下書きも消す）
@@ -187,6 +191,8 @@ pub enum Undo {
     LooperShort {
         token: u64,
     },
+    /// 変更前のチューナー開閉状態
+    Tuner(bool),
 }
 
 /// 別のパッチへ移るときに捨てた下書き（作業中の姿と保存した姿）
@@ -294,6 +300,10 @@ impl GraphStore {
             }
             LiveOp::LooperAction { action } => {
                 let _ = self.run_action_inner(&action, None, Instant::now(), false)?;
+                return Ok(());
+            }
+            LiveOp::Tuner { open } => {
+                self.set_tuner(open);
                 return Ok(());
             }
             op => {
@@ -793,6 +803,11 @@ impl GraphStore {
                 done = Some(Undo::Boost(old));
             }
             FootAction::Tap => done = Some(self.tap(at)),
+            FootAction::Tuner => {
+                let was_open = self.tuner_open();
+                self.set_tuner(!was_open);
+                done = Some(Undo::Tuner(was_open));
+            }
             FootAction::Looper => {
                 let mut g = self.inner();
                 if !g.patch().has_looper() {
@@ -835,6 +850,10 @@ impl GraphStore {
             Undo::Nav(..) => false,
             Undo::Boost(v) => {
                 self.boost.store(v);
+                false
+            }
+            Undo::Tuner(open) => {
+                self.set_tuner(open);
                 false
             }
             Undo::Power {
@@ -1004,7 +1023,6 @@ impl GraphStore {
                 return Learned::Known(format!("{trigger} はスイッチ {} に登録済みです", i + 1));
             }
             let id = g.lib.new_id("w");
-            // 既存のスイッチがまだ持っていない初期値スロット（0..4）を優先して埋める
             let idx = (0..4)
                 .find(|&slot| {
                     let want_short = default_looper_action_for_index(slot, Press::Short);
@@ -1084,6 +1102,7 @@ impl GraphStore {
             "draft": g.saved.is_some(),
             "boost": self.boost.load() > 1.0,
             "looper_mode": g.looper_mode,
+            "tuner": self.tuner_open(),
             "learning": g.learn_until.is_some(),
             "samples": g.lib.has_samples(),
         })
@@ -1309,6 +1328,18 @@ fn edit(g: &mut Inner, op: LiveOp) -> Result<()> {
         },
         LiveOp::SwitchRemove { id } => {
             find(&mut g.lib.switches, |w| w.id == id, "スイッチ")?;
+            // 削除前に、旧保存ファイル等で `looper` 欄が未設定のスイッチへ今の並び順の初期値を確定しておく
+            for (i, w) in g.lib.switches.iter_mut().enumerate() {
+                if w.looper.is_none() {
+                    w.looper = Some(default_looper_assign(i));
+                } else if let Some(l) = w.looper.as_mut() {
+                    for p in [Press::Short, Press::Double, Press::Long] {
+                        if l.get(p).is_none() {
+                            *l.slot(p) = Some(default_looper_action_for_index(i, p));
+                        }
+                    }
+                }
+            }
             g.lib.switches.retain(|w| w.id != id);
             for p in g.lib.patches.iter_mut().chain(g.saved.as_mut()) {
                 p.assigns.remove(&id);

@@ -27,7 +27,8 @@ use crate::nodes::{Missing, NodeDsp, Resources};
 use crate::realtime::MAX_BUFFER_SIZE;
 use crate::realtime::looper::{LooperConfig, LooperHandle, new_looper};
 use crate::realtime::rig::{
-    BROWSER_RING, Capture, Cmd, Link, MAX_NODES, NodeShared, PORT_DEFAULT, Rig, SLOTS, Slot, Topo,
+    BROWSER_RING, Capture, Cmd, Link, MAX_NODES, NodeShared, PORT_DEFAULT, Rig, SLOTS, Slot,
+    TUNER_RING, Topo, TunerSample, TunerSink,
 };
 use crate::sync::AtomicF32;
 
@@ -135,6 +136,10 @@ pub struct GraphStore {
     pub(super) taps: Mutex<Vec<Tap>>,
     /// 出力に掛ける音量ブースト（倍率）
     pub(super) boost: Arc<AtomicF32>,
+    /// チューナーの開閉状態（保存しない）
+    pub(super) tuner: Arc<AtomicBool>,
+    /// チューナーへ渡す入力音の受け口（音声スレッドはこのロックに触れない）
+    tuner_rx: Mutex<Option<rtrb::Consumer<TunerSample>>>,
     path: Option<PathBuf>,
     saving: Mutex<()>,
     dirty: AtomicBool,
@@ -253,6 +258,8 @@ impl GraphStore {
             samples,
             taps: Mutex::new(Vec::new()),
             boost: Arc::new(AtomicF32::new(1.0)),
+            tuner: Arc::new(AtomicBool::new(false)),
+            tuner_rx: Mutex::new(None),
             path: lib_path,
             saving: Mutex::new(()),
             dirty: AtomicBool::new(false),
@@ -267,6 +274,37 @@ impl GraphStore {
 
     pub fn samples(&self) -> &Arc<Vec<Arc<Sample>>> {
         &self.samples
+    }
+
+    /// チューナーが開いているか
+    pub fn tuner_open(&self) -> bool {
+        self.tuner.load(Ordering::Relaxed)
+    }
+
+    /// チューナーを開閉する（保存しない）
+    pub fn set_tuner(&self, open: bool) {
+        self.tuner.store(open, Ordering::Relaxed);
+    }
+
+    /// チューナー用の入力音をリングバッファから取り出し、`dst` の末尾へ追記する
+    pub fn take_tuner_samples(&self, dst: &mut Vec<TunerSample>) -> usize {
+        let mut rx = self.tuner_rx.lock().unwrap();
+        let Some(ring) = rx.as_mut() else {
+            return 0;
+        };
+        let avail = ring.slots();
+        if avail == 0 {
+            return 0;
+        }
+        let Ok(chunk) = ring.read_chunk(avail) else {
+            return 0;
+        };
+        let (a, b) = chunk.as_slices();
+        dst.extend_from_slice(a);
+        dst.extend_from_slice(b);
+        let n = a.len() + b.len();
+        chunk.commit_all();
+        n
     }
 
     /// ブラウザ出力の受け口（配る係が、ロックしたまま読む）
@@ -292,16 +330,22 @@ impl GraphStore {
         let topo = g.topo();
         g.looper = looper;
         g.sync_looper_connected(&topo);
+        let (tuner_tx, tuner_rx) = rtrb::RingBuffer::new(TUNER_RING);
         let (rig, link) = Rig::new(
             slots,
             Box::new(topo),
             self.samples.clone(),
             capture,
             self.boost.clone(),
+            TunerSink {
+                open: self.tuner.clone(),
+                tx: tuner_tx,
+            },
             self.max_block,
         );
         g.link = Some(link);
         *self.taps.lock().unwrap() = taps;
+        *self.tuner_rx.lock().unwrap() = Some(tuner_rx);
         rig
     }
 

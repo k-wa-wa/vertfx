@@ -8,8 +8,8 @@ use serde_json::json;
 
 use super::protocol::live_json;
 use super::{App, publish};
-use crate::control::foot::{Msg, Out, Switchboard};
-use crate::control::library::{FootAction, Press};
+use crate::control::foot::{Msg, Out, Registered, Switchboard};
+use crate::control::library::{FootAction, Press, TriggerKind};
 use crate::control::live::{Learned, Undo};
 use crate::midi::Input;
 
@@ -59,7 +59,19 @@ fn message(app: &App, board: &mut Switchboard<Pending>, source: u64, msg: Msg, a
     } else {
         Learned::Idle
     };
-    let out = board.message(source, msg, at, graph.registered(msg.trigger));
+    let tuner_open = graph.tuner_open();
+    let prev = board.last_value(source, msg.trigger);
+    let registered = graph.registered(msg.trigger);
+    let unregistered_cc = tuner_open && registered.is_none() && msg.trigger.kind == TriggerKind::Cc;
+    // チューナー中は未登録のスイッチ（PC・ノート、および 0→127 の明確な CC 踏み）でも閉じる
+    let reg = registered.or_else(|| {
+        (tuner_open && !unregistered_cc).then(|| Registered {
+            id: String::new(),
+            releases: false,
+            has_double: false,
+        })
+    });
+    let out = board.message(source, msg, at, reg);
     match learned {
         Learned::Idle => {}
         Learned::Added => return send_live(app),
@@ -70,9 +82,31 @@ fn message(app: &App, board: &mut Switchboard<Pending>, source: u64, msg: Msg, a
             return send_live(app);
         }
     }
+    if tuner_open {
+        let mut pressed = unregistered_cc && prev == 0 && msg.value == 127;
+        for o in out {
+            match o {
+                Out::Short { .. } | Out::Double { .. } => pressed = true,
+                Out::Releases { switch, on } if !switch.is_empty() => {
+                    graph.set_releases(&switch, on);
+                    send_live(app);
+                }
+                Out::Releases { .. } => {}
+                Out::Long { .. } => unreachable!("due だけが返す"),
+            }
+        }
+        if pressed {
+            // 閉じた踏みでは本来の動作も長押しも起こさない
+            board.cancel(source, msg.trigger);
+            graph.set_tuner(false);
+            send_live(app);
+        }
+        return;
+    }
     for o in out {
         match o {
             Out::Short { switch } => {
+                let was_open = graph.tuner_open();
                 // 踏み始めた時点のモードとパッチで 3 つとも解決しておく
                 let short = graph.resolve(&switch, Press::Short);
                 let double = graph.resolve(&switch, Press::Double);
@@ -83,13 +117,21 @@ fn message(app: &App, board: &mut Switchboard<Pending>, source: u64, msg: Msg, a
                 } else {
                     act_short(app, &short, at)
                 };
+                if !was_open && graph.tuner_open() {
+                    // 短押しで開いた本人の長押し待ちは残し、他スイッチだけ取り消す
+                    board.cancel_except(source, msg.trigger);
+                }
                 board.set_undo(source, msg.trigger, Some(Pending { undo, double, long }));
             }
             Out::Double { undo, .. } => {
                 if let Some(p) = undo
                     && p.double != FootAction::None
                 {
+                    let was_open = graph.tuner_open();
                     act(app, &p.double, p.undo, at);
+                    if !was_open && graph.tuner_open() {
+                        board.cancel_all();
+                    }
                 }
             }
             Out::Releases { switch, on } => {
@@ -102,15 +144,25 @@ fn message(app: &App, board: &mut Switchboard<Pending>, source: u64, msg: Msg, a
 }
 
 fn long_presses(app: &App, board: &mut Switchboard<Pending>, now: Instant) {
+    let graph = &app.shared.graph;
     for o in board.due(now) {
         let Out::Long { undo, .. } = o else {
             continue;
         };
+        let Some(p) = undo else {
+            continue;
+        };
+        let from_tuner_short = matches!(p.undo, Some(Undo::Tuner(_)));
+        if graph.tuner_open() && !from_tuner_short {
+            continue;
+        }
         // 長押しに何も無ければ、短押しのままにする
-        if let Some(p) = undo
-            && p.long != FootAction::None
-        {
+        if p.long != FootAction::None {
+            let was_open = graph.tuner_open();
             act(app, &p.long, p.undo, now);
+            if !was_open && graph.tuner_open() {
+                board.cancel_all();
+            }
         }
     }
 }
@@ -315,7 +367,6 @@ mod tests {
     #[test]
     fn double_tap_reverts_the_short_press_and_applies_the_double_action() {
         let app = app();
-        // ボタン 2 の 2 回踏みに「ブースト」を割り当てる（短押しは「次のシーン」）
         op(
             &app,
             json!({"op": "switch_assign", "id": "w2", "press": "double", "action": {"do": "boost"}}),
@@ -328,7 +379,6 @@ mod tests {
                 .unwrap();
             tx.send(cc(21, 0, t0 + Duration::from_millis(280))).unwrap();
         });
-        // 短押しのシーン移動が取り消され、ブーストが有効になる
         assert_eq!(place(&app), (json!(0), json!("s21")));
         assert_eq!(app.shared.graph.live_view()["boost"], json!(true));
     }
@@ -344,7 +394,6 @@ mod tests {
                 .unwrap();
             tx.send(cc(21, 0, t0 + Duration::from_millis(280))).unwrap();
         });
-        // s21 -> s22 -> s23 と 2 回進む
         assert_eq!(place(&app), (json!(0), json!("s23")));
     }
 
@@ -352,7 +401,6 @@ mod tests {
     fn long_and_double_resolve_in_the_mode_where_press_started() {
         let app = app();
         app.shared.graph.add_node("looper", 0.0, 0.0).unwrap();
-        // 通常時: 短押し = ルーパーに入る、2 回踏み = ブースト、長押し = ブースト
         op(
             &app,
             json!({"op": "switch_assign", "id": "w4", "press": "short", "action": {"do": "looper"}}),
@@ -366,7 +414,6 @@ mod tests {
             json!({"op": "switch_assign", "id": "w4", "press": "long", "action": {"do": "boost"}}),
         );
 
-        // 1. 2 回踏み: 短押しでモードに入っても、踏み始めの通常時 2 回踏み（ブースト）が効き、モードは戻る
         let t0 = Instant::now().checked_sub(Duration::from_secs(5)).unwrap();
         play(&app, |tx| {
             tx.send(cc(23, 127, t0)).unwrap();
@@ -378,7 +425,6 @@ mod tests {
         assert_eq!(app.shared.graph.live_view()["boost"], json!(true));
         assert_eq!(app.shared.graph.live_view()["looper_mode"], json!(false));
 
-        // 2. 長押し: 短押しでモードに入っても、踏み始めの通常時長押し（ブースト反転）が効き、モードは戻る
         play(&app, |tx| {
             tx.send(cc(23, 127, t0 + Duration::from_secs(2))).unwrap();
             tx.send(cc(23, 0, t0 + Duration::from_secs(3))).unwrap();
@@ -402,5 +448,110 @@ mod tests {
         assert_eq!(added["looper"]["short"], json!({"do": "looper_rec"}));
         assert_eq!(added["looper"]["double"], json!({"do": "looper_overdub"}));
         assert_eq!(added["looper"]["long"], json!({"do": "looper_undo"}));
+    }
+
+    fn pc(number: u8, at: Instant) -> Input {
+        Input::Message {
+            source: 1,
+            msg: Msg {
+                trigger: Trigger {
+                    kind: TriggerKind::Pc,
+                    number,
+                },
+                value: 127,
+            },
+            at,
+        }
+    }
+
+    #[test]
+    fn holding_switch_four_opens_tuner_and_release_keeps_it_open() {
+        let app = app();
+        play(&app, |tx| {
+            tx.send(cc(23, 127, Instant::now())).unwrap();
+            std::thread::sleep(Duration::from_millis(700));
+            // チューナーを開いたスイッチを離しても閉じない
+            tx.send(cc(23, 0, Instant::now())).unwrap();
+        });
+        assert!(app.shared.graph.tuner_open());
+        assert_eq!(app.shared.graph.live_view()["tuner"], json!(true));
+    }
+
+    #[test]
+    fn pressing_any_switch_closes_tuner_without_running_short_or_long_action() {
+        let app = app();
+        op(&app, json!({"op": "tuner", "open": true}));
+        assert!(app.shared.graph.tuner_open());
+
+        play(&app, |tx| {
+            tx.send(cc(21, 127, Instant::now())).unwrap();
+            // そのまま 0.5 秒以上踏み続けても、長押しのパッチ切り替えが起きない
+            std::thread::sleep(Duration::from_millis(700));
+            tx.send(cc(21, 0, Instant::now())).unwrap();
+        });
+        assert!(!app.shared.graph.tuner_open());
+        assert_eq!(place(&app), (json!(0), json!("s21")));
+
+        // 未登録の PC スイッチでも閉じる
+        op(&app, json!({"op": "tuner", "open": true}));
+        play(&app, |tx| {
+            tx.send(pc(5, Instant::now())).unwrap();
+        });
+        assert!(!app.shared.graph.tuner_open());
+        assert_eq!(place(&app), (json!(0), json!("s21")));
+
+        // 未登録の CC の連続変化（エクスプレッションペダル等）では閉じない
+        op(&app, json!({"op": "tuner", "open": true}));
+        play(&app, |tx| {
+            let t0 = Instant::now();
+            for (i, v) in [10u8, 40, 80, 127].into_iter().enumerate() {
+                tx.send(cc(11, v, t0 + Duration::from_millis(i as u64 * 20)))
+                    .unwrap();
+            }
+        });
+        assert!(app.shared.graph.tuner_open());
+
+        // 未登録の CC スイッチ（0→127 の跳び）では閉じる
+        play(&app, |tx| {
+            tx.send(cc(99, 127, Instant::now())).unwrap();
+        });
+        assert!(!app.shared.graph.tuner_open());
+        assert_eq!(place(&app), (json!(0), json!("s21")));
+    }
+
+    #[test]
+    fn short_press_tuner_still_cancels_into_its_own_long_press() {
+        let app = app();
+        op(
+            &app,
+            json!({"op": "switch_assign", "id": "w2", "press": "short", "action": {"do": "tuner"}}),
+        );
+        play(&app, |tx| {
+            tx.send(cc(21, 127, Instant::now())).unwrap();
+            std::thread::sleep(Duration::from_millis(700));
+            tx.send(cc(21, 0, Instant::now())).unwrap();
+        });
+        // 長押し（次のパッチ）が成立し、短押しで開いたチューナーは取り消される
+        assert!(!app.shared.graph.tuner_open());
+        assert_eq!(place(&app), (json!(1), json!("s25")));
+    }
+
+    #[test]
+    fn opening_tuner_cancels_other_held_switches() {
+        let app = app();
+        let t0 = Instant::now();
+        play(&app, |tx| {
+            // スイッチ 4 を先に踏み、途中でスイッチ 2 も踏み始める
+            tx.send(cc(23, 127, t0)).unwrap();
+            tx.send(cc(21, 127, t0 + Duration::from_millis(150)))
+                .unwrap();
+            // スイッチ 4 の長押し（0.5s）でチューナーが開き、スイッチ 2 の長押しは取り消される
+            std::thread::sleep(Duration::from_millis(800));
+            tx.send(cc(23, 0, Instant::now())).unwrap();
+            tx.send(cc(21, 0, Instant::now())).unwrap();
+        });
+        assert!(app.shared.graph.tuner_open());
+        // スイッチ 2 の短押しは既に起きたが、長押し（次のパッチ）は暴発しない
+        assert_eq!(place(&app), (json!(0), json!("s22")));
     }
 }

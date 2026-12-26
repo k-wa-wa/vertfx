@@ -207,6 +207,23 @@ impl<U: Clone> Switchboard<U> {
         self.taps.retain(|t| t.key != key);
     }
 
+    /// 踏まれているスイッチをすべて、長押し・2 回踏みにしない
+    pub fn cancel_all(&mut self) {
+        self.held.clear();
+        self.taps.clear();
+    }
+
+    /// 指定したスイッチ以外で踏まれているスイッチを、長押し・2 回踏みにしない
+    pub fn cancel_except(&mut self, source: u64, trigger: Trigger) {
+        self.held.retain(|h| h.key == (source, trigger));
+        self.taps.retain(|t| t.key == (source, trigger));
+    }
+
+    /// 指定したトリガーの直前の値（未受信なら 0）
+    pub fn last_value(&self, source: u64, trigger: Trigger) -> u8 {
+        self.last.get(&(source, trigger)).copied().unwrap_or(0)
+    }
+
     /// now までに長押しになったもの
     pub fn due(&mut self, now: Instant) -> Vec<Out<U>> {
         let out: Vec<Out<U>> = self

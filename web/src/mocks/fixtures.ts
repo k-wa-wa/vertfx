@@ -213,7 +213,7 @@ export const MOCK_LIVE: Live = {
       trigger: { kind: "cc", number: 23 },
       short: { do: "tap" },
       double: { do: "none" },
-      long: { do: "none" },
+      long: { do: "tuner" },
       looper: {
         short: { do: "looper_play_stop" },
         double: { do: "none" },
@@ -226,6 +226,7 @@ export const MOCK_LIVE: Live = {
   draft: false,
   boost: false,
   looper_mode: false,
+  tuner: false,
   learning: false,
   midi: {
     unavailable_reason: null,

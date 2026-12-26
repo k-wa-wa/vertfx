@@ -117,6 +117,7 @@ export type MessageArgs = {
 	'live.action.prevPatchLabel': {}
 	'live.action.prevSceneLabel': {}
 	'live.action.tapLabel': {}
+	'live.action.tunerLabel': {}
 	'live.color.blueLabel': {}
 	'live.color.grayLabel': {}
 	'live.color.greenLabel': {}
@@ -324,6 +325,12 @@ export type MessageArgs = {
 	'topBar.playingLabel': {}
 	'topBar.saveLabel': {}
 	'topBar.settings.rollbackDotAriaLabel': {}
+	'tuner.ariaLabel': {}
+	'tuner.closeHintText': {}
+	'tuner.freqText': { freq: string }
+	'tuner.inTuneText': {}
+	'tuner.referenceText': {}
+	'tuner.waitingText': {}
 	'update.checkError.summaryText': {}
 	'update.currentVersion.title': {}
 	'update.currentVersion.withNameText': { commit: string; name: string }

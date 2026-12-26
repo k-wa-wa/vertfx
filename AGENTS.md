@@ -29,6 +29,7 @@ vertfx で作業するエージェント向けのルールである。
 | Dumbloid の速さ | `cargo test --release -p vertfx-dsp --lib bench_dumbloid -- --ignored --nocapture` |
 | Big Muff と SPICE の突き合わせ（表を出す） | `cargo test --release -p vertfx-dsp --test spice_bigmuff -- --nocapture` |
 | Big Muff の速さ | `cargo test --release -p vertfx-dsp --lib bench_bigmuff -- --ignored --nocapture` |
+| ルーパーの速さ（多トラック） | `cargo test --release --lib bench_looper -- --ignored --nocapture` |
 | LTspice の回路図から接続を読み起こす | `python3 scripts/asc_netlist.py <回路図.asc>` |
 | 全体のビルド | `./scripts/build.sh` |
 | Web UI だけビルド | `npm --prefix web run build` |

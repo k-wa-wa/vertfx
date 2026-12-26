@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Catalog, FootSwitch, Live, LiveOp, PatchInfo, Press, SwitchAction, Trigger } from "./api";
 import { t as staticT, useT, type NoArgMessageId, type TFunction } from "./i18n/t";
 import { actionLabel, COMMON_ACTIONS, gearName, LOOPER_ACTION_GROUPS, PRESSES, triggerLabel } from "./live";
+import { TrackNumberInput } from "./LooperAssignSection";
 import { LOOPS } from "./SwitcherNode";
 import "./live.css";
 import "./looper.css";
@@ -300,27 +301,20 @@ function SwitchEditor({
           )}
         </SelectField>
         {isTrackAction && (
-          <label className="looper-track-number-row">
-            <span>{t("looper.assign.trackNumberLabel")}</span>
-            <input
-              type="number"
-              min={1}
-              step={1}
-              className="looper-track-number-input"
-              aria-label={t("looper.assign.trackNumberAriaLabel")}
-              value={value.track}
-              onChange={(e) => {
-                const n = Math.max(1, Math.floor(Number(e.target.value) || 1));
-                onOp({
-                  op: "switch_assign",
-                  id: sw.id,
-                  press,
-                  patch: patch?.id,
-                  action: { do: value.do, track: n },
-                });
-              }}
-            />
-          </label>
+          <TrackNumberInput
+            value={value.track}
+            label={t("looper.assign.trackNumberLabel")}
+            ariaLabel={t("looper.assign.trackNumberAriaLabel")}
+            onCommit={(n) =>
+              onOp({
+                op: "switch_assign",
+                id: sw.id,
+                press,
+                patch: patch?.id,
+                action: { do: value.do, track: n },
+              })
+            }
+          />
         )}
       </div>
     );
