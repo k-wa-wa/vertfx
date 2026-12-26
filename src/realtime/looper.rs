@@ -1309,9 +1309,9 @@ impl LooperEngine {
         self.schedule_fade_free_at(slot, gain, self.play_pos, self.loop_len, self.play_gain);
     }
 
-    /// オーバーダブレイヤーの消去フェード予約（取り消し済みなら無音なので即解放する）
-    fn schedule_layer_fade_free(&mut self, target_slot: u16, layer_slot: u16, undone: bool) {
-        if undone || !self.tracks[target_slot as usize].in_use || self.layer_gain <= 0.0 {
+    /// オーバーダブレイヤーの消去フェード予約（実際の layer_gain > 0 ならフェードし、無音なら即解放する）
+    fn schedule_layer_fade_free(&mut self, target_slot: u16, layer_slot: u16) {
+        if !self.tracks[target_slot as usize].in_use || self.layer_gain <= 0.0 {
             self.free_track_slot(layer_slot);
             return;
         }
@@ -1514,7 +1514,7 @@ impl LooperEngine {
                 undone,
             } => {
                 if undone || !self.tracks[target_slot as usize].in_use {
-                    self.schedule_layer_fade_free(target_slot, layer_slot, undone);
+                    self.schedule_layer_fade_free(target_slot, layer_slot);
                 } else {
                     self.enqueue_merge(target_slot, target_id, layer_slot);
                 }
@@ -3120,11 +3120,10 @@ impl LooperEngine {
                 && let UndoSlot::Overdub {
                     target_slot,
                     layer_slot,
-                    undone,
                     ..
                 } = u
             {
-                self.schedule_layer_fade_free(target_slot, layer_slot, undone);
+                self.schedule_layer_fade_free(target_slot, layer_slot);
             }
             Some(u)
         } else {
@@ -3202,10 +3201,9 @@ impl LooperEngine {
                 UndoSlot::Overdub {
                     target_slot,
                     layer_slot,
-                    undone,
                     ..
                 } => {
-                    self.schedule_layer_fade_free(target_slot, layer_slot, undone);
+                    self.schedule_layer_fade_free(target_slot, layer_slot);
                 }
                 _ => {}
             }
@@ -5122,6 +5120,58 @@ mod tests {
                 step < 0.02,
                 "offset={offset}: 2 本目の Undo 置換（Undo→Undo）で段差が出た step={step}"
             );
+        }
+    }
+
+    #[test]
+    fn undone_overdub_short_undo_replaced_by_clear_or_rec_fades_without_step() {
+        let omega = std::f64::consts::TAU * 97.3 / 48_000.0;
+        let sine = |start: usize, len: usize| -> Vec<f64> {
+            (start..start + len)
+                .map(|i| 0.3 * (omega * i as f64).sin())
+                .collect()
+        };
+        for follow in [
+            LooperAction::ClearAll,
+            LooperAction::ClearTrack,
+            LooperAction::Rec,
+            LooperAction::Overdub,
+            LooperAction::TrackRec(1),
+            LooperAction::TrackRec(2),
+            LooperAction::PlayStop,
+            LooperAction::Undo,
+        ] {
+            for offset in (0..6).map(|k| k * 80) {
+                let (mut eng, mut h) = new_looper(test_cfg(16));
+                send_act(&mut h, LooperAction::Rec);
+                run(&mut eng, &vec![0.0; 48_000]);
+                send_act(&mut h, LooperAction::Rec);
+                run(&mut eng, &vec![0.0; 500]);
+                // 1 周と 3000 サンプル重ね録りしてから取り消す
+                send_act(&mut h, LooperAction::Overdub);
+                run(&mut eng, &sine(0, 51_000));
+                send_act(&mut h, LooperAction::Overdub);
+                run(&mut eng, &vec![0.0; 500 + offset]);
+                send_act(&mut h, LooperAction::Undo);
+                run(&mut eng, &vec![0.0; 500]);
+
+                // 短押しでやり直し（0.5 秒再生）→ 別のルーパー操作で置き換えても切れない
+                h.send(LooperCmd::BeginShort {
+                    token: 1,
+                    action: LooperAction::Undo,
+                });
+                let mut out = run(&mut eng, &vec![0.0; 24_000]);
+                h.send(LooperCmd::ReplaceShort {
+                    token: 1,
+                    action: follow,
+                });
+                out.extend(run(&mut eng, &vec![0.0; 2_000]));
+                let step = max_step(&out);
+                assert!(
+                    step < 0.02,
+                    "follow={follow:?} offset={offset}: 取り消し済み重ね録りの Undo 置換で段差が出た step={step}"
+                );
+            }
         }
     }
 }
