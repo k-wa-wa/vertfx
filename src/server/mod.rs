@@ -789,6 +789,7 @@ async fn status_loop(app: Arc<App>) {
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut last_amp_failures = 0u64;
     let mut last_underruns = 0u64;
+    let mut last_stalled = false;
     let mut last_rt_gen = 0u64;
     let mut last_input_rt_gen = 0u64;
     let mut tick_count = 0u64;
@@ -811,10 +812,15 @@ async fn status_loop(app: Arc<App>) {
             last_input_rt_gen = input_rt_gen;
             log_audio_rt_change(&sh.audio_input_rt.snapshot(audio_cpus));
         }
+        let m = &sh.meters;
+        let stalled = m.helper_stalled.load(Ordering::Relaxed);
+        if stalled && !last_stalled {
+            tracing::error!("補助スレッドの応答がないため音声処理を停止した");
+        }
+        last_stalled = stalled;
         if app.events_tx.receiver_count() == 0 {
             continue;
         }
-        let m = &sh.meters;
         // 前回の配信からの増分（エンジンが作り直されて累計が減ったときは今の値）
         let fails = m.amp_failures.load(Ordering::Relaxed);
         let amp_failures = fails.checked_sub(last_amp_failures).unwrap_or(fails);
@@ -829,6 +835,14 @@ async fn status_loop(app: Arc<App>) {
         let msg = json!({
             "t": "status",
             "dsp_load": m.dsp_load.take(0.0),
+            "pipeline": sh.rt_config.helper_cpu.as_ref().map(|cpu|json!({
+                "cpu":cpu,
+                "main_load":m.main_load.take(0.0),
+                "helper_load":m.helper_load.take(0.0),
+                "wait_misses":m.wait_misses.swap(0,Ordering::Relaxed),
+                "error":sh.helper_error.lock().unwrap().clone(),
+                "stalled":stalled,
+            })),
             "amp_failures": amp_failures,
             "input_underruns": input_underruns,
             "node_loads": node_loads,

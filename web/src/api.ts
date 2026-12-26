@@ -271,6 +271,15 @@ export interface AudioRtStatus {
 export interface Status {
   t: "status";
   dsp_load: number;
+  /** 補助コアの指定があるときの処理時間と起動結果 */
+  pipeline?: {
+    cpu: string;
+    main_load: number;
+    helper_load: number;
+    wait_misses: number;
+    error: string | null;
+    stalled: boolean;
+  } | null;
   /** 前回の配信からの、アンプの回路の解が収束しなかった回数 */
   amp_failures: number;
   /** インターフェースの入力が足りなかったサンプル数（直近 100ms） */

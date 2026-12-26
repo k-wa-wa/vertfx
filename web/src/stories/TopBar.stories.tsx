@@ -57,6 +57,44 @@ export const DebugWarn: Story = {
   },
 };
 
+const pipeline = {
+  cpu: "3",
+  main_load: 0.45,
+  helper_load: 0.51,
+  wait_misses: 0,
+  error: null,
+  stalled: false,
+};
+
+export const DualCore: Story = {
+  name: "計測バーあり（2 コア）",
+  args: { debug: true, status: { ...STATUS_NORMAL, dsp_load: 0.53, pipeline } },
+};
+
+export const HelperLate: Story = {
+  name: "計測バーあり（補助待ちで超過）",
+  args: {
+    debug: true,
+    status: { ...STATUS_WARN, dsp_load: 1.05, pipeline: { ...pipeline, helper_load: 1.03, wait_misses: 2 } },
+  },
+};
+
+export const HelperFailed: Story = {
+  name: "計測バーあり（補助の起動失敗）",
+  args: {
+    debug: true,
+    status: {
+      ...STATUS_NORMAL,
+      pipeline: { ...pipeline, helper_load: 0, error: "補助コア 3 に固定できません。" },
+    },
+  },
+};
+
+export const HelperStopped: Story = {
+  name: "計測バーあり（補助の応答停止）",
+  args: { debug: true, status: { ...STATUS_WARN, pipeline: { ...pipeline, stalled: true } } },
+};
+
 export const DebugRtFailed: Story = {
   name: "計測バーあり（RT 優先度無効）",
   args: {

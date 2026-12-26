@@ -4,7 +4,7 @@
   # 4 コア環境での CPU とメモリの分離（PREEMPT_RT カーネルは見送り済み）:
   # - コア 0・1: OS・割り込み・画面（cage・Chromium）・vertfx の音声以外のスレッド
   # - コア 2: 音声スレッド（SCHED_FIFO・優先度 70）
-  # - コア 3: 将来の音声並列化（補助スレッド）用に空けておく（今回は何も載せない）
+  # - コア 3: 後半の音声処理（SCHED_FIFO・優先度 70）
   boot.kernelParams = [
     "threadirqs"
     "irqaffinity=0-1"
@@ -13,12 +13,12 @@
     "rcu_nocbs=2-3"
   ];
 
-  # vertfx.service 全体は 0-2 に許可し、起動直後に VERTFX_OTHER_CPUS=0-1 で全スレッドを 0-1 に寄せ、
-  # 音声スレッドだけが VERTFX_AUDIO_CPUS=2 でコア 2 へ移る。コア 3 は今回は空ける。
+  # vertfx.service 全体は 0-3 に許可し、起動直後に VERTFX_OTHER_CPUS=0-1 で全スレッドを 0-1 に寄せ、
+  # 音声入出力はコア 2、補助スレッドはコア 3 へ移る。
   systemd.slices.vertfx = {
     description = "vertfx audio processing slice";
     sliceConfig = {
-      AllowedCPUs = "0-2";
+      AllowedCPUs = "0-3";
       MemoryMin = "512M";
     };
   };
@@ -35,6 +35,7 @@
   systemd.services.vertfx = {
     environment = {
       VERTFX_AUDIO_CPUS = "2";
+      VERTFX_HELPER_CPU = "3";
       VERTFX_OTHER_CPUS = "0-1";
     };
     serviceConfig = {

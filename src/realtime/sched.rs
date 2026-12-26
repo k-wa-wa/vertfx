@@ -113,6 +113,7 @@ fn parse_cpu_num(s: &str, whole: &str) -> Result<usize> {
 #[derive(Clone, Debug, Default)]
 pub struct AudioRtConfig {
     audio_cpus: Option<CpuSet>,
+    pub helper_cpu: Option<String>,
     other_cpus: Option<CpuSet>,
     #[cfg(target_os = "linux")]
     audio_mask: Option<libc::cpu_set_t>,
@@ -127,10 +128,47 @@ impl AudioRtConfig {
         };
         Ok(Self {
             audio_cpus,
+            helper_cpu: None,
             other_cpus,
             #[cfg(target_os = "linux")]
             audio_mask,
         })
+    }
+
+    /// 補助スレッド内で、処理の開始前に検証・適用する。
+    pub fn setup_helper(&self, spec: &str) -> Result<(), String> {
+        let cpu = CpuSet::parse(spec).map_err(|e| e.to_string())?;
+        let &[id] = cpu.cpus() else {
+            return Err("補助コアは 1 つだけ指定してください。".into());
+        };
+        if self
+            .audio_cpus
+            .iter()
+            .chain(&self.other_cpus)
+            .any(|c| c.cpus().contains(&id))
+        {
+            return Err(format!("補助コア {id} が他のスレッドと重複しています。"));
+        }
+        let config = Self::new(Some(cpu), None).map_err(|e| e.to_string())?;
+        let status = AudioRtStatus::default();
+        apply_audio_thread_rt(&config, &status, RtThreadKind::Helper);
+        let result = status.snapshot(Some(spec));
+        if result.state == RtState::Unsupported {
+            return Err("補助コアの固定には Linux が必要です。".into());
+        }
+        if !result.affinity_ok {
+            return Err(format!(
+                "補助コア {id} に固定できません（{}）。",
+                result.affinity_error.as_deref().unwrap_or("原因不明")
+            ));
+        }
+        if !result.policy_ok {
+            return Err(format!(
+                "補助スレッドの優先度を上げられません（{}）。",
+                result.policy_error.as_deref().unwrap_or("原因不明")
+            ));
+        }
+        Ok(())
     }
 
     pub fn audio_cpus(&self) -> Option<&CpuSet> {
@@ -194,6 +232,7 @@ pub enum RtThreadKind {
     Device = 2,
     Fake = 3,
     Input = 4,
+    Helper = 5,
 }
 
 impl RtThreadKind {
@@ -203,6 +242,7 @@ impl RtThreadKind {
             2 => Self::Device,
             3 => Self::Fake,
             4 => Self::Input,
+            5 => Self::Helper,
             _ => Self::None,
         }
     }
@@ -214,6 +254,7 @@ impl RtThreadKind {
             Self::Device => "device",
             Self::Fake => "fake",
             Self::Input => "input",
+            Self::Helper => "helper",
         }
     }
 }

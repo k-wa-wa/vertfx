@@ -382,7 +382,11 @@ fn open_output(
         sample_rate: BASE_RATE,
         buffer_size: resolved_buf,
     };
-    let engine = Engine::new(shared.clone(), capture);
+    let block = match resolved_buf {
+        cpal::BufferSize::Fixed(n) => n as usize,
+        cpal::BufferSize::Default => 0,
+    };
+    let engine = Engine::with_block(shared.clone(), capture, block);
     let stream = match default.sample_format() {
         cpal::SampleFormat::F32 => {
             build::<f32>(&device, config, channels, engine, shared, epoch, fail_tx)?

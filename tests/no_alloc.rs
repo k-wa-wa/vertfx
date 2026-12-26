@@ -4,7 +4,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use vertfx::assets::nam::load_nam;
 use vertfx::assets::wav::Sample;
@@ -17,30 +17,36 @@ use vertfx_dsp::core::convolver::Ir;
 
 struct CountingAlloc;
 
+static RENDERING: AtomicBool = AtomicBool::new(false);
 static ALLOCS: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
+    static HELPER: Cell<bool> = const { Cell::new(false) };
     static COUNTING: Cell<bool> = const { Cell::new(false) };
+}
+
+fn counting() -> bool {
+    COUNTING.with(Cell::get) || (HELPER.with(Cell::get) && RENDERING.load(Ordering::Relaxed))
 }
 
 // SAFETY: 実際のメモリ管理はすべて標準の System アロケータへそのまま委譲するため、GlobalAlloc の契約を満たす
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if COUNTING.with(Cell::get) {
+        if counting() {
             ALLOCS.fetch_add(1, Ordering::Relaxed);
         }
         // SAFETY: 呼び出し元から渡された layout をそのまま System.alloc に渡している
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if COUNTING.with(Cell::get) {
+        if counting() {
             ALLOCS.fetch_add(1, Ordering::Relaxed);
         }
         // SAFETY: System.alloc で確保した ptr と対応する layout をそのまま System.dealloc に渡している
         unsafe { System.dealloc(ptr, layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if COUNTING.with(Cell::get) {
+        if counting() {
             ALLOCS.fetch_add(1, Ordering::Relaxed);
         }
         // SAFETY: System.alloc で確保した ptr と対応する layout・new_size をそのまま System.realloc に渡している
@@ -63,6 +69,12 @@ fn sample(name: &str, len: usize) -> Sample {
 
 #[test]
 fn render_does_not_allocate() {
+    for dual in [false, true] {
+        render_graph(dual);
+    }
+}
+
+fn render_graph(dual: bool) {
     let ir = |name: &str, d: usize| {
         let h: Vec<f64> = (0..600).map(|i| if i == d { 1.0 } else { 0.0 }).collect();
         Arc::new(Ir::from_samples(name, &h, 48000.0).unwrap())
@@ -160,6 +172,14 @@ fn render_does_not_allocate() {
             channels: 2,
         }),
     );
+    if dual {
+        engine
+            .enable_pipeline(128, || {
+                HELPER.with(|c| c.set(true));
+                Ok(())
+            })
+            .unwrap();
+    }
     let mut buf = vec![0f32; 480 * 2];
     let g = &shared.graph;
     g.set_bypass(input, false).unwrap();
@@ -282,7 +302,9 @@ fn render_does_not_allocate() {
         if i == 0 {
             apply_audio_thread_rt(&shared.rt_config, &shared.audio_rt, RtThreadKind::Device);
         }
+        RENDERING.store(true, Ordering::Relaxed);
         engine.render(480, Some((&mut buf, 2)));
+        RENDERING.store(false, Ordering::Relaxed);
         COUNTING.with(|c| c.set(false));
         heard = heard.max(buf.iter().fold(0f32, |m, v| m.max(v.abs())));
         // ブラウザへ配る係の代わりに読み捨てる
@@ -300,6 +322,10 @@ fn render_does_not_allocate() {
         0,
         "Engine::render がヒープを確保・解放した"
     );
+    assert!(!shared.meters.helper_stalled.load(Ordering::Relaxed));
+    if dual {
+        assert!(shared.meters.helper_load.load() > 0.0);
+    }
     assert!(buf.iter().all(|v| v.is_finite()));
     assert!(heard > 0.1, "インターフェースへ音が出ていない");
     assert!(browser_peak > -60.0, "ブラウザ出力に音が出ていない");
