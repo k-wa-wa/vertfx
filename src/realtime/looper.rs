@@ -2,7 +2,7 @@
 //!
 //! 音声スレッド（`LooperEngine::process`）はヒープの確保・解放・ロック・I/O を一切行わない。
 //! 録音領域は固定長チャンク（256 KiB = 65536 サンプル）のプールとして制御スレッドで先に
-//! ゼロ埋め確保（prefault）して `rtrb` で渡し、不要になった分は `rtrb` で制御スレッドへ返して解放する。
+//! 全ページへ書き込み（prefault）して `rtrb` で渡し、不要になった分は `rtrb` で制御スレッドへ返して解放する。
 //!
 //! トラック数に決め打ちの上限は無い。各トラックは `chunk_map`（疎配列）でチャンクを指し、
 //! 録音した位置のチャンクだけを使う（無音部分は未割り当てでメモリ消費ゼロ）。
@@ -23,15 +23,40 @@ pub const DEFAULT_RESERVE_CHUNKS: usize = 16;
 pub const MAX_LOOP_SEC: usize = 300;
 /// 1 ループに要る最大チャンク数（48kHz * 300s / 65536 を切り上げ = 220）
 pub const MAX_LOOP_CHUNKS: usize = (48_000 * MAX_LOOP_SEC).div_ceil(CHUNK_SAMPLES);
-/// フェード時間（秒）: 再生・停止・ミュート・録音の継ぎ目
+/// 1 ブロックあたりに進めるオーバーダブレイヤーの統合サンプル数
+const MERGE_SAMPLES_PER_BLOCK: usize = 4096;
+/// フェード時間（秒）: 再生・停止・ミュート・録音の継ぎ目・消去・取り消し
 const FADE_SEC: f64 = 0.005;
 /// 音量つまみの追従時定数（秒）
 const LEVEL_SMOOTH_SEC: f64 = 0.02;
 /// チャンクやトラックが未割り当てであることを表す印
 const NONE: u16 = u16::MAX;
-/// コマンド・イベント列の長さ
+/// コマンド・イベント列の長さ（最大 1024 トラックでも 1 回の全送信が余裕で収まる）
 const CMD_QUEUE_LEN: usize = 256;
-const EVENT_QUEUE_LEN: usize = 512;
+const EVENT_QUEUE_LEN: usize = 4096;
+
+/// ゼロページ共有を避けるため、全 4 KiB ページへ実際に書き込んで物理ページを確定させる
+fn alloc_prefaulted_chunk() -> Box<[f32]> {
+    let mut buf = vec![0.0f32; CHUNK_SAMPLES].into_boxed_slice();
+    // 4096 バイト = 1024 f32 ごとに非ゼロ値を書いて 0 に戻す（最適化で消されないよう volatile）
+    const PAGE_FLOATS: usize = 4096 / std::mem::size_of::<f32>();
+    for i in (0..buf.len()).step_by(PAGE_FLOATS) {
+        // SAFETY: i < buf.len() で境界内かつ他から参照されない排他所有のバッファ
+        unsafe {
+            let p = buf.as_mut_ptr().add(i);
+            std::ptr::write_volatile(p, 1.0);
+            std::ptr::write_volatile(p, 0.0);
+        }
+    }
+    if let Some(last) = buf.last_mut() {
+        // SAFETY: last は有効かつ排他所有の参照
+        unsafe {
+            std::ptr::write_volatile(last, 1.0);
+            std::ptr::write_volatile(last, 0.0);
+        }
+    }
+    buf
+}
 
 /// ルーパーのプール設定（テスト時は小さい値で上限到達を検証できる）
 #[derive(Copy, Clone, Debug)]
@@ -130,14 +155,14 @@ pub struct LooperSnapshot {
     pub tracks: Vec<TrackSnapshot>,
 }
 
-/// 制御スレッドから音声スレッドへ送る命令
+/// 制御スレッドから音声スレッドへ送る基本操作
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum LooperCmd {
+pub enum LooperAction {
     /// 新しいトラックに録音（録音中なら終了して再生へ）
     Rec,
     /// 選択中のトラックに重ね録り（トラックが無ければ録音と同じ。重ね録り中なら終了）
     Overdub,
-    /// 指定番号（1 始まり）のトラックが空なら録音、あれば重ね録り
+    /// 指定番号（1 始まり）のトラックが空なら録音、あれば重ね録り（同じトラックを録音中なら終了）
     TrackRec(usize),
     /// 停止・頭から再生
     PlayStop,
@@ -155,14 +180,24 @@ pub enum LooperCmd {
     ClearTrack,
     /// 全部消す
     ClearAll,
-    /// 短押しの Rec を 2 回踏みの Overdub へ継ぎ目なく切り替える（出だしを欠けさせない）
-    RetargetRecToOverdub,
+}
+
+/// 制御スレッドから音声スレッドへ送る命令
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum LooperCmd {
+    /// 通常の実行（画面操作・2 回踏み・長押し）
+    Action(LooperAction),
+    /// 短押しとしての実行（あとで `RevertShort` で完全に取り消せるよう直前状態を退避する）
+    BeginShort { token: u64, action: LooperAction },
+    /// 指定の短押しの結果を完全に取り消す
+    RevertShort { token: u64 },
+    /// 指定の短押しの「新規トラック録音開始」を、出だしを保ったまま重ね録りへ切り替える
+    RetargetShortToOverdub { token: u64 },
 }
 
 /// 音声スレッドから制御スレッドへ送るイベント（固定サイズ・確保なし）
 #[derive(Copy, Clone, Debug)]
 enum LooperEvent {
-    /// トラック一覧が変化した（全クリアして送る）
     TracksBegin,
     Track {
         id: u64,
@@ -171,7 +206,6 @@ enum LooperEvent {
         state: TrackState,
     },
     TracksEnd,
-    /// メモリ枠を使い切った
     MemoryFull,
 }
 
@@ -230,11 +264,11 @@ pub struct LooperHandle {
     cfg: LooperConfig,
     /// 音声スレッドが今持っている（未返却の）チャンク数
     held_chunks: usize,
-    /// 最新のトラック一覧（イベントから構築）
     tracks: Vec<TrackSnapshot>,
     staging_tracks: Vec<TrackSnapshot>,
-    /// メモリ上限到達を画面へ知らせたか（再度空きができたらリセットする）
     memory_full_notified: bool,
+    /// `status_loop` が回収するまで保持するメモリ上限通知フラグ
+    pending_memory_full_alert: bool,
 }
 
 impl LooperHandle {
@@ -244,16 +278,15 @@ impl LooperHandle {
         self.cmd_tx.push(cmd).is_ok()
     }
 
-    /// 制御スレッド側で不要なチャンクを回収し、予備チャンクを prefault 済みで補充し、イベントを読む。
-    /// メモリ枠を使い切った瞬間だけ true を返す（UI へエラー通知するため）
-    pub fn maintain(&mut self) -> bool {
+    /// 制御スレッド側で不要チャンクを回収し、予備チャンクを全ページ書き込み済みで補充し、イベントを読む
+    pub fn maintain(&mut self) {
         // 1. 返ってきた不要チャンクを回収して解放する
         while let Ok(chunk) = self.chunk_trash_rx.pop() {
             drop(chunk);
             self.held_chunks = self.held_chunks.saturating_sub(1);
         }
 
-        // 2. 予備チャンクが足りず上限未満なら、ゼロ埋め（prefault）して補充する
+        // 2. 予備チャンクが足りず上限未満なら、実際に全ページへ書いてから補充する
         let used = self.shared.used_chunks.load(Ordering::Relaxed) as usize;
         let reserve = self.held_chunks.saturating_sub(used);
         let want = self.cfg.reserve_chunks;
@@ -263,7 +296,7 @@ impl LooperHandle {
                 if self.chunk_free_tx.is_full() {
                     break;
                 }
-                let buf = vec![0.0f32; CHUNK_SAMPLES].into_boxed_slice();
+                let buf = alloc_prefaulted_chunk();
                 if self.chunk_free_tx.push(buf).is_ok() {
                     self.held_chunks += 1;
                 } else {
@@ -273,7 +306,6 @@ impl LooperHandle {
         }
 
         // 3. イベントを回収する
-        let mut newly_full = false;
         while let Ok(ev) = self.event_rx.pop() {
             match ev {
                 LooperEvent::TracksBegin => {
@@ -300,7 +332,7 @@ impl LooperHandle {
                 LooperEvent::MemoryFull => {
                     if !self.memory_full_notified {
                         self.memory_full_notified = true;
-                        newly_full = true;
+                        self.pending_memory_full_alert = true;
                     }
                 }
             }
@@ -308,7 +340,12 @@ impl LooperHandle {
         if !self.shared.memory_full.load(Ordering::Relaxed) {
             self.memory_full_notified = false;
         }
-        newly_full
+    }
+
+    /// メモリ枠を使い切った瞬間の通知を 1 回だけ取り出す（`status_loop` 用）
+    pub fn take_memory_full_alert(&mut self) -> bool {
+        self.maintain();
+        std::mem::take(&mut self.pending_memory_full_alert)
     }
 
     pub fn shared(&self) -> &Arc<LooperShared> {
@@ -343,12 +380,10 @@ struct TrackSlot {
     id: u64,
     muted: bool,
     mute_gain: f64,
-    /// このスロットがオーバーダブ差分レイヤーか（`order` には載らない）
+    /// 取り消し / 消去のフェード（0..=1）
+    vis_gain: f64,
     is_layer: bool,
-    /// 録音を開始した位置（`finish_recording_now` で先頭・末尾フェードに使う）
-    rec_start: usize,
     rec_written: usize,
-    /// 録音した末尾のフェードアウト計算用に、直前に書いた位置
     last_written: usize,
 }
 
@@ -359,14 +394,15 @@ impl Default for TrackSlot {
             id: 0,
             muted: false,
             mute_gain: 1.0,
+            vis_gain: 1.0,
             is_layer: false,
-            rec_start: 0,
             rec_written: 0,
             last_written: 0,
         }
     }
 }
 
+#[derive(Copy, Clone, Debug)]
 enum UndoSlot {
     None,
     NewTrack {
@@ -382,6 +418,7 @@ enum UndoSlot {
     },
 }
 
+#[derive(Copy, Clone, Debug)]
 enum ActiveRec {
     None,
     First {
@@ -389,7 +426,6 @@ enum ActiveRec {
     },
     Track {
         slot: u16,
-        /// 2 回踏みの RetargetRecToOverdub で戻る先（Rec 開始前に選択されていたトラック）
         prev_selected_slot: u16,
         prev_selected_id: u64,
     },
@@ -397,6 +433,101 @@ enum ActiveRec {
         target_slot: u16,
         target_id: u64,
         layer_slot: u16,
+    },
+}
+
+/// オーバーダブレイヤーを本体へブロック分割で足し込むジョブ
+struct MergeJob {
+    target_slot: u16,
+    target_id: u64,
+    layer_slot: u16,
+    next_chunk: usize,
+    next_offset: usize,
+}
+
+/// フェードアウト後に解放するスロット
+struct FadingFree {
+    slot: u16,
+    /// オーバーダブレイヤー付きで消す場合はその ID（本体と一緒にレイヤーも鳴らしながら絞る）
+    gain: f64,
+}
+
+/// 直前の短押しを取り消すための情報（1 スロットのみ保持）
+struct PendingShort {
+    token: u64,
+    kind: PendingShortKind,
+}
+
+enum PendingShortKind {
+    RecStart {
+        slot: u16,
+        prev_selected_id: u64,
+        prev_loop_len: usize,
+        prev_play_pos: usize,
+        prev_playing: bool,
+        prev_stopping: bool,
+        prev_play_gain: f64,
+        prev_undo: UndoSlot,
+    },
+    OverdubStart {
+        layer_slot: u16,
+        prev_selected_id: u64,
+        prev_playing: bool,
+        prev_play_pos: usize,
+        prev_stopping: bool,
+        prev_play_gain: f64,
+        prev_undo: UndoSlot,
+    },
+    RecFinish {
+        prev_rec: ActiveRec,
+        prev_undo: UndoSlot,
+        prev_loop_len: usize,
+        prev_play_pos: usize,
+        prev_playing: bool,
+        prev_stopping: bool,
+        prev_play_gain: f64,
+        /// 最初の録音の末尾クロスフェードを元に戻すための退避があるか
+        restored_first_tail: bool,
+        /// Track/Overdub 終了で差し引いたフェード分を戻すサンプル数
+        applied_delta_fade: usize,
+    },
+    MuteToggle {
+        slot: u16,
+    },
+    SelectChange {
+        prev_selected_id: u64,
+    },
+    PlayStopToggle {
+        prev_playing: bool,
+        prev_stopping: bool,
+        prev_play_pos: usize,
+        prev_play_gain: f64,
+    },
+    UndoToggle {
+        prev_undo: UndoSlot,
+        prev_selected_id: u64,
+        prev_playing: bool,
+        prev_stopping: bool,
+        prev_play_gain: f64,
+        prev_order_pos: Option<usize>,
+    },
+    ClearTrackSoft {
+        slot: u16,
+        order_pos: usize,
+        prev_selected_id: u64,
+        prev_loop_len: usize,
+        prev_play_pos: usize,
+        prev_playing: bool,
+        prev_stopping: bool,
+        prev_undo: UndoSlot,
+    },
+    ClearAllSoft {
+        prev_selected_id: u64,
+        prev_loop_len: usize,
+        prev_play_pos: usize,
+        prev_playing: bool,
+        prev_stopping: bool,
+        prev_undo: UndoSlot,
     },
 }
 
@@ -409,40 +540,49 @@ pub struct LooperEngine {
     chunk_trash_tx: rtrb::Producer<Box<[f32]>>,
     shared: Arc<LooperShared>,
 
-    /// 音声スレッドが借りているチャンクの実データ（添字 0..max_chunks）
     chunks: Box<[Option<Box<[f32]>>]>,
-    /// 空いているチャンクの添字（まだ使っていない・回収前）
     free_chunk_slots: Vec<u16>,
-    /// `chunk_trash_tx` が満杯で返せなかったチャンクの添字
     pending_trash: Vec<u16>,
-    /// 使用中のチャンク数（`chunks` のうちトラック/レイヤーに割り当て中のもの）
     used_chunks: usize,
 
-    /// トラック管理スロット（物理上限 = max_chunks）
     tracks: Box<[TrackSlot]>,
     free_track_slots: Vec<u16>,
-    /// トラック × チャンク番号 → チャンク添字（疎配列）
     chunk_maps: Box<[u16]>,
     max_loop_chunks: usize,
 
-    /// 生きているトラックの並び（録音順）
     order: Vec<u16>,
+    /// `ClearAllSoft` 中に退避する元の並び（事前確保）
+    saved_order: Vec<u16>,
     next_track_id: u64,
     selected_id: u64,
 
     loop_len: usize,
     play_pos: usize,
     playing: bool,
-    /// 再生・停止のフェード（0..=1）
     play_gain: f64,
-    /// 停止要求中（フェードアウトが終わったら `play_pos = 0` に戻す）
     stopping: bool,
 
     rec: ActiveRec,
     rec_env: f64,
     undo: UndoSlot,
-    /// オーバーダブレイヤーのゲイン（Undo/Redo のフェード用）
     layer_gain: f64,
+
+    /// 分割マージ待ちのオーバーダブレイヤー（事前確保）
+    pending_merges: Vec<MergeJob>,
+    /// 消去フェードアウト後に解放するスロット（事前確保）
+    fading_frees: Vec<FadingFree>,
+    /// 短押しの取り消し用（1 回分）
+    pending_short: Option<PendingShort>,
+
+    /// 直近 `fade_len` サンプルに今回書き足した差分（1 周超えで前の周を削らずに絞る）
+    recent_deltas: Box<[(usize, f32)]>,
+    recent_head: usize,
+    recent_count: usize,
+    /// `First` の末尾クロスフェードを `RevertShort` で元に戻すための退避
+    saved_first_tail: Box<[f32]>,
+    saved_first_tail_len: usize,
+    /// `RevertShort` で差し戻す直近フェードの係数記録
+    last_delta_fade: Box<[(usize, f32)]>,
 
     level_lin: f64,
     fade_step: f64,
@@ -450,8 +590,6 @@ pub struct LooperEngine {
     level_coef: f64,
     memory_full: bool,
     dirty_events: bool,
-    /// 直前に書いたサンプルを巻き戻せるように覚えておくための履歴（Retarget 時の安全確保）
-    pending_retarget_check: bool,
 }
 
 /// ルーパーの音声本体と制御ハンドルを作る（制御スレッドで呼ぶ）
@@ -495,6 +633,7 @@ pub fn new_looper(cfg: LooperConfig) -> (LooperEngine, LooperHandle) {
         chunk_maps,
         max_loop_chunks,
         order: Vec::with_capacity(max_chunks),
+        saved_order: Vec::with_capacity(max_chunks),
         next_track_id: 1,
         selected_id: 0,
         loop_len: 0,
@@ -506,13 +645,21 @@ pub fn new_looper(cfg: LooperConfig) -> (LooperEngine, LooperHandle) {
         rec_env: 0.0,
         undo: UndoSlot::None,
         layer_gain: 1.0,
+        pending_merges: Vec::with_capacity(max_chunks),
+        fading_frees: Vec::with_capacity(max_chunks),
+        pending_short: None,
+        recent_deltas: vec![(0usize, 0.0f32); fade_len].into_boxed_slice(),
+        recent_head: 0,
+        recent_count: 0,
+        saved_first_tail: vec![0.0f32; fade_len].into_boxed_slice(),
+        saved_first_tail_len: 0,
+        last_delta_fade: vec![(0usize, 0.0f32); fade_len].into_boxed_slice(),
         level_lin: 1.0,
         fade_step: 1.0 / fade_len as f64,
         fade_len,
         level_coef: (-1.0 / (LEVEL_SMOOTH_SEC * fs)).exp(),
         memory_full: false,
         dirty_events: true,
-        pending_retarget_check: false,
     };
 
     let mut handle = LooperHandle {
@@ -526,8 +673,8 @@ pub fn new_looper(cfg: LooperConfig) -> (LooperEngine, LooperHandle) {
         tracks: Vec::new(),
         staging_tracks: Vec::new(),
         memory_full_notified: false,
+        pending_memory_full_alert: false,
     };
-    // 録音ボタンを押した瞬間から確保待ちゼロで録れるよう、予備チャンクを先に用意する
     handle.maintain();
 
     (engine, handle)
@@ -538,6 +685,7 @@ impl LooperEngine {
     pub fn process(&mut self, input: &[f64], output: &mut [f64], level_lin_target: f64) {
         self.flush_trash();
         self.poll_commands();
+        self.step_merges(MERGE_SAMPLES_PER_BLOCK);
 
         let n = input.len();
         for j in 0..n {
@@ -558,7 +706,6 @@ impl LooperEngine {
         track_slot as usize * self.max_loop_chunks + chunk_no
     }
 
-    /// 制御スレッドから返却予定だったチャンクを流す
     fn flush_trash(&mut self) {
         while let Some(&slot) = self.pending_trash.last() {
             if self.chunk_trash_tx.is_full() {
@@ -584,7 +731,6 @@ impl LooperEngine {
         }
     }
 
-    /// チャンクを 1 個割り当てて添字を返す。プールが空なら None
     fn alloc_chunk(&mut self) -> Option<u16> {
         let buf = self.chunk_free_rx.pop().ok()?;
         let slot = self.free_chunk_slots.pop()?;
@@ -593,7 +739,6 @@ impl LooperEngine {
         Some(slot)
     }
 
-    /// チャンクを制御スレッドへ返却する（満杯なら後で流す）
     fn free_chunk(&mut self, slot: u16) {
         if slot == NONE {
             return;
@@ -616,7 +761,6 @@ impl LooperEngine {
         self.pending_trash.push(slot);
     }
 
-    /// トラックの指定位置のチャンクを取得（無ければ確保して割り当てる）
     fn ensure_chunk(&mut self, track_slot: u16, chunk_no: usize) -> Option<u16> {
         if chunk_no >= self.max_loop_chunks {
             return None;
@@ -658,55 +802,81 @@ impl LooperEngine {
         true
     }
 
-    fn apply_fade_in_range(&mut self, track_slot: u16, start: usize, len: usize) {
-        if len == 0 {
+    fn record_delta(&mut self, pos: usize, val: f32) {
+        let cap = self.recent_deltas.len();
+        if cap == 0 {
             return;
         }
-        for i in 0..len {
-            let pos = start + i;
-            let cno = pos / CHUNK_SAMPLES;
-            if cno >= self.max_loop_chunks {
-                break;
-            }
-            let cslot = self.chunk_maps[self.map_idx(track_slot, cno)];
-            if cslot != NONE
-                && let Some(buf) = self.chunks[cslot as usize].as_mut()
-            {
-                let g = i as f32 / len as f32;
-                buf[pos % CHUNK_SAMPLES] *= g;
-            }
+        self.recent_deltas[self.recent_head] = (pos, val);
+        self.recent_head = (self.recent_head + 1) % cap;
+        if self.recent_count < cap {
+            self.recent_count += 1;
         }
     }
 
-    fn apply_fade_out_wrapping(
-        &mut self,
-        track_slot: u16,
-        end_exclusive: usize,
-        len: usize,
-        wrap_len: usize,
-    ) {
-        if len == 0 || wrap_len == 0 {
+    fn clear_deltas(&mut self) {
+        self.recent_head = 0;
+        self.recent_count = 0;
+    }
+
+    /// 今回書き足した直近の差分だけを `1 -> 0` で絞り、前の周の音は一切削らない
+    fn fade_out_recent_deltas(&mut self, track_slot: u16, written: usize) -> usize {
+        let cap = self.recent_deltas.len();
+        let f = self.recent_count.min(written / 2).min(cap);
+        if f == 0 {
+            return 0;
+        }
+        for i in 0..f {
+            let back = f - 1 - i;
+            let idx = (self.recent_head + cap - 1 - back) % cap;
+            let (pos, delta) = self.recent_deltas[idx];
+            // i = 0 はまだ 1.0 倍（引く量 0）、i = f - 1 で 0.0 倍（引く量 delta）
+            let sub = delta * (i as f32 / f as f32);
+            self.last_delta_fade[i] = (pos, sub);
+            let _ = self.add_sample(track_slot, pos, -sub);
+        }
+        f
+    }
+
+    fn restore_delta_fade(&mut self, track_slot: u16, f: usize) {
+        for i in 0..f {
+            let (pos, sub) = self.last_delta_fade[i];
+            let _ = self.add_sample(track_slot, pos, sub);
+        }
+    }
+
+    /// 最初のループの先頭 `f` サンプル（立ち上がり部）を末尾波形でクロスフェードし、継ぎ目の谷間と段差を防ぐ
+    fn crossfade_first_tail(&mut self, track_slot: u16, len: usize) -> usize {
+        let f = self.fade_len.min(len / 4);
+        if f == 0 {
+            self.saved_first_tail_len = 0;
+            return 0;
+        }
+        for i in 0..f {
+            let tail_pos = len - f + i;
+            let tail = self.read_sample(track_slot, tail_pos);
+            let head = self.read_sample(track_slot, i);
+            self.saved_first_tail[i] = head;
+            let g = i as f32 / f as f32;
+            let mixed = tail * (1.0 - g) + head * g;
+            let diff = mixed - head;
+            let _ = self.add_sample(track_slot, i, diff);
+        }
+        self.saved_first_tail_len = f;
+        f
+    }
+
+    fn restore_first_tail(&mut self, track_slot: u16, len: usize) {
+        let f = self.saved_first_tail_len;
+        if f == 0 || f > len {
             return;
         }
-        for i in 0..len {
-            let back = len - 1 - i;
-            let pos = if end_exclusive > back {
-                end_exclusive - back - 1
-            } else {
-                (end_exclusive + wrap_len - (back + 1) % wrap_len) % wrap_len
-            };
-            let cno = pos / CHUNK_SAMPLES;
-            if cno >= self.max_loop_chunks {
-                continue;
-            }
-            let cslot = self.chunk_maps[self.map_idx(track_slot, cno)];
-            if cslot != NONE
-                && let Some(buf) = self.chunks[cslot as usize].as_mut()
-            {
-                let g = (back as f32) / (len as f32);
-                buf[pos % CHUNK_SAMPLES] *= g;
-            }
+        for i in 0..f {
+            let cur = self.read_sample(track_slot, i);
+            let orig = self.saved_first_tail[i];
+            let _ = self.add_sample(track_slot, i, orig - cur);
         }
+        self.saved_first_tail_len = 0;
     }
 
     fn alloc_track_slot(&mut self, is_layer: bool) -> Option<(u16, u64)> {
@@ -723,8 +893,8 @@ impl LooperEngine {
             id,
             muted: false,
             mute_gain: 1.0,
+            vis_gain: 1.0,
             is_layer,
-            rec_start: 0,
             rec_written: 0,
             last_written: 0,
         };
@@ -745,6 +915,27 @@ impl LooperEngine {
         }
         self.tracks[slot as usize] = TrackSlot::default();
         self.free_track_slots.push(slot);
+    }
+
+    /// 消去フェードアウト後に解放する予約（すでに再生中なら 5ms 掛けて絞る）
+    fn schedule_fade_free(&mut self, slot: u16) {
+        if slot == NONE || !self.tracks[slot as usize].in_use {
+            return;
+        }
+        if !self.playing || self.play_gain <= 0.0 || self.tracks[slot as usize].muted {
+            self.free_track_slot(slot);
+            return;
+        }
+        // すでに予約済みなら重複しない
+        if self.fading_frees.iter().any(|f| f.slot == slot) {
+            return;
+        }
+        let gain = self.tracks[slot as usize].vis_gain.min(1.0);
+        self.fading_frees.push(FadingFree { slot, gain });
+    }
+
+    fn cancel_fade_free(&mut self, slot: u16) {
+        self.fading_frees.retain(|f| f.slot != slot);
     }
 
     fn find_order_by_id(&self, id: u64) -> Option<usize> {
@@ -768,9 +959,52 @@ impl LooperEngine {
         }
     }
 
-    /// 前の Undo 履歴を確定し、不要になった領域を返却 / 本体にマージする
+    /// 前の短押しが確定したので、退避していたソフト削除を本解放する
+    fn commit_pending_short(&mut self) {
+        let Some(p) = self.pending_short.take() else {
+            return;
+        };
+        match p.kind {
+            PendingShortKind::RecStart { prev_undo, .. }
+            | PendingShortKind::OverdubStart { prev_undo, .. } => {
+                self.commit_undo_slot(prev_undo);
+            }
+            PendingShortKind::ClearTrackSoft {
+                slot, prev_undo, ..
+            } => {
+                if let UndoSlot::Overdub { layer_slot, .. } = prev_undo {
+                    self.schedule_fade_free(layer_slot);
+                }
+                self.schedule_fade_free(slot);
+            }
+            PendingShortKind::ClearAllSoft { prev_undo, .. } => {
+                match prev_undo {
+                    UndoSlot::NewTrack {
+                        track_slot,
+                        undone: true,
+                        ..
+                    } => self.free_track_slot(track_slot),
+                    UndoSlot::Overdub { layer_slot, .. } => self.schedule_fade_free(layer_slot),
+                    _ => {}
+                }
+                while let Some(s) = self.saved_order.pop() {
+                    self.schedule_fade_free(s);
+                }
+            }
+            PendingShortKind::RecFinish { prev_undo, .. } => {
+                self.commit_undo_slot(prev_undo);
+            }
+            _ => {}
+        }
+    }
+
+    /// 前の Undo 履歴を確定し、不要領域の解放または分割マージへ回す
     fn commit_undo(&mut self) {
         let prev = std::mem::replace(&mut self.undo, UndoSlot::None);
+        self.commit_undo_slot(prev);
+    }
+
+    fn commit_undo_slot(&mut self, prev: UndoSlot) {
         match prev {
             UndoSlot::None => {}
             UndoSlot::NewTrack {
@@ -790,14 +1024,14 @@ impl LooperEngine {
             }
             UndoSlot::Overdub {
                 target_slot,
+                target_id,
                 layer_slot,
                 undone,
-                ..
             } => {
                 if undone || !self.tracks[target_slot as usize].in_use {
-                    self.free_track_slot(layer_slot);
+                    self.schedule_fade_free(layer_slot);
                 } else {
-                    self.merge_layer_into(target_slot, layer_slot);
+                    self.enqueue_merge(target_slot, target_id, layer_slot);
                 }
                 self.layer_gain = 1.0;
                 self.dirty_events = true;
@@ -805,41 +1039,116 @@ impl LooperEngine {
         }
     }
 
-    /// オーバーダブレイヤーの全サンプルを本体トラックへ足し込み、レイヤーを解放する
-    fn merge_layer_into(&mut self, target_slot: u16, layer_slot: u16) {
-        let t_base = target_slot as usize * self.max_loop_chunks;
-        let l_base = layer_slot as usize * self.max_loop_chunks;
-        for cno in 0..self.max_loop_chunks {
-            let l_cslot = self.chunk_maps[l_base + cno];
-            if l_cslot == NONE {
+    /// オーバーダブレイヤーを 1 ブロックあたり一定量ずつマージするジョブを登録
+    fn enqueue_merge(&mut self, target_slot: u16, target_id: u64, layer_slot: u16) {
+        self.pending_merges.push(MergeJob {
+            target_slot,
+            target_id,
+            layer_slot,
+            next_chunk: 0,
+            next_offset: 0,
+        });
+    }
+
+    /// `pending_merges` を最大 `budget` サンプル分だけ進める
+    fn step_merges(&mut self, mut budget: usize) {
+        let mut i = 0;
+        while i < self.pending_merges.len() && budget > 0 {
+            let target_slot = self.pending_merges[i].target_slot;
+            let layer_slot = self.pending_merges[i].layer_slot;
+            if !self.tracks[target_slot as usize].in_use {
+                self.free_track_slot(layer_slot);
+                self.pending_merges.remove(i);
                 continue;
             }
-            self.chunk_maps[l_base + cno] = NONE;
-            let t_cslot = self.chunk_maps[t_base + cno];
-            if t_cslot == NONE {
-                // 本体にまだ無ければチャンクごと付け替える（O(1)・コピー無し）
-                self.chunk_maps[t_base + cno] = l_cslot;
-            } else {
-                // 既存のチャンクに足し込んでからレイヤー側チャンクを返却する
+            let t_base = target_slot as usize * self.max_loop_chunks;
+            let l_base = layer_slot as usize * self.max_loop_chunks;
+            let mut finished = false;
+            loop {
+                let cno = self.pending_merges[i].next_chunk;
+                if cno >= self.max_loop_chunks {
+                    finished = true;
+                    break;
+                }
+                let l_cslot = self.chunk_maps[l_base + cno];
+                if l_cslot == NONE {
+                    self.pending_merges[i].next_chunk += 1;
+                    self.pending_merges[i].next_offset = 0;
+                    continue;
+                }
+                let t_cslot = self.chunk_maps[t_base + cno];
+                if t_cslot == NONE {
+                    // 本体にまだ無ければ O(1) でチャンクごと付け替える（コピー無し）
+                    self.chunk_maps[l_base + cno] = NONE;
+                    self.chunk_maps[t_base + cno] = l_cslot;
+                    self.pending_merges[i].next_chunk += 1;
+                    self.pending_merges[i].next_offset = 0;
+                    continue;
+                }
+                if budget == 0 {
+                    break;
+                }
+                let start = self.pending_merges[i].next_offset;
+                let take = (CHUNK_SAMPLES - start).min(budget);
+                let end = start + take;
                 if let (Some(mut dst), Some(src)) = (
                     self.chunks[t_cslot as usize].take(),
                     self.chunks[l_cslot as usize].as_ref(),
                 ) {
-                    for (d, s) in dst.iter_mut().zip(src.iter()) {
+                    for (d, s) in dst[start..end].iter_mut().zip(&src[start..end]) {
                         *d += *s;
                     }
                     self.chunks[t_cslot as usize] = Some(dst);
                 }
-                self.free_chunk(l_cslot);
+                budget -= take;
+                if end >= CHUNK_SAMPLES {
+                    self.chunk_maps[l_base + cno] = NONE;
+                    self.free_chunk(l_cslot);
+                    self.pending_merges[i].next_chunk += 1;
+                    self.pending_merges[i].next_offset = 0;
+                } else {
+                    self.pending_merges[i].next_offset = end;
+                    break;
+                }
+            }
+            if finished {
+                self.tracks[layer_slot as usize] = TrackSlot::default();
+                self.free_track_slots.push(layer_slot);
+                self.pending_merges.remove(i);
+            } else {
+                i += 1;
             }
         }
-        self.tracks[layer_slot as usize] = TrackSlot::default();
-        self.free_track_slots.push(layer_slot);
+    }
+
+    /// `pos` が指定 `MergeJob` でまだ統合されていない側か（二重加算を避ける）
+    fn is_unmerged(&self, job: &MergeJob, pos: usize) -> bool {
+        let cno = pos / CHUNK_SAMPLES;
+        let off = pos % CHUNK_SAMPLES;
+        cno > job.next_chunk || (cno == job.next_chunk && off >= job.next_offset)
     }
 
     /// 1 サンプル進める（再生音の合計を返す）
     fn tick_sample(&mut self, dry: f64) -> f64 {
         let fade_step = self.fade_step;
+
+        // 消去フェードアウト中のスロットを進める（0 になったら解放）
+        let mut fading_sum = 0.0f64;
+        let mut fi = 0;
+        while fi < self.fading_frees.len() {
+            let slot = self.fading_frees[fi].slot;
+            self.fading_frees[fi].gain = step_toward(self.fading_frees[fi].gain, 0.0, fade_step);
+            let g = self.fading_frees[fi].gain;
+            if g <= 0.0 {
+                self.fading_frees.remove(fi);
+                self.free_track_slot(slot);
+                continue;
+            }
+            if self.playing && self.play_gain > 0.0 && self.loop_len > 0 {
+                fading_sum += self.read_sample(slot, self.play_pos) as f64 * g * self.play_gain;
+            }
+            fi += 1;
+        }
 
         // 1. 最初の録音中（長さ未定）
         if let ActiveRec::First { slot } = self.rec {
@@ -862,13 +1171,30 @@ impl LooperEngine {
                     self.abort_empty_first_rec(slot);
                 }
             }
-            return 0.0;
+            return fading_sum;
         }
 
-        // 2. ループ長が決まっていなければ無音
-        if self.loop_len == 0 {
-            self.play_gain = 0.0;
-            return 0.0;
+        // 2. ループ長が決まっていない、または生きているトラックが 0 本（Undo 中を含む）
+        if self.loop_len == 0 || self.order.is_empty() {
+            self.play_gain = step_toward(self.play_gain, 0.0, fade_step);
+            if self.play_gain > 0.0 && self.loop_len > 0 {
+                // Undo された唯一のトラックのフェードアウト残響を流す
+                if let UndoSlot::NewTrack {
+                    track_slot,
+                    undone: true,
+                    ..
+                } = self.undo
+                {
+                    let t = &mut self.tracks[track_slot as usize];
+                    t.vis_gain = step_toward(t.vis_gain, 0.0, fade_step);
+                    let vg = t.vis_gain;
+                    if vg > 0.0 {
+                        return fading_sum
+                            + self.read_sample(track_slot, self.play_pos) as f64 * vg;
+                    }
+                }
+            }
+            return fading_sum;
         }
 
         // 3. 再生・停止のフェード
@@ -885,7 +1211,7 @@ impl LooperEngine {
         }
 
         // 4. 再生中の合算
-        let mut sum = 0.0f64;
+        let mut sum = fading_sum;
         if self.play_gain > 0.0 {
             let pos = self.play_pos;
             let (layer_slot, layer_target_id, layer_undone) = match self.undo {
@@ -897,13 +1223,13 @@ impl LooperEngine {
                 } => (layer_slot, target_id, undone),
                 _ => (NONE, 0, true),
             };
-            let active_layer_slot = match self.rec {
-                ActiveRec::Overdub { layer_slot, .. } => layer_slot,
-                _ => NONE,
-            };
-            let active_layer_target = match self.rec {
-                ActiveRec::Overdub { target_id, .. } => target_id,
-                _ => 0,
+            let (active_layer_slot, active_layer_target) = match self.rec {
+                ActiveRec::Overdub {
+                    layer_slot,
+                    target_id,
+                    ..
+                } => (layer_slot, target_id),
+                _ => (NONE, 0),
             };
 
             if layer_slot != NONE {
@@ -916,30 +1242,52 @@ impl LooperEngine {
                 let t = &mut self.tracks[slot as usize];
                 let m_target = if t.muted { 0.0 } else { 1.0 };
                 t.mute_gain = step_toward(t.mute_gain, m_target, fade_step);
-                let mg = t.mute_gain;
+                t.vis_gain = step_toward(t.vis_gain, 1.0, fade_step);
+                let g = t.mute_gain * t.vis_gain;
                 let tid = t.id;
-                if mg <= 0.0 {
+                if g <= 0.0 {
                     continue;
                 }
                 let mut s = self.read_sample(slot, pos) as f64;
+                // マージ待ちの未統合部分だけを足す（二重加算防止）
+                for job in &self.pending_merges {
+                    if job.target_id == tid && self.is_unmerged(job, pos) {
+                        s += self.read_sample(job.layer_slot, pos) as f64;
+                    }
+                }
                 if tid == layer_target_id && layer_slot != NONE && self.layer_gain > 0.0 {
                     s += self.read_sample(layer_slot, pos) as f64 * self.layer_gain;
                 }
                 if tid == active_layer_target && active_layer_slot != NONE {
                     s += self.read_sample(active_layer_slot, pos) as f64;
                 }
-                sum += s * mg;
+                sum += s * g;
+            }
+            // Undo で隠した NewTrack のフェードアウト尾を足す
+            if let UndoSlot::NewTrack {
+                track_slot,
+                undone: true,
+                ..
+            } = self.undo
+            {
+                let t = &mut self.tracks[track_slot as usize];
+                t.vis_gain = step_toward(t.vis_gain, 0.0, fade_step);
+                let vg = t.vis_gain;
+                if vg > 0.0 {
+                    sum += self.read_sample(track_slot, pos) as f64 * vg;
+                }
             }
             sum *= self.play_gain;
         }
 
-        // 5. 2 本目以降の録音 / 重ね録りの書き込み（再生後に足すことで 1 周目は二重に鳴らず、2 周目で重なる）
+        // 5. 2 本目以降の録音 / 重ね録りの書き込み（再生後に足すことで 1 周目は二重にならず、2 周目で重なる）
         match self.rec {
             ActiveRec::Track { slot, .. } => {
                 self.rec_env = step_toward(self.rec_env, 1.0, fade_step);
                 let sample = (dry * self.rec_env) as f32;
                 let pos = self.play_pos;
                 if self.add_sample(slot, pos, sample) {
+                    self.record_delta(pos, sample);
                     let t = &mut self.tracks[slot as usize];
                     t.rec_written += 1;
                     t.last_written = pos + 1;
@@ -953,6 +1301,7 @@ impl LooperEngine {
                 let sample = (dry * self.rec_env) as f32;
                 let pos = self.play_pos;
                 if self.add_sample(layer_slot, pos, sample) {
+                    self.record_delta(pos, sample);
                     let t = &mut self.tracks[layer_slot as usize];
                     t.rec_written += 1;
                     t.last_written = pos + 1;
@@ -983,28 +1332,30 @@ impl LooperEngine {
         self.play_pos = 0;
         self.playing = false;
         self.stopping = false;
+        self.clear_deltas();
         self.dirty_events = true;
     }
 
-    /// 今の録音を即座に閉じて再生へ移す（継ぎ目のフェード付き）
-    fn finish_recording_now(&mut self) {
+    /// 今の録音を閉じて再生へ移す（戻り値: (Firstの末尾クロスフェード実施, Track/Overdubの差分フェード長)）
+    fn finish_recording_now(&mut self) -> (bool, usize) {
         let rec = std::mem::replace(&mut self.rec, ActiveRec::None);
+        let mut res = (false, 0);
         match rec {
             ActiveRec::None => {}
             ActiveRec::First { slot } => {
                 let len = self.play_pos;
                 if len == 0 {
                     self.abort_empty_first_rec(slot);
-                    return;
+                    return (false, 0);
                 }
-                let f = self.fade_len.min(len / 4);
-                self.apply_fade_in_range(slot, 0, f);
-                self.apply_fade_out_wrapping(slot, len, f, len);
+                let f = self.crossfade_first_tail(slot, len);
+                res.0 = f > 0;
                 self.loop_len = len;
                 self.play_pos = 0;
                 self.playing = true;
                 self.stopping = false;
                 self.play_gain = 1.0;
+                self.tracks[slot as usize].vis_gain = 1.0;
                 self.undo = UndoSlot::NewTrack {
                     track_slot: slot,
                     track_id: self.tracks[slot as usize].id,
@@ -1014,15 +1365,15 @@ impl LooperEngine {
             }
             ActiveRec::Track { slot, .. } => {
                 let written = self.tracks[slot as usize].rec_written;
-                let last = self.tracks[slot as usize].last_written;
                 if written == 0 {
                     self.order.retain(|&s| s != slot);
                     self.free_track_slot(slot);
                     self.dirty_events = true;
-                    return;
+                    self.clear_deltas();
+                    return (false, 0);
                 }
-                let f = self.fade_len.min(written / 2);
-                self.apply_fade_out_wrapping(slot, last, f, self.loop_len);
+                let f = self.fade_out_recent_deltas(slot, written);
+                res.1 = f;
                 self.undo = UndoSlot::NewTrack {
                     track_slot: slot,
                     track_id: self.tracks[slot as usize].id,
@@ -1036,14 +1387,14 @@ impl LooperEngine {
                 layer_slot,
             } => {
                 let written = self.tracks[layer_slot as usize].rec_written;
-                let last = self.tracks[layer_slot as usize].last_written;
                 if written == 0 {
                     self.free_track_slot(layer_slot);
                     self.dirty_events = true;
-                    return;
+                    self.clear_deltas();
+                    return (false, 0);
                 }
-                let f = self.fade_len.min(written / 2);
-                self.apply_fade_out_wrapping(layer_slot, last, f, self.loop_len);
+                let f = self.fade_out_recent_deltas(layer_slot, written);
+                res.1 = f;
                 self.layer_gain = 1.0;
                 self.undo = UndoSlot::Overdub {
                     target_slot,
@@ -1055,52 +1406,93 @@ impl LooperEngine {
             }
         }
         self.rec_env = 0.0;
+        res
     }
 
     fn poll_commands(&mut self) {
         while let Ok(cmd) = self.cmd_rx.pop() {
-            self.handle_cmd(cmd);
+            match cmd {
+                LooperCmd::Action(action) => {
+                    self.commit_pending_short();
+                    self.exec_action(action, None);
+                }
+                LooperCmd::BeginShort { token, action } => {
+                    self.commit_pending_short();
+                    let kind = self.exec_action(action, Some(token));
+                    if let Some(kind) = kind {
+                        self.pending_short = Some(PendingShort { token, kind });
+                    }
+                }
+                LooperCmd::RevertShort { token } => {
+                    self.revert_short(token);
+                }
+                LooperCmd::RetargetShortToOverdub { token } => {
+                    self.retarget_short_to_overdub(token);
+                }
+            }
         }
     }
 
-    fn handle_cmd(&mut self, cmd: LooperCmd) {
-        match cmd {
-            LooperCmd::RetargetRecToOverdub => {
-                self.retarget_rec_to_overdub();
-                return;
+    fn active_rec_track_number(&self) -> Option<usize> {
+        let id = match self.rec {
+            ActiveRec::First { slot } | ActiveRec::Track { slot, .. } => {
+                self.tracks[slot as usize].id
             }
-            LooperCmd::Rec => {
+            ActiveRec::Overdub { target_id, .. } => target_id,
+            ActiveRec::None => return None,
+        };
+        self.find_order_by_id(id).map(|i| i + 1)
+    }
+
+    /// 操作を実行し、短押しなら取り消し用の `PendingShortKind` を返す
+    fn exec_action(
+        &mut self,
+        action: LooperAction,
+        short_token: Option<u64>,
+    ) -> Option<PendingShortKind> {
+        let is_short = short_token.is_some();
+        match action {
+            LooperAction::Rec => {
                 if !matches!(self.rec, ActiveRec::None) {
-                    self.finish_recording_now();
-                    return;
+                    return self.finish_with_undo(is_short);
                 }
-                self.start_rec_new();
-                return;
+                return self.start_rec_new(is_short);
             }
-            LooperCmd::Overdub => {
+            LooperAction::Overdub => {
                 if matches!(self.rec, ActiveRec::Overdub { .. }) {
-                    self.finish_recording_now();
-                    return;
+                    return self.finish_with_undo(is_short);
                 }
                 if !matches!(self.rec, ActiveRec::None) {
                     self.finish_recording_now();
                 }
-                self.start_overdub_selected();
-                return;
+                return self.start_overdub_selected(is_short);
             }
-            LooperCmd::TrackRec(number) => {
+            LooperAction::TrackRec(number) => {
                 if !matches!(self.rec, ActiveRec::None) {
+                    let cur_num = self.active_rec_track_number();
+                    // 同じトラックの録音・重ね録り中なら終了だけ行う
+                    if cur_num == Some(number) {
+                        return self.finish_with_undo(is_short);
+                    }
                     self.finish_recording_now();
                 }
                 if number >= 1 && number <= self.order.len() {
                     let slot = self.order[number - 1];
                     let id = self.tracks[slot as usize].id;
+                    let prev_sel = self.selected_id;
                     self.selected_id = id;
-                    self.start_overdub_on(slot, id);
-                } else {
-                    self.start_rec_new();
+                    let k = self.start_overdub_on(slot, id, is_short);
+                    return k.map(|mut kind| {
+                        if let PendingShortKind::OverdubStart {
+                            prev_selected_id, ..
+                        } = &mut kind
+                        {
+                            *prev_selected_id = prev_sel;
+                        }
+                        kind
+                    });
                 }
-                return;
+                return self.start_rec_new(is_short);
             }
             _ => {}
         }
@@ -1110,11 +1502,15 @@ impl LooperEngine {
             self.finish_recording_now();
         }
 
-        match cmd {
-            LooperCmd::PlayStop => {
-                if self.loop_len == 0 {
-                    return;
+        match action {
+            LooperAction::PlayStop => {
+                if self.loop_len == 0 || self.order.is_empty() {
+                    return None;
                 }
+                let prev_playing = self.playing;
+                let prev_stopping = self.stopping;
+                let prev_play_pos = self.play_pos;
+                let prev_play_gain = self.play_gain;
                 if self.playing && !self.stopping {
                     self.stopping = true;
                 } else {
@@ -1123,81 +1519,122 @@ impl LooperEngine {
                     self.play_pos = 0;
                 }
                 self.dirty_events = true;
+                is_short.then_some(PendingShortKind::PlayStopToggle {
+                    prev_playing,
+                    prev_stopping,
+                    prev_play_pos,
+                    prev_play_gain,
+                })
             }
-            LooperCmd::Mute => {
-                if let Some(slot) = self.find_slot_by_id(self.selected_id) {
-                    self.tracks[slot as usize].muted = !self.tracks[slot as usize].muted;
-                    self.dirty_events = true;
+            LooperAction::Mute => {
+                let slot = self.find_slot_by_id(self.selected_id)?;
+                self.tracks[slot as usize].muted = !self.tracks[slot as usize].muted;
+                self.dirty_events = true;
+                is_short.then_some(PendingShortKind::MuteToggle { slot })
+            }
+            LooperAction::TrackMute(number) => {
+                if number == 0 || number > self.order.len() {
+                    return None;
                 }
+                let slot = self.order[number - 1];
+                self.tracks[slot as usize].muted = !self.tracks[slot as usize].muted;
+                self.dirty_events = true;
+                is_short.then_some(PendingShortKind::MuteToggle { slot })
             }
-            LooperCmd::TrackMute(number) => {
-                if number >= 1 && number <= self.order.len() {
-                    let slot = self.order[number - 1];
-                    self.tracks[slot as usize].muted = !self.tracks[slot as usize].muted;
-                    self.dirty_events = true;
-                }
-            }
-            LooperCmd::NextTrack => {
+            LooperAction::NextTrack => {
                 if self.order.is_empty() {
-                    return;
+                    return None;
                 }
+                let prev_selected_id = self.selected_id;
                 let next_i = match self.find_order_by_id(self.selected_id) {
                     Some(i) => (i + 1) % self.order.len(),
                     None => 0,
                 };
                 self.selected_id = self.tracks[self.order[next_i] as usize].id;
                 self.dirty_events = true;
+                is_short.then_some(PendingShortKind::SelectChange { prev_selected_id })
             }
-            LooperCmd::PrevTrack => {
+            LooperAction::PrevTrack => {
                 if self.order.is_empty() {
-                    return;
+                    return None;
                 }
+                let prev_selected_id = self.selected_id;
                 let prev_i = match self.find_order_by_id(self.selected_id) {
                     Some(i) => (i + self.order.len() - 1) % self.order.len(),
                     None => self.order.len() - 1,
                 };
                 self.selected_id = self.tracks[self.order[prev_i] as usize].id;
                 self.dirty_events = true;
+                is_short.then_some(PendingShortKind::SelectChange { prev_selected_id })
             }
-            LooperCmd::Undo => {
-                self.toggle_undo();
-            }
-            LooperCmd::ClearTrack => {
-                self.clear_selected();
-            }
-            LooperCmd::ClearAll => {
-                self.clear_all();
-            }
-            LooperCmd::Rec
-            | LooperCmd::Overdub
-            | LooperCmd::TrackRec(_)
-            | LooperCmd::RetargetRecToOverdub => {
-                unreachable!()
-            }
+            LooperAction::Undo => self.toggle_undo(is_short),
+            LooperAction::ClearTrack => self.clear_selected(is_short),
+            LooperAction::ClearAll => self.clear_all(is_short),
+            LooperAction::Rec | LooperAction::Overdub | LooperAction::TrackRec(_) => unreachable!(),
         }
     }
 
-    fn start_rec_new(&mut self) {
-        self.commit_undo();
+    fn finish_with_undo(&mut self, is_short: bool) -> Option<PendingShortKind> {
+        let prev_rec = self.rec;
+        let prev_undo = self.undo;
+        let prev_loop_len = self.loop_len;
+        let prev_play_pos = self.play_pos;
+        let prev_playing = self.playing;
+        let prev_stopping = self.stopping;
+        let prev_play_gain = self.play_gain;
+        let (restored_first_tail, applied_delta_fade) = self.finish_recording_now();
+        is_short.then_some(PendingShortKind::RecFinish {
+            prev_rec,
+            prev_undo,
+            prev_loop_len,
+            prev_play_pos,
+            prev_playing,
+            prev_stopping,
+            prev_play_gain,
+            restored_first_tail,
+            applied_delta_fade,
+        })
+    }
+
+    fn start_rec_new(&mut self, is_short: bool) -> Option<PendingShortKind> {
+        let prev_undo = if is_short {
+            std::mem::replace(&mut self.undo, UndoSlot::None)
+        } else {
+            self.commit_undo();
+            UndoSlot::None
+        };
         if self.chunk_free_rx.is_empty() {
+            if is_short {
+                self.undo = prev_undo;
+            }
             self.notify_memory_full();
-            return;
+            return None;
         }
         let prev_selected_id = self.selected_id;
         let prev_selected_slot = self.find_slot_by_id(prev_selected_id).unwrap_or(NONE);
+        let prev_loop_len = self.loop_len;
+        let prev_play_pos = self.play_pos;
+        let prev_playing = self.playing;
+        let prev_stopping = self.stopping;
+        let prev_play_gain = self.play_gain;
 
         let Some((slot, id)) = self.alloc_track_slot(false) else {
+            if is_short {
+                self.undo = prev_undo;
+            }
             self.notify_memory_full();
-            return;
+            return None;
         };
-        if self.loop_len == 0 {
+        self.clear_deltas();
+        // 直前の唯一の録音が Undo されていた場合、新しい録音は最初の録音として開始する
+        if self.loop_len == 0 || self.order.is_empty() {
+            self.loop_len = 0;
             self.order.push(slot);
             self.selected_id = id;
             self.play_pos = 0;
             self.playing = false;
             self.stopping = false;
             self.rec_env = 0.0;
-            self.tracks[slot as usize].rec_start = 0;
             self.rec = ActiveRec::First { slot };
         } else {
             if !self.playing || self.stopping {
@@ -1208,7 +1645,6 @@ impl LooperEngine {
             self.order.push(slot);
             self.selected_id = id;
             self.rec_env = 0.0;
-            self.tracks[slot as usize].rec_start = self.play_pos;
             self.rec = ActiveRec::Track {
                 slot,
                 prev_selected_slot,
@@ -1216,42 +1652,72 @@ impl LooperEngine {
             };
         }
         self.dirty_events = true;
+        is_short.then_some(PendingShortKind::RecStart {
+            slot,
+            prev_selected_id,
+            prev_loop_len,
+            prev_play_pos,
+            prev_playing,
+            prev_stopping,
+            prev_play_gain,
+            prev_undo,
+        })
     }
 
-    fn start_overdub_selected(&mut self) {
+    fn start_overdub_selected(&mut self, is_short: bool) -> Option<PendingShortKind> {
         if self.order.is_empty() {
-            self.start_rec_new();
-            return;
+            return self.start_rec_new(is_short);
         }
         let Some(slot) = self.find_slot_by_id(self.selected_id) else {
             let slot = self.order[0];
             let id = self.tracks[slot as usize].id;
             self.selected_id = id;
-            self.start_overdub_on(slot, id);
-            return;
+            return self.start_overdub_on(slot, id, is_short);
         };
         let id = self.tracks[slot as usize].id;
-        self.start_overdub_on(slot, id);
+        self.start_overdub_on(slot, id, is_short)
     }
 
-    fn start_overdub_on(&mut self, target_slot: u16, target_id: u64) {
-        self.commit_undo();
+    fn start_overdub_on(
+        &mut self,
+        target_slot: u16,
+        target_id: u64,
+        is_short: bool,
+    ) -> Option<PendingShortKind> {
+        let prev_undo = if is_short {
+            std::mem::replace(&mut self.undo, UndoSlot::None)
+        } else {
+            self.commit_undo();
+            UndoSlot::None
+        };
         if self.chunk_free_rx.is_empty() {
+            if is_short {
+                self.undo = prev_undo;
+            }
             self.notify_memory_full();
-            return;
+            return None;
         }
         let Some((layer_slot, _)) = self.alloc_track_slot(true) else {
+            if is_short {
+                self.undo = prev_undo;
+            }
             self.notify_memory_full();
-            return;
+            return None;
         };
+        let prev_selected_id = self.selected_id;
+        let prev_playing = self.playing;
+        let prev_play_pos = self.play_pos;
+        let prev_stopping = self.stopping;
+        let prev_play_gain = self.play_gain;
+
         if !self.playing || self.stopping {
             self.playing = true;
             self.stopping = false;
             self.play_pos = 0;
         }
+        self.clear_deltas();
         self.rec_env = 0.0;
         self.layer_gain = 1.0;
-        self.tracks[layer_slot as usize].rec_start = self.play_pos;
         self.rec = ActiveRec::Overdub {
             target_slot,
             target_id,
@@ -1259,20 +1725,216 @@ impl LooperEngine {
         };
         self.selected_id = target_id;
         self.dirty_events = true;
+        is_short.then_some(PendingShortKind::OverdubStart {
+            layer_slot,
+            prev_selected_id,
+            prev_playing,
+            prev_play_pos,
+            prev_stopping,
+            prev_play_gain,
+            prev_undo,
+        })
+    }
+
+    /// 短押しを元に戻す
+    fn revert_short(&mut self, token: u64) {
+        let Some(p) = self.pending_short.take() else {
+            return;
+        };
+        if p.token != token {
+            self.pending_short = Some(p);
+            return;
+        }
+        match p.kind {
+            PendingShortKind::RecStart {
+                slot,
+                prev_selected_id,
+                prev_loop_len,
+                prev_play_pos,
+                prev_playing,
+                prev_stopping,
+                prev_play_gain,
+                prev_undo,
+            } => {
+                self.rec = ActiveRec::None;
+                self.order.retain(|&s| s != slot);
+                self.free_track_slot(slot);
+                self.selected_id = prev_selected_id;
+                self.loop_len = prev_loop_len;
+                self.play_pos = prev_play_pos;
+                self.playing = prev_playing;
+                self.stopping = prev_stopping;
+                self.play_gain = prev_play_gain;
+                self.undo = prev_undo;
+                self.rec_env = 0.0;
+                self.clear_deltas();
+            }
+            PendingShortKind::OverdubStart {
+                layer_slot,
+                prev_selected_id,
+                prev_playing,
+                prev_play_pos,
+                prev_stopping,
+                prev_play_gain,
+                prev_undo,
+            } => {
+                self.rec = ActiveRec::None;
+                self.free_track_slot(layer_slot);
+                self.selected_id = prev_selected_id;
+                self.playing = prev_playing;
+                self.play_pos = prev_play_pos;
+                self.stopping = prev_stopping;
+                self.play_gain = prev_play_gain;
+                self.undo = prev_undo;
+                self.rec_env = 0.0;
+                self.clear_deltas();
+            }
+            PendingShortKind::RecFinish {
+                prev_rec,
+                prev_undo,
+                prev_loop_len,
+                prev_play_pos,
+                prev_playing,
+                prev_stopping,
+                prev_play_gain,
+                restored_first_tail,
+                applied_delta_fade,
+            } => {
+                match prev_rec {
+                    ActiveRec::First { slot } => {
+                        if restored_first_tail {
+                            self.restore_first_tail(slot, self.loop_len);
+                        }
+                    }
+                    ActiveRec::Track { slot, .. } => {
+                        if applied_delta_fade > 0 {
+                            self.restore_delta_fade(slot, applied_delta_fade);
+                        }
+                    }
+                    ActiveRec::Overdub { layer_slot, .. } => {
+                        if applied_delta_fade > 0 {
+                            self.restore_delta_fade(layer_slot, applied_delta_fade);
+                        }
+                    }
+                    ActiveRec::None => {}
+                }
+                self.rec = prev_rec;
+                self.undo = prev_undo;
+                self.loop_len = prev_loop_len;
+                self.play_pos = prev_play_pos;
+                self.playing = prev_playing;
+                self.stopping = prev_stopping;
+                self.play_gain = prev_play_gain;
+                self.rec_env = 1.0;
+            }
+            PendingShortKind::MuteToggle { slot } => {
+                if self.tracks[slot as usize].in_use {
+                    self.tracks[slot as usize].muted = !self.tracks[slot as usize].muted;
+                }
+            }
+            PendingShortKind::SelectChange { prev_selected_id } => {
+                self.selected_id = prev_selected_id;
+            }
+            PendingShortKind::PlayStopToggle {
+                prev_playing,
+                prev_stopping,
+                prev_play_pos,
+                prev_play_gain,
+            } => {
+                self.playing = prev_playing;
+                self.stopping = prev_stopping;
+                self.play_pos = prev_play_pos;
+                self.play_gain = prev_play_gain;
+            }
+            PendingShortKind::UndoToggle {
+                prev_undo,
+                prev_selected_id,
+                prev_playing,
+                prev_stopping,
+                prev_play_gain,
+                prev_order_pos,
+            } => {
+                // Undo / Redo の状態を元に戻す
+                if let UndoSlot::NewTrack { track_slot, .. } = prev_undo {
+                    self.order.retain(|&s| s != track_slot);
+                    if let Some(pos) = prev_order_pos {
+                        let at = pos.min(self.order.len());
+                        self.order.insert(at, track_slot);
+                    }
+                }
+                self.undo = prev_undo;
+                self.selected_id = prev_selected_id;
+                self.playing = prev_playing;
+                self.stopping = prev_stopping;
+                self.play_gain = prev_play_gain;
+            }
+            PendingShortKind::ClearTrackSoft {
+                slot,
+                order_pos,
+                prev_selected_id,
+                prev_loop_len,
+                prev_play_pos,
+                prev_playing,
+                prev_stopping,
+                prev_undo,
+            } => {
+                self.cancel_fade_free(slot);
+                let at = order_pos.min(self.order.len());
+                self.order.insert(at, slot);
+                self.tracks[slot as usize].vis_gain = 1.0;
+                self.selected_id = prev_selected_id;
+                self.loop_len = prev_loop_len;
+                self.play_pos = prev_play_pos;
+                self.playing = prev_playing;
+                self.stopping = prev_stopping;
+                self.undo = prev_undo;
+            }
+            PendingShortKind::ClearAllSoft {
+                prev_selected_id,
+                prev_loop_len,
+                prev_play_pos,
+                prev_playing,
+                prev_stopping,
+                prev_undo,
+            } => {
+                std::mem::swap(&mut self.order, &mut self.saved_order);
+                self.saved_order.clear();
+                for i in 0..self.order.len() {
+                    let s = self.order[i];
+                    self.cancel_fade_free(s);
+                    self.tracks[s as usize].vis_gain = 1.0;
+                }
+                self.selected_id = prev_selected_id;
+                self.loop_len = prev_loop_len;
+                self.play_pos = prev_play_pos;
+                self.playing = prev_playing;
+                self.stopping = prev_stopping;
+                self.undo = prev_undo;
+            }
+        }
+        self.dirty_events = true;
     }
 
     /// 短押しの Rec を 2 回踏みの Overdub へ継ぎ目なく付け替える（録音した先頭をそのまま引き継ぐ）
-    fn retarget_rec_to_overdub(&mut self) {
-        let _ = self.pending_retarget_check;
-        match self.rec {
-            ActiveRec::Track {
-                slot,
-                prev_selected_slot,
-                prev_selected_id,
-            } => {
-                if prev_selected_slot == NONE || !self.tracks[prev_selected_slot as usize].in_use {
-                    return;
-                }
+    fn retarget_short_to_overdub(&mut self, token: u64) {
+        let Some(p) = self.pending_short.take() else {
+            return;
+        };
+        if p.token != token {
+            self.pending_short = Some(p);
+            return;
+        }
+        match (&p.kind, self.rec) {
+            (
+                PendingShortKind::RecStart { prev_undo, .. },
+                ActiveRec::Track {
+                    slot,
+                    prev_selected_slot,
+                    prev_selected_id,
+                },
+            ) if prev_selected_slot != NONE && self.tracks[prev_selected_slot as usize].in_use => {
+                let prev_undo = *prev_undo;
+                self.commit_undo_slot(prev_undo);
                 self.order.retain(|&s| s != slot);
                 self.tracks[slot as usize].is_layer = true;
                 self.tracks[slot as usize].id = 0;
@@ -1285,18 +1947,33 @@ impl LooperEngine {
                 };
                 self.dirty_events = true;
             }
-            ActiveRec::First { .. } => {
+            (PendingShortKind::RecStart { prev_undo, .. }, ActiveRec::First { .. }) => {
                 // トラックが無いときの重ね録りは最初の録音と同じ
+                self.commit_undo_slot(*prev_undo);
             }
-            ActiveRec::None | ActiveRec::Overdub { .. } => {
-                // 既に終わっているか重ね録り中なら何もしない
+            _ => {
+                // それ以外（録音を終える短押し等）は巻き戻してから通常の Overdub を実行する
+                self.pending_short = Some(p);
+                self.revert_short(token);
+                let _ = self.exec_action(LooperAction::Overdub, None);
             }
         }
     }
 
-    fn toggle_undo(&mut self) {
+    fn toggle_undo(&mut self, is_short: bool) -> Option<PendingShortKind> {
+        let prev_undo = self.undo;
+        let prev_selected_id = self.selected_id;
+        let prev_playing = self.playing;
+        let prev_stopping = self.stopping;
+        let prev_play_gain = self.play_gain;
+        let prev_order_pos = match prev_undo {
+            UndoSlot::NewTrack { track_slot, .. } => {
+                self.order.iter().position(|&s| s == track_slot)
+            }
+            _ => None,
+        };
         match &mut self.undo {
-            UndoSlot::None => {}
+            UndoSlot::None => return None,
             UndoSlot::NewTrack {
                 track_slot,
                 track_id,
@@ -1312,13 +1989,12 @@ impl LooperEngine {
                             self.order.last().map_or(0, |&s| self.tracks[s as usize].id);
                     }
                     if self.order.is_empty() {
-                        // Redo で戻せるよう loop_len は保持しつつ再生だけ止める
                         self.playing = false;
                         self.stopping = false;
-                        self.play_gain = 0.0;
                     }
                 } else {
                     *undone = false;
+                    self.tracks[slot as usize].vis_gain = 0.0;
                     self.order.push(slot);
                     self.selected_id = id;
                     if self.order.len() == 1 && self.loop_len > 0 {
@@ -1333,16 +2009,28 @@ impl LooperEngine {
                 self.dirty_events = true;
             }
         }
+        is_short.then_some(PendingShortKind::UndoToggle {
+            prev_undo,
+            prev_selected_id,
+            prev_playing,
+            prev_stopping,
+            prev_play_gain,
+            prev_order_pos,
+        })
     }
 
-    fn clear_selected(&mut self) {
-        let Some(pos) = self.find_order_by_id(self.selected_id) else {
-            return;
-        };
+    fn clear_selected(&mut self, is_short: bool) -> Option<PendingShortKind> {
+        let pos = self.find_order_by_id(self.selected_id)?;
+        let prev_selected_id = self.selected_id;
+        let prev_loop_len = self.loop_len;
+        let prev_play_pos = self.play_pos;
+        let prev_playing = self.playing;
+        let prev_stopping = self.stopping;
+        let prev_undo = self.undo;
+
         let slot = self.order.remove(pos);
         let id = self.tracks[slot as usize].id;
 
-        // 消すトラックに紐づく Undo 履歴を掃除する
         let clear_undo = match &self.undo {
             UndoSlot::NewTrack { track_id, .. } => *track_id == id,
             UndoSlot::Overdub { target_id, .. } => *target_id == id,
@@ -1350,16 +2038,17 @@ impl LooperEngine {
         };
         if clear_undo {
             let u = std::mem::replace(&mut self.undo, UndoSlot::None);
-            if let UndoSlot::Overdub { layer_slot, .. } = u {
-                self.free_track_slot(layer_slot);
+            if !is_short && let UndoSlot::Overdub { layer_slot, .. } = u {
+                self.schedule_fade_free(layer_slot);
             }
         }
 
-        self.free_track_slot(slot);
+        if !is_short {
+            self.schedule_fade_free(slot);
+        }
         if self.order.is_empty() {
-            // ほかに Undo で隠れたトラックも無ければ長さを未定に戻す
             let has_hidden = matches!(self.undo, UndoSlot::NewTrack { undone: true, .. });
-            if !has_hidden {
+            if !has_hidden && !is_short {
                 self.loop_len = 0;
                 self.play_pos = 0;
             }
@@ -1371,35 +2060,65 @@ impl LooperEngine {
             self.selected_id = self.tracks[self.order[next_pos] as usize].id;
         }
         self.dirty_events = true;
+        is_short.then_some(PendingShortKind::ClearTrackSoft {
+            slot,
+            order_pos: pos,
+            prev_selected_id,
+            prev_loop_len,
+            prev_play_pos,
+            prev_playing,
+            prev_stopping,
+            prev_undo,
+        })
     }
 
-    fn clear_all(&mut self) {
+    fn clear_all(&mut self, is_short: bool) -> Option<PendingShortKind> {
+        let prev_selected_id = self.selected_id;
+        let prev_loop_len = self.loop_len;
+        let prev_play_pos = self.play_pos;
+        let prev_playing = self.playing;
+        let prev_stopping = self.stopping;
+        let prev_undo = self.undo;
+
         self.rec = ActiveRec::None;
         let u = std::mem::replace(&mut self.undo, UndoSlot::None);
-        match u {
-            UndoSlot::NewTrack {
-                track_slot, undone, ..
-            } if undone => {
-                self.free_track_slot(track_slot);
+        if is_short {
+            self.saved_order.clear();
+            std::mem::swap(&mut self.order, &mut self.saved_order);
+        } else {
+            match u {
+                UndoSlot::NewTrack {
+                    track_slot, undone, ..
+                } if undone => {
+                    self.free_track_slot(track_slot);
+                }
+                UndoSlot::Overdub { layer_slot, .. } => {
+                    self.schedule_fade_free(layer_slot);
+                }
+                _ => {}
             }
-            UndoSlot::Overdub { layer_slot, .. } => {
-                self.free_track_slot(layer_slot);
+            while let Some(s) = self.order.pop() {
+                self.schedule_fade_free(s);
             }
-            _ => {}
-        }
-        while let Some(s) = self.order.pop() {
-            self.free_track_slot(s);
         }
         self.loop_len = 0;
         self.play_pos = 0;
         self.playing = false;
         self.stopping = false;
-        self.play_gain = 0.0;
         self.rec_env = 0.0;
         self.layer_gain = 1.0;
         self.selected_id = 0;
         self.memory_full = false;
+        self.clear_deltas();
         self.dirty_events = true;
+        is_short.then_some(PendingShortKind::ClearAllSoft {
+            prev_selected_id,
+            prev_loop_len,
+            prev_play_pos,
+            prev_playing,
+            prev_stopping,
+            prev_undo,
+        })
     }
 
     fn current_phase(&self) -> LooperPhase {
@@ -1408,7 +2127,7 @@ impl LooperEngine {
             ActiveRec::Track { .. } => LooperPhase::RecTrack,
             ActiveRec::Overdub { .. } => LooperPhase::Overdub,
             ActiveRec::None => {
-                if self.loop_len == 0 && self.order.is_empty() {
+                if self.order.is_empty() {
                     LooperPhase::Empty
                 } else if self.playing && !self.stopping {
                     LooperPhase::Playing
@@ -1423,12 +2142,19 @@ impl LooperEngine {
         self.shared
             .phase
             .store(self.current_phase().as_u8(), Ordering::Relaxed);
-        self.shared
-            .loop_len
-            .store(self.loop_len as u64, Ordering::Relaxed);
-        self.shared
-            .play_pos
-            .store(self.play_pos as u64, Ordering::Relaxed);
+        // 全トラックが無い（唯一の録音を取り消した直後を含む）ときは長さも 0 として公開する
+        let public_len = if self.order.is_empty() {
+            0
+        } else {
+            self.loop_len as u64
+        };
+        let public_pos = if public_len == 0 {
+            0
+        } else {
+            self.play_pos as u64
+        };
+        self.shared.loop_len.store(public_len, Ordering::Relaxed);
+        self.shared.play_pos.store(public_pos, Ordering::Relaxed);
         self.shared
             .selected_id
             .store(self.selected_id, Ordering::Relaxed);
@@ -1449,7 +2175,6 @@ impl LooperEngine {
     }
 
     fn emit_tracks(&mut self) {
-        // イベント列に十分な空きが無ければ次のブロックに回す
         if self.event_tx.slots() < self.order.len() + 2 {
             return;
         }
@@ -1517,55 +2242,62 @@ mod tests {
         out
     }
 
+    fn send_act(h: &mut LooperHandle, action: LooperAction) {
+        assert!(h.send(LooperCmd::Action(action)));
+    }
+
+    fn max_step(samples: &[f64]) -> f64 {
+        samples
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0f64, f64::max)
+    }
+
     #[test]
-    fn first_rec_sets_common_length_and_plays_seamlessly() {
+    fn first_rec_sets_common_length_and_plays_seamlessly_without_gap() {
         let (mut eng, mut h) = new_looper(test_cfg(16));
-        assert!(h.send(LooperCmd::Rec));
-        let input = vec![0.5; 2000];
-        let out_rec = run(&mut eng, &input);
-        // 録音中は dry が素通しされる
+        send_act(&mut h, LooperAction::Rec);
+        let out_rec = run(&mut eng, &vec![0.5; 2000]);
         assert!(out_rec.iter().all(|&v| (v - 0.5).abs() < 1e-6));
 
-        assert!(h.send(LooperCmd::Rec));
+        send_act(&mut h, LooperAction::Rec);
         let out_play = run(&mut eng, &vec![0.0; 2000]);
         let snap = h.snapshot();
         assert_eq!(snap.phase, LooperPhase::Playing);
         assert_eq!(eng.loop_len, 2000);
         assert_eq!(snap.tracks.len(), 1);
         assert!(snap.tracks[0].selected);
-        // 再生音が出ていること（フェード後の真ん中）
         assert!(
             (out_play[1000] - 0.5).abs() < 1e-3,
             "got {}",
             out_play[1000]
         );
+        // 伸ばした音の継ぎ目（末尾）に大きな段差が無いこと
+        assert!(max_step(&out_play[1000..]) < 0.05);
     }
 
     #[test]
     fn second_track_starts_immediately_without_waiting_and_leaves_unrecorded_silent() {
         let (mut eng, mut h) = new_looper(test_cfg(16));
-        h.send(LooperCmd::Rec);
+        send_act(&mut h, LooperAction::Rec);
         run(&mut eng, &vec![0.2; 4000]);
-        h.send(LooperCmd::Rec);
-        // 頭から 1000 サンプル再生して位置を 1000 にする
+        send_act(&mut h, LooperAction::Rec);
         run(&mut eng, &vec![0.0; 1000]);
 
-        // 頭を待たずに 2 本目の録音開始（1000..2000 にだけ 0.3 を録る）
-        h.send(LooperCmd::Rec);
+        send_act(&mut h, LooperAction::Rec);
         run(&mut eng, &vec![0.3; 1000]);
-        h.send(LooperCmd::Rec);
+        send_act(&mut h, LooperAction::Rec);
         let snap = h.snapshot();
         assert_eq!(snap.tracks.len(), 2);
         assert_eq!(snap.selected, Some(2));
 
-        // 1 本目をミュートし、頭から再生する
-        h.send(LooperCmd::TrackMute(1));
-        run(&mut eng, &vec![0.0; 1000]); // pos: 2000..3000 -> 無音区間
-        h.send(LooperCmd::PlayStop); // 停止
+        send_act(&mut h, LooperAction::TrackMute(1));
+        run(&mut eng, &vec![0.0; 1000]);
+        send_act(&mut h, LooperAction::PlayStop);
         run(&mut eng, &vec![0.0; 512]);
-        h.send(LooperCmd::PlayStop); // 頭から再生
-        let head = run(&mut eng, &vec![0.0; 900]); // 0..900: 未録音なので無音
-        let mid = run(&mut eng, &vec![0.0; 1000]); // 900..1900: 1000..1900 に 0.3
+        send_act(&mut h, LooperAction::PlayStop);
+        let head = run(&mut eng, &vec![0.0; 900]);
+        let mid = run(&mut eng, &vec![0.0; 1000]);
         assert!(
             head[500].abs() < 1e-3,
             "録っていない区間が鳴った: {}",
@@ -1581,16 +2313,14 @@ mod tests {
     #[test]
     fn overdub_undo_restores_original_audio_and_redo_brings_it_back() {
         let (mut eng, mut h) = new_looper(test_cfg(16));
-        h.send(LooperCmd::Rec);
+        send_act(&mut h, LooperAction::Rec);
         run(&mut eng, &vec![0.2; 3000]);
-        h.send(LooperCmd::Rec);
+        send_act(&mut h, LooperAction::Rec);
         run(&mut eng, &vec![0.0; 500]);
 
-        // 選択中トラック（1 本目）へ重ね録り（0.4 を足す）
-        h.send(LooperCmd::Overdub);
+        send_act(&mut h, LooperAction::Overdub);
         run(&mut eng, &vec![0.4; 2000]);
-        h.send(LooperCmd::Overdub);
-        // 1 周回して確認（0.2 + 0.4 = 0.6）
+        send_act(&mut h, LooperAction::Overdub);
         let before_undo = run(&mut eng, &vec![0.0; 3000]);
         let peak = before_undo.iter().fold(0.0f64, |m, v| m.max(v.abs()));
         assert!(
@@ -1598,9 +2328,8 @@ mod tests {
             "重ね録りが足されていない: {peak}"
         );
 
-        // Undo で重ねる前の音（0.2）に戻る
-        h.send(LooperCmd::Undo);
-        run(&mut eng, &vec![0.0; 500]); // フェード完了待ち
+        send_act(&mut h, LooperAction::Undo);
+        run(&mut eng, &vec![0.0; 500]);
         let after_undo = run(&mut eng, &vec![0.0; 3000]);
         let max_undo = after_undo.iter().fold(0.0f64, |m, v| m.max(v.abs()));
         assert!(
@@ -1608,8 +2337,7 @@ mod tests {
             "Undo で元に戻っていない: {max_undo}"
         );
 
-        // Redo で再び 0.6 に戻る
-        h.send(LooperCmd::Undo);
+        send_act(&mut h, LooperAction::Undo);
         run(&mut eng, &vec![0.0; 500]);
         let after_redo = run(&mut eng, &vec![0.0; 3000]);
         let max_redo = after_redo.iter().fold(0.0f64, |m, v| m.max(v.abs()));
@@ -1620,27 +2348,159 @@ mod tests {
     }
 
     #[test]
-    fn retarget_rec_to_overdub_keeps_opening_audio_and_track_count() {
+    fn overdub_wrapping_past_one_loop_has_no_step_noise_at_end() {
         let (mut eng, mut h) = new_looper(test_cfg(16));
-        h.send(LooperCmd::Rec);
-        run(&mut eng, &vec![0.2; 4000]);
-        h.send(LooperCmd::Rec);
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &vec![0.3; 3000]);
+        send_act(&mut h, LooperAction::Rec);
         run(&mut eng, &vec![0.0; 500]);
 
-        // 1 回目の踏み下げ（短押し Rec）で 500 サンプル録り始める
-        h.send(LooperCmd::Rec);
+        // 1 周を超えて重ね録り（0.1 を足す）
+        send_act(&mut h, LooperAction::Overdub);
+        run(&mut eng, &vec![0.1; 4200]);
+        send_act(&mut h, LooperAction::Overdub);
+
+        // 次の周で段差も谷間も無いこと（前の周の 0.3 が 0 まで削られていないこと）
+        let loop_out = run(&mut eng, &vec![0.0; 3000]);
+        let min_val = loop_out.iter().copied().fold(f64::INFINITY, f64::min);
+        assert!(min_val > 0.25, "前の周の音が削られた: min={min_val}");
+        assert!(
+            max_step(&loop_out) < 0.05,
+            "段差が大きすぎる: {}",
+            max_step(&loop_out)
+        );
+    }
+
+    #[test]
+    fn short_rec_then_long_undo_undoes_the_previous_recording() {
+        let (mut eng, mut h) = new_looper(test_cfg(16));
+        // 1 本目・2 本目を録音
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &vec![0.2; 2000]);
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &vec![0.0; 200]);
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &vec![0.3; 1000]);
+        send_act(&mut h, LooperAction::Rec);
+        assert_eq!(h.snapshot().tracks.len(), 2);
+
+        // ボタン 1 長押し相当: 短押し Rec を始めてから長押し Undo に置換
+        h.send(LooperCmd::BeginShort {
+            token: 1,
+            action: LooperAction::Rec,
+        });
+        run(&mut eng, &vec![0.4; 500]);
+        h.send(LooperCmd::RevertShort { token: 1 });
+        send_act(&mut h, LooperAction::Undo);
+        run(&mut eng, &vec![0.0; 100]);
+        assert_eq!(
+            h.snapshot().tracks.len(),
+            1,
+            "直前の録音が取り消されなかった"
+        );
+
+        // もう一度ボタン 1 長押しでやり直し
+        h.send(LooperCmd::BeginShort {
+            token: 2,
+            action: LooperAction::Rec,
+        });
+        run(&mut eng, &vec![0.4; 500]);
+        h.send(LooperCmd::RevertShort { token: 2 });
+        send_act(&mut h, LooperAction::Undo);
+        run(&mut eng, &vec![0.0; 100]);
+        assert_eq!(h.snapshot().tracks.len(), 2, "やり直しで戻らなかった");
+    }
+
+    #[test]
+    fn short_rec_finish_then_double_stop_keeps_recording() {
+        let (mut eng, mut h) = new_looper(test_cfg(16));
+        // RC-1 式: 短押し Rec で録音開始
+        h.send(LooperCmd::BeginShort {
+            token: 1,
+            action: LooperAction::Rec,
+        });
+        run(&mut eng, &vec![0.3; 2000]);
+        // 1 回目の踏みで短押し Rec（録音終了）、続けて 2 回踏みの PlayStop
+        h.send(LooperCmd::BeginShort {
+            token: 2,
+            action: LooperAction::Rec,
+        });
+        run(&mut eng, &vec![0.0; 100]);
+        h.send(LooperCmd::RevertShort { token: 2 });
+        send_act(&mut h, LooperAction::PlayStop);
+        run(&mut eng, &vec![0.0; 512]);
+        let snap = h.snapshot();
+        assert_eq!(snap.tracks.len(), 1, "録音が消えてしまった");
+        assert_eq!(snap.phase, LooperPhase::Stopped, "停止していない");
+    }
+
+    #[test]
+    fn short_rec_finish_then_double_overdub_starts_overdubbing() {
+        let (mut eng, mut h) = new_looper(test_cfg(16));
+        h.send(LooperCmd::BeginShort {
+            token: 1,
+            action: LooperAction::Rec,
+        });
+        run(&mut eng, &vec![0.3; 2000]);
+        // 録音中にボタン 1 を 2 回踏み（短押し Rec で終了 → RetargetShortToOverdub）
+        h.send(LooperCmd::BeginShort {
+            token: 2,
+            action: LooperAction::Rec,
+        });
+        run(&mut eng, &vec![0.0; 100]);
+        h.send(LooperCmd::RetargetShortToOverdub { token: 2 });
+        run(&mut eng, &vec![0.0; 100]);
+        let snap = h.snapshot();
+        assert_eq!(snap.phase, LooperPhase::Overdub);
+        assert_eq!(snap.tracks.len(), 1);
+    }
+
+    #[test]
+    fn short_next_track_reverted_by_long_exit_keeps_selection() {
+        let (mut eng, mut h) = new_looper(test_cfg(16));
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &vec![0.2; 2000]);
+        send_act(&mut h, LooperAction::Rec);
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &vec![0.3; 1000]);
+        send_act(&mut h, LooperAction::Rec);
+        send_act(&mut h, LooperAction::PrevTrack); // T1 を選択
+        run(&mut eng, &vec![0.0; 50]);
+        assert_eq!(h.snapshot().selected, Some(1));
+
+        h.send(LooperCmd::BeginShort {
+            token: 1,
+            action: LooperAction::NextTrack,
+        });
+        run(&mut eng, &vec![0.0; 50]);
+        assert_eq!(h.snapshot().selected, Some(2));
+        h.send(LooperCmd::RevertShort { token: 1 });
+        run(&mut eng, &vec![0.0; 50]);
+        assert_eq!(h.snapshot().selected, Some(1));
+    }
+
+    #[test]
+    fn retarget_rec_to_overdub_keeps_opening_audio_and_track_count() {
+        let (mut eng, mut h) = new_looper(test_cfg(16));
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &vec![0.2; 4000]);
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &vec![0.0; 500]);
+
+        h.send(LooperCmd::BeginShort {
+            token: 1,
+            action: LooperAction::Rec,
+        });
         run(&mut eng, &vec![0.35; 500]);
-        // 2 回踏みが確定したので RetargetRecToOverdub
-        h.send(LooperCmd::RetargetRecToOverdub);
+        h.send(LooperCmd::RetargetShortToOverdub { token: 1 });
         run(&mut eng, &vec![0.35; 1000]);
-        h.send(LooperCmd::Overdub);
+        send_act(&mut h, LooperAction::Overdub);
         let snap = h.snapshot();
         assert_eq!(snap.tracks.len(), 1, "トラックが増えてしまった");
         assert_eq!(snap.selected, Some(1));
-        // 1000..1500（先頭付近から）に 0.2 + 0.35 が入っていること
-        h.send(LooperCmd::PlayStop);
+        send_act(&mut h, LooperAction::PlayStop);
         run(&mut eng, &vec![0.0; 512]);
-        h.send(LooperCmd::PlayStop);
+        send_act(&mut h, LooperAction::PlayStop);
         let out = run(&mut eng, &vec![0.0; 1200]);
         assert!(
             (out[800] - 0.55).abs() < 0.05,
@@ -1650,14 +2510,75 @@ mod tests {
     }
 
     #[test]
+    fn track_rec_finishes_when_pressed_again_on_same_track() {
+        let (mut eng, mut h) = new_looper(test_cfg(16));
+        send_act(&mut h, LooperAction::TrackRec(1));
+        run(&mut eng, &vec![0.2; 2000]);
+        send_act(&mut h, LooperAction::TrackRec(1));
+        run(&mut eng, &vec![0.0; 100]);
+        assert_eq!(h.snapshot().phase, LooperPhase::Playing);
+
+        send_act(&mut h, LooperAction::TrackRec(1));
+        run(&mut eng, &vec![0.1; 500]);
+        assert_eq!(h.snapshot().phase, LooperPhase::Overdub);
+        send_act(&mut h, LooperAction::TrackRec(1));
+        run(&mut eng, &vec![0.0; 100]);
+        assert_eq!(h.snapshot().phase, LooperPhase::Playing);
+        assert_eq!(h.snapshot().tracks.len(), 1);
+
+        send_act(&mut h, LooperAction::TrackMute(1));
+        run(&mut eng, &vec![0.0; 512]);
+        let snap = h.snapshot();
+        assert!(snap.tracks[0].muted);
+        assert_eq!(snap.tracks[0].state, TrackState::Muted);
+    }
+
+    #[test]
+    fn undoing_the_only_track_resets_public_length_and_blocks_play() {
+        let (mut eng, mut h) = new_looper(test_cfg(16));
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &vec![0.3; 2000]);
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &vec![0.0; 100]);
+
+        send_act(&mut h, LooperAction::Undo);
+        run(&mut eng, &vec![0.0; 100]);
+        let snap = h.snapshot();
+        assert_eq!(snap.tracks.len(), 0);
+        assert_eq!(snap.phase, LooperPhase::Empty);
+        assert_eq!(snap.loop_len, 0.0);
+
+        send_act(&mut h, LooperAction::PlayStop);
+        run(&mut eng, &vec![0.0; 100]);
+        assert_eq!(h.snapshot().phase, LooperPhase::Empty);
+    }
+
+    #[test]
+    fn clear_and_undo_fade_without_hard_steps() {
+        let (mut eng, mut h) = new_looper(test_cfg(16));
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &vec![0.3; 4000]);
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &vec![0.0; 500]);
+
+        send_act(&mut h, LooperAction::ClearAll);
+        let out = run(&mut eng, &vec![0.0; 512]);
+        assert!(
+            max_step(&out) < 0.05,
+            "全消去で段差が出た: {}",
+            max_step(&out)
+        );
+    }
+
+    #[test]
     fn clearing_all_tracks_resets_loop_length_and_track_selection() {
         let (mut eng, mut h) = new_looper(test_cfg(16));
-        h.send(LooperCmd::Rec);
+        send_act(&mut h, LooperAction::Rec);
         run(&mut eng, &vec![0.3; 2000]);
-        h.send(LooperCmd::Rec);
+        send_act(&mut h, LooperAction::Rec);
         run(&mut eng, &vec![0.0; 100]);
-        h.send(LooperCmd::ClearTrack);
-        run(&mut eng, &vec![0.0; 100]);
+        send_act(&mut h, LooperAction::ClearTrack);
+        run(&mut eng, &vec![0.0; 512]);
         let snap = h.snapshot();
         assert_eq!(snap.tracks.len(), 0);
         assert_eq!(snap.phase, LooperPhase::Empty);
@@ -1666,32 +2587,33 @@ mod tests {
     }
 
     #[test]
+    fn memory_limit_finishes_recording_and_keeps_alert_across_snapshot() {
+        let (mut eng, mut h) = new_looper(test_cfg(2));
+        send_act(&mut h, LooperAction::Rec);
+        let chunk = vec![0.25; 48_000];
+        run(&mut eng, &chunk);
+        run(&mut eng, &chunk);
+        run(&mut eng, &chunk);
+        // snapshot() を先に呼んでも take_memory_full_alert() の通知は消えない
+        let snap = h.snapshot();
+        assert!(snap.memory_full);
+        assert_eq!(snap.phase, LooperPhase::Playing);
+        assert_eq!(eng.loop_len, 2 * CHUNK_SAMPLES);
+        assert!(h.take_memory_full_alert());
+        assert!(!h.take_memory_full_alert());
+    }
+
+    #[test]
     fn recording_finishes_before_applying_another_action() {
         let (mut eng, mut h) = new_looper(test_cfg(16));
-        h.send(LooperCmd::Rec);
+        send_act(&mut h, LooperAction::Rec);
         run(&mut eng, &vec![0.3; 1500]);
-        // 録音中に PlayStop → 録音を終えて長さを確定してから停止する
-        h.send(LooperCmd::PlayStop);
+        send_act(&mut h, LooperAction::PlayStop);
         run(&mut eng, &vec![0.0; 512]);
         let snap = h.snapshot();
         assert_eq!(snap.phase, LooperPhase::Stopped);
         assert_eq!(eng.loop_len, 1500);
         assert_eq!(snap.tracks.len(), 1);
-    }
-
-    #[test]
-    fn memory_limit_finishes_recording_without_stopping_playback() {
-        let (mut eng, mut h) = new_looper(test_cfg(2));
-        h.send(LooperCmd::Rec);
-        // 2 チャンク分（131072 サンプル）を超えて録る
-        let chunk = vec![0.25; 48_000];
-        run(&mut eng, &chunk);
-        run(&mut eng, &chunk);
-        run(&mut eng, &chunk);
-        let snap = h.snapshot();
-        assert!(snap.memory_full, "メモリ上限のフラグが立たなかった");
-        assert_eq!(snap.phase, LooperPhase::Playing, "上限到達で再生が止まった");
-        assert_eq!(eng.loop_len, 2 * CHUNK_SAMPLES);
     }
 
     #[test]
@@ -1703,7 +2625,7 @@ mod tests {
             max_loop_samples: 2000,
         };
         let (mut eng, mut h) = new_looper(cfg);
-        h.send(LooperCmd::Rec);
+        send_act(&mut h, LooperAction::Rec);
         run(&mut eng, &vec![0.3; 3000]);
         let snap = h.snapshot();
         assert_eq!(snap.phase, LooperPhase::Playing);
@@ -1711,41 +2633,51 @@ mod tests {
     }
 
     #[test]
-    fn clear_track_with_existing_tracks_keeps_loop_length() {
-        let (mut eng, mut h) = new_looper(test_cfg(16));
-        h.send(LooperCmd::Rec);
-        run(&mut eng, &vec![0.2; 2000]);
-        h.send(LooperCmd::Rec);
-        run(&mut eng, &vec![0.0; 100]);
-        h.send(LooperCmd::Rec);
-        run(&mut eng, &vec![0.4; 500]);
-        h.send(LooperCmd::Rec);
-        h.send(LooperCmd::ClearTrack); // 2本目を消す
-        run(&mut eng, &vec![0.0; 100]);
-        let snap = h.snapshot();
-        assert_eq!(snap.tracks.len(), 1);
-        assert_eq!(eng.loop_len, 2000);
-        assert_eq!(snap.selected, Some(1));
+    fn merge_layer_runs_incrementally_across_blocks() {
+        let (mut eng, mut h) = new_looper(test_cfg(32));
+        // 2 チャンク（131072 サンプル）のループを作る
+        send_act(&mut h, LooperAction::Rec);
+        for _ in 0..3 {
+            run(&mut eng, &vec![0.2; 45_000]);
+            h.maintain();
+        }
+        send_act(&mut h, LooperAction::Rec);
+        send_act(&mut h, LooperAction::Overdub);
+        for _ in 0..3 {
+            run(&mut eng, &vec![0.1; 45_000]);
+            h.maintain();
+        }
+        send_act(&mut h, LooperAction::Overdub);
+        // 次の録音開始で分割マージが積まれる（1 ブロック内で全部は終わらない）
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &vec![0.0; 512]);
+        assert!(!eng.pending_merges.is_empty(), "分割マージが使われていない");
+        for _ in 0..100 {
+            run(&mut eng, &vec![0.0; 512]);
+        }
+        assert!(eng.pending_merges.is_empty(), "分割マージが完了しなかった");
     }
 
     #[test]
-    fn track_rec_and_mute_by_number() {
-        let (mut eng, mut h) = new_looper(test_cfg(16));
-        h.send(LooperCmd::TrackRec(1)); // 空なので新規録音
-        run(&mut eng, &vec![0.2; 2000]);
-        h.send(LooperCmd::Rec);
-        run(&mut eng, &vec![0.0; 100]);
-        // 1 番は既存なので重ね録りになる
-        h.send(LooperCmd::TrackRec(1));
-        run(&mut eng, &vec![0.3; 500]);
-        h.send(LooperCmd::Overdub);
+    fn over_510_tracks_still_updates_snapshot() {
+        let cfg = LooperConfig {
+            sample_rate: 48_000,
+            max_chunks: 600,
+            reserve_chunks: 16,
+            max_loop_samples: 48_000,
+        };
+        let (mut eng, mut h) = new_looper(cfg);
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &vec![0.1; 256]);
+        send_act(&mut h, LooperAction::Rec);
+        for _ in 0..519 {
+            send_act(&mut h, LooperAction::Rec);
+            run(&mut eng, &vec![0.1; 64]);
+            send_act(&mut h, LooperAction::Rec);
+            run(&mut eng, &vec![0.0; 64]);
+            h.maintain();
+        }
         let snap = h.snapshot();
-        assert_eq!(snap.tracks.len(), 1);
-        // 1 番をミュート
-        h.send(LooperCmd::TrackMute(1));
-        run(&mut eng, &vec![0.0; 512]);
-        let snap = h.snapshot();
-        assert!(snap.tracks[0].muted);
-        assert_eq!(snap.tracks[0].state, TrackState::Muted);
+        assert_eq!(snap.tracks.len(), 520);
     }
 }

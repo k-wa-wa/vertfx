@@ -75,6 +75,39 @@ function LooperInspectorHarness({
           sw.id === op.id ? { ...sw, looper: { ...sw.looper, [op.press]: action } } : sw,
         ),
       }));
+    } else if (op.op === "switch_assign" && op.looper && op.patch) {
+      setLive((prev) => ({
+        ...prev,
+        patches: prev.patches.map((p) => {
+          if (p.id !== op.patch) return p;
+          const prevAssign = p.assigns[op.id] ?? {};
+          const prevLooper = { ...(prevAssign.looper ?? {}) };
+          if (op.action) prevLooper[op.press] = op.action;
+          else delete prevLooper[op.press];
+          return {
+            ...p,
+            assigns: { ...p.assigns, [op.id]: { ...prevAssign, looper: prevLooper } },
+          };
+        }),
+      }));
+    } else if (op.op === "looper_reset") {
+      if (op.patch) {
+        setLive((prev) => ({
+          ...prev,
+          patches: prev.patches.map((p) =>
+            p.id !== op.patch
+              ? p
+              : {
+                  ...p,
+                  assigns: Object.fromEntries(
+                    Object.entries(p.assigns).map(([k, v]) => [k, { ...v, looper: undefined }]),
+                  ),
+                },
+          ),
+        }));
+      } else {
+        setLive((prev) => ({ ...prev, switches: MOCK_LIVE.switches }));
+      }
     } else if (op.op === "looper_mode") {
       setLive((prev) => ({ ...prev, looper_mode: op.on }));
     }
@@ -154,6 +187,24 @@ export const Panel: Story = {
       looper: true,
       action: { do: "looper_mute" },
     });
+    // 初期値に戻すボタンが looper_reset を送る
+    await userEvent.click(panel.getByRole("button", { name: "初期値に戻す" }));
+    await expect(args.onOpSpy).toHaveBeenCalledWith({
+      op: "looper_reset",
+      patch: undefined,
+    });
+    // パッチごとの上書きに切り替えて編集できる
+    await userEvent.click(panel.getByRole("tab", { name: "歪み（直列）" }));
+    const patchSelects = panel.getAllByRole("combobox");
+    await userEvent.selectOptions(patchSelects[0], JSON.stringify({ do: "looper_clear_all" }));
+    await expect(args.onOpSpy).toHaveBeenCalledWith({
+      op: "switch_assign",
+      id: "w1",
+      press: "short",
+      patch: "p1",
+      looper: true,
+      action: { do: "looper_clear_all" },
+    });
   },
 };
 
@@ -180,17 +231,42 @@ export const PanelNoExitWarning: Story = {
 
 export const ModeBarPlaying: Story = {
   name: "ルーパーモードのバー（再生中）",
-  render: () => (
+  args: {
+    onOpSpy: fn(),
+  },
+  render: ({ onOpSpy }) => (
     <div style={{ width: "100%", maxWidth: 960 }}>
-      <LooperBar meter={METER_PLAYING} onOp={fn()} />
+      <LooperBar meter={METER_PLAYING} onOp={onOpSpy ?? (() => {})} />
     </div>
   ),
-  play: async ({ canvasElement }) => {
+  play: async ({ canvasElement, args }) => {
     const bar = within(canvasElement);
     await expect(bar.getByRole("button", { name: "抜ける" })).toBeVisible();
     await expect(bar.getByRole("button", { name: "T1" })).toBeVisible();
     await expect(bar.getByRole("button", { name: "T2" })).toBeVisible();
     await expect(bar.getByRole("button", { name: "T3" })).toBeVisible();
+    await userEvent.click(bar.getByRole("button", { name: "録音" }));
+    await expect(args.onOpSpy).toHaveBeenCalledWith({
+      op: "looper_action",
+      action: { do: "looper_rec" },
+    });
+    await userEvent.click(bar.getByRole("button", { name: "抜ける" }));
+    await expect(args.onOpSpy).toHaveBeenCalledWith({ op: "looper_mode", on: false });
+  },
+};
+
+export const ModeBarLocked: Story = {
+  name: "ルーパーモードのバー（画面固定中）",
+  render: () => (
+    <div style={{ width: "100%", maxWidth: 960 }}>
+      <LooperBar meter={METER_PLAYING} locked onOp={fn()} />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const bar = within(canvasElement);
+    await expect(bar.getByRole("button", { name: "録音" })).toBeDisabled();
+    await expect(bar.getByRole("button", { name: "全消去" })).toBeDisabled();
+    await expect(bar.getByRole("button", { name: "抜ける" })).toBeDisabled();
   },
 };
 

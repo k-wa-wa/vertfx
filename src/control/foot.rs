@@ -97,11 +97,12 @@ impl<U: Clone> Switchboard<U> {
         registered: Option<Registered>,
     ) -> Vec<Out<U>> {
         let key = (source, msg.trigger);
+        let has_pending_tap = self.taps.iter().any(|t| t.key == key && at <= t.expires);
         if msg.trigger.kind == TriggerKind::Pc {
             let Some(r) = registered else {
                 return Vec::new();
             };
-            if r.has_double
+            if (r.has_double || has_pending_tap)
                 && let Some(tap) = self.take_double(key, at)
             {
                 return vec![Out::Double {
@@ -137,7 +138,7 @@ impl<U: Clone> Switchboard<U> {
                         on: false,
                     });
                 }
-                if r.has_double
+                if (r.has_double || has_pending_tap)
                     && let Some(tap) = self.take_double(key, at)
                 {
                     out.push(Out::Double {
@@ -154,7 +155,7 @@ impl<U: Clone> Switchboard<U> {
                 }
             }
             (false, true) => {
-                if r.has_double
+                if (r.has_double || has_pending_tap)
                     && let Some(tap) = self.take_double(key, at)
                 {
                     // 2 回踏みが確定したので、2 回目は短押し・長押しにしない

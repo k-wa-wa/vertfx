@@ -461,12 +461,12 @@ impl Switch {
         }
     }
 
-    pub fn get_looper(&self, index: usize, press: Press) -> FootAction {
+    pub fn get_looper(&self, press: Press) -> FootAction {
         self.looper
             .as_ref()
             .and_then(|l| l.get(press))
             .cloned()
-            .unwrap_or_else(|| default_looper_action(index, press))
+            .unwrap_or_else(|| default_looper_action_for_id(&self.id, press))
     }
 
     pub fn set_looper(&mut self, press: Press, action: FootAction) {
@@ -474,7 +474,7 @@ impl Switch {
     }
 
     /// 画面へ送る形
-    pub fn to_view(&self, index: usize) -> serde_json::Value {
+    pub fn to_view(&self) -> serde_json::Value {
         serde_json::json!({
             "id": self.id,
             "trigger": self.trigger,
@@ -483,26 +483,26 @@ impl Switch {
             "long": self.get_normal(Press::Long),
             "releases": self.releases,
             "looper": {
-                "short": self.get_looper(index, Press::Short),
-                "double": self.get_looper(index, Press::Double),
-                "long": self.get_looper(index, Press::Long),
+                "short": self.get_looper(Press::Short),
+                "double": self.get_looper(Press::Double),
+                "long": self.get_looper(Press::Long),
             },
         })
     }
 }
 
-/// ルーパー中の初期値（ボタン番号 0 始まり）
-pub fn default_looper_action(index: usize, press: Press) -> FootAction {
-    match (index, press) {
-        (0, Press::Short) => FootAction::LooperRec,
-        (0, Press::Double) => FootAction::LooperOverdub,
-        (0, Press::Long) => FootAction::LooperUndo,
-        (1, Press::Short) => FootAction::LooperMute,
-        (1, Press::Long) => FootAction::LooperClearTrack,
-        (2, Press::Short) => FootAction::LooperNextTrack,
-        (2, Press::Long) => FootAction::LooperExit,
-        (3, Press::Short) => FootAction::LooperPlayStop,
-        (3, Press::Long) => FootAction::LooperClearAll,
+/// ルーパー中の初期値（スイッチの id で決める。w1 を消しても残りの初期値がずれない）
+pub fn default_looper_action_for_id(id: &str, press: Press) -> FootAction {
+    match (id, press) {
+        ("w1", Press::Short) => FootAction::LooperRec,
+        ("w1", Press::Double) => FootAction::LooperOverdub,
+        ("w1", Press::Long) => FootAction::LooperUndo,
+        ("w2", Press::Short) => FootAction::LooperMute,
+        ("w2", Press::Long) => FootAction::LooperClearTrack,
+        ("w3", Press::Short) => FootAction::LooperNextTrack,
+        ("w3", Press::Long) => FootAction::LooperExit,
+        ("w4", Press::Short) => FootAction::LooperPlayStop,
+        ("w4", Press::Long) => FootAction::LooperClearAll,
         _ => FootAction::None,
     }
 }
@@ -849,12 +849,7 @@ impl Library {
         press: Press,
         looper_mode: bool,
     ) -> FootAction {
-        let Some((index, w)) = self
-            .switches
-            .iter()
-            .enumerate()
-            .find(|(_, w)| w.id == switch)
-        else {
+        let Some(w) = self.switches.iter().find(|w| w.id == switch) else {
             return FootAction::None;
         };
         if looper_mode {
@@ -863,7 +858,7 @@ impl Library {
                 .and_then(|p| p.assigns.get(switch))
                 .and_then(|a| a.get_looper(press))
                 .cloned()
-                .unwrap_or_else(|| w.get_looper(index, press));
+                .unwrap_or_else(|| w.get_looper(press));
         }
         self.patch(patch)
             .and_then(|p| p.assigns.get(switch))
@@ -1067,6 +1062,24 @@ mod tests {
         assert_eq!(
             lib.resolve("p1", "w1", Press::Double, true),
             FootAction::LooperOverdub
+        );
+    }
+
+    #[test]
+    fn removing_w1_does_not_shift_looper_defaults_of_remaining_switches() {
+        let mut lib = library();
+        lib.switches.retain(|w| w.id != "w1");
+        assert_eq!(
+            lib.resolve("p1", "w2", Press::Short, true),
+            FootAction::LooperMute
+        );
+        assert_eq!(
+            lib.resolve("p1", "w3", Press::Long, true),
+            FootAction::LooperExit
+        );
+        assert_eq!(
+            lib.resolve("p1", "w4", Press::Long, true),
+            FootAction::LooperClearAll
         );
     }
 

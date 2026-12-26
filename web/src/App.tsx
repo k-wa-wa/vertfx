@@ -1002,6 +1002,7 @@ export function FlowWorkspace({
 
       {live.looper_mode ? (
         <LooperBar
+          locked={locked}
           meter={(() => {
             const lp = graph.nodes.find((n) => n.kind === "looper");
             return lp ? status?.node_meters?.[lp.id]?.looper : undefined;

@@ -242,22 +242,34 @@ fn render_does_not_allocate() {
             g.set_param(&sw, &format!("loop{l}"), ((i / every) % 2) as f64)
                 .unwrap();
         }
-        // ルーパーの録音・再生・重ね録り・取り消し・ミュート・消去が音声スレッドで確保しない
+        // ルーパーの録音・再生・重ね録り・Retarget・分割マージ・取り消し・ミュート・消去が音声スレッドで確保しない
         match i {
             2 => {
-                g.run_action(&FootAction::LooperRec, None, std::time::Instant::now())
+                g.run_short_action(&FootAction::LooperRec, std::time::Instant::now())
                     .unwrap();
             }
             20 => {
                 g.run_action(&FootAction::LooperRec, None, std::time::Instant::now())
                     .unwrap();
             }
-            40 => {
-                g.run_action(&FootAction::LooperOverdub, None, std::time::Instant::now())
+            30 => {
+                let u = g
+                    .run_short_action(&FootAction::LooperRec, std::time::Instant::now())
+                    .unwrap();
+                g.run_action(&FootAction::LooperOverdub, u, std::time::Instant::now())
                     .unwrap();
             }
             55 => {
                 g.run_action(&FootAction::LooperOverdub, None, std::time::Instant::now())
+                    .unwrap();
+            }
+            // 次の録音開始で分割マージ（pending_merges）が走る
+            60 => {
+                g.run_action(&FootAction::LooperRec, None, std::time::Instant::now())
+                    .unwrap();
+            }
+            65 => {
+                g.run_action(&FootAction::LooperRec, None, std::time::Instant::now())
                     .unwrap();
             }
             70 => {

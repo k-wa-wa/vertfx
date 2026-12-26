@@ -104,7 +104,9 @@ export type MessageArgs = {
 	'live.action.looperPlayStopLabel': {}
 	'live.action.looperPrevTrackLabel': {}
 	'live.action.looperRecLabel': {}
+	'live.action.looperTrackMuteAnyLabel': {}
 	'live.action.looperTrackMuteText': { number: string }
+	'live.action.looperTrackRecAnyLabel': {}
 	'live.action.looperTrackRecText': { number: string }
 	'live.action.looperUndoLabel': {}
 	'live.action.missingGearText': {}
@@ -128,6 +130,8 @@ export type MessageArgs = {
 	'looper.assign.noExitNote': {}
 	'looper.assign.resetLabel': {}
 	'looper.assign.title': {}
+	'looper.assign.trackNumberAriaLabel': {}
+	'looper.assign.trackNumberLabel': {}
 	'looper.bar.ariaLabel': {}
 	'looper.bar.clearAllLabel': {}
 	'looper.bar.clearTrackLabel': {}

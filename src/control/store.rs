@@ -57,6 +57,10 @@ pub(super) struct Inner {
     pub(super) looper_mode: bool,
     /// 今のパッチのルーパー（ノードの id と制御ハンドル）
     pub(super) looper: Option<(String, LooperHandle)>,
+    /// ルーパーが出力までつながって計算対象（Topo）に入っているか
+    pub(super) looper_connected: bool,
+    /// 短押しのルーパー操作を識別する連番
+    pub(super) next_short_token: u64,
 }
 
 impl Inner {
@@ -108,6 +112,15 @@ impl Inner {
     pub(super) fn topo(&self) -> Topo {
         let p = self.patch();
         compile(&p.nodes, &p.cables, |id| self.live.get(id).map(|l| l.slot))
+    }
+
+    /// 計算順 `topo` にルーパーのスロットが含まれているかを記録する
+    pub(super) fn sync_looper_connected(&mut self, topo: &Topo) {
+        self.looper_connected = self
+            .looper
+            .as_ref()
+            .and_then(|(id, _)| self.live.get(id).map(|l| l.slot))
+            .is_some_and(|slot| topo.steps.iter().any(|s| s.slot == slot));
     }
 }
 
@@ -222,6 +235,8 @@ impl GraphStore {
             saved,
             looper_mode: false,
             looper: None,
+            looper_connected: false,
+            next_short_token: 0,
         };
         for n in inner.patch().nodes.clone() {
             let slot = inner
@@ -275,6 +290,8 @@ impl GraphStore {
             }
         }
         let topo = g.topo();
+        g.looper = looper;
+        g.sync_looper_connected(&topo);
         let (rig, link) = Rig::new(
             slots,
             Box::new(topo),
@@ -284,7 +301,6 @@ impl GraphStore {
             self.max_block,
         );
         g.link = Some(link);
-        g.looper = looper;
         *self.taps.lock().unwrap() = taps;
         rig
     }
@@ -484,6 +500,7 @@ impl GraphStore {
         if r.is_ok() && running && (kind == INPUT || kind == OUTPUT || added_cables) {
             // 入出力は、つないでいなくても計算する順番に載る（エフェクトは、つなぐまで載らない）
             let topo = g.topo();
+            g.sync_looper_connected(&topo);
             r = send(&mut g, Cmd::Topo(Box::new(topo)));
             if let Some(mut t) = tap {
                 t.id = id.clone();
@@ -516,9 +533,11 @@ impl GraphStore {
         if g.looper.as_ref().is_some_and(|(lid, _)| lid == id) {
             g.looper = None;
             g.looper_mode = false;
+            g.looper_connected = false;
         }
         let live = g.live.remove(id).expect("ノードがある");
         let topo = g.topo();
+        g.sync_looper_connected(&topo);
         let r = send(&mut g, Cmd::Topo(Box::new(topo)))
             .and_then(|_| send(&mut g, Cmd::Remove(live.slot)));
         g.free.push(live.slot);
@@ -572,6 +591,7 @@ impl GraphStore {
         g.patch_mut().cables = cables;
         g.lib.next_id = next_id;
         let topo = g.topo();
+        g.sync_looper_connected(&topo);
         let r = send(&mut g, Cmd::Topo(Box::new(topo)));
         drop(g);
         self.save();
@@ -590,6 +610,7 @@ impl GraphStore {
         self.begin_draft(&mut g);
         g.patch_mut().cables.remove(pos);
         let topo = g.topo();
+        g.sync_looper_connected(&topo);
         let r = send(&mut g, Cmd::Topo(Box::new(topo)));
         drop(g);
         self.save();
@@ -622,6 +643,7 @@ impl GraphStore {
         g.patch_mut().cables = cables;
         g.lib.next_id = next_id;
         let topo = g.topo();
+        g.sync_looper_connected(&topo);
         let r = send(&mut g, Cmd::Topo(Box::new(topo)));
         drop(g);
         self.save();
@@ -827,10 +849,12 @@ impl GraphStore {
         out
     }
 
-    /// ルーパーのチャンク補充・回収を進め、メモリ枠を使い切った瞬間なら true を返す
+    /// ルーパーのチャンク補充・回収を進め、メモリ枠を使い切った瞬間の通知を 1 回だけ返す
     pub fn maintain_looper(&self) -> bool {
         let mut g = self.inner.lock().unwrap();
-        g.looper.as_mut().is_some_and(|(_, h)| h.maintain())
+        g.looper
+            .as_mut()
+            .is_some_and(|(_, h)| h.take_memory_full_alert())
     }
 
     /// つまみの変更がたまっていればファイルに書く

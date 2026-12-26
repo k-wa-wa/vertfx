@@ -5,9 +5,9 @@ pub mod rig;
 pub mod sched;
 
 pub use looper::{
-    CHUNK_SAMPLES, DEFAULT_MAX_CHUNKS, DEFAULT_RESERVE_CHUNKS, LooperCmd, LooperConfig,
-    LooperEngine, LooperHandle, LooperPhase, LooperShared, LooperSnapshot, MAX_LOOP_CHUNKS,
-    MAX_LOOP_SEC, TrackSnapshot, TrackState, new_looper,
+    CHUNK_SAMPLES, DEFAULT_MAX_CHUNKS, DEFAULT_RESERVE_CHUNKS, LooperAction, LooperCmd,
+    LooperConfig, LooperEngine, LooperHandle, LooperPhase, LooperShared, LooperSnapshot,
+    MAX_LOOP_CHUNKS, MAX_LOOP_SEC, TrackSnapshot, TrackState, new_looper,
 };
 pub use rig::*;
 pub use sched::{

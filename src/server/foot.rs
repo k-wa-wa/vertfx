@@ -13,11 +13,19 @@ use crate::control::library::{FootAction, Press};
 use crate::control::live::{Learned, Undo};
 use crate::midi::Input;
 
+/// 踏み始めた時点のモードとパッチで解決した 2 回踏み・長押しの操作を短押しの undo と一緒に持つ
+#[derive(Clone, Debug)]
+struct Pending {
+    undo: Option<Undo>,
+    double: FootAction,
+    long: FootAction,
+}
+
 /// 何も届かなくても、覚える待ち時間の終わりに気づけるように起きる間隔
 const IDLE: Duration = Duration::from_secs(1);
 
 pub(super) fn run(app: &Arc<App>, rx: &Receiver<Input>) {
-    let mut board: Switchboard<Undo> = Switchboard::default();
+    let mut board: Switchboard<Pending> = Switchboard::default();
     loop {
         let wait = board.next_due().map_or(IDLE, |t| {
             t.saturating_duration_since(Instant::now()).min(IDLE)
@@ -41,7 +49,7 @@ pub(super) fn run(app: &Arc<App>, rx: &Receiver<Input>) {
     }
 }
 
-fn message(app: &App, board: &mut Switchboard<Undo>, source: u64, msg: Msg, at: Instant) {
+fn message(app: &App, board: &mut Switchboard<Pending>, source: u64, msg: Msg, at: Instant) {
     let graph = &app.shared.graph;
     let _ = app
         .events_tx
@@ -65,14 +73,18 @@ fn message(app: &App, board: &mut Switchboard<Undo>, source: u64, msg: Msg, at: 
     for o in out {
         match o {
             Out::Short { switch } => {
-                let action = graph.resolve(&switch, Press::Short);
-                let undo = act(app, &action, None, at);
-                board.set_undo(source, msg.trigger, undo);
+                // 踏み始めた時点のモードとパッチで 3 つとも解決しておく
+                let short = graph.resolve(&switch, Press::Short);
+                let double = graph.resolve(&switch, Press::Double);
+                let long = graph.resolve(&switch, Press::Long);
+                let undo = act_short(app, &short, at);
+                board.set_undo(source, msg.trigger, Some(Pending { undo, double, long }));
             }
-            Out::Double { switch, undo } => {
-                let action = graph.resolve(&switch, Press::Double);
-                if action != FootAction::None {
-                    act(app, &action, undo, at);
+            Out::Double { undo, .. } => {
+                if let Some(p) = undo
+                    && p.double != FootAction::None
+                {
+                    act(app, &p.double, p.undo, at);
                 }
             }
             Out::Releases { switch, on } => {
@@ -84,17 +96,30 @@ fn message(app: &App, board: &mut Switchboard<Undo>, source: u64, msg: Msg, at: 
     }
 }
 
-fn long_presses(app: &App, board: &mut Switchboard<Undo>, now: Instant) {
+fn long_presses(app: &App, board: &mut Switchboard<Pending>, now: Instant) {
     for o in board.due(now) {
-        let Out::Long { switch, undo } = o else {
+        let Out::Long { undo, .. } = o else {
             continue;
         };
-        let action = app.shared.graph.resolve(&switch, Press::Long);
         // 長押しに何も無ければ、短押しのままにする
-        if action != FootAction::None {
-            act(app, &action, undo, now);
+        if let Some(p) = undo
+            && p.long != FootAction::None
+        {
+            act(app, &p.long, p.undo, now);
         }
     }
+}
+
+fn act_short(app: &App, action: &FootAction, at: Instant) -> Option<Undo> {
+    if *action == FootAction::None {
+        return None;
+    }
+    let r = app.shared.graph.run_short_action(action, at);
+    send_live(app);
+    r.unwrap_or_else(|e| {
+        send_error(app, &e.to_string());
+        None
+    })
 }
 
 fn act(app: &App, action: &FootAction, undo: Option<Undo>, at: Instant) -> Option<Undo> {
@@ -316,5 +341,44 @@ mod tests {
         });
         // s21 -> s22 -> s23 と 2 回進む
         assert_eq!(place(&app), (json!(0), json!("s23")));
+    }
+
+    #[test]
+    fn long_and_double_resolve_in_the_mode_where_press_started() {
+        let app = app();
+        app.shared.graph.add_node("looper", 0.0, 0.0).unwrap();
+        // 通常時: 短押し = ルーパーに入る、2 回踏み = ブースト、長押し = ブースト
+        op(
+            &app,
+            json!({"op": "switch_assign", "id": "w4", "press": "short", "action": {"do": "looper"}}),
+        );
+        op(
+            &app,
+            json!({"op": "switch_assign", "id": "w4", "press": "double", "action": {"do": "boost"}}),
+        );
+        op(
+            &app,
+            json!({"op": "switch_assign", "id": "w4", "press": "long", "action": {"do": "boost"}}),
+        );
+
+        // 1. 2 回踏み: 短押しでモードに入っても、踏み始めの通常時 2 回踏み（ブースト）が効き、モードは戻る
+        let t0 = Instant::now().checked_sub(Duration::from_secs(5)).unwrap();
+        play(&app, |tx| {
+            tx.send(cc(23, 127, t0)).unwrap();
+            tx.send(cc(23, 0, t0 + Duration::from_millis(80))).unwrap();
+            tx.send(cc(23, 127, t0 + Duration::from_millis(200)))
+                .unwrap();
+            tx.send(cc(23, 0, t0 + Duration::from_millis(280))).unwrap();
+        });
+        assert_eq!(app.shared.graph.live_view()["boost"], json!(true));
+        assert_eq!(app.shared.graph.live_view()["looper_mode"], json!(false));
+
+        // 2. 長押し: 短押しでモードに入っても、踏み始めの通常時長押し（ブースト反転）が効き、モードは戻る
+        play(&app, |tx| {
+            tx.send(cc(23, 127, t0 + Duration::from_secs(2))).unwrap();
+            tx.send(cc(23, 0, t0 + Duration::from_secs(3))).unwrap();
+        });
+        assert_eq!(app.shared.graph.live_view()["boost"], json!(false));
+        assert_eq!(app.shared.graph.live_view()["looper_mode"], json!(false));
     }
 }

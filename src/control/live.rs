@@ -17,11 +17,11 @@ use super::demo;
 use super::foot::Registered;
 use super::library::{
     Action, COLORS, FootAction, Nav, Patch, Position, Press, Scene, Setlist, Switch, Trigger,
-    default_looper_action, has_scene_power,
+    has_scene_power,
 };
 use super::model::{BROWSER, INPUT, LOOPER, NodeDesc, OUTPUT, SWITCHER, WAV};
 use super::store::{GraphStore, Inner, Live, make_shared, send};
-use crate::realtime::looper::LooperCmd;
+use crate::realtime::looper::{LooperAction, LooperCmd};
 use crate::realtime::rig::{Cmd, Slot};
 
 /// 音量ブーストの量
@@ -183,8 +183,10 @@ pub enum Undo {
         fresh: bool,
     },
     LooperMode(bool),
-    /// 短押しの「新しいトラックに録音」を取り消すための印
-    LooperRecStarted,
+    /// 短押しのルーパー操作を取り消すためのトークン
+    LooperShort {
+        token: u64,
+    },
 }
 
 /// 別のパッチへ移るときに捨てた下書き（作業中の姿と保存した姿）
@@ -291,7 +293,7 @@ impl GraphStore {
                 return Ok(());
             }
             LiveOp::LooperAction { action } => {
-                let _ = self.run_action_inner(&action, None, Instant::now())?;
+                let _ = self.run_action_inner(&action, None, Instant::now(), false)?;
                 return Ok(());
             }
             op => {
@@ -459,7 +461,9 @@ impl GraphStore {
         if !g.patch().has_looper() {
             g.looper_mode = false;
         }
-        let topo = Cmd::Topo(Box::new(g.topo()));
+        let topo_val = g.topo();
+        g.sync_looper_connected(&topo_val);
+        let topo = Cmd::Topo(Box::new(topo_val));
         g.free.extend(&old);
         {
             let mut cur = self.taps.lock().unwrap();
@@ -683,6 +687,12 @@ impl GraphStore {
         self.go(move_to)
     }
 
+    /// 短押しを実行する（ルーパー操作は取り消し可能な `BeginShort` で送る）
+    pub fn run_short_action(&self, action: &FootAction, at: Instant) -> Result<Option<Undo>> {
+        let _ops = self.ops.lock().unwrap();
+        self.run_action_inner(action, None, at, true)
+    }
+
     /// スイッチに割り当てた機能を行う。先に undo（短押しの結果）を取り消す。
     /// 返すものは、今行ったことの取り消し方（何も変わらなければ None）
     pub fn run_action(
@@ -692,7 +702,7 @@ impl GraphStore {
         at: Instant,
     ) -> Result<Option<Undo>> {
         let _ops = self.ops.lock().unwrap();
-        self.run_action_inner(action, undo, at)
+        self.run_action_inner(action, undo, at, false)
     }
 
     fn run_action_inner(
@@ -700,26 +710,18 @@ impl GraphStore {
         action: &FootAction,
         undo: Option<Undo>,
         at: Instant,
+        is_short: bool,
     ) -> Result<Option<Undo>> {
         // 短押しの録音（LooperRec）を 2 回踏みの重ね録り（LooperOverdub）へ切り替えるときは、
-        // 録音済みの出だしを捨てずにそのままオーバーダブへ移す
+        // 録音済みの出だしを捨てずにそのままオーバーダブへ移す（終了短押しの場合はエンジン側で戻して実行）
         if matches!(
             (action, &undo),
-            (FootAction::LooperOverdub, Some(Undo::LooperRecStarted))
+            (FootAction::LooperOverdub, Some(Undo::LooperShort { .. }))
         ) {
-            let mut g = self.inner();
-            let Some((_, handle)) = g.looper.as_mut() else {
-                bail!("このパッチにはルーパーがありません");
+            let Some(Undo::LooperShort { token }) = undo else {
+                unreachable!()
             };
-            handle.send(LooperCmd::RetargetRecToOverdub);
-            return Ok(None);
-        }
-        // 短押しの録音を長押し/2回踏みの Undo で置き換えるときは、取り消すだけで二重に Undo しない
-        if matches!(
-            (action, &undo),
-            (FootAction::LooperUndo, Some(Undo::LooperRecStarted))
-        ) {
-            self.revert(Undo::LooperRecStarted);
+            self.send_looper(LooperCmd::RetargetShortToOverdub { token })?;
             return Ok(None);
         }
 
@@ -767,6 +769,21 @@ impl GraphStore {
         if moved {
             done = Some(Undo::Nav(before, held));
         }
+        if let Some(la) = foot_to_looper_action(action) {
+            if is_short {
+                let token = {
+                    let mut g = self.inner();
+                    g.next_short_token += 1;
+                    g.next_short_token
+                };
+                self.send_looper(LooperCmd::BeginShort { token, action: la })?;
+                done = Some(Undo::LooperShort { token });
+            } else {
+                self.send_looper(LooperCmd::Action(la))?;
+            }
+            self.mark_dirty();
+            return Ok(done);
+        }
         match action {
             FootAction::Node { node, param } => done = Some(self.toggle_node(node, param)?),
             FootAction::Boost => {
@@ -791,24 +808,6 @@ impl GraphStore {
                 g.looper_mode = false;
                 done = Some(Undo::LooperMode(prev));
             }
-            FootAction::LooperRec => {
-                self.send_looper(LooperCmd::Rec)?;
-                done = Some(Undo::LooperRecStarted);
-            }
-            FootAction::LooperOverdub => self.send_looper(LooperCmd::Overdub)?,
-            FootAction::LooperTrackRec { track } => {
-                self.send_looper(LooperCmd::TrackRec(*track))?;
-            }
-            FootAction::LooperPlayStop => self.send_looper(LooperCmd::PlayStop)?,
-            FootAction::LooperMute => self.send_looper(LooperCmd::Mute)?,
-            FootAction::LooperTrackMute { track } => {
-                self.send_looper(LooperCmd::TrackMute(*track))?;
-            }
-            FootAction::LooperNextTrack => self.send_looper(LooperCmd::NextTrack)?,
-            FootAction::LooperPrevTrack => self.send_looper(LooperCmd::PrevTrack)?,
-            FootAction::LooperUndo => self.send_looper(LooperCmd::Undo)?,
-            FootAction::LooperClearTrack => self.send_looper(LooperCmd::ClearTrack)?,
-            FootAction::LooperClearAll => self.send_looper(LooperCmd::ClearAll)?,
             _ => {}
         }
         self.mark_dirty();
@@ -817,9 +816,13 @@ impl GraphStore {
 
     fn send_looper(&self, cmd: LooperCmd) -> Result<()> {
         let mut g = self.inner();
-        let Some((_, handle)) = g.looper.as_mut() else {
+        if g.looper.is_none() {
             bail!("このパッチにはルーパーがありません");
-        };
+        }
+        if !g.looper_connected {
+            bail!("ルーパーが出力までつながっていないため操作できません");
+        }
+        let (_, handle) = g.looper.as_mut().expect("確認済み");
         if !handle.send(cmd) {
             bail!("ルーパーの処理が混み合っているため操作を反映できません");
         }
@@ -866,9 +869,9 @@ impl GraphStore {
                 g.looper_mode = prev;
                 false
             }
-            Undo::LooperRecStarted => {
+            Undo::LooperShort { token } => {
                 if let Some((_, handle)) = g.looper.as_mut() {
-                    handle.send(LooperCmd::Undo);
+                    handle.send(LooperCmd::RevertShort { token });
                 }
                 false
             }
@@ -1060,13 +1063,7 @@ impl GraphStore {
                 })
             })
             .collect();
-        let switches: Vec<Value> = g
-            .lib
-            .switches
-            .iter()
-            .enumerate()
-            .map(|(i, w)| w.to_view(i))
-            .collect();
+        let switches: Vec<Value> = g.lib.switches.iter().map(Switch::to_view).collect();
         json!({
             "patches": patches,
             "setlists": g.lib.setlists,
@@ -1079,6 +1076,24 @@ impl GraphStore {
             "samples": g.lib.has_samples(),
         })
     }
+}
+
+/// `FootAction` をルーパー本体の操作へ変換する
+fn foot_to_looper_action(action: &FootAction) -> Option<LooperAction> {
+    Some(match action {
+        FootAction::LooperRec => LooperAction::Rec,
+        FootAction::LooperOverdub => LooperAction::Overdub,
+        FootAction::LooperTrackRec { track } => LooperAction::TrackRec(*track),
+        FootAction::LooperPlayStop => LooperAction::PlayStop,
+        FootAction::LooperMute => LooperAction::Mute,
+        FootAction::LooperTrackMute { track } => LooperAction::TrackMute(*track),
+        FootAction::LooperNextTrack => LooperAction::NextTrack,
+        FootAction::LooperPrevTrack => LooperAction::PrevTrack,
+        FootAction::LooperUndo => LooperAction::Undo,
+        FootAction::LooperClearTrack => LooperAction::ClearTrack,
+        FootAction::LooperClearAll => LooperAction::ClearAll,
+        _ => return None,
+    })
 }
 
 /// その位置へ移れるか。restore があれば、行き先のパッチは下書きの姿で確かめる（下書きにだけあるシーンがある）
@@ -1268,9 +1283,8 @@ fn edit(g: &mut Inner, op: LiveOp) -> Result<()> {
         }
         LiveOp::LooperReset { patch } => match patch {
             None => {
-                for (i, w) in g.lib.switches.iter_mut().enumerate() {
+                for w in &mut g.lib.switches {
                     w.looper = None;
-                    let _ = (i, default_looper_action(i, Press::Short));
                 }
             }
             Some(patch) => {

@@ -26,9 +26,11 @@ function formatSec(sec: number): string {
 /** ルーパーモード中に画面下のシーンバーを置き換える操作バー */
 export function LooperBar({
   meter,
+  locked = false,
   onOp,
 }: {
   meter?: LooperMeter;
+  locked?: boolean;
   onOp: (op: LiveOp) => void;
 }) {
   const t = useT();
@@ -44,7 +46,7 @@ export function LooperBar({
   const act = (action: SwitchAction) => onOp({ op: "looper_action", action });
 
   return (
-    <div className="looper-bar" role="region" aria-label={t("looper.bar.ariaLabel")}>
+    <div className={`looper-bar ${locked ? "is-locked" : ""}`} role="region" aria-label={t("looper.bar.ariaLabel")}>
       {meter?.memory_full && <Alert tone="warn">{t("looper.bar.memoryFullNote")}</Alert>}
 
       <div className="looper-bar-top">
@@ -57,7 +59,7 @@ export function LooperBar({
           </span>
         </div>
 
-        <div className="looper-track-row">
+        <div className="looper-track-row" inert={locked}>
           {tracks.length === 0 ? (
             <span className="looper-track-empty">{t("looper.bar.noTracksText")}</span>
           ) : (
@@ -65,6 +67,7 @@ export function LooperBar({
               <button
                 key={tr.id}
                 type="button"
+                disabled={locked}
                 className={`looper-track-chip nui-pressable is-${tr.state} ${tr.selected ? "is-selected" : ""} ${tr.muted ? "is-muted" : ""}`}
                 onClick={() => act({ do: "looper_track_mute", track: tr.number })}
               >
@@ -78,6 +81,7 @@ export function LooperBar({
         <Button
           size="sm"
           variant="secondary"
+          disabled={locked}
           className="looper-bar-exit"
           icon={<LogOut size={16} aria-hidden="true" />}
           onClick={() => onOp({ op: "looper_mode", on: false })}
@@ -86,9 +90,10 @@ export function LooperBar({
         </Button>
       </div>
 
-      <div className="looper-bar-actions">
+      <div className="looper-bar-actions" inert={locked}>
         <Button
           size="sm"
+          disabled={locked}
           variant={isRec ? "danger" : "secondary"}
           icon={<Circle size={15} aria-hidden="true" />}
           onClick={() => act({ do: "looper_rec" })}
@@ -97,6 +102,7 @@ export function LooperBar({
         </Button>
         <Button
           size="sm"
+          disabled={locked}
           variant={isOverdub ? "primary" : "secondary"}
           icon={<Disc size={15} aria-hidden="true" />}
           onClick={() => act({ do: "looper_overdub" })}
@@ -105,6 +111,7 @@ export function LooperBar({
         </Button>
         <Button
           size="sm"
+          disabled={locked}
           variant="secondary"
           icon={isPlaying ? <Square size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
           onClick={() => act({ do: "looper_play_stop" })}
@@ -113,6 +120,7 @@ export function LooperBar({
         </Button>
         <Button
           size="sm"
+          disabled={locked}
           variant="secondary"
           icon={<VolumeX size={15} aria-hidden="true" />}
           onClick={() => act({ do: "looper_mute" })}
@@ -121,16 +129,19 @@ export function LooperBar({
         </Button>
         <IconButton
           label={t("looper.bar.prevTrackAriaLabel")}
+          disabled={locked}
           icon={<ChevronLeft size={18} aria-hidden="true" />}
           onClick={() => act({ do: "looper_prev_track" })}
         />
         <IconButton
           label={t("looper.bar.nextTrackAriaLabel")}
+          disabled={locked}
           icon={<ChevronRight size={18} aria-hidden="true" />}
           onClick={() => act({ do: "looper_next_track" })}
         />
         <Button
           size="sm"
+          disabled={locked}
           variant="secondary"
           icon={meter?.can_redo ? <Redo2 size={15} aria-hidden="true" /> : <Undo2 size={15} aria-hidden="true" />}
           onClick={() => act({ do: "looper_undo" })}
@@ -140,6 +151,7 @@ export function LooperBar({
         <span className="looper-bar-spacer" />
         <Button
           size="sm"
+          disabled={locked}
           variant="secondary"
           icon={<Trash2 size={15} aria-hidden="true" />}
           onClick={() => act({ do: "looper_clear_track" })}
@@ -148,6 +160,7 @@ export function LooperBar({
         </Button>
         <Button
           size="sm"
+          disabled={locked}
           variant="danger"
           onClick={() => act({ do: "looper_clear_all" })}
         >

@@ -955,3 +955,14 @@ fn looper_records_and_exposes_meter_through_rig() {
     assert_eq!(lm["tracks"].as_array().unwrap().len(), 1);
     assert!(lm["loop_len"].as_f64().unwrap() > 0.19);
 }
+
+#[test]
+fn disconnected_looper_rejects_commands_instead_of_queuing() {
+    let g = store(None);
+    let _lp = g.add_node("looper", 0.0, 0.0).unwrap();
+    // まだ入力・出力につないでいない状態では操作を断る
+    assert!(
+        g.run_action(&FootAction::LooperRec, None, Instant::now())
+            .is_err()
+    );
+}
