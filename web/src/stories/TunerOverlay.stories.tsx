@@ -3,21 +3,32 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import type { TunerReading } from "../api";
 import { TunerOverlay } from "../TunerOverlay";
+import { createTunerStore, type TunerStore } from "../tunerStore";
 
 function TunerHarness({
   open = true,
+  store,
   reading,
   onClose,
 }: {
   open?: boolean;
-  reading: TunerReading | null;
+  store?: TunerStore;
+  reading?: TunerReading | null;
   onClose: () => void;
 }) {
   return (
     <Presence>
-      {open && <TunerOverlay reading={reading} onClose={onClose} />}
+      {open && <TunerOverlay store={store} reading={reading} onClose={onClose} />}
     </Presence>
   );
+}
+
+const stableStore = createTunerStore({ detected: false });
+
+function expectNeedleLeft(dialog: HTMLElement, expectedLeft: string) {
+  const needle = dialog.querySelector<HTMLElement>(".tuner-meter-needle");
+  expect(needle).toBeVisible();
+  expect(needle?.style.left).toBe(expectedLeft);
 }
 
 const meta = {
@@ -41,9 +52,9 @@ export const Waiting: Story = {
   play: async ({ args }) => {
     const body = within(document.body);
     const dialog = await body.findByRole("dialog", { name: "チューナー" });
-    await waitFor(() =>
-      expect(within(dialog).getByText("音を入力してください")).toBeVisible(),
-    );
+    await expect(dialog).toHaveAttribute("data-tone", "idle");
+    await waitFor(() => expect(within(dialog).getByText("—")).toBeVisible());
+    await expect(dialog.querySelector(".tuner-meter-needle")).toBeNull();
     await userEvent.click(dialog);
     await expect(args.onClose).toHaveBeenCalledTimes(1);
   },
@@ -65,6 +76,7 @@ export const Flat: Story = {
     const dialog = await body.findByRole("dialog", { name: "チューナー" });
     await expect(dialog).toHaveAttribute("data-tone", "flat");
     await waitFor(() => expect(within(dialog).getByText("-22¢")).toBeVisible());
+    expectNeedleLeft(dialog, "28%");
   },
 };
 
@@ -84,6 +96,7 @@ export const Sharp: Story = {
     const dialog = await body.findByRole("dialog", { name: "チューナー" });
     await expect(dialog).toHaveAttribute("data-tone", "sharp");
     await waitFor(() => expect(within(dialog).getByText("+20¢")).toBeVisible());
+    expectNeedleLeft(dialog, "70%");
   },
 };
 
@@ -102,7 +115,8 @@ export const InTune: Story = {
     const body = within(document.body);
     const dialog = await body.findByRole("dialog", { name: "チューナー" });
     await waitFor(() => expect(dialog).toHaveAttribute("data-tone", "in-tune"));
-    await waitFor(() => expect(within(dialog).getByText("合っています")).toBeVisible());
+    await waitFor(() => expect(within(dialog).getByText("+1¢")).toBeVisible());
+    expectNeedleLeft(dialog, "51%");
     await userEvent.keyboard("{Escape}");
     await expect(args.onClose).toHaveBeenCalledTimes(1);
   },
@@ -124,5 +138,52 @@ export const SevenStringLowB: Story = {
     const dialog = await body.findByRole("dialog", { name: "チューナー" });
     await expect(dialog).toHaveAttribute("data-tone", "in-tune");
     await waitFor(() => expect(within(dialog).getByText("61.7 Hz")).toBeVisible());
+    expectNeedleLeft(dialog, "50%");
+  },
+};
+
+export const StablePosition: Story = {
+  name: "状態切替で位置が動かない",
+  args: {
+    store: stableStore,
+    reading: undefined,
+  },
+  play: async () => {
+    stableStore.set({ detected: false });
+    const body = within(document.body);
+    const dialog = await body.findByRole("dialog", { name: "チューナー" });
+    await waitFor(() => expect(dialog).toHaveAttribute("data-tone", "idle"));
+    const note = dialog.querySelector<HTMLElement>(".tuner-note");
+    const track = dialog.querySelector<HTMLElement>(".tuner-meter-track");
+    expect(note).not.toBeNull();
+    expect(track).not.toBeNull();
+    const idleNoteTop = note!.getBoundingClientRect().top;
+    const idleTrackTop = track!.getBoundingClientRect().top;
+
+    stableStore.set({
+      detected: true,
+      freq: 81.36,
+      note: "E",
+      octave: 2,
+      cents: -22,
+    });
+    await waitFor(() => expect(dialog).toHaveAttribute("data-tone", "flat"));
+    await waitFor(() => expect(within(dialog).getByText("-22¢")).toBeVisible());
+    expect(note!.getBoundingClientRect().top).toBeCloseTo(idleNoteTop, 1);
+    expect(track!.getBoundingClientRect().top).toBeCloseTo(idleTrackTop, 1);
+    expectNeedleLeft(dialog, "28%");
+
+    stableStore.set({
+      detected: true,
+      freq: 440.25,
+      note: "A",
+      octave: 4,
+      cents: 1,
+    });
+    await waitFor(() => expect(dialog).toHaveAttribute("data-tone", "in-tune"));
+    await waitFor(() => expect(within(dialog).getByText("+1¢")).toBeVisible());
+    expect(note!.getBoundingClientRect().top).toBeCloseTo(idleNoteTop, 1);
+    expect(track!.getBoundingClientRect().top).toBeCloseTo(idleTrackTop, 1);
+    expectNeedleLeft(dialog, "51%");
   },
 };

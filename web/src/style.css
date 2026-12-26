@@ -2537,7 +2537,7 @@ button.amp-channel:active {
   inset: 0;
   z-index: 350;
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto 1fr;
   align-items: center;
   padding: max(var(--space-5), var(--safe-top)) max(var(--space-6), var(--safe-right))
     max(var(--space-5), var(--safe-bottom)) max(var(--space-6), var(--safe-left));
@@ -2720,9 +2720,10 @@ button.amp-channel:active {
   display: flex;
   align-items: center;
   justify-content: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--space-3);
-  min-height: 2.5rem;
+  line-height: 1.2;
+  min-height: calc(clamp(24px, 4.5vmin, 38px) * 1.2);
 }
 
 .tuner-cents {
@@ -2737,27 +2738,6 @@ button.amp-channel:active {
   font-family: var(--font-mono);
   font-size: clamp(16px, 2.8vmin, 22px);
   color: var(--muted);
-}
-
-.tuner-badge {
-  padding: 4px 12px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--success) 24%, transparent);
-  color: var(--success);
-  font-size: var(--text-sm);
-  font-weight: 700;
-}
-
-.tuner-waiting {
-  color: var(--muted);
-  font-size: clamp(16px, 2.8vmin, 22px);
-}
-
-.tuner-hint {
-  margin: 0;
-  text-align: center;
-  color: var(--muted);
-  font-size: var(--text-sm);
 }
 
 .wifi-url-link {

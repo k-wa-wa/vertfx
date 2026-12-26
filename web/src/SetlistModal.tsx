@@ -7,8 +7,9 @@ import {
   ListSection,
   Modal,
   Segmented,
+  TextField,
 } from "@nuage/ui";
-import { Copy, FilePlus, Plus, Trash2, X } from "lucide-react";
+import { Copy, FilePlus, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Catalog, Live, LiveOp, PatchInfo, Setlist } from "./api";
 import { GearPreview } from "./GearBrowser";
@@ -63,6 +64,70 @@ function PatchGear({ patch, catalog }: { patch: PatchInfo; catalog: Catalog }) {
 /** パッチを使っているセットリストの名前（行の下に出す） */
 function usedIn(live: Live, patch: string): string[] {
   return live.setlists.filter((l) => l.patches.includes(patch)).map((l) => l.name);
+}
+
+/** パッチ名の変更ダイアログ（行の右の鉛筆ボタンから開く） */
+function RenamePatchModal({
+  patch,
+  onSubmit,
+  onClose,
+}: {
+  patch: PatchInfo | null;
+  onSubmit: (id: string, name: string) => void;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [prevId, setPrevId] = useState<string | null>(patch?.id ?? null);
+  const [text, setText] = useState(patch?.name ?? "");
+
+  // Modal が open になる最初の描画で既に名前を入れておき、initialFocusRef 経由のフォーカス＋全選択を確実に効かせる
+  if (patch && patch.id !== prevId) {
+    setPrevId(patch.id);
+    setText(patch.name);
+  } else if (!patch && prevId !== null) {
+    setPrevId(null);
+  }
+
+  const trimmed = text.trim();
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!patch || !trimmed) return;
+    if (trimmed !== patch.name) onSubmit(patch.id, trimmed);
+    onClose();
+  };
+
+  return (
+    <Modal
+      open={patch !== null}
+      elevated
+      size="sm"
+      initialFocusRef={inputRef}
+      title={t("setlist.patch.rename.title")}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            {t("common.action.cancel")}
+          </Button>
+          <Button type="submit" form="rename-patch-form" disabled={!trimmed}>
+            {t("setlist.patch.rename.submitLabel")}
+          </Button>
+        </>
+      }
+    >
+      <form id="rename-patch-form" onSubmit={submit}>
+        <TextField
+          ref={inputRef}
+          label={t("setlist.patch.rename.nameLabel")}
+          value={text}
+          maxLength={40}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => setText(e.target.value)}
+        />
+      </form>
+    </Modal>
+  );
 }
 
 /**
@@ -190,6 +255,7 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
     live.position.setlist ? { kind: "setlist", id: live.position.setlist } : { kind: "all" },
   );
   const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [renamingPatch, setRenamingPatch] = useState<PatchInfo | null>(null);
 
   // 作ったセットリストの id はサーバーが決めるので、一覧に増えたらそれを開く
   const waiting = useRef<string[] | null>(null);
@@ -256,65 +322,72 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
     </>
   );
 
-  // 名前は、開いてから上のバーで書き換える
+  // 名前変更・複製・削除は行の右に並べ、鳴っていないパッチにも音を変えずに効く
   const patches = (
-    <ListSection>
-      {live.patches.map((p) => {
-        const used = usedIn(live, p.id);
-        return (
-          <ListActionItem
-            key={p.id}
-            selected={p.id === live.position.patch}
-            title={p.name}
-            subtitle={
-              <span className="library-patch-sub">
-                <PatchGear patch={p} catalog={catalog} />
-                {used.length > 0 && <span className="library-used">{used.join(" · ")}</span>}
-              </span>
-            }
-            onClick={() => openPatch(p.id)}
-            actions={
-              <>
-                <IconButton
-                  label={t("setlist.patch.copyAriaLabel", { name: p.name })}
-                  icon={<Copy size={18} aria-hidden="true" />}
-                  onClick={() =>
-                    onOp({
-                      op: "patch_add",
-                      name: t("setlist.patch.copyNameText", { name: p.name }),
-                      from: p.id,
-                    })
-                  }
-                />
-                <IconButton
-                  label={t("setlist.patch.removeAriaLabel", { name: p.name })}
-                  icon={<Trash2 size={18} aria-hidden="true" />}
-                  variant="danger"
-                  disabled={live.patches.length === 1}
-                  onClick={() =>
-                    setConfirm({
-                      title: t("setlist.patch.remove.title"),
-                      text: t("setlist.remove.nameText", { name: p.name }),
-                      note:
-                        used.length > 0
-                          ? t("setlist.patch.remove.usedText", { setlists: used.join("、") })
-                          : undefined,
-                      action: t("setlist.patch.remove.submitLabel"),
-                      op: { op: "patch_remove", id: p.id, with_setlists: used.length > 0 },
-                    })
-                  }
-                />
-              </>
-            }
-          />
-        );
-      })}
-      <ListItem
-        start={<FilePlus size={18} aria-hidden="true" />}
-        title={t("setlist.addPatchLabel")}
-        onClick={() => onOp({ op: "patch_add", name: newPatchName() })}
-      />
-    </ListSection>
+    <div className="library-patches">
+      <ListSection>
+        {live.patches.map((p) => {
+          const used = usedIn(live, p.id);
+          return (
+            <ListActionItem
+              key={p.id}
+              selected={p.id === live.position.patch}
+              title={p.name}
+              subtitle={
+                <span className="library-patch-sub">
+                  <PatchGear patch={p} catalog={catalog} />
+                  {used.length > 0 && <span className="library-used">{used.join(" · ")}</span>}
+                </span>
+              }
+              onClick={() => openPatch(p.id)}
+              actions={
+                <>
+                  <IconButton
+                    label={t("setlist.patch.renameAriaLabel", { name: p.name })}
+                    icon={<Pencil size={18} aria-hidden="true" />}
+                    onClick={() => setRenamingPatch(p)}
+                  />
+                  <IconButton
+                    label={t("setlist.patch.copyAriaLabel", { name: p.name })}
+                    icon={<Copy size={18} aria-hidden="true" />}
+                    onClick={() =>
+                      onOp({
+                        op: "patch_add",
+                        name: t("setlist.patch.copyNameText", { name: p.name }),
+                        from: p.id,
+                      })
+                    }
+                  />
+                  <IconButton
+                    label={t("setlist.patch.removeAriaLabel", { name: p.name })}
+                    icon={<Trash2 size={18} aria-hidden="true" />}
+                    variant="danger"
+                    disabled={live.patches.length === 1}
+                    onClick={() =>
+                      setConfirm({
+                        title: t("setlist.patch.remove.title"),
+                        text: t("setlist.remove.nameText", { name: p.name }),
+                        note:
+                          used.length > 0
+                            ? t("setlist.patch.remove.usedText", { setlists: used.join("、") })
+                            : undefined,
+                        action: t("setlist.patch.remove.submitLabel"),
+                        op: { op: "patch_remove", id: p.id, with_setlists: used.length > 0 },
+                      })
+                    }
+                  />
+                </>
+              }
+            />
+          );
+        })}
+        <ListItem
+          start={<FilePlus size={18} aria-hidden="true" />}
+          title={t("setlist.addPatchLabel")}
+          onClick={() => onOp({ op: "patch_add", name: newPatchName() })}
+        />
+      </ListSection>
+    </div>
   );
 
   return (
@@ -354,6 +427,11 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
           />
         </div>
       </Modal>
+      <RenamePatchModal
+        patch={renamingPatch}
+        onSubmit={(id, name) => onOp({ op: "patch_rename", id, name })}
+        onClose={() => setRenamingPatch(null)}
+      />
       <Modal
         open={confirm !== null}
         elevated

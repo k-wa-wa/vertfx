@@ -15,6 +15,7 @@ import {
 import type { LiveOp, LooperMeter, LooperTrack, SwitchAction } from "./api";
 import { useT, type NoArgMessageId } from "./i18n/t";
 import { formatSec } from "./live";
+import "./live.css";
 import "./looper.css";
 
 const TRACK_STATE_LABEL_IDS = {
@@ -93,7 +94,6 @@ export function LooperBar({
                   className={`looper-track-chip nui-pressable is-${tr.state} ${tr.selected ? "is-selected" : ""} ${tr.muted ? "is-muted" : ""}`}
                   onClick={() => act({ do: "looper_track_mute", track: tr.number })}
                 >
-                  <span className="looper-track-dot" aria-hidden="true" />
                   <span>{t("looper.bar.trackChipLabel", { number: String(tr.number) })}</span>
                 </button>
               );

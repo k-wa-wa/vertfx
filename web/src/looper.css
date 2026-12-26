@@ -182,32 +182,33 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-1);
 }
 
 .looper-assign-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-1);
 }
 
 .looper-assign-card {
-  padding: 10px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--card) 75%, transparent);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 0;
+  background: var(--card);
+  box-shadow: none;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-1);
 }
 
 .looper-assign-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .looper-assign-trigger {
@@ -219,20 +220,20 @@
 .looper-assign-grid {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .looper-assign-row {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .looper-track-number-row {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: var(--space-1);
   font-size: 12px;
   color: var(--muted);
 }
@@ -241,7 +242,7 @@
   width: 68px;
   padding: 4px 8px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
+  border: 0;
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-mono);
@@ -250,14 +251,15 @@
 }
 
 /* ---------------------------------------------------------------- ルーパーモード中の下部バー */
+/* live.css の平らなタイル（グラデーション・影・細枠なし、--radius-sm、隙間 4px）に揃える */
 .looper-bar {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-1);
   flex-shrink: 0;
-  padding: var(--space-2) calc(var(--space-3) + var(--safe-right))
-    calc(var(--space-2) + var(--safe-bottom)) calc(var(--space-3) + var(--safe-left));
-  border-top: 1px solid var(--line);
+  padding: var(--space-1) calc(var(--space-3) + var(--safe-right))
+    calc(var(--space-1) + var(--safe-bottom, 0px)) calc(var(--space-3) + var(--safe-left));
+  border-top: 0;
   background: var(--bg);
 }
 
@@ -272,24 +274,42 @@
 .looper-bar-top {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
 .looper-bar-progress-wrap {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 110px;
+  gap: var(--space-2);
+  min-width: 0;
   flex-shrink: 0;
 }
 
 .looper-bar-progress {
-  width: 72px;
+  position: relative;
+  width: 64px;
   height: 8px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--scene-gray) var(--scene-dim-ratio), var(--bg));
   overflow: hidden;
+  flex-shrink: 0;
+}
+
+.looper-bar .looper-progress-fill {
+  background: var(--scene-blue);
+}
+
+.looper-bar .looper-progress-fill.is-rec {
+  background: var(--scene-red);
+}
+
+.looper-bar .looper-progress-fill.is-overdub {
+  background: var(--scene-orange);
+}
+
+.looper-bar .looper-progress-fill.is-play {
+  background: var(--scene-green);
 }
 
 .looper-bar-time {
@@ -303,7 +323,7 @@
 .looper-track-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   flex: 1;
   min-width: 0;
   overflow-x: auto;
@@ -321,53 +341,50 @@
 }
 
 .looper-track-chip {
+  --track-color: var(--scene-gray);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 30px;
+  justify-content: center;
+  min-width: 40px;
+  height: 32px;
   padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--card);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--track-color) var(--scene-dim-ratio), var(--bg));
   color: var(--fg);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   flex-shrink: 0;
+  box-shadow: none;
+}
+
+.looper-track-chip.is-playing {
+  --track-color: var(--scene-green);
+}
+
+.looper-track-chip.is-recording {
+  --track-color: var(--scene-red);
+}
+
+.looper-track-chip.is-overdubbing {
+  --track-color: var(--scene-orange);
 }
 
 .looper-track-chip.is-selected {
-  outline: 2px solid var(--accent);
-  outline-offset: -1px;
+  background: var(--track-color);
+  color: var(--bg);
 }
 
 .looper-track-chip.is-muted {
-  opacity: 0.52;
-}
-
-.looper-track-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--muted);
-}
-
-.looper-track-chip.is-playing .looper-track-dot {
-  background: var(--success);
-}
-
-.looper-track-chip.is-recording .looper-track-dot {
-  background: var(--danger);
-}
-
-.looper-track-chip.is-overdubbing .looper-track-dot {
-  background: var(--blocked);
+  opacity: 0.45;
 }
 
 .looper-bar-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -376,8 +393,44 @@
   display: none;
 }
 
-.looper-bar-actions > .nui-button {
+.looper-bar .nui-button,
+.looper-bar .nui-icon-button {
   flex-shrink: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+}
+
+.looper-bar .nui-icon-button {
+  width: 32px;
+  height: 32px;
+}
+
+.looper-bar .nui-button[data-variant='secondary'],
+.looper-bar .nui-icon-button {
+  background: color-mix(in srgb, var(--scene-gray) var(--scene-dim-ratio), var(--bg));
+  color: var(--fg);
+}
+
+.looper-bar .nui-button[data-variant='primary'] {
+  background: var(--scene-orange);
+  color: var(--bg);
+}
+
+.looper-bar .nui-button[data-variant='danger'] {
+  background: var(--scene-red);
+  color: var(--bg);
+}
+
+@media (hover: hover) {
+  .looper-bar .nui-button[data-variant='secondary']:hover:not(:disabled),
+  .looper-bar .nui-icon-button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--scene-gray) var(--scene-hover-ratio), var(--bg));
+  }
+
+  .looper-track-chip:hover:not(:disabled):not(.is-selected) {
+    background: color-mix(in srgb, var(--track-color) var(--scene-hover-ratio), var(--bg));
+  }
 }
 
 .looper-bar-spacer {
@@ -386,4 +439,19 @@
 
 .looper-bar-exit {
   flex-shrink: 0;
+}
+
+@media (max-width: 719px) {
+  .looper-bar {
+    padding-inline: calc(var(--space-2) + var(--safe-left))
+      calc(var(--space-2) + var(--safe-right));
+  }
+
+  .looper-bar-progress {
+    width: 44px;
+  }
+
+  .looper-bar-time {
+    font-size: 11px;
+  }
 }

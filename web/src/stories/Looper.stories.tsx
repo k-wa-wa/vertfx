@@ -1,12 +1,23 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { ReactFlowProvider } from "@xyflow/react";
+import { useRef, useState } from "react";
 import { expect, fn, userEvent, within } from "storybook/test";
-import { useState } from "react";
 import type { Live, LiveOp, LooperMeter, SwitchAction } from "../api";
+import { FlowWorkspace } from "../App";
 import { InspectorPanel } from "../InspectorPanel";
 import { LooperBar } from "../LooperBar";
 import { LooperPreview } from "../LooperNode";
 import { findProduct } from "../mocks/catalog";
-import { makeNode, makeServerState, MOCK_LIVE, STATUS_NORMAL } from "../mocks/fixtures";
+import {
+  GRAPH_SERIAL,
+  liveInSetlist,
+  makeNode,
+  makeServerState,
+  MOCK_LIVE,
+  STATUS_NORMAL,
+  SYSTEM_LATEST,
+} from "../mocks/fixtures";
+import { applyLiveOp } from "../mocks/live";
 
 const LOOPER_PRODUCT = {
   id: "looper",
@@ -318,5 +329,132 @@ export const ModeBarMemoryFull: Story = {
   play: async ({ canvasElement }) => {
     const bar = within(canvasElement);
     await expect(bar.getByText(/メモリ枠を使い切りました/)).toBeVisible();
+  },
+};
+
+const LOOPER_GRAPH = {
+  ...GRAPH_SERIAL,
+  nodes: [...GRAPH_SERIAL.nodes, makeNode("lp1", "looper", 720, 310, { params: { level: 0 } })],
+};
+
+function LooperWorkspaceHarness({
+  initialLive,
+  footDemo = true,
+  onOpSpy = () => {},
+}: {
+  initialLive: Live;
+  footDemo?: boolean;
+  onOpSpy?: (op: LiveOp) => void;
+}) {
+  const [live, setLive] = useState<Live>(initialLive);
+  const draggingNodeIdsRef = useRef<Set<string>>(new Set());
+  const state = makeServerState({ graph: LOOPER_GRAPH, live });
+  const system = {
+    ...SYSTEM_LATEST,
+    developer: { ...SYSTEM_LATEST.developer, foot_demo: footDemo },
+  };
+  const status = {
+    ...STATUS_NORMAL,
+    node_meters: { ...STATUS_NORMAL.node_meters, lp1: { looper: METER_PLAYING } },
+  };
+
+  return (
+    <div className="story-workspace-frame">
+      <div className="app-shell">
+        <ReactFlowProvider>
+          <FlowWorkspace
+            state={state}
+            graph={LOOPER_GRAPH}
+            live={live}
+            midiSignal={null}
+            status={status}
+            system={system}
+            connected
+            listeningOutId="out1"
+            bufferMs={150}
+            stats={null}
+            draggingNodeIdsRef={draggingNodeIdsRef}
+            onSend={(cmd) => {
+              if (cmd.t === "live") {
+                onOpSpy(cmd.op);
+                setLive((prev) => applyLiveOp(prev, cmd.op));
+              }
+            }}
+            onSystemChange={() => {}}
+            onChangeParam={() => {}}
+            onDraggingParam={() => {}}
+            onApplyPreset={() => {}}
+            onListenOutput={() => {}}
+            onChangeBufferMs={() => {}}
+          />
+        </ReactFlowProvider>
+      </div>
+    </div>
+  );
+}
+
+export const WorkspaceEditing: Story = {
+  name: "全体画面（編集中・ルーパーモードと足元スイッチ）",
+  args: {
+    onOpSpy: fn(),
+  },
+  render: ({ onOpSpy }) => (
+    <LooperWorkspaceHarness
+      initialLive={{ ...liveInSetlist("l1", 0), looper_mode: true }}
+      onOpSpy={onOpSpy}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    // 編集中はシーンバーではなく LooperBar を出し、トラック・位置・抜けるボタンが見える
+    await expect(canvasElement.querySelector(".scene-bar")).toBeNull();
+    const bar = within(canvas.getByRole("region", { name: "ルーパーの操作バー" }));
+    await expect(bar.getByRole("button", { name: "抜ける" })).toBeVisible();
+    await expect(bar.getByText("0:04 / 0:12")).toBeVisible();
+    await expect(bar.getByRole("button", { name: /トラック 2.*選択中/ })).toBeVisible();
+    // 足元スイッチ帯にルーパー中の割り当てと 2 回踏みが出ている
+    const demo = within(canvas.getByRole("group", { name: "足元スイッチ（試用）" }));
+    await expect(demo.getByText("新しいトラックに録音")).toBeVisible();
+    await expect(demo.getByText(/2 回.*選択中に重ね録り/)).toBeVisible();
+    await expect(demo.getByText(/長押し.*ルーパーを抜ける/)).toBeVisible();
+    // ルーパーモードのバーの「抜ける」が枠内からはみ出さない
+    const barRect = canvas.getByRole("region", { name: "ルーパーの操作バー" }).getBoundingClientRect();
+    const exitRect = bar.getByRole("button", { name: "抜ける" }).getBoundingClientRect();
+    await expect(exitRect.right).toBeLessThanOrEqual(barRect.right + 1);
+  },
+};
+
+export const WorkspaceLocked: Story = {
+  name: "全体画面（固定中・Stage とルーパーバーと足元スイッチ）",
+  args: {
+    onOpSpy: fn(),
+  },
+  render: ({ onOpSpy }) => (
+    <LooperWorkspaceHarness
+      initialLive={{ ...liveInSetlist("l1", 0), looper_mode: true }}
+      onOpSpy={onOpSpy}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole("button", { name: "画面を固定" }));
+    // 固定中は Stage を残したまま下に LooperBar を出す
+    await expect(canvasElement.querySelector(".stage-grid")).toBeVisible();
+    await expect(canvasElement.querySelector(".scene-bar")).toBeNull();
+    const barEl = canvas.getByRole("region", { name: "ルーパーの操作バー" });
+    const bar = within(barEl);
+    await expect(bar.getByRole("button", { name: "抜ける" })).toBeVisible();
+    await expect(bar.getByRole("button", { name: "抜ける" })).toBeDisabled();
+    await expect(bar.getByText("0:04 / 0:12")).toBeVisible();
+    await expect(bar.getByRole("button", { name: /トラック 1/ })).toBeVisible();
+    // 足元スイッチ帯も下に出て、重ならず枠内に収まっている
+    const demoEl = canvas.getByRole("group", { name: "足元スイッチ（試用）" });
+    const stageRect = (canvasElement.querySelector(".stage") as HTMLElement).getBoundingClientRect();
+    const barRect = barEl.getBoundingClientRect();
+    const demoRect = demoEl.getBoundingClientRect();
+    await expect(barRect.top).toBeGreaterThanOrEqual(stageRect.bottom - 1);
+    await expect(demoRect.top).toBeGreaterThanOrEqual(barRect.bottom - 1);
+    const exitRect = bar.getByRole("button", { name: "抜ける" }).getBoundingClientRect();
+    await expect(exitRect.right).toBeLessThanOrEqual(barRect.right + 1);
   },
 };

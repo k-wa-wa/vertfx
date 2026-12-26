@@ -251,6 +251,10 @@ export type MessageArgs = {
 	'setlist.patch.remove.title': {}
 	'setlist.patch.remove.usedText': { setlists: string }
 	'setlist.patch.removeAriaLabel': { name: string }
+	'setlist.patch.rename.nameLabel': {}
+	'setlist.patch.rename.submitLabel': {}
+	'setlist.patch.rename.title': {}
+	'setlist.patch.renameAriaLabel': { name: string }
 	'setlist.patchCountText': { count: string }
 	'setlist.remove.nameText': { name: string }
 	'setlist.tabs.patchesLabel': {}
@@ -293,7 +297,6 @@ export type MessageArgs = {
 	'sort.handleAriaLabel': { name: string }
 	'stage.lastPatchText': {}
 	'stage.nextPatchLabel': {}
-	'stage.sceneText': { count: string; number: string }
 	'switcher.handle.inAriaLabel': {}
 	'switcher.handle.outAriaLabel': {}
 	'switcher.handle.returnAriaLabel': { index: string }
@@ -306,7 +309,6 @@ export type MessageArgs = {
 	'systemOverlay.shuttingDown.title': {}
 	'topBar.connection.connectedAriaLabel': {}
 	'topBar.connection.connectingAriaLabel': {}
-	'topBar.demoPedalsAriaLabel': {}
 	'topBar.metrics.ampFailuresText': { count: string }
 	'topBar.metrics.ariaLabel': {}
 	'topBar.metrics.dspText': { pct: string }
@@ -321,16 +323,13 @@ export type MessageArgs = {
 	'topBar.metrics.rtUnsupportedText': {}
 	'topBar.metrics.underrunsText': { count: string }
 	'topBar.patch.ariaLabel': {}
-	'topBar.patch.nameLabel': {}
+	'topBar.patch.draftLabel': {}
 	'topBar.playingLabel': {}
 	'topBar.saveLabel': {}
 	'topBar.settings.rollbackDotAriaLabel': {}
 	'tuner.ariaLabel': {}
-	'tuner.closeHintText': {}
 	'tuner.freqText': { freq: string }
-	'tuner.inTuneText': {}
 	'tuner.referenceText': {}
-	'tuner.waitingText': {}
 	'update.checkError.summaryText': {}
 	'update.currentVersion.title': {}
 	'update.currentVersion.withNameText': { commit: string; name: string }

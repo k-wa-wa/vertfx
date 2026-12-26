@@ -9,7 +9,15 @@ import { PedalDefs } from "../PedalNode";
 import { SetlistModal } from "../SetlistModal";
 
 /** 送った操作を手元でまねて、本体と同じように一覧を描き直す */
-function SetlistHarness({ initialLive, onOp }: { initialLive: Live; onOp: (op: LiveOp) => void }) {
+function SetlistHarness({
+  initialLive,
+  onOp,
+  onClose,
+}: {
+  initialLive: Live;
+  onOp: (op: LiveOp) => void;
+  onClose: () => void;
+}) {
   const [live, setLive] = useState(initialLive);
   return (
     <>
@@ -21,7 +29,7 @@ function SetlistHarness({ initialLive, onOp }: { initialLive: Live; onOp: (op: L
           onOp(op);
           setLive((prev) => applyLiveOp(prev, op));
         }}
-        onClose={() => {}}
+        onClose={onClose}
       />
     </>
   );
@@ -33,13 +41,14 @@ const meta = {
   args: {
     initialLive: MOCK_LIVE,
     onOp: fn(),
+    onClose: fn(),
   },
 } satisfies Meta<typeof SetlistHarness>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** パッチの行: 機材の見本と、使っているセットリスト。複製と削除は行の右のアイコン */
+/** パッチの行: 機材の見本と、使っているセットリスト。名前変更・複製・削除は行の右のアイコン */
 export const AllPatches: Story = {
   name: "パッチ（セットリストを開いていないとき）",
   play: async () => {
@@ -48,13 +57,14 @@ export const AllPatches: Story = {
     const row = (await body.findByText("広がり（並列）")).closest(".nui-list-row") as HTMLElement;
     // 開く動きが終わるまでは透明である
     await waitFor(() => expect(within(row).getByText("1/12 下北沢 · 2/3 渋谷")).toBeVisible());
-    await expect(within(row).getByRole("button", { name: "広がり（並列） を複製" })).toBeVisible();
+    const rename = within(row).getByRole("button", { name: "広がり（並列） の名前を変更" });
+    const copy = within(row).getByRole("button", { name: "広がり（並列） を複製" });
     const remove = within(row).getByRole("button", { name: "広がり（並列） を削除" });
+    await expect(rename).toBeVisible();
+    await expect(copy).toBeVisible();
     await expect(remove).toBeVisible();
     // ごみ箱は他の画面と同じく赤
     await expect(remove).toHaveAttribute("data-variant", "danger");
-    // 名前は開いてから上のバーで書き換える（一覧に編集の画面は無い）
-    await expect(body.queryByRole("button", { name: /を編集$/ })).toBeNull();
   },
 };
 
@@ -97,11 +107,14 @@ export const TopLevel: Story = {
 
 /** パッチは複数のセットリストに入りうるので、パッチを選んで開いてもセットリストは選ばない */
 export const OpenPatchFromAll: Story = {
-  name: "パッチ / 押すとそのパッチを開く",
+  name: "パッチ / 押すとそのパッチを開いて一覧を閉じる",
   play: async ({ args }) => {
     const body = within(document.body);
-    await userEvent.click(await body.findByText("広がり（並列）"));
+    const target = await body.findByText("広がり（並列）");
+    await waitFor(() => expect(target).toBeVisible());
+    await userEvent.click(target);
     await expect(args.onOp).toHaveBeenCalledWith({ op: "goto_patch", patch: "p2" });
+    await expect(args.onClose).toHaveBeenCalledTimes(1);
   },
 };
 
@@ -112,8 +125,100 @@ export const CopyPatch: Story = {
     const body = within(document.body);
     await userEvent.click(await body.findByRole("button", { name: "歪み（直列） を複製" }));
     await expect(args.onOp).toHaveBeenCalledWith({ op: "patch_add", name: "歪み（直列） のコピー", from: "p1" });
-    await expect(await body.findByText("歪み（直列） のコピー")).toBeVisible();
+    await waitFor(() => expect(body.getByText("歪み（直列） のコピー")).toBeVisible());
     await expect(args.onOp).not.toHaveBeenCalledWith(expect.objectContaining({ op: "goto_patch" }));
+  },
+};
+
+/** 鳴っているパッチの名前を鉛筆ボタンから変更する */
+export const RenameCurrentPatch: Story = {
+  name: "パッチ / 鳴っているパッチの名前を変更する",
+  play: async ({ args }) => {
+    const body = within(document.body);
+    await userEvent.click(await body.findByRole("button", { name: "歪み（直列） の名前を変更" }));
+    const dialog = await body.findByRole("dialog", { name: "パッチ名を変更" });
+    const input = within(dialog).getByRole("textbox", { name: "パッチ名" });
+    await waitFor(() => expect(input).toBeVisible());
+    await expect(input).toHaveValue("歪み（直列）");
+    await userEvent.clear(input);
+    await userEvent.type(input, "メイン歪み");
+    await userEvent.click(within(dialog).getByRole("button", { name: "変更" }));
+    await expect(args.onOp).toHaveBeenCalledWith({ op: "patch_rename", id: "p1", name: "メイン歪み" });
+    await expect(args.onOp).not.toHaveBeenCalledWith(expect.objectContaining({ op: "goto_patch" }));
+    await expect(args.onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(body.getByText("メイン歪み")).toBeVisible());
+  },
+};
+
+/** 鳴っていないパッチも音を変えずに名前を変更できる */
+export const RenameOtherPatch: Story = {
+  name: "パッチ / 鳴っていないパッチも音を変えずに名前を変更する",
+  play: async ({ args }) => {
+    const body = within(document.body);
+    await userEvent.click(await body.findByRole("button", { name: "広がり（並列） の名前を変更" }));
+    const dialog = await body.findByRole("dialog", { name: "パッチ名を変更" });
+    const input = within(dialog).getByRole("textbox", { name: "パッチ名" });
+    await waitFor(() => expect(input).toBeVisible());
+    await expect(input).toHaveValue("広がり（並列）");
+    await userEvent.clear(input);
+    await userEvent.type(input, "空間クリーン");
+    await userEvent.click(within(dialog).getByRole("button", { name: "変更" }));
+    await expect(args.onOp).toHaveBeenCalledWith({ op: "patch_rename", id: "p2", name: "空間クリーン" });
+    await expect(args.onOp).not.toHaveBeenCalledWith(expect.objectContaining({ op: "goto_patch" }));
+    await expect(args.onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(body.getByText("空間クリーン")).toBeVisible());
+  },
+};
+
+/** 空欄では変更できず、Enter で確定する（前後の空白は除く） */
+export const RenamePatchEnterAndTrim: Story = {
+  name: "パッチ / 空欄では変更できず、Enter と前後空白除去で確定する",
+  play: async ({ args }) => {
+    const body = within(document.body);
+    await userEvent.click(await body.findByRole("button", { name: "歪み（直列） の名前を変更" }));
+    const dialog = await body.findByRole("dialog", { name: "パッチ名を変更" });
+    const input = within(dialog).getByRole("textbox", { name: "パッチ名" });
+    await waitFor(() => expect(input).toBeVisible());
+    await userEvent.clear(input);
+    const submit = within(dialog).getByRole("button", { name: "変更" });
+    await expect(submit).toBeDisabled();
+    await userEvent.type(input, "   ");
+    await expect(submit).toBeDisabled();
+    await userEvent.clear(input);
+    await userEvent.type(input, "  ソロ用  {Enter}");
+    await expect(args.onOp).toHaveBeenCalledWith({ op: "patch_rename", id: "p1", name: "ソロ用" });
+    await expect(args.onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(body.getByText("ソロ用")).toBeVisible());
+  },
+};
+
+/** キャンセル・Esc では名前を変えず、一覧は開いたままにする */
+export const RenamePatchCancel: Story = {
+  name: "パッチ / キャンセルと Esc で名前変更を取り消す",
+  play: async ({ args }) => {
+    const body = within(document.body);
+    await userEvent.click(await body.findByRole("button", { name: "歪み（直列） の名前を変更" }));
+    let dialog = await body.findByRole("dialog", { name: "パッチ名を変更" });
+    let input = within(dialog).getByRole("textbox", { name: "パッチ名" });
+    await waitFor(() => expect(input).toBeVisible());
+    await userEvent.clear(input);
+    await userEvent.type(input, "取り消す名前");
+    await userEvent.click(within(dialog).getByRole("button", { name: "キャンセル" }));
+    await waitFor(() => expect(body.queryByRole("dialog", { name: "パッチ名を変更" })).toBeNull());
+    await expect(args.onOp).not.toHaveBeenCalled();
+    await expect(args.onClose).not.toHaveBeenCalled();
+
+    await userEvent.click(await body.findByRole("button", { name: "歪み（直列） の名前を変更" }));
+    dialog = await body.findByRole("dialog", { name: "パッチ名を変更" });
+    input = within(dialog).getByRole("textbox", { name: "パッチ名" });
+    await waitFor(() => expect(input).toBeVisible());
+    await userEvent.clear(input);
+    await userEvent.type(input, "Esc で閉じる");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(body.queryByRole("dialog", { name: "パッチ名を変更" })).toBeNull());
+    await expect(args.onOp).not.toHaveBeenCalled();
+    await expect(args.onClose).not.toHaveBeenCalled();
+    await expect(body.getByText("歪み（直列）")).toBeVisible();
   },
 };
 
@@ -209,7 +314,10 @@ export const OpenFromSetlist: Story = {
   args: { initialLive: liveInSetlist("l2", 0) },
   play: async ({ args }) => {
     const body = within(document.body);
-    await userEvent.click(await body.findByText("歪み（直列）"));
+    const target = await body.findByText("歪み（直列）");
+    await waitFor(() => expect(target).toBeVisible());
+    await userEvent.click(target);
     await expect(args.onOp).toHaveBeenCalledWith({ op: "goto_setlist", setlist: "l2", at: 1 });
+    await expect(args.onClose).toHaveBeenCalledTimes(1);
   },
 };
