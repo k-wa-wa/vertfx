@@ -290,9 +290,11 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
                     {used.length > 0 && <span className="library-used">{used.join(" · ")}</span>}
                   </span>
                 }
-                // 既に鳴っているパッチの再タップで先頭シーンへ戻さない
+                // セットリスト外で既に鳴っているパッチの再タップだけ抑える（セットリスト中なら抜ける）
                 onClick={() => {
-                  if (live.position.patch !== p.id) onOp({ op: "goto_patch", patch: p.id });
+                  if (live.position.setlist || live.position.patch !== p.id) {
+                    onOp({ op: "goto_patch", patch: p.id });
+                  }
                 }}
               />
             );

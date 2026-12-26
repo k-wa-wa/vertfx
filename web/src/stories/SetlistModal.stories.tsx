@@ -65,6 +65,30 @@ export const AllPatches: Story = {
   },
 };
 
+/** セットリスト内で鳴っているパッチを「すべてのパッチ」から押すと、セットリストから抜ける */
+export const LeaveSetlistViaAllPatches: Story = {
+  name: "すべてのパッチ / セットリスト中に同じパッチを押すと抜ける",
+  args: {
+    initialLive: liveInSetlist("l2", 0), // l2 の 01 は p2（すべてのパッチでは 02）
+  },
+  play: async ({ args }) => {
+    const body = within(document.body);
+    const sidebar = document.querySelector(".library-col-left") as HTMLElement;
+    const back = document.querySelector(".library-back button") as HTMLButtonElement | null;
+    if (back && getComputedStyle(back.parentElement!).display !== "none") {
+      await userEvent.click(back);
+    }
+    await userEvent.click(await within(sidebar).findByRole("button", { name: /すべてのパッチ/ }));
+    const row = await body.findByRole("button", { name: /02.*広がり（並列）/ });
+    await userEvent.click(row);
+    await expect(args.onOp).toHaveBeenCalledWith({ op: "goto_patch", patch: "p2" });
+    await expect(args.onOp).toHaveBeenCalledTimes(1);
+    // セットリストを抜けた後の再タップは送らない
+    await userEvent.click(row);
+    await expect(args.onOp).toHaveBeenCalledTimes(1);
+  },
+};
+
 /** 鳴っているパッチ（先頭以外のシーン）を再タップしても、操作を送らず先頭シーンへ戻さない */
 export const RetapCurrentPatchKeepsScene: Story = {
   name: "すべてのパッチ / 鳴っている行の再タップでシーンを戻さない",
