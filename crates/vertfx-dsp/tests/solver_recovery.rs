@@ -574,7 +574,7 @@ fn low500_rms(s: &[f64], fs: f64) -> f64 {
 #[test]
 fn sustained_high_tones_do_not_repeat_recovery() {
     // 強い高音を 0.5 秒続けたとき、直流への巻き戻し（自動復帰）が起きず、
-    // RMS と 500Hz 以下の成分が窓なしの時と同等に収まることを確かめる
+    // RMS と 500Hz 以下の成分が各入力の許容値に収まることを確かめる
     let n = (FS * 0.5) as usize;
     let blk = 32;
     let rms = |s: &[f64]| (s.iter().map(|v| v * v).sum::<f64>() / s.len() as f64).sqrt();
@@ -878,7 +878,12 @@ fn dumbloid_max_does_not_save_mid_discharge_as_dc() {
     );
 }
 
-fn load_wav_resampled_peak(path: &std::path::Path, target_fs: f64, peak: f64) -> Vec<f64> {
+fn load_wav_resampled_peak(
+    path: &std::path::Path,
+    target_fs: f64,
+    peak: f64,
+    max_samples: usize,
+) -> Vec<f64> {
     let mut reader = hound::WavReader::open(path).expect("WAV を開けない");
     let spec = reader.spec();
     let src_fs = spec.sample_rate as f64;
@@ -888,6 +893,7 @@ fn load_wav_resampled_peak(path: &std::path::Path, target_fs: f64, peak: f64) ->
         .map(|s| s.expect("サンプル読込失敗") as f64 * scale)
         .collect();
     let out_len = ((raw.len() as f64) * target_fs / src_fs).floor() as usize;
+    let out_len = out_len.min(max_samples);
     let mut out = Vec::with_capacity(out_len);
     let mut max_abs = 0.0f64;
     for i in 0..out_len {
@@ -911,43 +917,47 @@ fn load_wav_resampled_peak(path: &std::path::Path, target_fs: f64, peak: f64) ->
 
 #[test]
 fn stella_has_few_failures_on_guitar_riffs() {
-    // 同梱のギター音源（riff1〜4.wav）をピーク 0.3 に揃えて既定つまみ・ブロック 32 で通したとき、
-    // 上限 10 では計算失敗がごく少ないことを確かめる（上限 6 では数千〜数万回に増える）。
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/samples");
     let blk = 32;
-    let mut total_failures = 0u64;
-    let mut total_samples = 0usize;
-    for name in ["riff1.wav", "riff2.wav", "riff3.wav", "riff4.wav"] {
-        let inp = load_wav_resampled_peak(&root.join(name), FS, 0.3);
-        let mut st = Stella::new(FS, blk);
-        st.set_knobs(StellaKnobs::default());
-        st.jump_to_target();
-        let mut out = vec![0.0; blk];
-        for chunk in inp.chunks(blk) {
-            st.process(chunk, &mut out[..chunk.len()]);
-            assert!(
-                out[..chunk.len()].iter().all(|v| v.is_finite()),
-                "{name}: 非有限の出力が出た"
+    // 全尺をピーク 0.3 に揃えると上限 10 で 5 回、上限 9 で 34 回失敗する。
+    // 強く弾いた場合も検査するため、各先頭 4 秒をピーク 0.7 に揃える（上限 10 で 162 回）。
+    for (peak, max_samples, max_failures) in
+        [(0.3, usize::MAX, 20), (0.7, (FS * 4.0) as usize, 220)]
+    {
+        let mut total_failures = 0;
+        let mut total_samples = 0;
+        for name in ["riff1.wav", "riff2.wav", "riff3.wav", "riff4.wav"] {
+            let inp = load_wav_resampled_peak(&root.join(name), FS, peak, max_samples);
+            let mut st = Stella::new(FS, blk);
+            st.set_knobs(StellaKnobs::default());
+            st.jump_to_target();
+            let mut out = [0.0; 32];
+            for chunk in inp.chunks(blk) {
+                let out = &mut out[..chunk.len()];
+                st.process(chunk, out);
+                assert!(
+                    out.iter().all(|v| v.is_finite()),
+                    "{name} (ピーク {peak}): 非有限の出力が出た"
+                );
+            }
+            let failures = st.newton_failures();
+            eprintln!(
+                "{name} (ピーク {peak}): {} サンプル、失敗 {failures} 回、自動復帰 {} 回",
+                inp.len(),
+                st.recoveries()
             );
+            assert_eq!(
+                st.recoveries(),
+                0,
+                "{name} (ピーク {peak}): 不要な直流復帰が起きた"
+            );
+            total_failures += failures;
+            total_samples += inp.len();
         }
-        let f = st.newton_failures();
-        eprintln!(
-            "{name}: {} samples, failures={f}, recoveries={}",
-            inp.len(),
-            st.recoveries()
+        eprintln!("ピーク {peak}: {total_samples} サンプル、失敗 {total_failures} 回");
+        assert!(
+            total_failures <= max_failures,
+            "ピーク {peak}: ギター音源での計算失敗が多すぎる ({total_failures} / {total_samples}、許容 {max_failures} 回)"
         );
-        assert_eq!(st.recoveries(), 0, "{name}: 不要な直流復帰が起きた");
-        total_failures += f;
-        total_samples += inp.len();
     }
-    let ratio = total_failures as f64 / total_samples as f64;
-    eprintln!(
-        "total: {total_samples} samples, failures={total_failures} ({:.5}%)",
-        ratio * 100.0
-    );
-    assert!(
-        total_failures <= 100,
-        "ギター音源での計算失敗が多すぎる: {total_failures} / {total_samples} ({:.5}%)",
-        ratio * 100.0
-    );
 }
