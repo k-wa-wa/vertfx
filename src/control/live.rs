@@ -296,6 +296,12 @@ impl GraphStore {
                     bail!("このパッチにはルーパーがありません");
                 }
                 g.looper_mode = on;
+                if !on
+                    && g.looper_connected
+                    && let Some((_, handle)) = g.looper.as_mut()
+                {
+                    let _ = handle.send(LooperCmd::Action(LooperAction::FinishRec));
+                }
                 return Ok(());
             }
             LiveOp::LooperAction { action } => {
@@ -821,6 +827,11 @@ impl GraphStore {
                 let mut g = self.inner();
                 let prev = g.looper_mode;
                 g.looper_mode = false;
+                if g.looper_connected
+                    && let Some((_, handle)) = g.looper.as_mut()
+                {
+                    let _ = handle.send(LooperCmd::Action(LooperAction::FinishRec));
+                }
                 done = Some(Undo::LooperMode(prev));
             }
             _ => {}

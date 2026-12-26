@@ -1146,6 +1146,50 @@ fn removing_switch_from_legacy_file_preserves_remaining_looper_defaults() {
 }
 
 #[test]
+fn exiting_looper_mode_finishes_recording_after_short_press_revert() {
+    let g = store(None);
+    let lp = g.add_node("looper", 0.0, 0.0).unwrap();
+    g.connect("n1", &lp).unwrap();
+    g.connect(&lp, "n2").unwrap();
+    let mut rig = g.build_rig(None);
+    op(&g, json!({"op": "looper_mode", "on": true})).unwrap();
+
+    // 1 本目を録って再生状態にする
+    g.run_action(&FootAction::LooperRec, None, Instant::now())
+        .unwrap();
+    let _ = run(&g, &mut rig, "n2", 0.1);
+    g.run_action(&FootAction::LooperRec, None, Instant::now())
+        .unwrap();
+    let _ = run(&g, &mut rig, "n2", 0.05);
+
+    // 2 本目の録音中にボタン 3 の短押し（次のトラック）→ 長押し（抜ける）
+    g.run_action(&FootAction::LooperRec, None, Instant::now())
+        .unwrap();
+    let _ = run(&g, &mut rig, "n2", 0.05);
+    let undo = g
+        .run_short_action(&FootAction::LooperNextTrack, Instant::now())
+        .unwrap();
+    let _ = run(&g, &mut rig, "n2", 0.05);
+    g.run_action(&FootAction::LooperExit, undo, Instant::now())
+        .unwrap();
+    let _ = run(&g, &mut rig, "n2", 0.05);
+    assert_eq!(g.live_view()["looper_mode"], json!(false));
+    let meters = g.take_meters();
+    assert_eq!(meters[&lp]["looper"]["phase"], json!("playing"));
+
+    // 画面の「抜ける」でも録音を終える
+    op(&g, json!({"op": "looper_mode", "on": true})).unwrap();
+    g.run_action(&FootAction::LooperOverdub, None, Instant::now())
+        .unwrap();
+    let _ = run(&g, &mut rig, "n2", 0.05);
+    op(&g, json!({"op": "looper_mode", "on": false})).unwrap();
+    let _ = run(&g, &mut rig, "n2", 0.05);
+    assert_eq!(g.live_view()["looper_mode"], json!(false));
+    let meters = g.take_meters();
+    assert_eq!(meters[&lp]["looper"]["phase"], json!("playing"));
+}
+
+#[test]
 fn tuner_keeps_picking_louder_low_string_across_small_blocks() {
     use vertfx_dsp::tuner::Tuner;
 
