@@ -21,7 +21,7 @@ use vertfx_dsp::core::BASE_RATE;
 use super::FailureTx;
 use super::buffer::resolve_buffer_size;
 use super::clock::{AudioTx, clock_loop, distribute};
-use super::devices::DEVICE_PREFIX;
+use super::devices::{DEVICE_PREFIX, device_id, direct_id, openable};
 use super::fake;
 use super::input::{self, CaptureStream};
 use crate::control::NO_INTERFACE;
@@ -342,6 +342,23 @@ impl AudioManager {
     }
 }
 
+/// 再生に使う出力デバイスを id で探す。共有ミキサーを指す id なら、同じ機器へ直接つなぐ PCM を優先する
+fn find_output(dev_id: &str) -> Result<Option<cpal::Device>> {
+    let exact = |want: &str| -> Result<Option<cpal::Device>> {
+        Ok(cpal::default_host()
+            .output_devices()?
+            .find(|d| device_id(d).as_deref() == Some(want)))
+    };
+    if let Some(direct) = direct_id(dev_id)
+        && let Some(d) = exact(&direct)?
+        && d.default_output_config()
+            .is_ok_and(|c| openable(&c, d.supported_output_configs()))
+    {
+        return Ok(Some(d));
+    }
+    exact(dev_id)
+}
+
 fn open_output(
     shared: Arc<Shared>,
     dev_id: &str,
@@ -350,11 +367,8 @@ fn open_output(
     epoch: u64,
     fail_tx: FailureTx,
 ) -> Result<(cpal::Stream, usize)> {
-    let host = cpal::default_host();
-    let device = host
-        .output_devices()?
-        .find(|d| d.id().map(|id| id.to_string() == dev_id).unwrap_or(false))
-        .ok_or_else(|| anyhow!("出力デバイスが見つかりません: {dev_id}"))?;
+    let device =
+        find_output(dev_id)?.ok_or_else(|| anyhow!("出力デバイスが見つかりません: {dev_id}"))?;
     let default = device
         .default_output_config()
         .context("出力デバイスの既定設定を取得できません")?;
@@ -383,7 +397,8 @@ fn open_output(
     };
     stream.play()?;
     tracing::info!(
-        "出力ストリーム: {}Hz, {channels}ch, {:?}, buffer_size={resolved_buf:?}",
+        "出力ストリーム: {}, {}Hz, {channels}ch, {:?}, buffer_size={resolved_buf:?}",
+        device_id(&device).as_deref().unwrap_or(dev_id),
         BASE_RATE,
         default.sample_format()
     );

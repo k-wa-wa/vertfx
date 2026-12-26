@@ -2,6 +2,9 @@
 //!
 //! ALSA は 1 台の機器を hw・plughw・sysdefault などの PCM 名で何度も並べ、どれも同じ表示名にする。
 //! 選ぶ側には 1 台 1 つに見せ、残りの PCM 名は `DeviceInfo::aliases` に持つ。
+//!
+//! cpal は hw・plughw をカードの番号（`hw:CARD=2,DEV=0`）で並べることがある。番号は起動のたびに変わりうるので、
+//! 一覧でも開くときも、名前（`hw:CARD=XTONE,DEV=0`）に直した id で扱う。
 
 use cpal::traits::{DeviceTrait, HostTrait};
 use serde::Serialize;
@@ -67,13 +70,12 @@ pub fn list_devices(in_use: Option<&str>) -> Vec<DeviceInfo> {
     if matches!(fake::enabled(), Ok(true)) {
         return fake::devices(in_use);
     }
-    let mut raw = Vec::new();
+    let mut raw: Vec<RawDevice> = Vec::new();
     match cpal::default_host().output_devices() {
         Ok(devices) => {
             for d in devices {
-                let Ok(id) = d.id() else { continue };
-                let id = id.to_string();
-                if id == ALSA_NULL {
+                let Some(id) = device_id(&d) else { continue };
+                if id == ALSA_NULL || raw.iter().any(|r| r.id == id) {
                     continue;
                 }
                 let label = d
@@ -86,7 +88,7 @@ pub fn list_devices(in_use: Option<&str>) -> Vec<DeviceInfo> {
                         openable(&c, d.supported_output_configs()),
                     )
                 });
-                let (inputs, in_ok) = input::find_input(&id)
+                let (inputs, in_ok) = input::find_input_exact(&id)
                     .and_then(|i| {
                         let c = i.default_input_config().ok()?;
                         Some((
@@ -106,15 +108,42 @@ pub fn list_devices(in_use: Option<&str>) -> Vec<DeviceInfo> {
         }
         Err(e) => tracing::warn!("出力デバイスを列挙できない: {e}"),
     }
-    merge(raw, in_use, |index| {
-        std::fs::read_to_string(format!("/proc/asound/card{index}/id"))
-            .ok()
-            .map(|s| s.trim().to_string())
-    })
+    merge(raw, in_use, card_name)
+}
+
+/// カードの番号から名前を引く
+fn card_name(index: &str) -> Option<String> {
+    std::fs::read_to_string(format!("/proc/asound/card{index}/id"))
+        .ok()
+        .map(|s| s.trim().to_string())
+}
+
+/// cpal のデバイスの id（カードの番号は名前に直す）
+pub(super) fn device_id(d: &cpal::Device) -> Option<String> {
+    Some(named_id(&d.id().ok()?.to_string(), card_name))
+}
+
+/// `CARD=` の番号を名前に直した id。名前が分からなければそのまま返す
+fn named_id(id: &str, card_id: impl Fn(&str) -> Option<String>) -> String {
+    let named = alsa_card(id).filter(|c| is_number(c)).and_then(|c| {
+        let name = card_id(c)?;
+        Some(id.replacen(&format!("CARD={c}"), &format!("CARD={name}"), 1))
+    });
+    named.unwrap_or_else(|| id.to_string())
+}
+
+/// カードを指す `default`・`sysdefault` に対して、同じ機器へ直接つなぐ PCM の id。
+/// この 2 つは共有ミキサー（dmix・dsnoop）を通り、周期が 1024 などに固定されるので、低遅延では開けない
+pub(super) fn direct_id(id: &str) -> Option<String> {
+    let (pcm, _) = id.strip_prefix(ALSA_PREFIX)?.split_once(':')?;
+    if !matches!(pcm, "default" | "sysdefault") {
+        return None;
+    }
+    Some(format!("{ALSA_PREFIX}hw:CARD={},DEV=0", alsa_card(id)?))
 }
 
 /// 既定の設定のまま、48kHz で開けるか（`input`・`output` の `open_*` が扱う形式に合わせる）
-fn openable<I, E>(default: &cpal::SupportedStreamConfig, configs: Result<I, E>) -> bool
+pub(super) fn openable<I, E>(default: &cpal::SupportedStreamConfig, configs: Result<I, E>) -> bool
 where
     I: Iterator<Item = cpal::SupportedStreamConfigRange>,
 {
@@ -215,7 +244,7 @@ fn pcm_rank(id: &str) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::{RawDevice, alsa_topology_signature_from, merge};
+    use super::{RawDevice, alsa_topology_signature_from, direct_id, merge, named_id};
 
     fn raw(id: &str, label: &str, ch: usize, usable: bool) -> RawDevice {
         RawDevice {
@@ -278,6 +307,55 @@ mod tests {
             card_id,
         );
         assert_eq!(list[0].id, "device:alsa:plughw:CARD=X,DEV=0");
+    }
+
+    /// Pi 5 の実機で、cpal が XTONE を並べる名前と順番（hw は番号でしか出ない）
+    #[test]
+    fn numbered_hw_is_chosen_over_shared_mixer() {
+        let label = "XTONE, USB Audio";
+        let name = |i: &str| (i == "2").then(|| "XTONE".to_string());
+        let list = merge(
+            [
+                "alsa:default:CARD=XTONE",
+                "alsa:sysdefault:CARD=XTONE",
+                "alsa:front:CARD=XTONE,DEV=0",
+                "alsa:hw:CARD=2,DEV=0",
+                "alsa:plughw:CARD=2,DEV=0",
+            ]
+            .map(|id| raw(&named_id(id, name), label, 2, true))
+            .into(),
+            None,
+            name,
+        );
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, "device:alsa:hw:CARD=XTONE,DEV=0");
+    }
+
+    #[test]
+    fn named_id_keeps_names_and_unknown_numbers() {
+        for id in [
+            "alsa:hw:CARD=Stomp,DEV=0",
+            "alsa:hw:CARD=7,DEV=0",
+            "alsa:default",
+        ] {
+            assert_eq!(named_id(id, card_id), id);
+        }
+    }
+
+    #[test]
+    fn only_shared_mixer_of_a_card_has_direct_id() {
+        for id in ["alsa:default:CARD=XTONE", "alsa:sysdefault:CARD=XTONE"] {
+            assert_eq!(direct_id(id).as_deref(), Some("alsa:hw:CARD=XTONE,DEV=0"));
+        }
+        for id in [
+            "alsa:default",
+            "alsa:hw:CARD=XTONE,DEV=0",
+            "alsa:plughw:CARD=XTONE,DEV=0",
+            "alsa:front:CARD=XTONE,DEV=0",
+            "coreaudio:default",
+        ] {
+            assert_eq!(direct_id(id), None);
+        }
     }
 
     #[test]
