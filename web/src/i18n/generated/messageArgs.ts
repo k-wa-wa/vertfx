@@ -269,11 +269,8 @@ export type MessageArgs = {
 	'topBar.saveLabel': {}
 	'topBar.settings.rollbackDotAriaLabel': {}
 	'tuner.ariaLabel': {}
-	'tuner.closeHintText': {}
 	'tuner.freqText': { freq: string }
-	'tuner.inTuneText': {}
 	'tuner.referenceText': {}
-	'tuner.waitingText': {}
 	'update.checkError.summaryText': {}
 	'update.currentVersion.title': {}
 	'update.currentVersion.withNameText': { commit: string; name: string }

@@ -122,21 +122,16 @@ export function TunerOverlay({ store, reading: staticReading, onClose }: Props) 
         </div>
 
         <div className="tuner-readout">
-          {detected ? (
+          {detected && (
             <>
               <span className="tuner-cents">{formatCents(reading.cents)}</span>
               <span className="tuner-freq">
                 {t("tuner.freqText", { freq: reading.freq.toFixed(1) })}
               </span>
-              {inTune && <span className="tuner-badge">{t("tuner.inTuneText")}</span>}
             </>
-          ) : (
-            <span className="tuner-waiting">{t("tuner.waitingText")}</span>
           )}
         </div>
       </div>
-
-      <p className="tuner-hint">{t("tuner.closeHintText")}</p>
     </div>
   );
 }

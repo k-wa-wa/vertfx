@@ -103,6 +103,7 @@ sync.rs          AtomicF32（どの層からも使う下回り）
   配線の変更は `src/control/`（制御スレッド）で部品と順番を作り、命令の列で `src/realtime/rig.rs` へ渡す。要らなくなったものは、ごみの列で制御スレッドへ返して解放する。
 - 新しいエフェクトは、回路を `crates/vertfx-dsp/src/circuits/` に、製品情報（名前・副題・ジャンル・表示設定・DK 法かどうか等）を `resources/gear/<モデル>/gear.toml` に置き、`src/nodes/`（`params.rs`・`impls.rs`・`catalog.rs`）に部品（`NodeDsp`）と `params_of`・`create` を足す。UI は `Product` と `ParamSpec` から描画とつまみを作るので、通常は Web 側を変えなくてよい（独自の筐体外観や回路図を足すときは `resources/gear/<モデル>/face.css` や `schematic.tsx` を置く）。
 - サーバーと UI の取り決め（状態・操作・計測値）を変えたら、`docs/graph.md` と `web/src/api.ts` を合わせて直す。
+- 画面は直観的に操作できることを重視する。状態や操作は色・アイコン等で示し、文言は、エラーや取り消せない操作の確認など、無いと判断できないものに限って付ける。
 - 画面の文言は `web/src/i18n/locales/ja.json` に置き、コードへ直接書かない（追加・変更時は `npm --prefix web run i18n:types` と `npm --prefix web run i18n:verify` を通す）。
 - 画面の文言（サーバーから画面に出すエラーや状態文を含む）は、です・ます調にする（下の「文書とコメントは、である・する調」とは対象が異なる）。原則は [Apple HIG の Writing](https://developer.apple.com/design/human-interface-guidelines/writing) と [NN/g のエラー文ガイドライン](https://www.nngroup.com/articles/error-message-guidelines/) に従う。
 - UI の動きは `@nuage/ui` に揃える。シートと進む・戻るは `--duration-nav` と `--ease-nav`、閉じる動きは `Presence` または `Modal` で `--duration-exit` と `--ease-exit` を使う。
