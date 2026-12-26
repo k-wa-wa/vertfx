@@ -77,6 +77,19 @@ ssh -i "$KEY" root@vertfx.local
 rm -f "$KEY"
 ```
 
+atelier では、上の `sops` の行を次に置き換える（atelier の鍵は root だけが読めるため `sudo` を使う）。
+
+```sh
+sudo env SOPS_AGE_KEY_FILE=/var/lib/nix-provisioning/sops-age-key.txt \
+  "$(command -v sops)" -d --extract '["pi_debug_ssh_key"]' secrets/pi-login-key.yaml > "$KEY"
+```
+
+`.sops.yaml` で開ける鍵を変えたときは、管理者の鍵がある Mac で暗号化ファイルに反映し、コミットする（SSH 鍵そのものは変わらない）。
+
+```sh
+sops updatekeys -y secrets/pi-login-key.yaml
+```
+
 鍵を作り直す場合は `bash scripts/gen-pi-login-key.sh` を実行し、出力された公開鍵を `nix/raspi5.nix` の `users.users.root.openssh.authorizedKeys.keys` に反映する。
 
 主な確認コマンドは次のとおりである。
