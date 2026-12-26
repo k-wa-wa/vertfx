@@ -41,9 +41,9 @@ export const Waiting: Story = {
   play: async ({ args }) => {
     const body = within(document.body);
     const dialog = await body.findByRole("dialog", { name: "チューナー" });
-    await waitFor(() =>
-      expect(within(dialog).getByText("音を入力してください")).toBeVisible(),
-    );
+    await expect(dialog).toHaveAttribute("data-tone", "idle");
+    await waitFor(() => expect(within(dialog).getByText("—")).toBeVisible());
+    await expect(dialog.querySelector(".tuner-meter-needle")).toBeNull();
     await userEvent.click(dialog);
     await expect(args.onClose).toHaveBeenCalledTimes(1);
   },
@@ -102,7 +102,8 @@ export const InTune: Story = {
     const body = within(document.body);
     const dialog = await body.findByRole("dialog", { name: "チューナー" });
     await waitFor(() => expect(dialog).toHaveAttribute("data-tone", "in-tune"));
-    await waitFor(() => expect(within(dialog).getByText("合っています")).toBeVisible());
+    await waitFor(() => expect(within(dialog).getByText("+1¢")).toBeVisible());
+    await expect(dialog.querySelector(".tuner-meter-needle")).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect(args.onClose).toHaveBeenCalledTimes(1);
   },
