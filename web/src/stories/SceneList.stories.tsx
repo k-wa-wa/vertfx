@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { expect, fn, userEvent, waitFor, within } from "storybook/test";
+import { expect, fireEvent, fn, userEvent, waitFor, within } from "storybook/test";
 import type { Live, LiveOp, SceneColor } from "../api";
 import { MOCK_LIVE } from "../mocks/fixtures";
 import { applyLiveOp } from "../mocks/live";
@@ -142,5 +142,19 @@ export const AddScene: Story = {
     await expect(args.onOp).toHaveBeenCalledWith({ op: "scene_add", patch: "p1" });
     const added = await within(dialog).findByRole("button", { name: /05.*シーン 5/ });
     await expect(added).toHaveAttribute("aria-pressed", "true");
+  },
+};
+
+export const ReorderSceneByKeyboard: Story = {
+  name: "≡ でシーンを並べ替える（キーボードでは上下の矢印）",
+  play: async ({ args }) => {
+    const body = within(document.body);
+    fireEvent.keyDown(await body.findByRole("button", { name: "クリーン を並べ替え" }), {
+      key: "ArrowDown",
+    });
+    await expect(args.onOp).toHaveBeenCalledWith({ op: "scene_move", id: "s1", to: 1 });
+    const order = () =>
+      [...document.querySelectorAll(".scene-list-tile .scene-tile-name")].map((el) => el.textContent);
+    await waitFor(() => expect(order()).toEqual(["クランチ", "クリーン", "サビ", "ソロ"]));
   },
 };

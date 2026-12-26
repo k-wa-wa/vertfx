@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Catalog, Live, LiveOp, PatchInfo, Setlist } from "./api";
 import { GearPreview } from "./GearBrowser";
 import { useT } from "./i18n/t";
-import { formatNumber, patchOf, patchPositionOf } from "./live";
+import { formatNumber, patchOf, setlistOf } from "./live";
 import { CommitTextField } from "./ui/CommitTextField";
 import { ListActionItem } from "./ui/ListActionItem";
 import { SortableList } from "./ui/SortableList";
@@ -37,6 +37,22 @@ interface Confirm {
   note?: string;
   action: string;
   op: LiveOp;
+}
+
+/** 狭い画面（1 列スライド表示）かどうかを追う */
+function useIsNarrow(): boolean {
+  const query = "(max-width: 679px)";
+  const [narrow, setNarrow] = useState(
+    () => typeof window !== "undefined" && window.matchMedia(query).matches,
+  );
+  useEffect(() => {
+    const mql = window.matchMedia(query);
+    const onChange = (e: MediaQueryListEvent) => setNarrow(e.matches);
+    setNarrow(mql.matches);
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, []);
+  return narrow;
 }
 
 /** 「N」が付いた、まだ使っていない名前 */
@@ -76,11 +92,17 @@ function RenamePatchModal({
   onClose: () => void;
 }) {
   const t = useT();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [prevId, setPrevId] = useState<string | null>(patch?.id ?? null);
   const [text, setText] = useState(patch?.name ?? "");
 
-  useEffect(() => {
-    if (patch) setText(patch.name);
-  }, [patch]);
+  // Modal が open になる最初の描画で既に名前を入れておき、initialFocusRef 経由のフォーカス＋全選択を確実に効かせる
+  if (patch && patch.id !== prevId) {
+    setPrevId(patch.id);
+    setText(patch.name);
+  } else if (!patch && prevId !== null) {
+    setPrevId(null);
+  }
 
   const trimmed = text.trim();
   const submit = (e: React.FormEvent) => {
@@ -95,6 +117,7 @@ function RenamePatchModal({
       open={patch !== null}
       elevated
       size="sm"
+      initialFocusRef={inputRef}
       title={t("setlist.patch.rename.title")}
       onClose={onClose}
       footer={
@@ -110,10 +133,10 @@ function RenamePatchModal({
     >
       <form id="rename-patch-form" onSubmit={submit}>
         <TextField
+          ref={inputRef}
           label={t("setlist.patch.rename.nameLabel")}
           value={text}
           maxLength={40}
-          autoFocus
           onFocus={(e) => e.currentTarget.select()}
           onChange={(e) => setText(e.target.value)}
         />
@@ -129,6 +152,7 @@ function RenamePatchModal({
  */
 export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
   const t = useT();
+  const isNarrow = useIsNarrow();
   // 今いる場所（開いているセットリスト、無ければすべてのパッチ）から始める
   const [page, setPage] = useState<Page>(
     live.position.setlist ? { kind: "setlist", id: live.position.setlist } : { kind: "all" },
@@ -169,8 +193,29 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
   };
 
   const selectedPatch = patchOf(live);
-  const selectedPosition = patchPositionOf(live);
   const selectedUsed = selectedPatch ? usedIn(live, selectedPatch.id) : [];
+  const currentSetlist = setlistOf(live);
+
+  // 表示中の列と操作バーの番号を揃える。別のセットリストを開いているときは元のセットリスト名を添える
+  let actionBarNumber = "01";
+  let actionBarSetlist: string | undefined;
+  if (selectedPatch) {
+    if (activePage.kind === "all") {
+      const idx = live.patches.findIndex((p) => p.id === selectedPatch.id);
+      actionBarNumber = formatNumber(Math.max(0, idx));
+    } else if (currentSetlist && live.position.setlist === activePage.id) {
+      actionBarNumber = formatNumber(live.position.at);
+    } else if (currentSetlist) {
+      actionBarNumber = formatNumber(live.position.at);
+      actionBarSetlist = currentSetlist.name;
+    } else {
+      const idx = live.patches.findIndex((p) => p.id === selectedPatch.id);
+      actionBarNumber = formatNumber(Math.max(0, idx));
+    }
+  }
+
+  const leftHidden = isNarrow && showDetail;
+  const rightHidden = isNarrow && !showDetail;
 
   const sidebar = (
     <div className="library-sidebar nui-scroll">
@@ -245,7 +290,10 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
                     {used.length > 0 && <span className="library-used">{used.join(" · ")}</span>}
                   </span>
                 }
-                onClick={() => onOp({ op: "goto_patch", patch: p.id })}
+                // 既に鳴っているパッチの再タップで先頭シーンへ戻さない
+                onClick={() => {
+                  if (live.position.patch !== p.id) onOp({ op: "goto_patch", patch: p.id });
+                }}
               />
             );
           })}
@@ -320,7 +368,10 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
                       </span>
                     ) : undefined
                   }
-                  onClick={() => onOp({ op: "goto_setlist", setlist: setlist.id, at: i })}
+                  // 既に鳴っている位置の再タップで先頭シーンへ戻さない
+                  onClick={() => {
+                    if (!playing) onOp({ op: "goto_setlist", setlist: setlist.id, at: i });
+                  }}
                   actions={
                     <IconButton
                       label={t("setlist.detail.dropAriaLabel", { name })}
@@ -377,17 +428,32 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
       <Modal open size="lg" onClose={onClose} title={t("setlist.title")}>
         <div className="library-body" data-detail={showDetail ? "true" : "false"}>
           <div className="library-columns">
-            <div className="library-col-left">{sidebar}</div>
-            <div className="library-col-right">
+            <div
+              className="library-col-left"
+              inert={leftHidden || undefined}
+              aria-hidden={leftHidden || undefined}
+            >
+              {sidebar}
+            </div>
+            <div
+              className="library-col-right"
+              inert={rightHidden || undefined}
+              aria-hidden={rightHidden || undefined}
+            >
               {activePage.kind === "setlist" && setlistContent ? setlistContent : allPatchesContent}
               {selectedPatch && (
                 <div className="library-action-bar">
                   <div className="library-selected">
-                    <span className="patch-number">{selectedPosition.number}</span>
-                    <span
-                      className={`library-selected-name ${live.draft ? "library-patch-draft" : ""}`}
-                    >
-                      {selectedPatch.name}
+                    {actionBarSetlist && (
+                      <span className="library-selected-where">{actionBarSetlist}</span>
+                    )}
+                    <span className="library-selected-main">
+                      <span className="patch-number">{actionBarNumber}</span>
+                      <span
+                        className={`library-selected-name ${live.draft ? "library-patch-draft" : ""}`}
+                      >
+                        {selectedPatch.name}
+                      </span>
                     </span>
                   </div>
                   <div className="library-action-buttons">

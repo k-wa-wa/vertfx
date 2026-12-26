@@ -65,6 +65,59 @@ export const AllPatches: Story = {
   },
 };
 
+/** 鳴っているパッチ（先頭以外のシーン）を再タップしても、操作を送らず先頭シーンへ戻さない */
+export const RetapCurrentPatchKeepsScene: Story = {
+  name: "すべてのパッチ / 鳴っている行の再タップでシーンを戻さない",
+  args: {
+    initialLive: {
+      ...MOCK_LIVE,
+      position: { patch: "p1", scene: "s2", setlist: null, at: 0 },
+    },
+  },
+  play: async ({ args }) => {
+    const body = within(document.body);
+    const current = await body.findByRole("button", { name: /01.*歪み（直列）/ });
+    await userEvent.click(current);
+    await expect(args.onOp).not.toHaveBeenCalled();
+  },
+};
+
+/** セットリスト内で鳴っている行を再タップしても、操作を送らず先頭シーンへ戻さない */
+export const RetapCurrentSetlistRowKeepsScene: Story = {
+  name: "曲順 / 鳴っている行の再タップでシーンを戻さない",
+  args: {
+    initialLive: {
+      ...liveInSetlist("l1", 1),
+      position: { patch: "p2", scene: "s6", setlist: "l1", at: 1 },
+    },
+  },
+  play: async ({ args }) => {
+    const body = within(document.body);
+    const current = await body.findByRole("button", { name: /02.*広がり（並列）/ });
+    await userEvent.click(current);
+    await expect(args.onOp).not.toHaveBeenCalled();
+  },
+};
+
+/** セットリストを開いたまま「すべてのパッチ」を見ても、行と操作バーの番号が揃う */
+export const ActionBarNumberMatchesAllPatches: Story = {
+  name: "操作バー / すべてのパッチ表示中は行と番号が一致する",
+  args: {
+    initialLive: liveInSetlist("l2", 0), // l2 の 01 は p2（すべてのパッチでは 02）
+  },
+  play: async () => {
+    const sidebar = document.querySelector(".library-col-left") as HTMLElement;
+    const back = document.querySelector(".library-back button") as HTMLButtonElement | null;
+    if (back && getComputedStyle(back.parentElement!).display !== "none") {
+      await userEvent.click(back);
+    }
+    await userEvent.click(await within(sidebar).findByRole("button", { name: /すべてのパッチ/ }));
+    const bar = document.querySelector(".library-action-bar") as HTMLElement;
+    await waitFor(() => expect(bar.querySelector(".patch-number")).toHaveTextContent(/^02$/));
+    await expect(within(bar).getByText("広がり（並列）")).toBeVisible();
+  },
+};
+
 /** 開いたときから編集できる。セットリスト名は見出しで書き換え、削除は見出しの右端 */
 export const InSetlist: Story = {
   name: "セットリストの曲順（セットリストを開いているとき）",
@@ -109,8 +162,13 @@ export const RenameSelectedPatch: Story = {
     const body = within(document.body);
     await userEvent.click(await body.findByRole("button", { name: "歪み（直列） の名前を変更" }));
     const dialog = await body.findByRole("dialog", { name: "パッチ名を変更" });
-    const field = within(dialog).getByRole("textbox", { name: "パッチ名" });
-    await waitFor(() => expect(field).toHaveValue("歪み（直列）"));
+    const field = within(dialog).getByRole("textbox", { name: "パッチ名" }) as HTMLInputElement;
+    await waitFor(() => {
+      expect(field).toHaveValue("歪み（直列）");
+      expect(field).toHaveFocus();
+      expect(field.selectionStart).toBe(0);
+      expect(field.selectionEnd).toBe("歪み（直列）".length);
+    });
     await userEvent.clear(field);
     await userEvent.type(field, "メインの歪み");
     await userEvent.click(within(dialog).getByRole("button", { name: "変更" }));
@@ -136,23 +194,37 @@ export const CopyPatch: Story = {
   },
 };
 
-/** 選択中のパッチを消すと、残った先頭のパッチが選択される */
+/** 選択中のパッチを消すと、サーバーと同じく 1 つ前（先頭を消したときは次）のパッチが選択される */
 export const RemoveUsedPatch: Story = {
-  name: "操作バー / パッチの削除で確認し、残りのパッチへ移る",
+  name: "操作バー / パッチの削除で確認し、1 つ前のパッチへ移る",
   args: {
-    initialLive: { ...MOCK_LIVE, position: { ...MOCK_LIVE.position, patch: "p2" } },
+    initialLive: {
+      ...MOCK_LIVE,
+      patches: [
+        ...MOCK_LIVE.patches,
+        {
+          ...MOCK_LIVE.patches[0],
+          id: "p3",
+          name: "クリーン（3番目）",
+        },
+      ],
+      position: { patch: "p3", scene: MOCK_LIVE.patches[0].scenes[0].id, setlist: null, at: 0 },
+    },
   },
   play: async ({ args }) => {
     const body = within(document.body);
-    await userEvent.click(await body.findByRole("button", { name: "広がり（並列） を削除" }));
+    await userEvent.click(await body.findByRole("button", { name: "クリーン（3番目） を削除" }));
     const confirm = await body.findByRole("dialog", { name: "パッチを削除しますか？" });
-    await waitFor(() => expect(within(confirm).getByText("「広がり（並列）」")).toBeVisible());
-    await expect(within(confirm).getByText("1/12 下北沢、2/3 渋谷 からも外れます。")).toBeVisible();
+    await waitFor(() => expect(within(confirm).getByText("「クリーン（3番目）」")).toBeVisible());
     await userEvent.click(within(confirm).getByRole("button", { name: "削除" }));
-    await expect(args.onOp).toHaveBeenCalledWith({ op: "patch_remove", id: "p2", with_setlists: true });
+    await expect(args.onOp).toHaveBeenCalledWith({
+      op: "patch_remove",
+      id: "p3",
+      with_setlists: false,
+    });
     const bar = document.querySelector(".library-action-bar") as HTMLElement;
-    await waitFor(() => expect(within(bar).getByText("歪み（直列）")).toBeVisible());
-    await expect(within(bar).getByRole("button", { name: "歪み（直列） を削除" })).toBeDisabled();
+    // 先頭（p1）ではなく 1 つ前（p2）へ移る
+    await waitFor(() => expect(within(bar).getByText("広がり（並列）")).toBeVisible());
   },
 };
 
@@ -262,14 +334,24 @@ export const SidebarNavigation: Story = {
   play: async () => {
     const body = within(document.body);
     const root = document.querySelector(".library-body") as HTMLElement;
+    const leftCol = document.querySelector(".library-col-left") as HTMLElement;
+    const rightCol = document.querySelector(".library-col-right") as HTMLElement;
     const back = document.querySelector(".library-back button") as HTMLButtonElement | null;
     if (back && getComputedStyle(back.parentElement!).display !== "none") {
+      await expect(leftCol).toHaveAttribute("inert");
+      await expect(rightCol).not.toHaveAttribute("inert");
       await userEvent.click(back);
       await waitFor(() => expect(root).toHaveAttribute("data-detail", "false"));
+      await expect(rightCol).toHaveAttribute("inert");
+      await expect(leftCol).not.toHaveAttribute("inert");
     }
     const sidebar = document.querySelector(".library-col-left") as HTMLElement;
     await userEvent.click(await within(sidebar).findByRole("button", { name: /2\/3 渋谷/ }));
     await waitFor(() => expect(root).toHaveAttribute("data-detail", "true"));
+    if (back && getComputedStyle(back.parentElement!).display !== "none") {
+      await expect(leftCol).toHaveAttribute("inert");
+      await expect(rightCol).not.toHaveAttribute("inert");
+    }
     await expect(await body.findByRole("textbox", { name: "セットリスト名" })).toHaveValue("2/3 渋谷");
   },
 };

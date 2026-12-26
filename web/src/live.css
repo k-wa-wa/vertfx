@@ -192,6 +192,16 @@ button.scene-tile:focus-visible {
   color: var(--accent);
 }
 
+.topbar-right .nui-icon-button {
+  width: 44px;
+  height: 44px;
+}
+
+.topbar-right .nui-hold-button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
 @media (max-width: 767px) {
   .topbar-brand {
     display: none;
@@ -278,6 +288,18 @@ button.scene-tile:focus-visible {
   font-style: italic;
 }
 
+.stage-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 .stage-grid {
   display: grid;
   gap: clamp(8px, 1.6vmin, 16px);
@@ -287,6 +309,7 @@ button.scene-tile:focus-visible {
   align-content: stretch;
   grid-auto-rows: minmax(76px, 1fr);
   padding: 2px;
+  pointer-events: none;
 }
 
 /* 横長・PC・kiosk の列数 */
@@ -627,24 +650,6 @@ button.scene-tile:focus-visible {
   }
 }
 
-@media (max-height: 520px) {
-  .nui-modal:has(.library-body) {
-    height: calc(100dvh - 16px);
-  }
-
-  .library-heading {
-    padding: 6px 12px;
-  }
-
-  .library-scroll {
-    padding: 8px 12px 12px;
-  }
-
-  .library-action-bar {
-    padding: 6px 12px;
-  }
-}
-
 .nui-modal:has(.library-body) .nui-modal-body {
   display: flex;
   flex: 1;
@@ -750,6 +755,11 @@ button.scene-tile:focus-visible {
   flex-shrink: 0;
 }
 
+.library-scroll .nui-list-item-actions .nui-icon-button {
+  width: 44px;
+  height: 44px;
+}
+
 .library-number {
   min-width: 2em;
   color: var(--muted);
@@ -816,10 +826,29 @@ button.scene-tile:focus-visible {
 
 .library-selected {
   display: flex;
-  align-items: baseline;
+  flex-direction: column;
+  align-items: flex-start;
   min-width: 0;
   font-size: 14px;
   font-weight: 600;
+  line-height: 1.2;
+}
+
+.library-selected-where {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.library-selected-main {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .library-selected-name {
@@ -889,6 +918,25 @@ button.scene-tile:focus-visible {
 
   .library-action-buttons .nui-button {
     padding-inline: 8px;
+  }
+}
+
+/* 高さ 480px の kiosk 向けに、基本規則より後で余白を詰める */
+@media (max-height: 520px) {
+  .nui-modal:has(.library-body) {
+    height: calc(100dvh - 16px);
+  }
+
+  .library-heading {
+    padding: 6px 12px;
+  }
+
+  .library-scroll {
+    padding: 8px 12px 12px;
+  }
+
+  .library-action-bar {
+    padding: 6px 12px;
   }
 }
 

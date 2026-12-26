@@ -132,17 +132,30 @@ export function Stage({ live }: { live: Live }) {
   const index = scenes.findIndex((s) => s.id === live.position.scene);
   const current = scenes[index];
 
-  // 足元の踏みで位置が動いたとき、今のシーンのタイルが見える位置へ寄せる
+  // 足元の踏みで位置が動いたとき、および画面の寸法が変わったときに、今のシーンのタイルが見える位置へ寄せる
   const { patch: patchId, scene: sceneId } = live.position;
   useEffect(() => {
     const grid = gridRef.current;
     const cur = grid?.querySelector<HTMLElement>('[data-current="true"]');
     if (!grid || !cur) return;
-    cur.scrollIntoView({
-      block: "nearest",
-      inline: "nearest",
-      behavior: reducedMotion ? "auto" : "smooth",
+    const scrollToCurrent = (behavior: ScrollBehavior) => {
+      cur.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+        behavior,
+      });
+    };
+    scrollToCurrent(reducedMotion ? "auto" : "smooth");
+    let width = grid.clientWidth;
+    let height = grid.clientHeight;
+    const resize = new ResizeObserver(() => {
+      if (width === grid.clientWidth && height === grid.clientHeight) return;
+      width = grid.clientWidth;
+      height = grid.clientHeight;
+      scrollToCurrent("auto");
     });
+    resize.observe(grid);
+    return () => resize.disconnect();
   }, [patchId, sceneId, index, scenes.length, reducedMotion]);
 
   if (!patch || !current) return null;
@@ -161,7 +174,10 @@ export function Stage({ live }: { live: Live }) {
               : "many";
 
   return (
-    <section className={`stage ${sceneColorClass(current.color)}`} aria-live="polite">
+    <section className={`stage ${sceneColorClass(current.color)}`}>
+      <span className="stage-sr-only" aria-live="polite">
+        {`${patchNumber} ${patch.name} / ${t("sceneBar.scenesAriaLabel")} ${formatNumber(index)} ${current.name}`}
+      </span>
       <div className="stage-song">
         {setlist && <span className="stage-setlist">{setlist.name}</span>}
         <strong className="stage-patch-heading" data-draft={live.draft ? "true" : undefined}>
@@ -173,7 +189,6 @@ export function Stage({ live }: { live: Live }) {
         className="stage-grid nui-scroll"
         ref={gridRef}
         data-layout={layout}
-        inert
         role="group"
         aria-label={t("sceneBar.scenesAriaLabel")}
       >

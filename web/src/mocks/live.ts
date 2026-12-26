@@ -107,14 +107,17 @@ function apply(live: Live, op: LiveOp): Live {
         patches: live.patches.map((p) => (p.id === op.id ? { ...p, name: op.name } : p)),
       };
     case "patch_remove": {
+      const i = live.patches.findIndex((p) => p.id === op.id);
+      if (i < 0 || live.patches.length === 1) return live;
+      // サーバー（src/control/live.rs）と同じく、1 つ前（先頭を消したときは次）へ移る
+      const nearId = live.patches[i === 0 ? 1 : i - 1].id;
       const rest = live.patches.filter((p) => p.id !== op.id);
-      if (rest.length === live.patches.length || rest.length === 0) return live;
       const next = {
         ...live,
         patches: rest,
         setlists: setlists((l) => ({ ...l, patches: l.patches.filter((p) => p !== op.id) })),
       };
-      return pos.patch === op.id ? applyLiveOp(next, { op: "goto_patch", patch: rest[0].id }) : next;
+      return pos.patch === op.id ? applyLiveOp(next, { op: "goto_patch", patch: nearId }) : next;
     }
     case "scene_add": {
       const id = newId("s");

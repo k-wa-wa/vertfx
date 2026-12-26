@@ -122,6 +122,16 @@ function WorkspaceHarness({
       setLive(next);
       const g = PATCH_GRAPHS[next.position.patch];
       if (next.position.patch !== live.position.patch && g) setGraph(g);
+    } else if (cmd.t === "midi_sim") {
+      const [status, num, val] = cmd.bytes;
+      if (status === 0xb0 && val >= 64 && (num === 20 || num === 21)) {
+        setLive((prev) => {
+          const scenes = prev.patches.find((p) => p.id === prev.position.patch)?.scenes ?? [];
+          const at = scenes.findIndex((s) => s.id === prev.position.scene);
+          const target = num === 20 ? scenes[at - 1] : scenes[at + 1];
+          return target ? applyLiveOp(prev, { op: "goto_scene", scene: target.id }) : prev;
+        });
+      }
     } else if (cmd.t === "node_bypass") {
       setGraph((prev) => ({
         ...prev,
@@ -1139,7 +1149,8 @@ export const Locked: Story = {
     // 下のシーンバーは隠れ、二重表示しない
     await expect(canvasElement.querySelector(".scene-bar")).toBeNull();
     await expect(canvasElement.querySelector(".wire-view")).toHaveAttribute("inert");
-    await expect(canvasElement.querySelector(".stage-grid")).toHaveAttribute("inert");
+    await expect(canvasElement.querySelector(".stage-grid")).toBeVisible();
+    await expect(canvasElement.querySelector(".stage-sr-only")).toHaveAttribute("aria-live", "polite");
     // セットリスト名と 2 桁番号・パッチ名・次のパッチ
     const song = canvasElement.querySelector(".stage-song") as HTMLElement;
     await expect(within(song).getByText("1/12 下北沢")).toBeVisible();
@@ -1155,7 +1166,7 @@ export const Locked: Story = {
 };
 
 export const LockedManyScenes: Story = {
-  name: "演奏中 / シーンが多い（8 個・長い名前）",
+  name: "演奏中 / シーンが多い（8 個・長い名前・足元で動かすと見える）",
   args: {
     initialLive: {
       ...liveInSetlist("l1", 0),
@@ -1181,14 +1192,33 @@ export const LockedManyScenes: Story = {
           : p,
       ),
     },
+    initialSystem: { ...SYSTEM_LATEST, developer: { ...SYSTEM_LATEST.developer, foot_demo: true } },
     onSend: fn(),
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await userEvent.click(await canvas.findByRole("button", { name: "画面を固定" }));
-    await expect(canvasElement.querySelector(".stage-grid")).toHaveAttribute("data-layout", "many");
+    const grid = canvasElement.querySelector(".stage-grid") as HTMLElement;
+    await expect(grid).toHaveAttribute("data-layout", "many");
+    const pedals = await canvas.findByRole("group", { name: "足元スイッチ（試用）" });
+    const nextSw = within(pedals).getByRole("button", { name: "スイッチ 2" });
+    // 足元で最後のシーン（08）まで進めても、選択中のタイルが枠内に見える
+    for (let i = 0; i < 7; i++) {
+      await userEvent.click(nextSw);
+    }
+    await waitFor(() => {
+      const cur = grid.querySelector('[data-current="true"]') as HTMLElement;
+      expect(cur).toHaveTextContent("アウトロ（余韻フェード）");
+      const curRect = cur.getBoundingClientRect();
+      const boxRect = grid.getBoundingClientRect();
+      expect(curRect.top).toBeGreaterThanOrEqual(boxRect.top - 2);
+      expect(curRect.bottom).toBeLessThanOrEqual(boxRect.bottom + 2);
+    });
     await expect(canvas.getAllByText("イントロ（クリーン）")).toHaveLength(1);
     await expect(canvas.getAllByText("アウトロ（余韻フェード）")).toHaveLength(1);
+    await expect(canvasElement.querySelector(".stage-sr-only")).toHaveTextContent(
+      "アウトロ（余韻フェード）",
+    );
   },
 };
 
@@ -1212,11 +1242,11 @@ export const LockedSingleScene: Story = {
 };
 
 export const ManyScenesBar: Story = {
-  name: "シーン / 下のバーに 8 個並んだ状態",
+  name: "シーン / 下のバーに 8 個並び、足元で動かすと選択タイルが見える",
   args: {
     initialLive: {
       ...MOCK_LIVE,
-      position: { ...MOCK_LIVE.position, scene: "s7" },
+      position: { ...MOCK_LIVE.position, scene: "s1" },
       patches: MOCK_LIVE.patches.map((p) =>
         p.id === "p1"
           ? {
@@ -1239,15 +1269,46 @@ export const ManyScenesBar: Story = {
           : p,
       ),
     },
+    initialSystem: { ...SYSTEM_LATEST, developer: { ...SYSTEM_LATEST.developer, foot_demo: true } },
     onSend: fn(),
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
+    const pedals = await canvas.findByRole("group", { name: "足元スイッチ（試用）" });
+    const nextSw = within(pedals).getByRole("button", { name: "スイッチ 2" });
+    for (let i = 0; i < 6; i++) {
+      await userEvent.click(nextSw);
+    }
     const scenes = await canvas.findByRole("group", { name: "シーン" });
-    await expect(within(scenes).getByRole("button", { name: /07.*ギターソロ/ })).toHaveAttribute(
-      "aria-current",
-      "step",
-    );
+    const curBtn = within(scenes).getByRole("button", { name: /07.*ギターソロ/ });
+    await waitFor(() => {
+      expect(curBtn).toHaveAttribute("aria-current", "step");
+      const curRect = curBtn.getBoundingClientRect();
+      const boxRect = scenes.getBoundingClientRect();
+      expect(curRect.left).toBeGreaterThanOrEqual(boxRect.left - 2);
+      expect(curRect.right).toBeLessThanOrEqual(boxRect.right + 2);
+    });
+  },
+};
+
+export const LongPressSceneBarToEdit: Story = {
+  name: "シーン / 下のバーの長押しで編集を開き、指を離しても切り替えない",
+  args: {
+    onSend: fn(),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const body = within(document.body);
+    const target = await canvas.findByRole("button", { name: /03.*サビ/ });
+    const user = userEvent.setup({ delay: null });
+    await user.pointer({ keys: "[MouseLeft>]", target });
+    const editor = await body.findByRole("dialog", { name: "シーンを編集" });
+    await user.pointer({ keys: "[/MouseLeft]", target });
+    await waitFor(() => expect(editor).toBeVisible());
+    await expect(args.onSend).not.toHaveBeenCalledWith({
+      t: "live",
+      op: { op: "goto_scene", scene: "s3" },
+    });
   },
 };
 
@@ -1263,7 +1324,7 @@ export const Unlock: Story = {
     // 短く押しただけでは外れない
     const unlock = canvas.getByRole("button", { name: "長押しで解除" });
     await userEvent.click(unlock);
-    await expect(canvasElement.querySelector(".stage-grid")).toHaveAttribute("inert");
+    await expect(canvasElement.querySelector(".stage-grid")).toBeVisible();
     const user = userEvent.setup({ delay: null });
     await user.pointer({ keys: "[MouseLeft>]", target: unlock });
     await new Promise((resolve) => setTimeout(resolve, 900));
