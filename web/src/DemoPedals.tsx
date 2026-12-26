@@ -49,8 +49,9 @@ export function DemoPedals({
         const sw = live.switches.find(
           (s) => s.trigger.kind === "cc" && s.trigger.number === FIRST_CC + i,
         );
-        const label = (p: "short" | "long") =>
+        const label = (p: "short" | "double" | "long") =>
           sw ? actionLabel(resolveAction(live, sw, p), patch, catalog) : t("demoPedals.unregisteredText");
+        const dbl = sw ? resolveAction(live, sw, "double") : { do: "none" as const };
         return (
           <button
             key={i}
@@ -81,6 +82,11 @@ export function DemoPedals({
             <span className="demo-pedal-cap" aria-hidden="true">{i + 1}</span>
             <span className="demo-pedal-text">
               <span className="demo-pedal-short">{label("short")}</span>
+              {dbl.do !== "none" && (
+                <span className="demo-pedal-long">
+                  {t("midi.switch.doubleText", { action: label("double") })}
+                </span>
+              )}
               <span className="demo-pedal-long">
                 {t("demoPedals.longText", { action: label("long") })}
               </span>

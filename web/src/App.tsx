@@ -53,6 +53,8 @@ import { GearBrowser } from "./GearBrowser";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { useT } from "./i18n/t";
 import { InspectorPanel } from "./InspectorPanel";
+import { LooperBar } from "./LooperBar";
+import { LooperNode } from "./LooperNode";
 import { ModifyModal } from "./ModifyModal";
 import { DemoPedals } from "./DemoPedals";
 import { SetlistModal } from "./SetlistModal";
@@ -85,9 +87,11 @@ import {
   type TapDebugController,
 } from "./tapdebug";
 
-/** スイッチャーだけ別の箱で描く（ノードの種類は 1 つのまま、中身で分ける） */
+/** スイッチャーとルーパーは別の箱で描く（ノードの種類は 1 つのまま、中身で分ける） */
 const AnyNode = memo(function AnyNode(props: NodeProps<PedalFlowNode>) {
-  return props.data.node.kind === "switcher" ? <SwitcherNode {...props} /> : <PedalNode {...props} />;
+  if (props.data.node.kind === "switcher") return <SwitcherNode {...props} />;
+  if (props.data.node.kind === "looper") return <LooperNode {...props} />;
+  return <PedalNode {...props} />;
 });
 
 const NODE_TYPES = { pedal: AnyNode };
@@ -184,6 +188,10 @@ export function FlowWorkspace({
   /** 全体が入るように合わせたパッチ */
   const fittedPatchRef = useRef<string | null>(null);
   const dragStartPosRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+  /** 直前の move_node の応答待ち（古い座標の通知でドラッグ後の箱が戻らないようにする） */
+  const pendingNodeMovesRef = useRef<Map<string, { x: number; y: number; until: number }>>(
+    new Map(),
+  );
   const lastServerGraphRef = useRef<Graph | null>(null);
   const reconnectingRef = useRef<{ edgeId: string; succeeded: boolean } | null>(null);
   const dragCableSamplesRef = useRef<CableSample[] | null>(null);
@@ -307,14 +315,31 @@ export function FlowWorkspace({
   useEffect(() => {
     const graphStructureOrServerChanged = lastServerGraphRef.current !== graph;
     lastServerGraphRef.current = graph;
+    if (fittedPatchRef.current !== patchId) {
+      pendingNodeMovesRef.current.clear();
+    }
+    const now = performance.now();
 
     setRfNodes((prev) => {
       const prevMap = new Map(prev.map((n) => [n.id, n]));
       return graph.nodes.map((gNode) => {
         const existing = prevMap.get(gNode.id);
+        const pending = pendingNodeMovesRef.current.get(gNode.id);
+        let waitForMoveEcho = false;
+        if (pending) {
+          if (Math.round(gNode.x) === pending.x && Math.round(gNode.y) === pending.y) {
+            pendingNodeMovesRef.current.delete(gNode.id);
+          } else if (now < pending.until) {
+            waitForMoveEcho = true;
+          } else {
+            pendingNodeMovesRef.current.delete(gNode.id);
+          }
+        }
         const keepHandPos =
           existing &&
-          (draggingNodeIdsRef.current.has(gNode.id) || !graphStructureOrServerChanged);
+          (draggingNodeIdsRef.current.has(gNode.id) ||
+            waitForMoveEcho ||
+            !graphStructureOrServerChanged);
         return {
           id: gNode.id,
           type: "pedal",
@@ -599,17 +624,22 @@ export function FlowWorkspace({
       setInsertState(null);
 
       if (isInTrash(e)) {
+        pendingNodeMovesRef.current.delete(node.id);
         onSend({ t: "remove_node", id: node.id });
         return;
       }
 
+      const mx = Math.round(node.position.x);
+      const my = Math.round(node.position.y);
+
       if (insertEdgeId) {
         const targetCable = graph.cables.find((c) => c.id === insertEdgeId);
+        pendingNodeMovesRef.current.set(node.id, { x: mx, y: my, until: performance.now() + 2000 });
         onSend({
           t: "move_node",
           id: node.id,
-          x: Math.round(node.position.x),
-          y: Math.round(node.position.y),
+          x: mx,
+          y: my,
         });
         if (targetCable) {
           onSend({
@@ -641,11 +671,12 @@ export function FlowWorkspace({
       ) {
         return;
       }
+      pendingNodeMovesRef.current.set(node.id, { x: mx, y: my, until: performance.now() + 2000 });
       onSend({
         t: "move_node",
         id: node.id,
-        x: Math.round(node.position.x),
-        y: Math.round(node.position.y),
+        x: mx,
+        y: my,
       });
     },
     [draggingNodeIdsRef, graph.cables, isInTrash, onSend],
@@ -890,7 +921,12 @@ export function FlowWorkspace({
                   updateConnectionClickStart(null);
                   return;
                 }
-                // タップで動くのはスイッチ（ペダルの踏む部分・アンプ・キャビ・入出力のランプ）だけ。面板は長押しで開く
+                // ルーパーは箱をタップして面板を開く（仕様）。
+                // それ以外の機材はスイッチだけ反応し、面板は長押しで開く
+                if (node.data.node.kind === "looper") {
+                  if (!placing) openInspector(node.id);
+                  return;
+                }
                 if ((e.target as Element).closest("[data-power]")) pressPower(node.data.node);
               }}
               onEdgeClick={(e, edge) => {
@@ -985,51 +1021,64 @@ export function FlowWorkspace({
                 (patchOf(live)?.scenes.length ?? 0) > 1 ? currentScene(live)?.name : undefined
               }
               onSpreadScene={(id) => sendLive({ op: "scene_spread", node: id })}
+              live={live}
+              onLiveOp={sendLive}
             />
           )}
         </Presence>
         {locked && <Stage live={live} />}
       </div>
 
-      <SceneBar
-        live={live}
-        locked={locked}
-        onOp={sendLive}
-        onEditScene={setEditSceneId}
-        onOpenList={() => {
-          setSelectedNodeId(null);
-          setSceneListOpen(true);
-        }}
-        tools={
-          <>
-            <IconButton
-              label={t("app.controls.placementAriaLabel")}
-              icon={<Hand size={22} aria-hidden="true" />}
-              aria-pressed={placing}
-              onClick={() => {
-                setSelectedNodeId(null);
-                setPlacing((prev) => !prev);
-              }}
-            />
-            <IconButton
-              label={t("app.controls.fitViewAriaLabel")}
-              icon={<Scan size={22} aria-hidden="true" />}
-              onClick={() =>
-                void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: reducedMotion ? 0 : 250 })
-              }
-            />
-            <IconButton
-              variant="filled"
-              label={t("app.controls.addGearAriaLabel")}
-              icon={<Plus size={24} aria-hidden="true" />}
-              onClick={() => {
-                setPendingDropLink(null);
-                setBrowserOpen(true);
-              }}
-            />
-          </>
-        }
-      />
+      {live.looper_mode ? (
+        <LooperBar
+          locked={locked}
+          meter={(() => {
+            const lp = graph.nodes.find((n) => n.kind === "looper");
+            return lp ? status?.node_meters?.[lp.id]?.looper : undefined;
+          })()}
+          onOp={sendLive}
+        />
+      ) : (
+        <SceneBar
+          live={live}
+          locked={locked}
+          onOp={sendLive}
+          onEditScene={setEditSceneId}
+          onOpenList={() => {
+            setSelectedNodeId(null);
+            setSceneListOpen(true);
+          }}
+          tools={
+            <>
+              <IconButton
+                label={t("app.controls.placementAriaLabel")}
+                icon={<Hand size={22} aria-hidden="true" />}
+                aria-pressed={placing}
+                onClick={() => {
+                  setSelectedNodeId(null);
+                  setPlacing((prev) => !prev);
+                }}
+              />
+              <IconButton
+                label={t("app.controls.fitViewAriaLabel")}
+                icon={<Scan size={22} aria-hidden="true" />}
+                onClick={() =>
+                  void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: reducedMotion ? 0 : 250 })
+                }
+              />
+              <IconButton
+                variant="filled"
+                label={t("app.controls.addGearAriaLabel")}
+                icon={<Plus size={24} aria-hidden="true" />}
+                onClick={() => {
+                  setPendingDropLink(null);
+                  setBrowserOpen(true);
+                }}
+              />
+            </>
+          }
+        />
+      )}
 
       {footDemo && demoOpen && (
         <DemoPedals live={live} catalog={state.catalog} onSend={onSend} />

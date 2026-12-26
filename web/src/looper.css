@@ -1,0 +1,389 @@
+/* ---------------------------------------------------------------- ルーパー筐体
+ * スイッチャーと同じ黒いアルミの箱に、状態 LED・ループ位置バー・トラック表示を収める
+ */
+.looper-node {
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+  position: relative;
+  width: 340px;
+  height: 152px;
+  box-sizing: border-box;
+  padding: 16px 18px;
+  border-radius: 12px;
+  color: #e9edf1;
+  background: linear-gradient(165deg, #474d55, #262a30 38%, #15181b);
+  box-shadow:
+    inset 1.5px 1.5px 0 rgba(255, 255, 255, 0.22),
+    inset -1.5px -2px 0 rgba(0, 0, 0, 0.4),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.4),
+    0 5px 0 #0a0b0d,
+    0 6px 0 rgba(0, 0, 0, 0.4),
+    0 16px 22px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.looper-node.is-selected {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.looper-node.is-delete-target {
+  opacity: 0.55;
+  outline: 3px solid var(--danger);
+  outline-offset: 3px;
+  box-shadow:
+    0 0 0 4px rgba(255, 69, 58, 0.3),
+    0 0 22px rgba(255, 69, 58, 0.65);
+}
+
+.looper-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.looper-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.looper-led {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #555b62, #202428);
+  box-shadow:
+    0 0 0 1.5px #b9c0c7,
+    0 0 0 2.5px rgba(0, 0, 0, 0.35);
+}
+
+.looper-led.is-rec {
+  background: radial-gradient(circle at 40% 35%, #ffd0c8, #ff3b2e 55%, #b3120a);
+  box-shadow:
+    0 0 0 1.5px #b9c0c7,
+    0 0 0 2.5px rgba(0, 0, 0, 0.35),
+    0 0 10px 3px rgba(255, 60, 46, 0.65);
+}
+
+.looper-led.is-overdub {
+  background: radial-gradient(circle at 40% 35%, #ffe6b8, #ff9f0a 55%, #b36200);
+  box-shadow:
+    0 0 0 1.5px #b9c0c7,
+    0 0 0 2.5px rgba(0, 0, 0, 0.35),
+    0 0 10px 3px rgba(255, 159, 10, 0.65);
+}
+
+.looper-led.is-play {
+  background: radial-gradient(circle at 40% 35%, #c8ffd8, #30d158 55%, #128031);
+  box-shadow:
+    0 0 0 1.5px #b9c0c7,
+    0 0 0 2.5px rgba(0, 0, 0, 0.35),
+    0 0 10px 3px rgba(48, 209, 88, 0.55);
+}
+
+.looper-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.4);
+}
+
+.looper-state-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(233, 237, 241, 0.85);
+}
+
+.looper-state-badge.is-rec {
+  background: rgba(255, 69, 58, 0.32);
+  color: #ffd0cd;
+}
+
+.looper-state-badge.is-overdub {
+  background: rgba(255, 159, 10, 0.32);
+  color: #ffe3b3;
+}
+
+.looper-state-badge.is-play {
+  background: rgba(48, 209, 88, 0.26);
+  color: #c7f8d3;
+}
+
+.looper-screen {
+  border-radius: 6px;
+  padding: 10px 12px;
+  background: rgba(0, 0, 0, 0.42);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.looper-progress {
+  position: relative;
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.looper-progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--accent);
+}
+
+.looper-progress-fill.is-rec {
+  background: var(--danger);
+}
+
+.looper-progress-fill.is-overdub {
+  background: var(--blocked);
+}
+
+.looper-progress-fill.is-play {
+  background: var(--success);
+}
+
+.looper-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: rgba(233, 237, 241, 0.8);
+}
+
+.looper-foot-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  color: rgba(233, 237, 241, 0.55);
+}
+
+.looper-memory-warn {
+  color: #ffd0cd;
+  font-weight: 700;
+}
+
+/* ---------------------------------------------------------------- 面板内の足元操作割り当て */
+.looper-assign-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.looper-assign-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.looper-assign-card {
+  padding: 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--card) 75%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.looper-assign-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.looper-assign-trigger {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.looper-assign-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+
+.looper-assign-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.looper-track-number-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.looper-track-number-input {
+  width: 68px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+
+/* ---------------------------------------------------------------- ルーパーモード中の下部バー */
+.looper-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: var(--space-2) calc(var(--space-3) + var(--safe-right))
+    calc(var(--space-2) + var(--safe-bottom)) calc(var(--space-3) + var(--safe-left));
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.looper-bar-alert {
+  display: none;
+}
+
+.looper-bar-alert.is-visible {
+  display: block;
+}
+
+.looper-bar-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.looper-bar-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 110px;
+  flex-shrink: 0;
+}
+
+.looper-bar-progress {
+  width: 72px;
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.looper-bar-time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.looper-track-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.looper-track-row::-webkit-scrollbar {
+  display: none;
+}
+
+.looper-track-empty {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.looper-track-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.looper-track-chip.is-selected {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.looper-track-chip.is-muted {
+  opacity: 0.52;
+}
+
+.looper-track-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.looper-track-chip.is-playing .looper-track-dot {
+  background: var(--success);
+}
+
+.looper-track-chip.is-recording .looper-track-dot {
+  background: var(--danger);
+}
+
+.looper-track-chip.is-overdubbing .looper-track-dot {
+  background: var(--blocked);
+}
+
+.looper-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.looper-bar-actions::-webkit-scrollbar {
+  display: none;
+}
+
+.looper-bar-actions > .nui-button {
+  flex-shrink: 0;
+}
+
+.looper-bar-spacer {
+  flex: 1;
+}
+
+.looper-bar-exit {
+  flex-shrink: 0;
+}

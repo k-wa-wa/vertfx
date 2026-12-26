@@ -94,6 +94,21 @@ export type MessageArgs = {
 	'live.action.boostLabel': {}
 	'live.action.gearPowerText': { name: string }
 	'live.action.loopText': { number: string }
+	'live.action.looperClearAllLabel': {}
+	'live.action.looperClearTrackLabel': {}
+	'live.action.looperEnterLabel': {}
+	'live.action.looperExitLabel': {}
+	'live.action.looperMuteLabel': {}
+	'live.action.looperNextTrackLabel': {}
+	'live.action.looperOverdubLabel': {}
+	'live.action.looperPlayStopLabel': {}
+	'live.action.looperPrevTrackLabel': {}
+	'live.action.looperRecLabel': {}
+	'live.action.looperTrackMuteAnyLabel': {}
+	'live.action.looperTrackMuteText': { number: string }
+	'live.action.looperTrackRecAnyLabel': {}
+	'live.action.looperTrackRecText': { number: string }
+	'live.action.looperUndoLabel': {}
 	'live.action.missingGearText': {}
 	'live.action.missingSceneText': {}
 	'live.action.nextPatchLabel': {}
@@ -113,6 +128,46 @@ export type MessageArgs = {
 	'live.trigger.pcText': { number: string }
 	'lock.lockAriaLabel': {}
 	'lock.unlockLabel': {}
+	'looper.assign.noExitNote': {}
+	'looper.assign.resetLabel': {}
+	'looper.assign.title': {}
+	'looper.assign.trackNumberAriaLabel': {}
+	'looper.assign.trackNumberLabel': {}
+	'looper.bar.ariaLabel': {}
+	'looper.bar.clearAllLabel': {}
+	'looper.bar.clearTrackLabel': {}
+	'looper.bar.exitLabel': {}
+	'looper.bar.memoryFullNote': {}
+	'looper.bar.muteLabel': {}
+	'looper.bar.mutedStateText': {}
+	'looper.bar.nextTrackAriaLabel': {}
+	'looper.bar.noTracksText': {}
+	'looper.bar.overdubLabel': {}
+	'looper.bar.playLabel': {}
+	'looper.bar.prevTrackAriaLabel': {}
+	'looper.bar.recLabel': {}
+	'looper.bar.redoLabel': {}
+	'looper.bar.stopLabel': {}
+	'looper.bar.trackChipAriaLabel': { number: string; state: string }
+	'looper.bar.trackChipLabel': { number: string }
+	'looper.bar.trackChipSelectedAriaLabel': { number: string; state: string }
+	'looper.bar.undoLabel': {}
+	'looper.group.clearLabel': {}
+	'looper.group.modeLabel': {}
+	'looper.group.normalLabel': {}
+	'looper.group.playbackLabel': {}
+	'looper.group.recordLabel': {}
+	'looper.group.selectLabel': {}
+	'looper.mode.enterLabel': {}
+	'looper.mode.exitLabel': {}
+	'looper.node.emptyText': {}
+	'looper.node.memoryFullText': {}
+	'looper.node.overdubbingText': {}
+	'looper.node.playingText': {}
+	'looper.node.recordingText': {}
+	'looper.node.stoppedText': {}
+	'looper.node.title': {}
+	'looper.node.tracksText': { count: string }
 	'midi.assign.commonGroupLabel': {}
 	'midi.assign.gearGroupLabel': {}
 	'midi.assign.scenesGroupLabel': {}
@@ -125,12 +180,14 @@ export type MessageArgs = {
 	'midi.devices.title': {}
 	'midi.learn.addLabel': {}
 	'midi.learn.waitingLabel': {}
+	'midi.press.doubleLabel': {}
 	'midi.press.longLabel': {}
 	'midi.press.shortLabel': {}
 	'midi.scope.commonLabel': {}
 	'midi.scope.label': {}
 	'midi.summary.disconnectedText': {}
 	'midi.summary.unavailableText': {}
+	'midi.switch.doubleText': { action: string }
 	'midi.switch.editorTitle': { name: string; scope: string }
 	'midi.switch.longText': { action: string }
 	'midi.switch.noReleaseNote': {}

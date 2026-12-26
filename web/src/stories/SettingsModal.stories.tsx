@@ -195,7 +195,9 @@ export const MidiRemoveSwitch: Story = {
     await userEvent.click(await screen.findByRole("button", { name: /^スイッチ 4/ }));
     const dialog = await screen.findByRole("dialog", { name: "スイッチ 4 · 全パッチ共通" });
     await userEvent.click(within(dialog).getByRole("button", { name: "スイッチ 4 を削除" }));
-    await expect(within(dialog).getByText("「スイッチ 4」を削除しますか？")).toBeVisible();
+    await waitFor(() =>
+      expect(within(dialog).getByText("「スイッチ 4」を削除しますか？")).toBeVisible(),
+    );
     await userEvent.click(within(dialog).getByRole("button", { name: "削除" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /^スイッチ 4/ })).toBeNull());
   },

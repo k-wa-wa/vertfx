@@ -12,6 +12,8 @@ pub const WAV: &str = "wav";
 pub const BROWSER: &str = "browser";
 /// ループスイッチャー（端子は IN・OUT と、ループごとの send<n>・ret<n>）
 pub const SWITCHER: &str = "switcher";
+/// ルーパー（1 パッチに 1 台まで。OFF は無く、素通しにループの音を足す）
+pub const LOOPER: &str = "looper";
 /// オーディオインターフェースを使っていないこと
 pub const NO_INTERFACE: &str = "none";
 

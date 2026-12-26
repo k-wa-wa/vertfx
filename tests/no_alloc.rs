@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use vertfx::assets::nam::load_nam;
 use vertfx::assets::wav::Sample;
-use vertfx::control::library::Action;
+use vertfx::control::library::FootAction;
 use vertfx::control::{Engine, GraphStore, LiveOp, Shared, demo};
 use vertfx::nodes::Resources;
 use vertfx::realtime::rig::Capture;
@@ -143,6 +143,10 @@ fn render_does_not_allocate() {
     graph.connect_ports(&loop_ir, "", &sw, "ret1").unwrap();
     graph.connect_ports(&sw, "send2", &sw, "ret2").unwrap();
     graph.connect(&sw, out).unwrap();
+    // ルーパーを出力の直前に並列で足す
+    let looper = graph.add_node("looper", 0.0, 0.0).unwrap();
+    graph.connect(&eq, &looper).unwrap();
+    graph.connect(&looper, out).unwrap();
     let dev_in = graph.add_node("input", 0.0, 0.0).unwrap();
     graph.set_port(&dev_in, "ch:2@device:x").unwrap();
     let dev_out = graph.add_node("output", 0.0, 0.0).unwrap();
@@ -238,6 +242,65 @@ fn render_does_not_allocate() {
             g.set_param(&sw, &format!("loop{l}"), ((i / every) % 2) as f64)
                 .unwrap();
         }
+        // ルーパーの録音・再生・重ね録り・Retarget・分割マージ・取り消し・ミュート・消去が音声スレッドで確保しない
+        match i {
+            2 => {
+                g.run_short_action(&FootAction::LooperRec, std::time::Instant::now())
+                    .unwrap();
+            }
+            20 => {
+                g.run_action(&FootAction::LooperRec, None, std::time::Instant::now())
+                    .unwrap();
+            }
+            30 => {
+                let u = g
+                    .run_short_action(&FootAction::LooperRec, std::time::Instant::now())
+                    .unwrap();
+                g.run_action(&FootAction::LooperOverdub, u, std::time::Instant::now())
+                    .unwrap();
+            }
+            55 => {
+                g.run_action(&FootAction::LooperOverdub, None, std::time::Instant::now())
+                    .unwrap();
+            }
+            // 次の録音開始で分割マージ（pending_merges）が走る
+            60 => {
+                g.run_action(&FootAction::LooperRec, None, std::time::Instant::now())
+                    .unwrap();
+            }
+            65 => {
+                g.run_action(&FootAction::LooperRec, None, std::time::Instant::now())
+                    .unwrap();
+            }
+            70 => {
+                g.run_action(&FootAction::LooperUndo, None, std::time::Instant::now())
+                    .unwrap();
+            }
+            80 => {
+                g.run_action(&FootAction::LooperMute, None, std::time::Instant::now())
+                    .unwrap();
+            }
+            90 => {
+                g.run_action(
+                    &FootAction::LooperClearTrack,
+                    None,
+                    std::time::Instant::now(),
+                )
+                .unwrap();
+            }
+            110 => {
+                g.run_action(&FootAction::LooperRec, None, std::time::Instant::now())
+                    .unwrap();
+            }
+            130 => {
+                g.run_action(&FootAction::LooperClearAll, None, std::time::Instant::now())
+                    .unwrap();
+            }
+            _ => {}
+        }
+        if i % 10 == 0 {
+            let _ = g.maintain_looper();
+        }
         if i % 40 == 10 {
             let id = g.add_node("lstm_missing_check", 0.0, 0.0);
             assert!(id.is_err(), "知らない製品は置けない");
@@ -331,7 +394,7 @@ fn switching_scenes_and_patches_does_not_allocate() {
     for i in 0..240 {
         let now = std::time::Instant::now();
         // シーンを 1 つずつ進め、パッチの最後まで来たらセットリストの次（別のパッチ）へ替える
-        if g.run_action(&Action::NextScene, None, now)
+        if g.run_action(&FootAction::NextScene, None, now)
             .unwrap()
             .is_none()
         {
@@ -339,10 +402,10 @@ fn switching_scenes_and_patches_does_not_allocate() {
             open(at);
         }
         if i % 5 == 0 {
-            g.run_action(&Action::Boost, None, now).unwrap();
+            g.run_action(&FootAction::Boost, None, now).unwrap();
         }
         if i == 30 || i == 60 {
-            g.run_action(&Action::Tuner, None, now).unwrap();
+            g.run_action(&FootAction::Tuner, None, now).unwrap();
         }
         for _ in 0..4 {
             COUNTING.with(|c| c.set(true));
