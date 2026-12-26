@@ -38,7 +38,6 @@ import {
   type ServerState,
   type Status,
   type SystemState,
-  type TunerReading,
 } from "./api";
 import { PcmPlayer, type PlayerStats } from "./audio";
 import { CableConnectionLine, CableEdge, type CableFlowEdge } from "./CableEdge";
@@ -79,6 +78,7 @@ import { TopBar } from "./TopBar";
 import { SettingsModal, type SettingsCategory } from "./SettingsModal";
 import { SystemOverlay, resolveSystemOverlayMode } from "./SystemOverlay";
 import { TunerOverlay } from "./TunerOverlay";
+import { createTunerStore } from "./tunerStore";
 import {
   createTapDebug,
   hasDebugQueryParam,
@@ -1139,7 +1139,6 @@ function AppContent() {
   const [live, setLive] = useState<Live | null>(null);
   const [midiSignal, setMidiSignal] = useState<MidiSignal | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
-  const [tunerReading, setTunerReading] = useState<TunerReading | null>(null);
   const [systemState, setSystemState] = useState<SystemState | null>(null);
   const [connected, setConnected] = useState(false);
   const [synced, setSynced] = useState(false);
@@ -1155,6 +1154,8 @@ function AppContent() {
   }, []);
 
   const conn = useRef<Connection | null>(null);
+  const tunerStoreRef = useRef(createTunerStore());
+  const tunerVisibleRef = useRef(false);
   const readyOnceRef = useRef(false);
   const tapDebugRef = useRef<TapDebugController | null>(null);
   const player = useRef<PcmPlayer>(new PcmPlayer());
@@ -1217,7 +1218,9 @@ function AppContent() {
         });
       },
       onStatus: setStatus,
-      onTuner: setTunerReading,
+      onTuner: (reading) => {
+        if (tunerVisibleRef.current) tunerStoreRef.current.set(reading);
+      },
       onSystem: applySystemState,
       onAudio: (buf) => player.current.push(buf, headerBytesRef.current),
       onError: showError,
@@ -1421,14 +1424,21 @@ function AppContent() {
     player.current.setTarget(ms);
   }, []);
 
-  const tunerOpen = Boolean(live?.tuner);
-
-  useEffect(() => {
-    if (!tunerOpen) setTunerReading(null);
-  }, [tunerOpen]);
-
+  const tunerOpen = Boolean(live?.tuner) && connected;
   const systemLocked = resolveSystemOverlayMode(systemState, shuttingDown) !== null;
-  const overlayLocked = systemLocked || tunerOpen;
+  const showTuner = tunerOpen && !systemLocked;
+  tunerVisibleRef.current = showTuner;
+
+  const prevShowTunerRef = useRef(false);
+  useEffect(() => {
+    // 次に開く直前にリセットし、フェードアウト中は最後の値を残す
+    if (showTuner && !prevShowTunerRef.current) {
+      tunerStoreRef.current.set(null);
+    }
+    prevShowTunerRef.current = showTuner;
+  }, [showTuner]);
+
+  const overlayLocked = systemLocked || showTuner;
 
   return (
     <div className="nui-app" data-theme="dark">
@@ -1464,11 +1474,14 @@ function AppContent() {
           </ReactFlowProvider>
         )}
       </div>
-      <TunerOverlay
-        open={tunerOpen && !systemLocked}
-        reading={tunerReading}
-        onClose={() => send({ t: "live", op: { op: "tuner", open: false } })}
-      />
+      <Presence>
+        {showTuner && (
+          <TunerOverlay
+            store={tunerStoreRef.current}
+            onClose={() => send({ t: "live", op: { op: "tuner", open: false } })}
+          />
+        )}
+      </Presence>
       <SystemOverlay system={systemState} shuttingDown={shuttingDown} />
     </div>
   );

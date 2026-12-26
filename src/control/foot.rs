@@ -132,6 +132,16 @@ impl<U> Switchboard<U> {
         self.held.clear();
     }
 
+    /// 指定したスイッチ以外で踏まれているスイッチを、長押しにしない
+    pub fn cancel_except(&mut self, source: u64, trigger: Trigger) {
+        self.held.retain(|h| h.key == (source, trigger));
+    }
+
+    /// 指定したトリガーの直前の値（未受信なら 0）
+    pub fn last_value(&self, source: u64, trigger: Trigger) -> u8 {
+        self.last.get(&(source, trigger)).copied().unwrap_or(0)
+    }
+
     /// now までに長押しになったもの
     pub fn due(&mut self, now: Instant) -> Vec<Out<U>> {
         self.held

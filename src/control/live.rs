@@ -168,6 +168,8 @@ pub enum Undo {
         params: Vec<(String, &'static str, f64)>,
         fresh: bool,
     },
+    /// 変更前のチューナー開閉状態
+    Tuner(bool),
 }
 
 /// 別のパッチへ移るときに捨てた下書き（作業中の姿と保存した姿）
@@ -712,7 +714,11 @@ impl GraphStore {
                 done = Some(Undo::Boost(old));
             }
             Action::Tap => done = Some(self.tap(at)),
-            Action::Tuner => self.set_tuner(!self.tuner_open()),
+            Action::Tuner => {
+                let was_open = self.tuner_open();
+                self.set_tuner(!was_open);
+                done = Some(Undo::Tuner(was_open));
+            }
             _ => {}
         }
         self.mark_dirty();
@@ -725,6 +731,10 @@ impl GraphStore {
             Undo::Nav(..) => false,
             Undo::Boost(v) => {
                 self.boost.store(v);
+                false
+            }
+            Undo::Tuner(open) => {
+                self.set_tuner(open);
                 false
             }
             Undo::Power {

@@ -929,7 +929,8 @@ fn tuner_mutes_output_with_fade_and_captures_loudest_on_input() {
     let mut captured = Vec::new();
     g.take_tuner_samples(&mut captured);
     assert!(!captured.is_empty());
-    let cap_rms = rms(&captured);
+    let cap_values: Vec<f32> = captured.iter().map(|s| s.value).collect();
+    let cap_rms = rms(&cap_values);
     assert!(
         (cap_rms - 0.4 / std::f64::consts::SQRT_2).abs() < 0.05,
         "大きい方の入力が選ばれていない: {cap_rms}"
@@ -940,7 +941,8 @@ fn tuner_mutes_output_with_fade_and_captures_loudest_on_input() {
     captured.clear();
     run(&g, &mut rig, "n2", 0.03);
     g.take_tuner_samples(&mut captured);
-    let quiet_rms = rms(&captured[512..]);
+    let quiet_values: Vec<f32> = captured.iter().map(|s| s.value).collect();
+    let quiet_rms = rms(&quiet_values[512..]);
     assert!(
         (quiet_rms - 0.05 / std::f64::consts::SQRT_2).abs() < 0.02,
         "OFF の入力を除いた最大が選ばれていない: {quiet_rms}"
@@ -953,4 +955,94 @@ fn tuner_mutes_output_with_fade_and_captures_loudest_on_input() {
         (rms(&fading_in[1024..]) - normal_rms).abs() < 0.005,
         "復帰後の音量が元に戻らない"
     );
+}
+
+#[test]
+fn tuner_keeps_picking_louder_low_string_across_small_blocks() {
+    use vertfx_dsp::tuner::Tuner;
+
+    let cases = [
+        (61.7354, 0.4, "B", 1, 220.0, 0.3, 128usize),
+        (61.7354, 0.4, "B", 1, 1000.0, 0.2, 64usize),
+        (82.4069, 0.4, "E", 2, 196.0, 0.25, 32usize),
+    ];
+
+    for (loud_hz, loud_amp, note, octave, quiet_hz, quiet_amp, block) in cases {
+        let samples = Arc::new(vec![
+            Arc::new(Sample {
+                name: "loud".into(),
+                path: PathBuf::from("loud"),
+                frames: (0..96000)
+                    .map(|i| {
+                        (loud_amp * (std::f64::consts::TAU * loud_hz * i as f64 / FS).sin()) as f32
+                    })
+                    .collect(),
+                source_rate: 48000,
+                source_channels: 1,
+            }),
+            Arc::new(Sample {
+                name: "quiet".into(),
+                path: PathBuf::from("quiet"),
+                frames: (0..96000)
+                    .map(|i| {
+                        (quiet_amp * (std::f64::consts::TAU * quiet_hz * i as f64 / FS).sin())
+                            as f32
+                    })
+                    .collect(),
+                source_rate: 48000,
+                source_channels: 1,
+            }),
+        ]);
+        let g = GraphStore::load(None, res(), samples, MAX_BLOCK).unwrap();
+        let in2 = g.add_node("input", 0.0, 0.0).unwrap();
+        g.set_sample(&in2, 1).unwrap();
+        g.set_bypass("n1", false).unwrap();
+        g.set_bypass(&in2, false).unwrap();
+        let mut rig = g.build_rig(None);
+
+        // 平滑化レベルを立ち上げる
+        for _ in 0..(0.25 * FS) as usize / block {
+            rig.process(block, None);
+        }
+        op(&g, json!({"op": "tuner", "open": true})).unwrap();
+
+        let mut tuner = Tuner::new(FS);
+        let mut raw = Vec::new();
+        let mut buf = Vec::new();
+        let mut last_slot = None;
+        for step in 0..40 {
+            for _ in 0..((0.02 * FS) as usize / block).max(1) {
+                rig.process(block, None);
+            }
+            raw.clear();
+            g.take_tuner_samples(&mut raw);
+            for s in &raw {
+                if last_slot != Some(s.slot) {
+                    buf.clear();
+                    tuner.reset();
+                    last_slot = Some(s.slot);
+                }
+                buf.push(s.value);
+            }
+            if buf.len() > tuner.window_samples() {
+                let drop_n = buf.len() - tuner.window_samples();
+                buf.drain(..drop_n);
+            }
+            if step >= 8 {
+                let p = tuner.detect(&buf).unwrap_or_else(|| {
+                    panic!("block={block}, loud={loud_hz}Hz, step={step} で未検出")
+                });
+                assert_eq!(
+                    (p.note, p.octave),
+                    (note, octave),
+                    "block={block}, loud={loud_hz}Hz, step={step}, got={p:?}"
+                );
+                assert!(
+                    p.cents.abs() < 2.0,
+                    "block={block}, loud={loud_hz}Hz, step={step}, cents={}",
+                    p.cents
+                );
+            }
+        }
+    }
 }

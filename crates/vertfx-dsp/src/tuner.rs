@@ -205,7 +205,7 @@ impl Tuner {
             }
             tau += 1;
         }
-        let tau = match tau_found {
+        let mut tau = match tau_found {
             Some(t) => t,
             None => {
                 let (best_tau, &best_val) = self.cmnd[self.tau_min..=self.tau_max]
@@ -219,6 +219,23 @@ impl Tuner {
                 self.tau_min + best_tau
             }
         };
+
+        // 基音が弱い低音弦で 2 倍音に引っかかった場合、2 倍周期の谷が明らかに深ければそちらを選ぶ
+        let oct_center = tau.saturating_mul(2);
+        if self.cmnd[tau] > 0.01 && oct_center <= self.tau_max {
+            let margin = (tau / 16).max(2);
+            let lo = oct_center.saturating_sub(margin).max(self.tau_min);
+            let hi = (oct_center + margin).min(self.tau_max);
+            if let Some((offset, &val)) = self.cmnd[lo..=hi]
+                .iter()
+                .enumerate()
+                .min_by(|a, b| a.1.total_cmp(b.1))
+                && val < self.cmnd[tau] * 0.7
+                && val < YIN_THRESHOLD
+            {
+                tau = lo + offset;
+            }
+        }
 
         // パラボラ補間でサブサンプル精度の周期を求める
         let better_tau = if tau > 0 && tau < max_tau {
@@ -320,6 +337,39 @@ mod tests {
                 "expected={expected_cents}, got={}",
                 p.cents
             );
+        }
+    }
+
+    #[test]
+    fn detects_weak_fundamental_low_strings_without_octave_jump() {
+        let mut tuner = Tuner::new(SR);
+        let weak_fundamental = |freq: f64, len: usize| -> Vec<f32> {
+            (0..len)
+                .map(|i| {
+                    let p = TAU * freq * i as f64 / SR;
+                    (0.25 * (0.2 * p.sin() + 1.0 * (2.0 * p).sin() + 0.1 * (3.0 * p).sin())) as f32
+                })
+                .collect()
+        };
+        for (freq, note, octave) in [(61.7354, "B", 1), (82.4069, "E", 2)] {
+            tuner.reset();
+            let sig = weak_fundamental(freq, tuner.window_samples());
+            let p = tuner.detect(&sig).expect("検出できる");
+            assert_eq!((p.note, p.octave), (note, octave), "freq={freq}, got={p:?}");
+            assert!(
+                p.cents.abs() < 1.5,
+                "ずれが大きい: freq={freq}, cents={}",
+                p.cents
+            );
+        }
+
+        // 純音の上位オクターブを誤って 1 オクターブ下に落とさない
+        for (freq, note, octave) in [(123.4708, "B", 2), (164.8138, "E", 3)] {
+            tuner.reset();
+            let sig = sine(freq, tuner.window_samples(), 0.25);
+            let p = tuner.detect(&sig).expect("検出できる");
+            assert_eq!((p.note, p.octave), (note, octave), "freq={freq}, got={p:?}");
+            assert!(p.cents.abs() < 1.5, "freq={freq}, cents={}", p.cents);
         }
     }
 

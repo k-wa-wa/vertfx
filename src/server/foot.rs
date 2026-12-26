@@ -9,7 +9,7 @@ use serde_json::json;
 use super::protocol::live_json;
 use super::{App, publish};
 use crate::control::foot::{Msg, Out, Registered, Switchboard};
-use crate::control::library::{Action, Press};
+use crate::control::library::{Action, Press, TriggerKind};
 use crate::control::live::{Learned, Undo};
 use crate::midi::Input;
 
@@ -52,9 +52,12 @@ fn message(app: &App, board: &mut Switchboard<Undo>, source: u64, msg: Msg, at: 
         Learned::Idle
     };
     let tuner_open = graph.tuner_open();
-    // チューナー中は未登録のスイッチ（PC・CC・ノート）を踏んでも閉じる
-    let reg = graph.registered(msg.trigger).or_else(|| {
-        tuner_open.then(|| Registered {
+    let prev = board.last_value(source, msg.trigger);
+    let registered = graph.registered(msg.trigger);
+    let unregistered_cc = tuner_open && registered.is_none() && msg.trigger.kind == TriggerKind::Cc;
+    // チューナー中は未登録のスイッチ（PC・ノート、および 0→127 の明確な CC 踏み）でも閉じる
+    let reg = registered.or_else(|| {
+        (tuner_open && !unregistered_cc).then(|| Registered {
             id: String::new(),
             releases: false,
         })
@@ -71,7 +74,7 @@ fn message(app: &App, board: &mut Switchboard<Undo>, source: u64, msg: Msg, at: 
         }
     }
     if tuner_open {
-        let mut pressed = false;
+        let mut pressed = unregistered_cc && prev == 0 && msg.value == 127;
         for o in out {
             match o {
                 Out::Short { .. } => pressed = true,
@@ -98,10 +101,10 @@ fn message(app: &App, board: &mut Switchboard<Undo>, source: u64, msg: Msg, at: 
                 let action = graph.resolve(&switch, Press::Short);
                 let undo = act(app, &action, None, at);
                 if !was_open && graph.tuner_open() {
-                    board.cancel_all();
-                } else {
-                    board.set_undo(source, msg.trigger, undo);
+                    // 短押しで開いた本人の長押し待ちは残し、他スイッチだけ取り消す
+                    board.cancel_except(source, msg.trigger);
                 }
+                board.set_undo(source, msg.trigger, undo);
             }
             Out::Releases { switch, on } => {
                 graph.set_releases(&switch, on);
@@ -115,12 +118,13 @@ fn message(app: &App, board: &mut Switchboard<Undo>, source: u64, msg: Msg, at: 
 fn long_presses(app: &App, board: &mut Switchboard<Undo>, now: Instant) {
     let graph = &app.shared.graph;
     for o in board.due(now) {
-        if graph.tuner_open() {
-            continue;
-        }
         let Out::Long { switch, undo } = o else {
             continue;
         };
+        let from_tuner_short = matches!(undo, Some(Undo::Tuner(_)));
+        if graph.tuner_open() && !from_tuner_short {
+            continue;
+        }
         let action = graph.resolve(&switch, Press::Long);
         // 長押しに何も無ければ、短押しのままにする
         if action != Action::None {
@@ -368,13 +372,40 @@ mod tests {
         assert!(!app.shared.graph.tuner_open());
         assert_eq!(place(&app), (json!(0), json!("s21")));
 
-        // 未登録の CC スイッチでも閉じる（エクスプレッションの移動と区別する）
+        // 未登録の CC の連続変化（エクスプレッションペダル等）では閉じない
         op(&app, json!({"op": "tuner", "open": true}));
+        play(&app, |tx| {
+            let t0 = Instant::now();
+            for (i, v) in [10u8, 40, 80, 127].into_iter().enumerate() {
+                tx.send(cc(11, v, t0 + Duration::from_millis(i as u64 * 20)))
+                    .unwrap();
+            }
+        });
+        assert!(app.shared.graph.tuner_open());
+
+        // 未登録の CC スイッチ（0→127 の跳び）では閉じる
         play(&app, |tx| {
             tx.send(cc(99, 127, Instant::now())).unwrap();
         });
         assert!(!app.shared.graph.tuner_open());
         assert_eq!(place(&app), (json!(0), json!("s21")));
+    }
+
+    #[test]
+    fn short_press_tuner_still_cancels_into_its_own_long_press() {
+        let app = app();
+        op(
+            &app,
+            json!({"op": "switch_assign", "id": "w2", "press": "short", "action": {"do": "tuner"}}),
+        );
+        play(&app, |tx| {
+            tx.send(cc(21, 127, Instant::now())).unwrap();
+            std::thread::sleep(Duration::from_millis(700));
+            tx.send(cc(21, 0, Instant::now())).unwrap();
+        });
+        // 長押し（次のパッチ）が成立し、短押しで開いたチューナーは取り消される
+        assert!(!app.shared.graph.tuner_open());
+        assert_eq!(place(&app), (json!(1), json!("s25")));
     }
 
     #[test]

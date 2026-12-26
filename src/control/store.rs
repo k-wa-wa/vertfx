@@ -27,7 +27,7 @@ use crate::nodes::{Missing, NodeDsp, Resources};
 use crate::realtime::MAX_BUFFER_SIZE;
 use crate::realtime::rig::{
     BROWSER_RING, Capture, Cmd, Link, MAX_NODES, NodeShared, PORT_DEFAULT, Rig, SLOTS, Slot,
-    TUNER_RING, Topo, TunerSink,
+    TUNER_RING, Topo, TunerSample, TunerSink,
 };
 use crate::sync::AtomicF32;
 
@@ -121,7 +121,7 @@ pub struct GraphStore {
     /// チューナーの開閉状態（保存しない）
     pub(super) tuner: Arc<AtomicBool>,
     /// チューナーへ渡す入力音の受け口（音声スレッドはこのロックに触れない）
-    tuner_rx: Mutex<Option<rtrb::Consumer<f32>>>,
+    tuner_rx: Mutex<Option<rtrb::Consumer<TunerSample>>>,
     path: Option<PathBuf>,
     saving: Mutex<()>,
     dirty: AtomicBool,
@@ -265,7 +265,7 @@ impl GraphStore {
     }
 
     /// チューナー用の入力音をリングバッファから取り出し、`dst` の末尾へ追記する
-    pub fn take_tuner_samples(&self, dst: &mut Vec<f32>) -> usize {
+    pub fn take_tuner_samples(&self, dst: &mut Vec<TunerSample>) -> usize {
         let mut rx = self.tuner_rx.lock().unwrap();
         let Some(ring) = rx.as_mut() else {
             return 0;

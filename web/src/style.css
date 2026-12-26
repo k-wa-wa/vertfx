@@ -2558,11 +2558,11 @@ button.amp-channel:active {
   background: radial-gradient(ellipse at 50% 45%, color-mix(in srgb, var(--blocked) 16%, var(--bg)), var(--bg) 74%);
 }
 
-.tuner-overlay[data-state="open"] {
+[data-state="open"] > .tuner-overlay {
   animation: nui-fade-in var(--duration-nav) var(--ease-nav);
 }
 
-.tuner-overlay[data-state="exiting"] {
+[data-state="exiting"] > .tuner-overlay {
   animation: nui-fade-out var(--duration-exit) var(--ease-exit) forwards;
   pointer-events: none;
 }

@@ -1,17 +1,34 @@
+import { Presence } from "@nuage/ui";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import type { TunerReading } from "../api";
 import { TunerOverlay } from "../TunerOverlay";
 
+function TunerHarness({
+  open = true,
+  reading,
+  onClose,
+}: {
+  open?: boolean;
+  reading: TunerReading | null;
+  onClose: () => void;
+}) {
+  return (
+    <Presence>
+      {open && <TunerOverlay reading={reading} onClose={onClose} />}
+    </Presence>
+  );
+}
+
 const meta = {
   title: "周辺画面/チューナー (TunerOverlay)",
-  component: TunerOverlay,
+  component: TunerHarness,
   args: {
     open: true,
     reading: { detected: false } satisfies TunerReading,
     onClose: fn(),
   },
-} satisfies Meta<typeof TunerOverlay>;
+} satisfies Meta<typeof TunerHarness>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -24,7 +41,9 @@ export const Waiting: Story = {
   play: async ({ args }) => {
     const body = within(document.body);
     const dialog = await body.findByRole("dialog", { name: "チューナー" });
-    await expect(within(dialog).getByText("音を入力してください")).toBeVisible();
+    await waitFor(() =>
+      expect(within(dialog).getByText("音を入力してください")).toBeVisible(),
+    );
     await userEvent.click(dialog);
     await expect(args.onClose).toHaveBeenCalledTimes(1);
   },
@@ -45,7 +64,7 @@ export const Flat: Story = {
     const body = within(document.body);
     const dialog = await body.findByRole("dialog", { name: "チューナー" });
     await expect(dialog).toHaveAttribute("data-tone", "flat");
-    await expect(within(dialog).getByText("-22¢")).toBeVisible();
+    await waitFor(() => expect(within(dialog).getByText("-22¢")).toBeVisible());
   },
 };
 
@@ -64,7 +83,7 @@ export const Sharp: Story = {
     const body = within(document.body);
     const dialog = await body.findByRole("dialog", { name: "チューナー" });
     await expect(dialog).toHaveAttribute("data-tone", "sharp");
-    await expect(within(dialog).getByText("+20¢")).toBeVisible();
+    await waitFor(() => expect(within(dialog).getByText("+20¢")).toBeVisible());
   },
 };
 
@@ -83,7 +102,7 @@ export const InTune: Story = {
     const body = within(document.body);
     const dialog = await body.findByRole("dialog", { name: "チューナー" });
     await waitFor(() => expect(dialog).toHaveAttribute("data-tone", "in-tune"));
-    await expect(within(dialog).getByText("合っています")).toBeVisible();
+    await waitFor(() => expect(within(dialog).getByText("合っています")).toBeVisible());
     await userEvent.keyboard("{Escape}");
     await expect(args.onClose).toHaveBeenCalledTimes(1);
   },
@@ -104,6 +123,6 @@ export const SevenStringLowB: Story = {
     const body = within(document.body);
     const dialog = await body.findByRole("dialog", { name: "チューナー" });
     await expect(dialog).toHaveAttribute("data-tone", "in-tune");
-    await expect(within(dialog).getByText("61.7 Hz")).toBeVisible();
+    await waitFor(() => expect(within(dialog).getByText("61.7 Hz")).toBeVisible());
   },
 };

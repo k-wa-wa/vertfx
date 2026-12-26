@@ -1,15 +1,20 @@
-import { usePrefersReducedMotion } from "@nuage/ui";
-import { useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useIsExiting } from "@nuage/ui";
+import { useEffect, useId, useRef, useSyncExternalStore } from "react";
 import type { TunerReading } from "./api";
 import { useT } from "./i18n/t";
+import type { TunerStore } from "./tunerStore";
 
 /** 合ったとみなすセントの幅（±5¢） */
 export const IN_TUNE_CENTS = 5;
 
+const noopSubscribe = () => () => {};
+const getNull = () => null;
+
 interface Props {
-  open: boolean;
-  reading: TunerReading | null;
+  /** 本番で 25Hz 更新を AppContent から切り離すためのストア */
+  store?: TunerStore;
+  /** Storybook など固定値を渡すときに使う */
+  reading?: TunerReading | null;
   onClose: () => void;
 }
 
@@ -19,35 +24,28 @@ function formatCents(cents: number): string {
   return rounded > 0 ? `+${rounded}¢` : `${rounded}¢`;
 }
 
-/** 全画面のクロマチックチューナー表示（タップまたはスイッチ押下で閉じる） */
-export function TunerOverlay({ open, reading, onClose }: Props) {
+/** 全画面のクロマチックチューナー表示（`Presence` の中で描画し、タップまたはスイッチ押下で閉じる） */
+export function TunerOverlay({ store, reading: staticReading, onClose }: Props) {
   const t = useT();
-  const reducedMotion = usePrefersReducedMotion();
+  const exiting = useIsExiting();
   const titleId = useId();
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  const [mounted, setMounted] = useState(open);
-  const exiting = !open && mounted;
+  const storeReading = useSyncExternalStore(
+    store ? store.subscribe : noopSubscribe,
+    store ? store.getSnapshot : getNull,
+  );
+  const reading = staticReading !== undefined ? staticReading : storeReading;
 
   useEffect(() => {
-    if (open) {
-      setMounted(true);
-      return;
-    }
-    if (reducedMotion) {
-      setMounted(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setMounted(false), 350);
-    return () => window.clearTimeout(timer);
-  }, [open, reducedMotion]);
-
-  useEffect(() => {
-    if (!open || !mounted) return;
-    if (document.activeElement instanceof HTMLElement && document.activeElement !== overlayRef.current) {
+    if (exiting) return;
+    if (
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== overlayRef.current
+    ) {
       previousFocusRef.current = document.activeElement;
     }
     overlayRef.current?.focus({ preventScroll: true });
@@ -68,9 +66,7 @@ export function TunerOverlay({ open, reading, onClose }: Props) {
         prev.focus({ preventScroll: true });
       }
     };
-  }, [open, mounted]);
-
-  if (!mounted || typeof document === "undefined") return null;
+  }, [exiting]);
 
   const detected = reading?.detected === true;
   const cents = detected ? Math.max(-50, Math.min(50, reading.cents)) : 0;
@@ -81,25 +77,17 @@ export function TunerOverlay({ open, reading, onClose }: Props) {
   const noteBase = detected ? reading.note.slice(0, 1) : "—";
   const noteAcc = detected ? reading.note.slice(1) : "";
 
-  return createPortal(
+  return (
     <div
       ref={overlayRef}
       className="tuner-overlay"
       data-tone={tone}
-      data-state={exiting ? "exiting" : "open"}
       role={exiting ? undefined : "dialog"}
       aria-modal={exiting ? undefined : true}
       aria-labelledby={exiting ? undefined : titleId}
-      inert={exiting || undefined}
-      aria-hidden={exiting || undefined}
       tabIndex={exiting ? undefined : -1}
       onClick={() => {
-        if (open) onClose();
-      }}
-      onAnimationEnd={(e) => {
-        if (exiting && e.target === overlayRef.current) {
-          setMounted(false);
-        }
+        if (!exiting) onClose();
       }}
     >
       <div className="tuner-top">
@@ -110,7 +98,7 @@ export function TunerOverlay({ open, reading, onClose }: Props) {
       </div>
 
       <div className="tuner-center">
-        <div className="tuner-note-wrap" aria-live="polite">
+        <div className="tuner-note-wrap">
           <span className="tuner-note">{noteBase}</span>
           {noteAcc && <span className="tuner-acc">{noteAcc}</span>}
           {detected && <span className="tuner-octave">{reading.octave}</span>}
@@ -149,7 +137,6 @@ export function TunerOverlay({ open, reading, onClose }: Props) {
       </div>
 
       <p className="tuner-hint">{t("tuner.closeHintText")}</p>
-    </div>,
-    document.body,
+    </div>
   );
 }
