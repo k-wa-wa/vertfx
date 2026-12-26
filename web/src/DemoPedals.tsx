@@ -9,7 +9,7 @@ const FIRST_CC = 20;
 const PADS = [0, 1, 2, 3];
 
 /**
- * 実際のスイッチャーの代わりに踏む 4 つの足元スイッチ（VERTFX_LIVE_DEMO=1 のときだけ）。
+ * 実際のスイッチャーの代わりに踏む 4 つの足元スイッチ（開発者設定の foot_demo がオンの間に出す）。
  * MIDI のメッセージを送るだけで、何が起きるかはサーバーの割り当てが決める
  */
 export function DemoPedals({
@@ -49,13 +49,20 @@ export function DemoPedals({
         const sw = live.switches.find(
           (s) => s.trigger.kind === "cc" && s.trigger.number === FIRST_CC + i,
         );
-        const label = (p: "short" | "long") =>
-          sw ? actionLabel(resolveAction(live, sw, p), patch, catalog) : t("demoPedals.unregisteredText");
+        const shortAction = sw ? resolveAction(live, sw, "short") : undefined;
+        const longAction = sw ? resolveAction(live, sw, "long") : undefined;
+        const shortLabel = shortAction
+          ? actionLabel(shortAction, patch, catalog)
+          : t("demoPedals.unregisteredText");
+        const longLabel = longAction
+          ? actionLabel(longAction, patch, catalog)
+          : t("demoPedals.unregisteredText");
+        const pressed = down.has(i);
         return (
           <button
             key={i}
             type="button"
-            className={`demo-pedal nui-pressable ${down.has(i) ? "is-down" : ""}`}
+            className={`demo-pedal scene-tile nui-pressable ${pressed ? "is-down is-current" : ""}`}
             aria-label={t("demoPedals.switchAriaLabel", { number: String(i + 1) })}
             onPointerDown={(e) => {
               if (e.button !== 0) return;
@@ -78,12 +85,9 @@ export function DemoPedals({
             onKeyUp={() => press(i, false)}
             onBlur={() => press(i, false)}
           >
-            <span className="demo-pedal-cap" aria-hidden="true">{i + 1}</span>
-            <span className="demo-pedal-text">
-              <span className="demo-pedal-short">{label("short")}</span>
-              <span className="demo-pedal-long">
-                {t("demoPedals.longText", { action: label("long") })}
-              </span>
+            <span className="demo-pedal-short">{shortLabel}</span>
+            <span className="demo-pedal-long">
+              {t("demoPedals.longText", { action: longLabel })}
             </span>
           </button>
         );

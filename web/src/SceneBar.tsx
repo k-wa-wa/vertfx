@@ -3,7 +3,7 @@ import { ListMusic } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import type { Live, LiveOp } from "./api";
 import { useT } from "./i18n/t";
-import { nextPatchOf, patchOf, sceneColorClass, setlistOf } from "./live";
+import { formatNumber, nextPatchEntryOf, patchOf, patchPositionOf, sceneColorClass } from "./live";
 import { useLongPress } from "./useLongPress";
 import "./live.css";
 
@@ -25,30 +25,28 @@ function SceneButton({
     <div className="scene-slot" data-current={current} {...longPress}>
       <button
         type="button"
-        className={`scene-button nui-pressable ${color} ${current ? "is-current" : ""}`}
+        className={`scene-button scene-tile nui-pressable ${color} ${current ? "is-current" : ""}`}
         aria-current={current ? "step" : undefined}
         onClick={onSelect}
       >
-        <span className="scene-button-name">{name}</span>
+        <span className="scene-tile-name">{name}</span>
       </button>
     </div>
   );
 }
 
 /**
- * 画面の下のバー。左に開いているパッチのシーン、右にそのパッチを編集する道具を置く。
- * 固定している間は道具を隠し、シーンを大きくする（踏むのは足元スイッチ）
+ * 画面の下のバー。左に開いているパッチのシーンをタイルで等幅に並べ、右にそのパッチを編集する道具を置く。
+ * 演奏中（固定時）は Stage がシーンのタイルを全画面で出すため、このバーは描かない
  */
 export function SceneBar({
   live,
-  locked,
   tools,
   onOp,
   onEditScene,
   onOpenList,
 }: {
   live: Live;
-  locked: boolean;
   /** 編集の道具（配線の表示のときだけ渡す） */
   tools?: ReactNode;
   onOp: (op: LiveOp) => void;
@@ -84,14 +82,13 @@ export function SceneBar({
     });
     resize.observe(list);
     return () => resize.disconnect();
-  }, [patch, scene, at, locked, scenes.length, reducedMotion]);
+  }, [patch, scene, at, scenes.length, reducedMotion]);
 
   return (
-    <div className={`scene-bar ${locked ? "is-locked" : ""}`}>
+    <div className="scene-bar">
       <div
         className="scene-row"
         ref={listRef}
-        inert={locked}
         role="group"
         aria-label={t("sceneBar.scenesAriaLabel")}
       >
@@ -106,47 +103,114 @@ export function SceneBar({
           />
         ))}
       </div>
-      {!locked && (
-        <div className="scene-bar-tools">
-          <IconButton
-            label={t("sceneBar.listAriaLabel")}
-            icon={<ListMusic size={22} aria-hidden="true" />}
-            onClick={onOpenList}
-          />
-          {tools && <span className="scene-bar-divider" aria-hidden="true" />}
-          {tools}
-        </div>
-      )}
+      <div className="scene-bar-tools">
+        <IconButton
+          label={t("sceneBar.listAriaLabel")}
+          icon={<ListMusic size={22} aria-hidden="true" />}
+          onClick={onOpenList}
+        />
+        {tools && <span className="scene-bar-divider" aria-hidden="true" />}
+        {tools}
+      </div>
     </div>
   );
 }
 
-/** 固定中は今の曲とシーン、次に弾く曲を示す。シーンの順番は下のバーで見る */
+/** 固定中の演奏画面。上にパッチ番号と名前、中央いっぱいにシーンのタイル、下に次のパッチを出す */
 export function Stage({ live }: { live: Live }) {
   const t = useT();
+  const reducedMotion = usePrefersReducedMotion();
+  const gridRef = useRef<HTMLDivElement | null>(null);
   const patch = patchOf(live);
-  const setlist = setlistOf(live);
-  const next = nextPatchOf(live);
+  const { number: patchNumber, setlist } = patchPositionOf(live);
+  const next = nextPatchEntryOf(live);
   const scenes = patch?.scenes ?? [];
   const index = scenes.findIndex((s) => s.id === live.position.scene);
   const current = scenes[index];
+
+  // 足元の踏みで位置が動いたとき、および画面の寸法が変わったときに、今のシーンのタイルが見える位置へ寄せる
+  const { patch: patchId, scene: sceneId } = live.position;
+  useEffect(() => {
+    const grid = gridRef.current;
+    const cur = grid?.querySelector<HTMLElement>('[data-current="true"]');
+    if (!grid || !cur) return;
+    const scrollToCurrent = (behavior: ScrollBehavior) => {
+      cur.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+        behavior,
+      });
+    };
+    scrollToCurrent(reducedMotion ? "auto" : "smooth");
+    let width = grid.clientWidth;
+    let height = grid.clientHeight;
+    const resize = new ResizeObserver(() => {
+      if (width === grid.clientWidth && height === grid.clientHeight) return;
+      width = grid.clientWidth;
+      height = grid.clientHeight;
+      scrollToCurrent("auto");
+    });
+    resize.observe(grid);
+    return () => resize.disconnect();
+  }, [patchId, sceneId, index, scenes.length, reducedMotion]);
+
   if (!patch || !current) return null;
+
+  const layout =
+    scenes.length === 1
+      ? "1"
+      : scenes.length === 2
+        ? "2"
+        : scenes.length === 3
+          ? "3"
+          : scenes.length === 4
+            ? "4"
+            : scenes.length <= 6
+              ? "6"
+              : "many";
+
   return (
-    <section className={`stage ${sceneColorClass(current.color)}`} aria-live="polite">
+    <section className={`stage ${sceneColorClass(current.color)}`}>
+      <span className="stage-sr-only" aria-live="polite">
+        {`${patchNumber} ${patch.name} / ${t("sceneBar.scenesAriaLabel")} ${formatNumber(index)} ${current.name}`}
+      </span>
       <div className="stage-song">
-        {setlist && <span>{setlist.name}</span>}
-        <strong>
-          {setlist && <span className="patch-number">{live.position.at + 1}</span>}
-          <span>{patch.name}</span>
+        {setlist && <span className="stage-setlist">{setlist.name}</span>}
+        <strong className="stage-patch-heading" data-draft={live.draft ? "true" : undefined}>
+          <span className="patch-number">{patchNumber}</span>
+          <span className="stage-patch-name">{patch.name}</span>
         </strong>
       </div>
-      <div className="stage-current">
-        <span>{t("stage.sceneText", { number: String(index + 1), count: String(scenes.length) })}</span>
-        <strong>{current.name}</strong>
+      <div
+        className="stage-grid nui-scroll"
+        ref={gridRef}
+        data-layout={layout}
+        role="group"
+        aria-label={t("sceneBar.scenesAriaLabel")}
+      >
+        {scenes.map((s, i) => (
+          <div
+            key={s.id}
+            className={`stage-tile scene-tile ${sceneColorClass(s.color)} ${i === index ? "is-current" : ""}`}
+            data-current={i === index}
+            aria-current={i === index ? "step" : undefined}
+          >
+            <span className="scene-tile-name">{s.name}</span>
+          </div>
+        ))}
       </div>
       <div className="stage-next">
-        <span>{t("stage.nextPatchLabel")}</span>
-        <strong>{next?.name ?? t("stage.lastPatchText")}</strong>
+        <span className="stage-next-label">{t("stage.nextPatchLabel")}</span>
+        <strong className="stage-next-name">
+          {next ? (
+            <>
+              <span className="patch-number">{next.number}</span>
+              <span>{next.patch.name}</span>
+            </>
+          ) : (
+            t("stage.lastPatchText")
+          )}
+        </strong>
       </div>
     </section>
   );

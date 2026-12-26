@@ -37,16 +37,43 @@ export const setlistOf = (live: Live): Setlist | undefined =>
 export const currentScene = (live: Live): Scene | undefined =>
   patchOf(live)?.scenes.find((s) => s.id === live.position.scene);
 
-/** セットリストで次に弾くパッチ（開いていない・最後なら無し） */
-/** 長押しで次に進むパッチ。セットリストを開いていればその順、開いていなければパッチの一覧の順（サーバーの step_patch と同じ） */
-export function nextPatchOf(live: Live): PatchInfo | undefined {
+/** 1 始まりの番号 */
+export const formatNumber = (index: number): string => String(index + 1);
+
+/** 今のパッチの番号（セットリストを開いていればその中の位置、開いていなければパッチ一覧の順） */
+export function patchPositionOf(live: Live): {
+  number: string;
+  index: number;
+  setlist: Setlist | undefined;
+} {
   const setlist = setlistOf(live);
   if (setlist) {
-    const id = setlist.patches[live.position.at + 1];
-    return id ? patchOf(live, id) : undefined;
+    return { number: formatNumber(live.position.at), index: live.position.at, setlist };
+  }
+  const index = Math.max(
+    0,
+    live.patches.findIndex((p) => p.id === live.position.patch),
+  );
+  return { number: formatNumber(index), index, setlist: undefined };
+}
+
+/** 長押しで次に進むパッチとその番号（セットリストを開いていればその順、開いていなければパッチの一覧の順。サーバーの step_patch と同じ） */
+export function nextPatchEntryOf(live: Live): { patch: PatchInfo; number: string } | undefined {
+  const setlist = setlistOf(live);
+  if (setlist) {
+    const at = live.position.at + 1;
+    const id = setlist.patches[at];
+    const patch = id ? patchOf(live, id) : undefined;
+    return patch ? { patch, number: formatNumber(at) } : undefined;
   }
   const i = live.patches.findIndex((p) => p.id === live.position.patch);
-  return i < 0 ? undefined : live.patches[i + 1];
+  if (i < 0 || !live.patches[i + 1]) return undefined;
+  return { patch: live.patches[i + 1], number: formatNumber(i + 1) };
+}
+
+/** 長押しで次に進むパッチ。セットリストを開いていればその順、開いていなければパッチの一覧の順（サーバーの step_patch と同じ） */
+export function nextPatchOf(live: Live): PatchInfo | undefined {
+  return nextPatchEntryOf(live)?.patch;
 }
 
 export function triggerLabel(trigger: Trigger): string {

@@ -1,18 +1,80 @@
-/* シーンのバー・錠・足元スイッチ・パッチとセットリストの一覧 */
+/* シーンのバー・演奏画面・足元スイッチ・パッチとセットリストの一覧 */
 
-.scene-color-blue { --scene-color: var(--accent); }
-.scene-color-green { --scene-color: var(--success); }
-.scene-color-orange { --scene-color: var(--blocked); }
-.scene-color-red { --scene-color: var(--warn); }
-.scene-color-gray { --scene-color: var(--muted); }
+/* シーンの 5 色は UI の状態色（--accent / --warn 等）を流用せず、LED 調の専用トークンとしてここでだけ定義する */
+:root {
+  --scene-blue: #4da6ff;
+  --scene-green: #2fd96d;
+  --scene-orange: #ff9f1a;
+  --scene-red: #ff4f5e;
+  --scene-gray: #a6acb3;
+  --scene-dim-ratio: 34%;
+  --scene-hover-ratio: 46%;
+}
 
-.scene-dot {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
+.scene-color-blue { --scene-color: var(--scene-blue); }
+.scene-color-green { --scene-color: var(--scene-green); }
+.scene-color-orange { --scene-color: var(--scene-orange); }
+.scene-color-red { --scene-color: var(--scene-red); }
+.scene-color-gray { --scene-color: var(--scene-gray); }
+
+/* ---------------------------------------------------------------- 共通の平らなタイル */
+/* 選択中はシーンの色そのもの＋暗い文字、非選択は同じ色を暗くした 1 色＋明るい文字。
+   グラデーション・影・光・枠線を使わず、角は --radius-sm、隙間は 4px（--space-1）に揃える */
+.scene-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--scene-color) var(--scene-dim-ratio), var(--bg));
+  color: var(--fg);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  box-shadow: none;
+  touch-action: manipulation;
+}
+
+button.scene-tile:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: -3px;
+}
+
+button.scene-tile.is-current:focus-visible {
+  outline: 2px solid var(--bg);
+  outline-offset: -3px;
+}
+
+@media (hover: hover) {
+  button.scene-tile:not(.is-current):hover {
+    background: color-mix(in srgb, var(--scene-color) var(--scene-hover-ratio), var(--bg));
+  }
+}
+
+.scene-tile.is-current {
   background: var(--scene-color);
-  flex-shrink: 0;
+  color: var(--bg);
+}
+
+.scene-tile-number {
+  font-family: inherit;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 0;
+  color: inherit;
+  opacity: 1;
+}
+
+.scene-tile-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
 }
 
 /* ---------------------------------------------------------------- 上部バー */
@@ -20,75 +82,87 @@
   flex: 1 1 0;
 }
 
-/* パッチ名（押すとその場で書き換える）と、一覧を開く ⌄ */
+/* パッチの番号と名前を大きく出し、押すと一覧を開く */
 .topbar-patch {
   display: flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-}
-
-.topbar-patch-text {
-  display: flex;
   flex-direction: column;
+  align-items: flex-start;
   justify-content: center;
   min-width: 0;
-  line-height: 1.25;
+  max-width: min(26rem, 100%);
+  min-height: 44px;
+  padding: 2px var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  line-height: 1.15;
+  touch-action: manipulation;
 }
 
-/* 上のバーに収まる、小さめの入力欄 */
-.topbar-patch-field {
-  width: min(14rem, 42vw);
-}
-
-.topbar-patch-field .nui-input {
-  padding: 2px var(--space-2);
-  font-weight: 600;
-}
-
-/* マウスで触る端末では文字も小さくする（スマホは拡大を防ぐため 16px のまま） */
-@media (hover: hover) and (pointer: fine) {
-  .topbar-patch-field .nui-input {
-    font-size: 14px;
+@media (hover: hover) {
+  .topbar-patch:hover {
+    background: var(--muted-subtle);
   }
 }
 
-.topbar-library {
-  flex-shrink: 0;
-  color: var(--muted);
+.topbar-patch:active {
+  background: var(--muted-emphasis);
+}
+
+.topbar-patch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .topbar-patch-where {
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.topbar-patch-where {
   font-size: 11px;
+  font-weight: 500;
   color: var(--muted);
 }
 
 .topbar-patch-name {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   min-width: 0;
-  font-size: 14px;
-  font-weight: 600;
+  max-width: 100%;
+  font-size: clamp(17px, 2.4vw, 22px);
+  font-weight: 400;
+  letter-spacing: 0;
 }
 
-/* セットリストの中で、パッチ名の頭に付ける何曲目か（上のバーと演奏画面） */
+.topbar-patch-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-patch[data-draft="true"] .topbar-patch-title {
+  font-style: italic;
+}
+
+/* パッチ名の頭に付ける番号（上のバー・演奏画面・次のパッチ・操作バー）。太い番号と標準の太さの名前を同じ大きさで並べる */
 .patch-number {
-  margin-inline-end: 0.5em;
-  color: var(--muted);
-  font-family: var(--font-mono);
+  flex-shrink: 0;
+  margin-inline-end: 0.45em;
+  color: inherit;
+  font-family: inherit;
   font-variant-numeric: tabular-nums;
-  font-weight: 500;
+  font-weight: 700;
+  letter-spacing: 0;
+  opacity: 1;
 }
 
 /* 保存。パッチ名が長くても縮めない */
 .topbar-save {
   flex-shrink: 0;
+  width: 44px;
+  height: 44px;
 }
 
 .stage-mode {
@@ -101,7 +175,7 @@
 .topbar-boost {
   visibility: hidden;
   padding: 2px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--blocked-emphasis);
   color: var(--blocked);
   font-size: 12px;
@@ -117,9 +191,23 @@
   color: var(--accent);
 }
 
+.topbar-right .nui-icon-button {
+  width: 44px;
+  height: 44px;
+}
+
+.topbar-right .nui-hold-button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
 @media (max-width: 767px) {
   .topbar-brand {
     display: none;
+  }
+
+  .topbar-patch {
+    padding-inline: var(--space-2);
   }
 
   .topbar-boost:not(.on) {
@@ -143,66 +231,221 @@
   visibility: hidden;
 }
 
+/* ---------------------------------------------------------------- 演奏画面（Gig View） */
 .stage {
   position: absolute;
   inset: 0;
   z-index: 10;
   display: grid;
-  grid-template-rows: auto 1fr auto;
-  overflow: auto;
-  padding: clamp(14px, 4vmin, 44px) max(5vw, var(--safe-right)) clamp(14px, 4vmin, 44px) max(5vw, var(--safe-left));
-  background: radial-gradient(ellipse at 50% 50%, color-mix(in srgb, var(--scene-color) 10%, var(--bg)), var(--bg) 76%);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  padding: var(--space-2) max(var(--space-2), var(--safe-right))
+    max(var(--space-3), var(--safe-bottom))
+    max(var(--space-2), var(--safe-left));
+  background: var(--bg);
   color: var(--muted);
-  font-size: clamp(14px, 2.2vmin, 22px);
-  line-height: 1.25;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
 }
 
-.stage strong {
+.stage-song,
+.stage-next {
+  min-width: 0;
+  padding-inline: var(--space-2);
+}
+
+.stage-setlist {
   display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: clamp(12px, 1.8vmin, 16px);
+  font-weight: 500;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.stage-patch-heading {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
   color: var(--fg);
-  margin-top: 6px;
+  font-size: clamp(22px, 4.6vmin, 42px);
+  font-weight: 400;
+  letter-spacing: 0;
 }
 
-.stage-song strong {
-  font-size: clamp(22px, 6vmin, 52px);
+.stage-patch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.stage-current {
-  align-self: center;
-  text-align: center;
-  padding: 12px 0;
-  color: var(--scene-color);
+.stage-patch-heading[data-draft="true"] .stage-patch-name {
+  font-style: italic;
+}
+
+.stage-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.stage-grid {
+  display: grid;
+  gap: var(--space-1);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  align-content: stretch;
+  grid-auto-rows: minmax(76px, 1fr);
+  pointer-events: none;
+}
+
+/* 横長・PC・kiosk の列数 */
+.stage-grid[data-layout="1"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.stage-grid[data-layout="2"],
+.stage-grid[data-layout="4"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.stage-grid[data-layout="3"],
+.stage-grid[data-layout="6"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.stage-grid[data-layout="many"] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+/* 縦長（スマホ）の列数 */
+@media (max-width: 559px) {
+  .stage-grid[data-layout="1"],
+  .stage-grid[data-layout="2"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stage-grid[data-layout="3"],
+  .stage-grid[data-layout="4"],
+  .stage-grid[data-layout="6"],
+  .stage-grid[data-layout="many"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .stage-grid[data-layout="3"] > .stage-tile:last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+.stage-tile {
+  container-type: size;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+}
+
+/* タイル自身の幅と高さに合わせてシーン名を大きくし、長い名前や多数のシーンでもはみ出させない */
+.stage-tile .scene-tile-name {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: clamp(16px, min(17cqw, 31cqh), 96px);
   font-weight: 600;
+  line-height: 1.24;
+  padding-bottom: 0.06em;
 }
 
-.stage-current strong {
-  color: inherit;
-  font-size: clamp(32px, min(15vw, 14dvh), 120px);
-  line-height: 1.12;
-  letter-spacing: -0.025em;
+.stage-grid[data-layout="1"] .stage-tile .scene-tile-name {
+  font-size: clamp(20px, min(20cqw, 35cqh), 120px);
+}
+
+.stage-grid[data-layout="many"] .stage-tile .scene-tile-name {
+  -webkit-line-clamp: 2;
+  font-size: clamp(12px, min(13cqw, 25cqh), 52px);
+}
+
+@media (max-width: 559px) {
+  .stage-tile .scene-tile-name {
+    -webkit-line-clamp: 4;
+    font-size: clamp(16px, min(17cqw, 17.5cqh), 96px);
+  }
+
+  .stage-grid[data-layout="1"] .stage-tile .scene-tile-name {
+    font-size: clamp(20px, min(20cqw, 17.5cqh), 120px);
+  }
+
+  .stage-grid[data-layout="many"] .stage-tile .scene-tile-name {
+    -webkit-line-clamp: 3;
+    font-size: clamp(12px, min(13cqw, 22cqh), 52px);
+  }
+}
+
+@media (max-height: 520px) {
+  .stage-tile .scene-tile-name {
+    -webkit-line-clamp: 2;
+  }
 }
 
 .stage-next {
-  border-top: 1px solid var(--line);
-  padding-top: 2.4vmin;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  border: 0;
+  padding-top: var(--space-1);
 }
 
-.stage-next strong {
-  font-size: clamp(18px, 4.6vmin, 36px);
+.stage-next-label {
+  flex-shrink: 0;
+  font-size: clamp(12px, 1.8vmin, 15px);
+  color: var(--muted);
+}
+
+.stage-next-name {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+  font-size: clamp(16px, 3.2vmin, 28px);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.stage-next-name > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @media (max-height: 520px) {
   .stage {
-    grid-template-columns: 2fr 3fr;
-    grid-template-rows: 1fr 1fr;
-    align-items: center;
-    column-gap: 16px;
+    gap: var(--space-1);
+    padding-block: var(--space-2) max(var(--space-2), var(--safe-bottom));
   }
 
-  .stage-current {
-    grid-area: 1 / 2 / 3 / 3;
+  .stage-patch-heading {
+    font-size: clamp(18px, 4.5dvh, 26px);
+  }
+
+  .stage-grid {
+    grid-auto-rows: minmax(60px, 1fr);
+  }
+
+  .stage-next-name {
+    font-size: clamp(14px, 3.6dvh, 20px);
   }
 }
 
@@ -222,7 +465,7 @@
   position: relative;
   display: flex;
   flex: 1;
-  gap: 8px;
+  gap: var(--space-1);
   min-width: 0;
   overflow-x: auto;
   overscroll-behavior-x: contain;
@@ -236,51 +479,14 @@
 
 .scene-slot {
   display: flex;
-  flex: 1 0 104px;
+  flex: 1 0 88px;
   min-width: 0;
-  max-width: 220px;
 }
 
 .scene-button {
-  display: flex;
   flex: 1;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  min-width: 0;
   min-height: 52px;
-  padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--line);
-  border-left: 5px solid var(--scene-color);
-  border-radius: var(--radius-md);
-  background: var(--card);
-  color: var(--fg);
-  text-align: left;
-  touch-action: manipulation;
-}
-
-.scene-button-name {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.scene-button.is-current {
-  border-color: var(--scene-color);
-  background: var(--scene-color);
-  color: var(--on-accent);
-}
-
-/* 演奏中は、シーンを遠くから読める大きさにする */
-.scene-bar.is-locked .scene-button {
-  min-height: clamp(44px, 10dvh, 84px);
-}
-
-.scene-bar.is-locked .scene-button-name {
-  font-size: clamp(18px, 3vw, 26px);
+  padding: var(--space-1);
 }
 
 .scene-bar-tools {
@@ -312,33 +518,28 @@
 @media (max-width: 799px) {
   .scene-bar {
     flex-direction: column;
-    gap: 6px;
+    gap: var(--space-2);
   }
 
   .scene-bar:has(+ .demo-pedals) {
-    padding-bottom: 6px;
+    padding-bottom: var(--space-1);
   }
 
   .scene-row {
     flex: none;
-    gap: 6px;
   }
 
   .scene-slot {
-    flex-basis: 80px;
+    flex-basis: 84px;
   }
 
-  .scene-button,
-  .scene-bar.is-locked .scene-button {
+  .scene-button {
     min-height: 48px;
-    padding: 4px 6px;
-    align-items: center;
-    border-left-width: 3px;
+    padding: var(--space-1);
   }
 
-  .scene-button-name,
-  .scene-bar.is-locked .scene-button-name {
-    font-size: 14px;
+  .scene-tile-name {
+    font-size: 13px;
   }
 
   .scene-bar-divider {
@@ -347,25 +548,112 @@
   }
 }
 
-/* ---------------------------------------------------------------- シーンの編集 */
-.scene-colors {
-  display: flex;
-  gap: 12px;
+/* ---------------------------------------------------------------- シーンの一覧と編集 */
+.scene-list-scroll {
+  padding: var(--space-3) var(--space-4) var(--space-4);
 }
 
-.scene-color {
+.scene-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.scene-list-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.scene-list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  background: transparent;
+}
+
+.scene-list-rows > .scene-list-row + .scene-list-row {
+  border-top: 0;
+}
+
+.scene-list-row > .nui-icon-button {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+}
+
+.scene-list-tile {
+  flex: 1;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: var(--space-2);
+  min-height: 52px;
+  padding: var(--space-1) var(--space-3);
+  text-align: left;
+}
+
+.scene-list-tile .scene-tile-number,
+.scene-list-tile .scene-tile-name {
+  font-size: 16px;
+}
+
+.scene-list-tile .scene-tile-number {
+  flex-shrink: 0;
+}
+
+.scene-list-tile .scene-tile-name {
+  font-weight: 400;
+}
+
+.scene-list-add {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: var(--scene-color);
-  color: var(--on-accent);
+  gap: var(--space-2);
+  min-height: 48px;
+  padding: var(--space-1) var(--space-3);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font-size: 15px;
+  font-weight: 600;
+  touch-action: manipulation;
 }
 
-.scene-color[aria-pressed="true"] {
-  box-shadow: 0 0 0 3px var(--card), 0 0 0 5px var(--scene-color);
+@media (hover: hover) {
+  .scene-list-add:hover {
+    border-color: var(--muted);
+    background: var(--muted-subtle);
+  }
+}
+
+.scene-editor-preview {
+  flex-direction: row;
+  gap: var(--space-2);
+  min-height: 64px;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-sm);
+}
+
+.scene-editor-preview .scene-tile-number,
+.scene-editor-preview .scene-tile-name {
+  font-size: 18px;
+}
+
+.scene-editor-preview .scene-tile-name {
+  font-weight: 400;
+}
+
+.scene-colors {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+
+.scene-color {
+  min-height: 48px;
+  border-radius: var(--radius-sm);
 }
 
 /* 面板の、変更が入るシーンの案内 */
@@ -373,7 +661,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .inspector-scene .note {
@@ -385,12 +673,12 @@
 }
 
 /* ---------------------------------------------------------------- セットリストとパッチの一覧 */
-/* 一覧と詳細を重ねるので、機材を追加する画面と同じく高さを決めて中で送る */
 .nui-modal:has(.library-body) {
-  height: min(85dvh, 760px);
+  height: min(88dvh, 760px);
+  overflow: hidden;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 679px) {
   .nui-modal:has(.library-body) {
     height: calc(100dvh - var(--safe-top) - var(--space-6));
   }
@@ -402,6 +690,7 @@
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+  padding: 0;
 }
 
 .library-body {
@@ -411,17 +700,207 @@
   min-height: 0;
 }
 
-.library-tabs,
+.library-columns {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(196px, 240px) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.library-col-left {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.library-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0;
+}
+
+.library-col-right {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.library-back {
+  display: none;
+}
+
 .library-heading {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.library-heading-title {
+  font-size: 16px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-heading-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
 /* セットリストの名前は、見出しの場所でそのまま書き換える */
 .library-heading .library-title-field {
   flex: 1;
   min-width: 0;
+}
+
+.library-heading .nui-icon-button {
+  width: 44px;
+  height: 44px;
+}
+
+.library-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0;
+}
+
+.library-scroll > * {
+  flex-shrink: 0;
+}
+
+.library-add-panel {
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+/* 一覧は角丸の箱に入れ子にせず、列の端から端までの平らな行と細い区切り線にする */
+.library-body .nui-list-section {
+  margin: 0;
+}
+
+.library-body .nui-list-header {
+  margin: 0;
+  padding: var(--space-3) var(--space-3) var(--space-1);
+}
+
+.library-body .nui-list {
+  border: 0;
+  margin: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.library-body .nui-list-row,
+.library-body .nui-list-row[data-split="true"] {
+  background: transparent;
+}
+
+/* 並べ替えでつかんだ行は透けさせず、選択中は反転の地を保つ */
+.library-body .nui-list-row[data-split="true"][data-lifted="true"] {
+  background: var(--card);
+}
+
+.library-body .nui-list-row[data-split="true"][data-lifted="true"]:has(> .nui-list-item[data-selected="true"]) {
+  background: var(--fg);
+}
+
+.library-body .nui-list-item-title {
+  font-weight: 400;
+}
+
+.library-body .nui-list-item:focus-visible,
+.library-body .nui-sort-handle:focus-visible,
+.library-body .nui-icon-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+
+/* 選択中の行は明るい地に暗い文字の反転にし、中の番号・補足・つまみ・ボタン・フォーカスも読める色にする */
+.library-body .nui-list-item[data-selected="true"],
+.library-body .nui-list-row[data-split="true"]:has(> .nui-list-item[data-selected="true"]) {
+  background: var(--fg);
+  color: var(--bg);
+}
+
+@media (hover: hover) {
+  .library-body .nui-list-item[data-selected="true"].nui-pressable:hover,
+  .library-body
+    .nui-list-row[data-split="true"]:has(> .nui-list-item[data-selected="true"].nui-pressable:hover) {
+    background: var(--fg);
+  }
+}
+
+.library-body .nui-list-item[data-selected="true"].nui-pressable:active,
+.library-body
+  .nui-list-row[data-split="true"]:has(> .nui-list-item[data-selected="true"].nui-pressable:active) {
+  background: var(--fg);
+}
+
+.library-body .nui-list-row[data-split="true"] > .nui-list-item[data-selected="true"] {
+  background: transparent;
+}
+
+.library-body
+  [data-selected="true"]
+  :is(.library-number, .library-used, .nui-list-item-subtitle, .nui-list-item-start, .nui-list-item-end, .nui-list-item-chevron),
+.library-body
+  .nui-list-row:has([data-selected="true"])
+  :is(.nui-sort-handle, .nui-icon-button) {
+  color: var(--bg);
+}
+
+.library-body .nui-list-item[data-selected="true"]:focus-visible,
+.library-body .nui-list-row:has([data-selected="true"]) :is(.nui-sort-handle, .nui-icon-button):focus-visible {
+  outline: 2px solid var(--bg);
+  outline-offset: -3px;
+}
+
+.library-scroll .nui-list-item-actions .nui-icon-button {
+  width: 44px;
+  height: 44px;
+}
+
+/* 2 列で並ぶ幅では、左の列に「>」を出さない */
+@media (min-width: 680px) {
+  .library-sidebar .nui-list-item-chevron {
+    display: none;
+  }
+}
+
+.library-number {
+  min-width: 1.5em;
+  color: var(--fg);
+  font-family: inherit;
+  font-size: var(--text-md);
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  opacity: 1;
+}
+
+.library-patch-draft {
+  font-style: italic;
 }
 
 /* パッチの行の下: 機材の見本と、使っているセットリスト */
@@ -440,45 +919,17 @@
   color: var(--muted);
 }
 
-.library-tabs {
-  padding: 0 4px 12px;
-}
-
-.library-tabs > .nui-segmented {
-  flex: 1;
-}
-
-.library-scroll {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  height: 100%;
-  overflow-y: auto;
-  padding: 4px 4px 16px;
-}
-
-.library-scroll > * {
-  flex-shrink: 0;
-}
-
-.library-number {
-  min-width: 1.2em;
-  color: var(--muted);
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
 .library-gear {
   display: flex;
-  gap: 4px;
+  gap: 2px;
   overflow: hidden;
-  padding-top: 4px;
+  padding-top: var(--space-1);
 }
 
 .library-gear-item {
   position: relative;
-  width: 40px;
-  height: 48px;
+  width: 32px;
+  height: 38px;
   flex-shrink: 0;
 }
 
@@ -488,6 +939,145 @@
 
 .library-gear-item .gear-preview-stage::after {
   display: none;
+}
+
+/* 右列の下に固定する操作バー（選択中のパッチの名前変更・複製・削除） */
+.library-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  flex-shrink: 0;
+  padding: var(--space-2) var(--space-4) max(var(--space-2), var(--safe-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.library-selected {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.2;
+}
+
+.library-selected-where {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.library-selected-main {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.library-selected-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-action-buttons {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+.library-action-buttons .nui-button {
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-weight: 500;
+}
+
+@media (hover: hover) {
+  .library-action-buttons .nui-button:hover:not(:disabled) {
+    background: var(--muted-subtle);
+  }
+
+  .library-action-buttons .nui-button[data-variant="danger"]:hover:not(:disabled) {
+    background: var(--warn-subtle);
+  }
+}
+
+/* 狭い画面（スマホ）では左の列から右の列へ 1 段ずつ進む */
+@media (max-width: 679px) {
+  .library-columns {
+    display: block;
+    overflow: clip;
+  }
+
+  .library-col-left,
+  .library-col-right {
+    position: absolute;
+    inset: 0;
+    border-right: none;
+    transition: transform var(--duration-nav) var(--ease-nav);
+  }
+
+  .library-body[data-detail="true"] .library-col-left {
+    transform: translateX(-100%);
+    pointer-events: none;
+  }
+
+  .library-body[data-detail="false"] .library-col-right {
+    transform: translateX(100%);
+    pointer-events: none;
+  }
+
+  .library-back {
+    display: inline-flex;
+  }
+
+  .library-heading {
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .library-action-bar {
+    flex-direction: column;
+    align-items: stretch;
+    padding: var(--space-2) var(--space-3) max(var(--space-2), var(--safe-bottom));
+  }
+
+  .library-action-buttons {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .library-action-buttons .nui-button {
+    padding-inline: var(--space-2);
+  }
+}
+
+/* 高さ 480px の kiosk 向けに、モーダルの上限と余白を詰める */
+@media (max-height: 520px) {
+  .nui-modal-backdrop:has(.library-body) {
+    padding-block: var(--space-2);
+  }
+
+  .nui-modal:has(.library-body) {
+    height: calc(100dvh - var(--space-4));
+    max-height: calc(100dvh - var(--space-4));
+  }
+
+  .library-heading {
+    padding: var(--space-1) var(--space-3);
+  }
+
+  .library-action-bar {
+    padding: var(--space-1) var(--space-3);
+  }
 }
 
 /* ---------------------------------------------------------------- MIDI の設定 */
@@ -521,29 +1111,22 @@
 .demo-pedals {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  gap: var(--space-1);
   flex-shrink: 0;
-  padding: 8px calc(12px + var(--safe-right)) calc(8px + var(--safe-bottom, 0px))
-    calc(12px + var(--safe-left));
-  border-top: 1px solid var(--line);
-  background: #1c1d1f;
+  padding: var(--space-1) calc(var(--space-3) + var(--safe-right))
+    calc(var(--space-1) + var(--safe-bottom, 0px)) calc(var(--space-3) + var(--safe-left));
+  border-top: 0;
+  background: var(--bg);
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
 
 .demo-pedal {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  min-height: 56px;
-  padding: 4px 8px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--card);
-  color: var(--fg);
-  text-align: left;
+  --scene-color: var(--scene-gray);
+  min-height: 58px;
+  padding: var(--space-1) var(--space-2);
+  gap: 2px;
   /* 長押しを取るので、nui-pressable の manipulation より強く止める */
   touch-action: none;
 }
@@ -554,58 +1137,38 @@
   transition: transform var(--duration-press) var(--ease-snappy);
 }
 
-.demo-pedal-cap {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: radial-gradient(circle at 38% 32%, #f3f6f9, #9aa4af 60%, #727c88);
-  color: #14181d;
-  font-weight: 700;
-}
-
-.demo-pedal-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  line-height: 1.35;
-}
-
 .demo-pedal-short,
 .demo-pedal-long {
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .demo-pedal-short {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
+  line-height: 1.2;
 }
 
 .demo-pedal-long {
-  color: var(--muted);
   font-size: 11px;
+  opacity: 0.78;
+  line-height: 1.2;
 }
 
 @media (max-width: 719px) {
   .demo-pedals {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
   }
 
   .demo-pedal {
     min-height: 52px;
-    gap: 6px;
-    padding: 4px 6px;
+    padding: var(--space-1) var(--space-2);
   }
 
-  .demo-pedal-cap {
-    width: 26px;
-    height: 26px;
+  .demo-pedal-short {
+    font-size: 13px;
   }
 
   .demo-pedal-long {
@@ -617,23 +1180,22 @@
 @media (max-height: 480px) {
   .demo-pedals {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    padding-block: 4px max(4px, var(--safe-bottom));
+    padding-block: var(--space-1) max(var(--space-1), var(--safe-bottom));
   }
 
   .demo-pedal {
-    min-height: 44px;
+    min-height: 48px;
   }
 }
 
-/* 削除を左端、完了や複製を右端に離して置く */
+/* 削除を左端、完了を右端に離して置く */
 .library-actions {
   display: flex;
   justify-content: space-between;
   width: 100%;
 }
 
-.library-actions .nui-icon-button,
-.library-heading .nui-icon-button {
+.library-actions .nui-icon-button {
   width: 44px;
   height: 44px;
 }

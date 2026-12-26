@@ -1,15 +1,14 @@
-import { IconButton, ListItem, ListSection, Modal } from "@nuage/ui";
-import { Pencil, CopyPlus } from "lucide-react";
+import { IconButton, Modal } from "@nuage/ui";
+import { CopyPlus, Pencil } from "lucide-react";
 import type { Live, LiveOp, PatchInfo } from "./api";
 import { useT } from "./i18n/t";
-import { patchOf, sceneColorClass } from "./live";
-import { ListActionItem } from "./ui/ListActionItem";
+import { formatNumber, patchOf, sceneColorClass } from "./live";
 import { SortableList } from "./ui/SortableList";
 import "./live.css";
 
 /**
- * パッチのシーンを並べた一覧。セットリストの曲順と同じ作りで、行を押すとそのシーンへ移り、
- * 鉛筆で名前と色を直し、削除は編集画面で確認する。「≡」で並べ替える
+ * パッチのシーンを並べた一覧。下のバーや演奏画面と同じ番号と色のタイルで並べ、
+ * 押すとそのシーンへ移り、鉛筆で名前と色を直し、「≡」で並べ替える
  */
 export function SceneList({
   live,
@@ -27,36 +26,56 @@ export function SceneList({
   const t = useT();
   const current = patch.scenes.find((s) => s.id === live.position.scene);
   return (
-    <ListSection title={t("sceneList.title")}>
-      <SortableList
-        items={patch.scenes}
-        keyOf={(s) => s.id}
-        handleLabel={(s) => t("sort.handleAriaLabel", { name: s.name })}
-        onMove={(from, to) => onOp({ op: "scene_move", id: patch.scenes[from].id, to })}
-      >
-        {(s, _i, sortable) => (
-          <ListActionItem
-            sortable={sortable}
-            selected={s.id === current?.id}
-            start={<span className={`scene-dot ${sceneColorClass(s.color)}`} />}
-            title={s.name}
-            onClick={() => onOpen(s.id)}
-            actions={
-              <IconButton
-                label={t("sceneList.editAriaLabel", { name: s.name })}
-                icon={<Pencil size={16} aria-hidden="true" />}
-                onClick={() => onEditScene(s.id)}
-              />
-            }
-          />
-        )}
-      </SortableList>
-      <ListItem
-        start={<CopyPlus size={18} aria-hidden="true" />}
-        title={t("sceneList.addLabel")}
+    <div className="scene-list">
+      <div className="section-caption">{t("sceneList.title")}</div>
+      <div className="scene-list-rows" role="list">
+        <SortableList
+          items={patch.scenes}
+          keyOf={(s) => s.id}
+          handleLabel={(s) => t("sort.handleAriaLabel", { name: s.name })}
+          onMove={(from, to) => onOp({ op: "scene_move", id: patch.scenes[from].id, to })}
+        >
+          {(s, i, sortable) => {
+            const isCurrent = s.id === current?.id;
+            return (
+              <div
+                ref={sortable.rowRef}
+                className="scene-list-row nui-list-row"
+                role="listitem"
+                data-sorting={sortable.sorting ? "true" : undefined}
+                data-lifted={sortable.lifted ? "true" : undefined}
+                style={sortable.style}
+              >
+                {sortable.handle}
+                <button
+                  type="button"
+                  className={`scene-list-tile scene-tile nui-pressable ${sceneColorClass(s.color)} ${isCurrent ? "is-current" : ""}`}
+                  aria-current={isCurrent ? "step" : undefined}
+                  aria-pressed={isCurrent}
+                  onClick={() => onOpen(s.id)}
+                >
+                  <span className="scene-tile-number">{formatNumber(i)}</span>
+                  <span className="scene-tile-name">{s.name}</span>
+                </button>
+                <IconButton
+                  label={t("sceneList.editAriaLabel", { name: s.name })}
+                  icon={<Pencil size={18} aria-hidden="true" />}
+                  onClick={() => onEditScene(s.id)}
+                />
+              </div>
+            );
+          }}
+        </SortableList>
+      </div>
+      <button
+        type="button"
+        className="scene-list-add nui-pressable"
         onClick={() => onOp({ op: "scene_add", patch: patch.id })}
-      />
-    </ListSection>
+      >
+        <CopyPlus size={18} aria-hidden="true" />
+        <span>{t("sceneList.addLabel")}</span>
+      </button>
+    </div>
   );
 }
 
@@ -77,7 +96,7 @@ export function SceneListModal({
   if (!patch) return null;
   return (
     <Modal open size="sm" title={t("sceneList.modalTitle", { name: patch.name })} onClose={onClose}>
-      <div className="library-scroll nui-scroll">
+      <div className="scene-list-scroll nui-scroll">
         <SceneList
           live={live}
           patch={patch}
