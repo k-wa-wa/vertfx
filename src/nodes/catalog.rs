@@ -28,9 +28,9 @@ use super::impls::{
 };
 use super::params::{
     ACBOOSTER_PARAMS, BBPREAMP_PARAMS, BD2_PARAMS, BIGMUFF_PARAMS, DELAY_PARAMS, DM2_PARAMS,
-    DUMBLOID_PARAMS, INPUT_PARAMS, JANRAY_PARAMS, MONICA_PARAMS, NAM_CHANNEL_PARAMS, NAM_PARAMS,
-    OCTAVIA_PARAMS, OUTPUT_PARAMS, RCBOOSTER_PARAMS, REVERB_PARAMS, SPRING_PARAMS, STELLA_PARAMS,
-    SWITCHER_PARAMS, TS808_PARAMS, ZENDRIVE_PARAMS, bigmuff_unit_scale,
+    DUMBLOID_PARAMS, INPUT_PARAMS, JANRAY_PARAMS, LOOPER_PARAMS, MONICA_PARAMS, NAM_CHANNEL_PARAMS,
+    NAM_PARAMS, OCTAVIA_PARAMS, OUTPUT_PARAMS, RCBOOSTER_PARAMS, REVERB_PARAMS, SPRING_PARAMS,
+    STELLA_PARAMS, SWITCHER_PARAMS, TS808_PARAMS, ZENDRIVE_PARAMS, bigmuff_unit_scale,
 };
 use super::presets::{Preset, presets_of};
 use super::{NodeDsp, ParamSpec};
@@ -189,6 +189,20 @@ impl Resources {
             preview_size: Some([380, 196]),
             dk_solver: false,
         });
+        list.push(Product {
+            id: "looper".into(),
+            genre: "routing",
+            name: "ルーパー".into(),
+            subtitle: "トラック数無制限 · 共通長（最長 5 分）· 重ね録りと取り消し".into(),
+            params: LOOPER_PARAMS,
+            presets: vec![],
+            face_title: None,
+            knob_order: None,
+            knob_layout: None,
+            knob_ticks: None,
+            preview_size: Some([340, 152]),
+            dk_solver: false,
+        });
         list
     }
 
@@ -214,6 +228,7 @@ impl Resources {
             "delay" => DELAY_PARAMS,
             "dm2" => DM2_PARAMS,
             "switcher" => SWITCHER_PARAMS,
+            "looper" => LOOPER_PARAMS,
             k => {
                 if let Some(name) = k.strip_prefix("nam:") {
                     nam_params(self.nams.iter().find(|m| m.name == name)?)

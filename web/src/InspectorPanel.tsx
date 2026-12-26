@@ -1,11 +1,12 @@
 import { Alert, Button, Chip, IconButton, Modal, Segmented, SelectField } from "@nuage/ui";
 import { Power, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import type { DeviceInfo, GraphNode, ParamSpec, Product, ServerState, Status } from "./api";
+import type { DeviceInfo, GraphNode, Live, LiveOp, ParamSpec, Product, ServerState, Status } from "./api";
 import type { PlayerStats } from "./audio";
 import { getGearDisplayName } from "./gearLooks";
 import { useT } from "./i18n/t";
 import { Knob } from "./Knob";
+import { LooperAssignSection } from "./LooperAssignSection";
 import {
   fmtParamValue,
   formatInputPort,
@@ -47,6 +48,9 @@ interface Props {
   /** つまみの変更が入るシーン。シーンが 1 つだけなら渡さない */
   sceneName?: string;
   onSpreadScene: (nodeId: string) => void;
+  /** ルーパー面板で足元の操作・モード切り替えを行うときに渡す */
+  live?: Live;
+  onLiveOp?: (op: LiveOp) => void;
 }
 
 /** 入出力のポートの選択欄。既定（WAV・ブラウザ）と、インターフェースごとのチャンネルを並べる */
@@ -135,6 +139,8 @@ export function InspectorPanel({
   onOpenMod,
   sceneName,
   onSpreadScene,
+  live,
+  onLiveOp,
 }: Props) {
   const t = useT();
   const [spread, setSpread] = useState(false);
@@ -157,7 +163,7 @@ export function InspectorPanel({
   const switchParams = (product?.params ?? []).filter((p) => p.display === "switch");
   // スイッチャーは箱ごとの ON / OFF を持たない。入出力の OFF は無音（WAV はその位置で止まる）。
   // ブラウザ出力の ON / OFF は、この端末で聴くかどうかである
-  const hasPower = node.kind !== "switcher" && !node.missing;
+  const hasPower = node.kind !== "switcher" && node.kind !== "looper" && !node.missing;
   const hasSchematic = !node.missing && Boolean(product && getSchematic(product.id));
   const { normalPresets } = useMemo(
     () => partitionPresets(product?.presets, specMap),
@@ -484,7 +490,22 @@ export function InspectorPanel({
           </>
         )}
 
-        {sceneName !== undefined && !node.missing && Boolean(product?.params.length) && (
+        {isEffect && node.kind === "looper" && live && onLiveOp && (
+          <>
+            <section className="inspector-section">
+              <Button
+                variant={live.looper_mode ? "secondary" : "primary"}
+                block
+                onClick={() => onLiveOp({ op: "looper_mode", on: !live.looper_mode })}
+              >
+                {t(live.looper_mode ? "looper.mode.exitLabel" : "looper.mode.enterLabel")}
+              </Button>
+            </section>
+            <LooperAssignSection live={live} catalog={state.catalog} onOp={onLiveOp} />
+          </>
+        )}
+
+        {sceneName !== undefined && node.kind !== "looper" && !node.missing && Boolean(product?.params.length) && (
           <section className="inspector-section inspector-scene">
             <Button size="sm" variant="secondary" onClick={() => setSpread(true)}>
               {t("inspector.scene.spreadLabel")}

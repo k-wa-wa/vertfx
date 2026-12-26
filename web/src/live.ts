@@ -1,6 +1,7 @@
 import type {
   Catalog,
   FootSwitch,
+  Graph,
   Live,
   PatchInfo,
   Press,
@@ -12,6 +13,8 @@ import type {
 } from "./api";
 import { getGearDisplayName } from "./gearLooks";
 import { t, type NoArgMessageId } from "./i18n/t";
+
+export const PRESSES: Press[] = ["short", "double", "long"];
 
 const COLOR_LABEL_IDS = {
   blue: "live.color.blueLabel",
@@ -37,6 +40,9 @@ export const setlistOf = (live: Live): Setlist | undefined =>
 export const currentScene = (live: Live): Scene | undefined =>
   patchOf(live)?.scenes.find((s) => s.id === live.position.scene);
 
+export const hasLooper = (graph: Graph): boolean =>
+  graph.nodes.some((n) => n.kind === "looper");
+
 /** セットリストで次に弾くパッチ（開いていない・最後なら無し） */
 /** 長押しで次に進むパッチ。セットリストを開いていればその順、開いていなければパッチの一覧の順（サーバーの step_patch と同じ） */
 export function nextPatchOf(live: Live): PatchInfo | undefined {
@@ -61,7 +67,7 @@ export function triggerLabel(trigger: Trigger): string {
   }
 }
 
-/** 全パッチで使える機能 */
+/** 通常の操作（全パッチで使える） */
 export const COMMON_ACTIONS: { action: SwitchAction; label: string }[] = [
   { action: { do: "none" }, label: t("live.action.noneLabel") },
   { action: { do: "prev_scene" }, label: t("live.action.prevSceneLabel") },
@@ -70,7 +76,62 @@ export const COMMON_ACTIONS: { action: SwitchAction; label: string }[] = [
   { action: { do: "next_patch" }, label: t("live.action.nextPatchLabel") },
   { action: { do: "boost" }, label: t("live.action.boostLabel") },
   { action: { do: "tap" }, label: t("live.action.tapLabel") },
+  { action: { do: "looper" }, label: t("live.action.looperEnterLabel") },
 ];
+
+/** 番号指定で選べるトラック番号（UI の一覧候補。同じ番号を複数ボタンに置いてよい） */
+export const LOOPER_TRACK_NUMBERS = [1, 2, 3, 4];
+
+/** ルーパーの操作一覧（グループ別） */
+export const LOOPER_ACTION_GROUPS: {
+  label: string;
+  actions: { action: SwitchAction; label: string }[];
+}[] = [
+  {
+    label: t("looper.group.recordLabel"),
+    actions: [
+      { action: { do: "looper_rec" }, label: t("live.action.looperRecLabel") },
+      { action: { do: "looper_overdub" }, label: t("live.action.looperOverdubLabel") },
+      ...LOOPER_TRACK_NUMBERS.map((track) => ({
+        action: { do: "looper_track_rec" as const, track },
+        label: t("live.action.looperTrackRecText", { number: String(track) }),
+      })),
+    ],
+  },
+  {
+    label: t("looper.group.playbackLabel"),
+    actions: [
+      { action: { do: "looper_play_stop" }, label: t("live.action.looperPlayStopLabel") },
+      { action: { do: "looper_mute" }, label: t("live.action.looperMuteLabel") },
+      ...LOOPER_TRACK_NUMBERS.map((track) => ({
+        action: { do: "looper_track_mute" as const, track },
+        label: t("live.action.looperTrackMuteText", { number: String(track) }),
+      })),
+    ],
+  },
+  {
+    label: t("looper.group.selectLabel"),
+    actions: [
+      { action: { do: "looper_next_track" }, label: t("live.action.looperNextTrackLabel") },
+      { action: { do: "looper_prev_track" }, label: t("live.action.looperPrevTrackLabel") },
+    ],
+  },
+  {
+    label: t("looper.group.clearLabel"),
+    actions: [
+      { action: { do: "looper_undo" }, label: t("live.action.looperUndoLabel") },
+      { action: { do: "looper_clear_track" }, label: t("live.action.looperClearTrackLabel") },
+      { action: { do: "looper_clear_all" }, label: t("live.action.looperClearAllLabel") },
+    ],
+  },
+  {
+    label: t("looper.group.modeLabel"),
+    actions: [{ action: { do: "looper_exit" }, label: t("live.action.looperExitLabel") }],
+  },
+];
+
+export const LOOPER_ACTIONS_FLAT: { action: SwitchAction; label: string }[] =
+  LOOPER_ACTION_GROUPS.flatMap((g) => g.actions);
 
 export function gearName(catalog: Catalog, kind: string): string {
   const p = catalog.products.find((x) => x.id === kind);
@@ -92,10 +153,41 @@ export function actionLabel(
       ? t("live.action.loopText", { number: action.param.replace("loop", "") })
       : t("live.action.gearPowerText", { name: gearName(catalog, node.kind) });
   }
-  return COMMON_ACTIONS.find((a) => a.action.do === action.do)?.label ?? action.do;
+  if (action.do === "looper_track_rec") {
+    return t("live.action.looperTrackRecText", { number: String(action.track) });
+  }
+  if (action.do === "looper_track_mute") {
+    return t("live.action.looperTrackMuteText", { number: String(action.track) });
+  }
+  return (
+    COMMON_ACTIONS.find((a) => a.action.do === action.do)?.label ??
+    LOOPER_ACTIONS_FLAT.find((a) => a.action.do === action.do)?.label ??
+    action.do
+  );
 }
 
 /** 開いているパッチでの割り当て（パッチごとの上書きが先） */
-export function resolveAction(live: Live, sw: FootSwitch, press: Press): SwitchAction {
-  return patchOf(live)?.assigns[sw.id]?.[press] ?? sw[press];
+export function resolveAction(
+  live: Live,
+  sw: FootSwitch,
+  press: Press,
+  looperMode = live.looper_mode,
+): SwitchAction {
+  const assign = patchOf(live)?.assigns[sw.id];
+  if (looperMode) {
+    return assign?.looper?.[press] ?? sw.looper?.[press] ?? { do: "none" };
+  }
+  return assign?.[press] ?? sw[press] ?? { do: "none" };
+}
+
+/** ルーパー中の割り当てに「抜ける」がどこか 1 つでもあるか */
+export function hasLooperExit(live: Live, patch?: PatchInfo): boolean {
+  return live.switches.some((sw) =>
+    PRESSES.some((press) => {
+      const action = patch
+        ? (patch.assigns[sw.id]?.looper?.[press] ?? sw.looper?.[press])
+        : sw.looper?.[press];
+      return action?.do === "looper_exit";
+    }),
+  );
 }

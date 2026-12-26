@@ -53,6 +53,8 @@ import { GearBrowser } from "./GearBrowser";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { useT } from "./i18n/t";
 import { InspectorPanel } from "./InspectorPanel";
+import { LooperBar } from "./LooperBar";
+import { LooperNode } from "./LooperNode";
 import { ModifyModal } from "./ModifyModal";
 import { DemoPedals } from "./DemoPedals";
 import { SetlistModal } from "./SetlistModal";
@@ -83,9 +85,11 @@ import {
   type TapDebugController,
 } from "./tapdebug";
 
-/** スイッチャーだけ別の箱で描く（ノードの種類は 1 つのまま、中身で分ける） */
+/** スイッチャーとルーパーは別の箱で描く（ノードの種類は 1 つのまま、中身で分ける） */
 const AnyNode = memo(function AnyNode(props: NodeProps<PedalFlowNode>) {
-  return props.data.node.kind === "switcher" ? <SwitcherNode {...props} /> : <PedalNode {...props} />;
+  if (props.data.node.kind === "switcher") return <SwitcherNode {...props} />;
+  if (props.data.node.kind === "looper") return <LooperNode {...props} />;
+  return <PedalNode {...props} />;
 });
 
 const NODE_TYPES = { pedal: AnyNode };
@@ -888,7 +892,12 @@ export function FlowWorkspace({
                   updateConnectionClickStart(null);
                   return;
                 }
-                // タップで動くのはスイッチ（ペダルの踏む部分・アンプ・キャビ・入出力のランプ）だけ。面板は長押しで開く
+                // ルーパーは箱をタップして面板を開く（仕様）。
+                // それ以外の機材はスイッチだけ反応し、面板は長押しで開く
+                if (node.data.node.kind === "looper") {
+                  if (!placing) openInspector(node.id);
+                  return;
+                }
                 if ((e.target as Element).closest("[data-power]")) pressPower(node.data.node);
               }}
               onEdgeClick={(e, edge) => {
@@ -983,51 +992,63 @@ export function FlowWorkspace({
                 (patchOf(live)?.scenes.length ?? 0) > 1 ? currentScene(live)?.name : undefined
               }
               onSpreadScene={(id) => sendLive({ op: "scene_spread", node: id })}
+              live={live}
+              onLiveOp={sendLive}
             />
           )}
         </Presence>
         {locked && <Stage live={live} />}
       </div>
 
-      <SceneBar
-        live={live}
-        locked={locked}
-        onOp={sendLive}
-        onEditScene={setEditSceneId}
-        onOpenList={() => {
-          setSelectedNodeId(null);
-          setSceneListOpen(true);
-        }}
-        tools={
-          <>
-            <IconButton
-              label={t("app.controls.placementAriaLabel")}
-              icon={<Hand size={22} aria-hidden="true" />}
-              aria-pressed={placing}
-              onClick={() => {
-                setSelectedNodeId(null);
-                setPlacing((prev) => !prev);
-              }}
-            />
-            <IconButton
-              label={t("app.controls.fitViewAriaLabel")}
-              icon={<Scan size={22} aria-hidden="true" />}
-              onClick={() =>
-                void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: reducedMotion ? 0 : 250 })
-              }
-            />
-            <IconButton
-              variant="filled"
-              label={t("app.controls.addGearAriaLabel")}
-              icon={<Plus size={24} aria-hidden="true" />}
-              onClick={() => {
-                setPendingDropLink(null);
-                setBrowserOpen(true);
-              }}
-            />
-          </>
-        }
-      />
+      {live.looper_mode ? (
+        <LooperBar
+          meter={(() => {
+            const lp = graph.nodes.find((n) => n.kind === "looper");
+            return lp ? status?.node_meters?.[lp.id]?.looper : undefined;
+          })()}
+          onOp={sendLive}
+        />
+      ) : (
+        <SceneBar
+          live={live}
+          locked={locked}
+          onOp={sendLive}
+          onEditScene={setEditSceneId}
+          onOpenList={() => {
+            setSelectedNodeId(null);
+            setSceneListOpen(true);
+          }}
+          tools={
+            <>
+              <IconButton
+                label={t("app.controls.placementAriaLabel")}
+                icon={<Hand size={22} aria-hidden="true" />}
+                aria-pressed={placing}
+                onClick={() => {
+                  setSelectedNodeId(null);
+                  setPlacing((prev) => !prev);
+                }}
+              />
+              <IconButton
+                label={t("app.controls.fitViewAriaLabel")}
+                icon={<Scan size={22} aria-hidden="true" />}
+                onClick={() =>
+                  void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: reducedMotion ? 0 : 250 })
+                }
+              />
+              <IconButton
+                variant="filled"
+                label={t("app.controls.addGearAriaLabel")}
+                icon={<Plus size={24} aria-hidden="true" />}
+                onClick={() => {
+                  setPendingDropLink(null);
+                  setBrowserOpen(true);
+                }}
+              />
+            </>
+          }
+        />
+      )}
 
       {footDemo && demoOpen && (
         <DemoPedals live={live} catalog={state.catalog} onSend={onSend} />

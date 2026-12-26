@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 
 use super::compile::{edges, reaches};
-use super::library::{Action, COLORS, LIBRARY_VERSION, Library, Position, Scene, scene_node};
+use super::library::{COLORS, FootAction, LIBRARY_VERSION, Library, Position, Scene, scene_node};
 use super::model::{BROWSER, Cable, GraphFile, INPUT, NodeDesc, OUTPUT, SWITCHER, WAV};
 use super::ports::{in_port, out_port, parse_channel, port_value};
 use crate::assets::wav::Sample;
@@ -215,8 +215,8 @@ pub(super) fn normalize_library(
         let nodes: HashSet<String> = p.nodes.iter().map(|n| n.id.clone()).collect();
         let scenes: HashSet<String> = p.scenes.iter().map(|s| s.id.clone()).collect();
         p.drop_assigns(|a| match a {
-            Action::Scene { scene } => !scenes.contains(scene),
-            Action::Node { node, .. } => !nodes.contains(node),
+            FootAction::Scene { scene } => !scenes.contains(scene),
+            FootAction::Node { node, .. } => !nodes.contains(node),
             _ => false,
         });
     }

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use vertfx::assets::wav::Sample;
-use vertfx::control::library::{Action, Press};
+use vertfx::control::library::{FootAction, Press};
 use vertfx::control::{GraphStore, LiveOp, demo};
 use vertfx::nodes::Resources;
 use vertfx::realtime::MAX_BLOCK;
@@ -337,7 +337,7 @@ fn removing_things_never_leaves_the_position_dangling() {
         "action": {"do": "scene", "scene": "s24"}, "patch": "p31"});
     op(&g, v).unwrap();
     op(&g, json!({"op": "scene_remove", "id": "s24"})).unwrap();
-    assert_eq!(g.resolve("w3", Press::Long), Action::None);
+    assert_eq!(g.resolve("w3", Press::Long), FootAction::Looper);
     // セットリストで使っているパッチは、確かめてからでないと消せない
     assert!(op(&g, json!({"op": "patch_remove", "id": "p31"})).is_err());
     // 2 つ目のセットリストの最後（p31）の 1 つ前にいてから消す
@@ -421,7 +421,7 @@ fn tap_tempo_sets_the_delay_of_the_open_patch() {
     let t = Instant::now();
     for i in 0..4 {
         let at = t + Duration::from_millis(500 * i);
-        g.run_action(&Action::Tap, None, at).unwrap();
+        g.run_action(&FootAction::Tap, None, at).unwrap();
     }
     let time = node(&g, "n5")["params"]["time"].as_f64().unwrap();
     assert!((time - 500.0).abs() < 1.0, "{time}");
@@ -447,10 +447,12 @@ fn sound_follows_scenes_patches_and_boost() {
     let back = rms(&run(&g, &mut rig, "n2", 0.5)[14400..]);
     assert!((back / base - 1.0).abs() < 0.01, "{back}");
 
-    g.run_action(&Action::Boost, None, Instant::now()).unwrap();
+    g.run_action(&FootAction::Boost, None, Instant::now())
+        .unwrap();
     let boosted = rms(&run(&g, &mut rig, "n2", 0.5)[14400..]);
     assert!((boosted / base - 1.4125).abs() < 0.01, "{boosted}");
-    g.run_action(&Action::Boost, None, Instant::now()).unwrap();
+    g.run_action(&FootAction::Boost, None, Instant::now())
+        .unwrap();
 
     // 何度替えても（枠を使い切らず）、替えた先のパッチの出力だけが鳴る
     op(&g, json!({"op": "patch_save", "patch": "p1"})).unwrap();
@@ -694,7 +696,7 @@ fn a_cancelled_short_press_keeps_the_draft() {
         .run_action(&g.resolve("w4", Press::Short), None, now)
         .unwrap();
     assert!(draft(&g));
-    g.run_action(&Action::Boost, undo, now).unwrap();
+    g.run_action(&FootAction::Boost, undo, now).unwrap();
     assert!(!draft(&g));
     assert_eq!(node(&g, &fx)["bypass"], before);
 }
@@ -856,4 +858,100 @@ fn removing_samples_while_playing_one_moves_to_a_patch_of_your_own() {
         .map(|n| n["kind"].as_str().unwrap())
         .collect();
     assert_eq!(kinds.len(), 2, "入出力だけのはず: {kinds:?}");
+}
+
+#[test]
+fn looper_limits_mode_transitions_and_assignments() {
+    let dir = Dir::new("looper-mode");
+    let g = store(Some(&dir.graph()));
+    // ルーパーが無いパッチではモードに入れない
+    assert!(op(&g, json!({"op": "looper_mode", "on": true})).is_err());
+    assert_eq!(g.live_view()["looper_mode"], json!(false));
+
+    // ルーパーは 1 パッチに 1 台まで。バイパスは断る
+    let lp = g.add_node("looper", 100.0, 100.0).unwrap();
+    assert!(g.add_node("looper", 200.0, 100.0).is_err());
+    assert!(g.set_bypass(&lp, true).is_err());
+
+    // モードに入ってルーパー中の割り当てを使う
+    op(&g, json!({"op": "looper_mode", "on": true})).unwrap();
+    assert_eq!(g.live_view()["looper_mode"], json!(true));
+    assert_eq!(g.resolve("w1", Press::Short), FootAction::LooperRec);
+    assert_eq!(g.resolve("w1", Press::Double), FootAction::LooperOverdub);
+    assert_eq!(g.resolve("w3", Press::Long), FootAction::LooperExit);
+
+    // 共通の割り当てを変更し、パッチごとの上書きも確認する
+    op(
+        &g,
+        json!({
+            "op": "switch_assign",
+            "id": "w2",
+            "press": "double",
+            "action": {"do": "looper_clear_all"},
+            "looper": true,
+        }),
+    )
+    .unwrap();
+    assert_eq!(g.resolve("w2", Press::Double), FootAction::LooperClearAll);
+
+    // 初期値に戻すと w2 の 2 回踏みはなしに戻る
+    op(&g, json!({"op": "looper_reset"})).unwrap();
+    assert_eq!(g.resolve("w2", Press::Double), FootAction::None);
+
+    // 通常時の 2 回踏みとルーパー操作の保存・再読み込み
+    op(
+        &g,
+        json!({
+            "op": "switch_assign",
+            "id": "w4",
+            "press": "double",
+            "action": {"do": "looper_rec"},
+        }),
+    )
+    .unwrap();
+    op(&g, json!({"op": "patch_save", "patch": "p1"})).unwrap();
+
+    // ルーパーの無いパッチへ移るとモードを抜ける
+    op(&g, json!({"op": "patch_add", "name": "別"})).unwrap();
+    let p2 = ids(&g, "patches")[1].clone();
+    op(&g, json!({"op": "goto_patch", "patch": p2})).unwrap();
+    assert_eq!(g.live_view()["looper_mode"], json!(false));
+
+    // 再読み込みしても通常時の 2 回踏み・ルーパー操作が残る
+    drop(g);
+    let g = store(Some(&dir.graph()));
+    assert_eq!(g.resolve("w4", Press::Double), FootAction::LooperRec);
+}
+
+#[test]
+fn removing_looper_node_exits_looper_mode() {
+    let g = store(None);
+    let lp = g.add_node("looper", 100.0, 100.0).unwrap();
+    op(&g, json!({"op": "looper_mode", "on": true})).unwrap();
+    assert_eq!(g.live_view()["looper_mode"], json!(true));
+    g.remove_node(&lp).unwrap();
+    assert_eq!(g.live_view()["looper_mode"], json!(false));
+}
+
+#[test]
+fn looper_records_and_exposes_meter_through_rig() {
+    let g = store(None);
+    let lp = g.add_node("looper", 0.0, 0.0).unwrap();
+    g.connect("n1", &lp).unwrap();
+    g.connect(&lp, "n2").unwrap();
+    g.set_bypass("n1", false).unwrap();
+    let mut rig = g.build_rig(None);
+
+    // 録音開始 → 0.2s 録音 → 停止して再生
+    g.run_action(&FootAction::LooperRec, None, Instant::now())
+        .unwrap();
+    let _ = run(&g, &mut rig, "n2", 0.2);
+    g.run_action(&FootAction::LooperRec, None, Instant::now())
+        .unwrap();
+    let _ = run(&g, &mut rig, "n2", 0.1);
+    let meters = g.take_meters();
+    let lm = &meters[&lp]["looper"];
+    assert_eq!(lm["phase"], json!("playing"));
+    assert_eq!(lm["tracks"].as_array().unwrap().len(), 1);
+    assert!(lm["loop_len"].as_f64().unwrap() > 0.19);
 }

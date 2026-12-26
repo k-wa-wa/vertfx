@@ -1837,6 +1837,30 @@
         196
       ],
       "subtitle": "4 ループ · SEND と RETURN の間にペダルを挟み、踏んだループだけ通す"
+    },
+    {
+      "genre": "routing",
+      "id": "looper",
+      "name": "ルーパー",
+      "params": [
+        {
+          "advanced": false,
+          "default": 0.0,
+          "display": "db",
+          "id": "level",
+          "label": "レベル",
+          "max": 6.0,
+          "min": -40.0,
+          "scale": "linear",
+          "unit": "dB"
+        }
+      ],
+      "presets": [],
+      "preview_size": [
+        340,
+        152
+      ],
+      "subtitle": "トラック数無制限 · 共通長（最長 5 分）· 重ね録りと取り消し"
     }
   ]
 }

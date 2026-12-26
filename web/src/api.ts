@@ -119,9 +119,28 @@ export type SwitchAction =
   /** param はスイッチャーのループ（loop1..loop4）。無ければ機材そのものの ON / OFF */
   | { do: "node"; node: string; param?: string }
   | { do: "boost" }
-  | { do: "tap" };
+  | { do: "tap" }
+  | { do: "looper" }
+  | { do: "looper_rec" }
+  | { do: "looper_overdub" }
+  | { do: "looper_track_rec"; track: number }
+  | { do: "looper_play_stop" }
+  | { do: "looper_mute" }
+  | { do: "looper_track_mute"; track: number }
+  | { do: "looper_next_track" }
+  | { do: "looper_prev_track" }
+  | { do: "looper_undo" }
+  | { do: "looper_clear_track" }
+  | { do: "looper_clear_all" }
+  | { do: "looper_exit" };
 
-export type Press = "short" | "long";
+export type Press = "short" | "double" | "long";
+
+export type LooperAssign = Partial<Record<Press, SwitchAction>>;
+
+export interface SwitchAssignOverride extends Partial<Record<Press, SwitchAction>> {
+  looper?: LooperAssign;
+}
 
 export interface PatchInfo {
   id: string;
@@ -130,7 +149,7 @@ export interface PatchInfo {
   /** ON / OFF を割り当てられる機材 */
   nodes: { id: string; kind: string }[];
   /** 全パッチ共通の割り当ての上書き（スイッチの id → 押し方ごとの機能） */
-  assigns: Record<string, Partial<Record<Press, SwitchAction>>>;
+  assigns: Record<string, SwitchAssignOverride>;
 }
 
 /** ライブ 1 本ぶんの、パッチの演奏順。同じパッチを複数のセットリストで使える */
@@ -147,7 +166,10 @@ export interface FootSwitch {
   id: string;
   trigger: Trigger;
   short: SwitchAction;
+  double: SwitchAction;
   long: SwitchAction;
+  /** ルーパー中の 3 つの踏み方 */
+  looper: Record<Press, SwitchAction>;
   /** 離した信号を送ってくるか。送らなければ長押しは効かない */
   releases: boolean;
 }
@@ -174,6 +196,8 @@ export interface Live {
   /** 今のパッチに保存していない変更（下書き）がある。別のパッチへ移ると捨てる */
   draft: boolean;
   boost: boolean;
+  /** ルーパーモードに入っているか */
+  looper_mode: boolean;
   /** 足すスイッチが踏まれるのを待っている */
   learning: boolean;
   midi: { unavailable_reason: string | null; devices: MidiDevice[] };
@@ -205,7 +229,10 @@ export type LiveOp =
   | { op: "setlist_move"; id: string; from: number; to: number }
   | { op: "setlist_drop"; id: string; at: number }
   /** patch があればそのパッチだけの割り当て。その action を省くと「全パッチ共通」に戻す */
-  | { op: "switch_assign"; id: string; press: Press; action?: SwitchAction; patch?: string }
+  | { op: "switch_assign"; id: string; press: Press; action?: SwitchAction; patch?: string; looper?: boolean }
+  | { op: "looper_reset"; patch?: string }
+  | { op: "looper_mode"; on: boolean }
+  | { op: "looper_action"; action: SwitchAction }
   | { op: "switch_remove"; id: string }
   | { op: "learn"; on: boolean }
   | { op: "sample_add" }
@@ -233,10 +260,36 @@ export interface ServerState {
   };
 }
 
+export type LooperPhase = "empty" | "playing" | "stopped" | "rec_first" | "rec_track" | "overdub";
+
+export type LooperTrackState = "playing" | "stopped" | "muted" | "recording" | "overdubbing";
+
+export interface LooperTrack {
+  id: number;
+  number: number;
+  muted: boolean;
+  selected: boolean;
+  state: LooperTrackState;
+}
+
+export interface LooperMeter {
+  phase: LooperPhase;
+  loop_len: number;
+  position: number;
+  selected: number | null;
+  can_undo: boolean;
+  can_redo: boolean;
+  memory_full: boolean;
+  used_bytes: number;
+  max_bytes: number;
+  tracks: LooperTrack[];
+}
+
 export interface NodeMeter {
-  peak_db: number;
+  peak_db?: number;
   limiter_db?: number;
   position?: number;
+  looper?: LooperMeter;
 }
 
 export type AudioRtState = "pending" | "active" | "failed" | "unsupported";

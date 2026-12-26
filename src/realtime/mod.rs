@@ -1,8 +1,14 @@
 //! 音声スレッドで回す部分（ヒープ確保・ロック・I/O 禁止）。
 
+pub mod looper;
 pub mod rig;
 pub mod sched;
 
+pub use looper::{
+    CHUNK_SAMPLES, DEFAULT_MAX_CHUNKS, DEFAULT_RESERVE_CHUNKS, LooperCmd, LooperConfig,
+    LooperEngine, LooperHandle, LooperPhase, LooperShared, LooperSnapshot, MAX_LOOP_CHUNKS,
+    MAX_LOOP_SEC, TrackSnapshot, TrackState, new_looper,
+};
 pub use rig::*;
 pub use sched::{
     AUDIO_INPUT_RT_PRIORITY, AUDIO_RT_PRIORITY, AudioRtConfig, AudioRtSnapshot, AudioRtStatus,

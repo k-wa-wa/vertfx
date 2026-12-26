@@ -15,16 +15,17 @@ use serde_json::{Value, json};
 use vertfx_dsp::core::BASE_RATE;
 
 use super::compile::{compile, edges, reaches};
-use super::library::{Action, Library, Nav, Patch, has_scene_power, scene_node};
+use super::library::{FootAction, Library, Nav, Patch, has_scene_power, scene_node};
 use super::model::{
-    BROWSER, Cable, CableSpec, GraphFile, GraphView, INPUT, NodeDesc, NodeLink, OUTPUT, SWITCHER,
-    Tap, WAV,
+    BROWSER, Cable, CableSpec, GraphFile, GraphView, INPUT, LOOPER, NodeDesc, NodeLink, OUTPUT,
+    SWITCHER, Tap, WAV,
 };
 use super::normalize::{devices_in_use, fill_node, initial, normalize_library};
 use super::ports::{in_port, out_port, parse_channel, port_value};
 use crate::assets::wav::Sample;
 use crate::nodes::{Missing, NodeDsp, Resources};
 use crate::realtime::MAX_BUFFER_SIZE;
+use crate::realtime::looper::{LooperConfig, LooperHandle, new_looper};
 use crate::realtime::rig::{
     BROWSER_RING, Capture, Cmd, Link, MAX_NODES, NodeShared, PORT_DEFAULT, Rig, SLOTS, Slot, Topo,
 };
@@ -52,6 +53,10 @@ pub(super) struct Inner {
     /// 今のパッチの、保存した姿。下書き（保存していない変更）があるときだけ持つ。
     /// `lib.patches` の今のパッチが下書きで、音と画面はそちらを使う
     pub(super) saved: Option<Patch>,
+    /// ルーパーモードに入っているか
+    pub(super) looper_mode: bool,
+    /// 今のパッチのルーパー（ノードの id と制御ハンドル）
+    pub(super) looper: Option<(String, LooperHandle)>,
 }
 
 impl Inner {
@@ -215,6 +220,8 @@ impl GraphStore {
             beats: Vec::new(),
             learn_until: None,
             saved,
+            looper_mode: false,
+            looper: None,
         };
         for n in inner.patch().nodes.clone() {
             let slot = inner
@@ -257,11 +264,15 @@ impl GraphStore {
         let mut g = self.inner.lock().unwrap();
         let mut slots: Vec<Option<Box<Slot>>> = (0..SLOTS).map(|_| None).collect();
         let mut taps = Vec::new();
+        let mut looper = None;
         for n in &g.patch().nodes {
             let l = &g.live[&n.id];
-            let (slot, tap) = self.make_slot(&n.kind, &n.id, l.shared.clone(), g.epoch);
+            let (slot, tap, lp) = self.make_slot(&n.kind, &n.id, l.shared.clone(), g.epoch);
             slots[l.slot as usize] = Some(slot);
             taps.extend(tap);
+            if let Some(h) = lp {
+                looper = Some((n.id.clone(), h));
+            }
         }
         let topo = g.topo();
         let (rig, link) = Rig::new(
@@ -273,20 +284,21 @@ impl GraphStore {
             self.max_block,
         );
         g.link = Some(link);
+        g.looper = looper;
         *self.taps.lock().unwrap() = taps;
         rig
     }
 
-    /// ノードの部品を作る（重いこともある）。出力ならブラウザへ配る受け口も返す
+    /// ノードの部品を作る（重いこともある）。出力ならブラウザへ配る受け口、ルーパーなら制御ハンドルも返す
     pub(super) fn make_slot(
         &self,
         kind: &str,
         id: &str,
         shared: Arc<NodeShared>,
         epoch: u64,
-    ) -> (Box<Slot>, Option<Tap>) {
+    ) -> (Box<Slot>, Option<Tap>, Option<LooperHandle>) {
         match kind {
-            INPUT => (Slot::input(shared, self.max_block), None),
+            INPUT => (Slot::input(shared, self.max_block), None, None),
             OUTPUT => {
                 let (prod, cons) = rtrb::RingBuffer::new(BROWSER_RING);
                 (
@@ -298,15 +310,24 @@ impl GraphStore {
                         epoch,
                         retired: None,
                     }),
+                    None,
                 )
             }
-            SWITCHER => (Slot::switcher(shared, self.max_block), None),
+            SWITCHER => (Slot::switcher(shared, self.max_block), None, None),
+            LOOPER => {
+                let (engine, handle) = new_looper(LooperConfig::default());
+                (
+                    Slot::looper(engine, shared, self.max_block),
+                    None,
+                    Some(handle),
+                )
+            }
             _ => {
                 let dsp: Box<dyn NodeDsp> = self
                     .res
                     .create(kind, self.max_block)
                     .unwrap_or_else(|| Box::new(Missing));
-                (Slot::effect(dsp, shared, self.max_block), None)
+                (Slot::effect(dsp, shared, self.max_block), None, None)
             }
         }
     }
@@ -379,6 +400,9 @@ impl GraphStore {
         if self.res.params_of(kind).is_none() {
             bail!("対応していない機材です: {kind}");
         }
+        if kind == LOOPER && self.inner.lock().unwrap().patch().has_looper() {
+            bail!("ルーパーは 1 つのパッチに 1 台まで置けます");
+        }
         let mut desc = NodeDesc {
             id: String::new(),
             kind: kind.to_string(),
@@ -393,8 +417,11 @@ impl GraphStore {
         fill_node(&mut desc, &self.res, &self.samples);
         let shared = Arc::new(make_shared(&self.res, &self.samples, &desc));
         let _ops = self.ops.lock().unwrap();
+        if kind == LOOPER && self.inner.lock().unwrap().patch().has_looper() {
+            bail!("ルーパーは 1 つのパッチに 1 台まで置けます");
+        }
         // 部品は重いことがあるので、ロックの外で作る
-        let (slot_box, tap) = self.make_slot(kind, "", shared.clone(), 0);
+        let (slot_box, tap, looper_handle) = self.make_slot(kind, "", shared.clone(), 0);
         let mut g = self.inner.lock().unwrap();
         if g.patch().nodes.len() >= MAX_NODES {
             bail!("機材は {MAX_NODES} 個までしか置けません");
@@ -449,6 +476,9 @@ impl GraphStore {
         // どのシーンにも、同じ初期値で入れる
         p.spread_node(&id);
         g.live.insert(id.clone(), Live { slot, shared });
+        if let Some(h) = looper_handle {
+            g.looper = Some((id.clone(), h));
+        }
         let running = g.link.is_some();
         let mut r = send(&mut g, Cmd::Install(slot, slot_box));
         if r.is_ok() && running && (kind == INPUT || kind == OUTPUT || added_cables) {
@@ -482,7 +512,11 @@ impl GraphStore {
         for s in &mut p.scenes {
             s.nodes.remove(id);
         }
-        p.drop_assigns(|a| matches!(a, Action::Node { node, .. } if node == id));
+        p.drop_assigns(|a| matches!(a, FootAction::Node { node, .. } if node == id));
+        if g.looper.as_ref().is_some_and(|(lid, _)| lid == id) {
+            g.looper = None;
+            g.looper_mode = false;
+        }
         let live = g.live.remove(id).expect("ノードがある");
         let topo = g.topo();
         let r = send(&mut g, Cmd::Topo(Box::new(topo)))
@@ -619,6 +653,9 @@ impl GraphStore {
         let n = node_mut(&mut g, id)?;
         if n.kind == SWITCHER {
             bail!("スイッチャーは OFF にできません（ループごとに切り替えてください）");
+        }
+        if n.kind == LOOPER {
+            bail!("ルーパーは OFF にできません（音量つまみで調整してください）");
         }
         if n.kind == OUTPUT && n.port == BROWSER {
             bail!("ブラウザ出力は OFF にできません（聴くかどうかは端末ごとに切り替えてください）");
@@ -759,9 +796,9 @@ impl GraphStore {
             .collect()
     }
 
-    /// 入出力の計測値（ピーク・リミッター・WAV の再生位置）を読んで戻す
+    /// 入出力の計測値（ピーク・リミッター・WAV の再生位置）とルーパーの状態を読んで戻す
     pub fn take_meters(&self) -> BTreeMap<String, Value> {
-        let g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock().unwrap();
         let rate = BASE_RATE as f64;
         let db = |v: f32| if v > 1e-6 { 20.0 * v.log10() } else { -120.0 };
         let mut out = BTreeMap::new();
@@ -783,7 +820,17 @@ impl GraphStore {
             };
             out.insert(n.id.clone(), v);
         }
+        if let Some((id, handle)) = g.looper.as_mut() {
+            let snap = handle.snapshot();
+            out.insert(id.clone(), json!({ "looper": snap }));
+        }
         out
+    }
+
+    /// ルーパーのチャンク補充・回収を進め、メモリ枠を使い切った瞬間なら true を返す
+    pub fn maintain_looper(&self) -> bool {
+        let mut g = self.inner.lock().unwrap();
+        g.looper.as_mut().is_some_and(|(_, h)| h.maintain())
     }
 
     /// つまみの変更がたまっていればファイルに書く

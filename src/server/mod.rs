@@ -807,7 +807,14 @@ async fn status_loop(app: Arc<App>) {
             log_audio_rt_change(&sh.audio_input_rt.snapshot(audio_cpus));
         }
         if app.events_tx.receiver_count() == 0 {
+            let _ = sh.graph.maintain_looper();
             continue;
+        }
+        if sh.graph.maintain_looper() {
+            let _ = app.events_tx.send(
+                json!({"t": "error", "message": "ルーパーのメモリ枠を使い切りました。鳴っているループはそのまま再生されます"})
+                    .to_string(),
+            );
         }
         let m = &sh.meters;
         // 前回の配信からの増分（エンジンが作り直されて累計が減ったときは今の値）

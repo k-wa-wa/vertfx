@@ -9,7 +9,7 @@ use serde_json::json;
 use super::protocol::live_json;
 use super::{App, publish};
 use crate::control::foot::{Msg, Out, Switchboard};
-use crate::control::library::{Action, Press};
+use crate::control::library::{FootAction, Press};
 use crate::control::live::{Learned, Undo};
 use crate::midi::Input;
 
@@ -69,6 +69,12 @@ fn message(app: &App, board: &mut Switchboard<Undo>, source: u64, msg: Msg, at: 
                 let undo = act(app, &action, None, at);
                 board.set_undo(source, msg.trigger, undo);
             }
+            Out::Double { switch, undo } => {
+                let action = graph.resolve(&switch, Press::Double);
+                if action != FootAction::None {
+                    act(app, &action, undo, at);
+                }
+            }
             Out::Releases { switch, on } => {
                 graph.set_releases(&switch, on);
                 send_live(app);
@@ -85,14 +91,14 @@ fn long_presses(app: &App, board: &mut Switchboard<Undo>, now: Instant) {
         };
         let action = app.shared.graph.resolve(&switch, Press::Long);
         // 長押しに何も無ければ、短押しのままにする
-        if action != Action::None {
+        if action != FootAction::None {
             act(app, &action, undo, now);
         }
     }
 }
 
-fn act(app: &App, action: &Action, undo: Option<Undo>, at: Instant) -> Option<Undo> {
-    if *action == Action::None && undo.is_none() {
+fn act(app: &App, action: &FootAction, undo: Option<Undo>, at: Instant) -> Option<Undo> {
+    if *action == FootAction::None && undo.is_none() {
         return None;
     }
     let r = app.shared.graph.run_action(action, undo, at);
@@ -274,5 +280,41 @@ mod tests {
         assert_eq!(app.shared.graph.live_view()["switches"], before);
         // 短押しも長押しも効かせない
         assert_eq!(place(&app), (json!(0), json!("s21")));
+    }
+
+    #[test]
+    fn double_tap_reverts_the_short_press_and_applies_the_double_action() {
+        let app = app();
+        // ボタン 2 の 2 回踏みに「ブースト」を割り当てる（短押しは「次のシーン」）
+        op(
+            &app,
+            json!({"op": "switch_assign", "id": "w2", "press": "double", "action": {"do": "boost"}}),
+        );
+        let t0 = Instant::now().checked_sub(Duration::from_secs(5)).unwrap();
+        play(&app, |tx| {
+            tx.send(cc(21, 127, t0)).unwrap();
+            tx.send(cc(21, 0, t0 + Duration::from_millis(80))).unwrap();
+            tx.send(cc(21, 127, t0 + Duration::from_millis(200)))
+                .unwrap();
+            tx.send(cc(21, 0, t0 + Duration::from_millis(280))).unwrap();
+        });
+        // 短押しのシーン移動が取り消され、ブーストが有効になる
+        assert_eq!(place(&app), (json!(0), json!("s21")));
+        assert_eq!(app.shared.graph.live_view()["boost"], json!(true));
+    }
+
+    #[test]
+    fn double_tap_without_assignment_acts_as_two_short_presses() {
+        let app = app();
+        let t0 = Instant::now().checked_sub(Duration::from_secs(5)).unwrap();
+        play(&app, |tx| {
+            tx.send(cc(21, 127, t0)).unwrap();
+            tx.send(cc(21, 0, t0 + Duration::from_millis(80))).unwrap();
+            tx.send(cc(21, 127, t0 + Duration::from_millis(200)))
+                .unwrap();
+            tx.send(cc(21, 0, t0 + Duration::from_millis(280))).unwrap();
+        });
+        // s21 -> s22 -> s23 と 2 回進む
+        assert_eq!(place(&app), (json!(0), json!("s23")));
     }
 }

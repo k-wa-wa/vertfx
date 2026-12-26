@@ -16,10 +16,12 @@ use vertfx_dsp::circuits::dm2::delay_and_clock;
 use super::demo;
 use super::foot::Registered;
 use super::library::{
-    Action, COLORS, Nav, Patch, Position, Press, Scene, Setlist, Switch, Trigger, has_scene_power,
+    Action, COLORS, FootAction, Nav, Patch, Position, Press, Scene, Setlist, Switch, Trigger,
+    default_looper_action, has_scene_power,
 };
-use super::model::{BROWSER, INPUT, NodeDesc, OUTPUT, SWITCHER, WAV};
+use super::model::{BROWSER, INPUT, LOOPER, NodeDesc, OUTPUT, SWITCHER, WAV};
 use super::store::{GraphStore, Inner, Live, make_shared, send};
+use crate::realtime::looper::LooperCmd;
 use crate::realtime::rig::{Cmd, Slot};
 
 /// 音量ブーストの量
@@ -120,14 +122,30 @@ pub enum LiveOp {
         id: String,
         at: usize,
     },
-    /// patch があればそのパッチだけの割り当て。その action を省くと「全パッチ共通」に戻す
+    /// patch があればそのパッチだけの割り当て。その action を省くと「全パッチ共通」に戻す。
+    /// looper が true なら「ルーパー中」の割り当てを編集する
     SwitchAssign {
         id: String,
         press: Press,
         #[serde(default)]
-        action: Option<Action>,
+        action: Option<FootAction>,
         #[serde(default)]
         patch: Option<String>,
+        #[serde(default)]
+        looper: bool,
+    },
+    /// 「ルーパー中」の割り当てを初期値に戻す（patch があればそのパッチの上書きを消す）
+    LooperReset {
+        #[serde(default)]
+        patch: Option<String>,
+    },
+    /// ルーパーモードに入る・抜ける
+    LooperMode {
+        on: bool,
+    },
+    /// 画面からルーパー操作を直接実行する
+    LooperAction {
+        action: FootAction,
     },
     SwitchRemove {
         id: String,
@@ -164,6 +182,9 @@ pub enum Undo {
         params: Vec<(String, &'static str, f64)>,
         fresh: bool,
     },
+    LooperMode(bool),
+    /// 短押しの「新しいトラックに録音」を取り消すための印
+    LooperRecStarted,
 }
 
 /// 別のパッチへ移るときに捨てた下書き（作業中の姿と保存した姿）
@@ -259,6 +280,18 @@ impl GraphStore {
             }
             LiveOp::Learn { on } => {
                 self.inner().learn_until = on.then(|| Instant::now() + LEARN_WAIT);
+                return Ok(());
+            }
+            LiveOp::LooperMode { on } => {
+                let mut g = self.inner();
+                if on && !g.patch().has_looper() {
+                    bail!("このパッチにはルーパーがありません");
+                }
+                g.looper_mode = on;
+                return Ok(());
+            }
+            LiveOp::LooperAction { action } => {
+                let _ = self.run_action_inner(&action, None, Instant::now())?;
                 return Ok(());
             }
             op => {
@@ -391,15 +424,19 @@ impl GraphStore {
 
         let mut parts: Vec<(String, Live, Box<Slot>)> = Vec::new();
         let mut taps = Vec::new();
+        let mut new_looper = None;
         for (n, wav_pos) in nodes {
             let shared = Arc::new(make_shared(&self.res, &self.samples, &n));
             if let Some(pos) = wav_pos {
                 shared.wav.seek.store(pos as i64, Ordering::Relaxed);
                 shared.wav.position.store(pos, Ordering::Relaxed);
             }
-            let (slot, tap) = self.make_slot(&n.kind, &n.id, shared.clone(), epoch);
-            parts.push((n.id, Live { slot: 0, shared }, slot));
+            let (slot, tap, lp) = self.make_slot(&n.kind, &n.id, shared.clone(), epoch);
+            parts.push((n.id.clone(), Live { slot: 0, shared }, slot));
             taps.extend(tap);
+            if let Some(h) = lp {
+                new_looper = Some((n.id, h));
+            }
         }
 
         let mut g = self.inner();
@@ -418,6 +455,10 @@ impl GraphStore {
         g.nav = nav;
         g.epoch = epoch;
         g.beats.clear();
+        g.looper = new_looper;
+        if !g.patch().has_looper() {
+            g.looper_mode = false;
+        }
         let topo = Cmd::Topo(Box::new(g.topo()));
         g.free.extend(&old);
         {
@@ -631,7 +672,7 @@ impl GraphStore {
             let patch = p.id.clone();
             let p = g.lib.patch_mut(&patch).expect("ある");
             p.scenes.retain(|s| s.id != id);
-            p.drop_assigns(|a| matches!(a, Action::Scene { scene } if scene == id));
+            p.drop_assigns(|a| matches!(a, FootAction::Scene { scene } if scene == id));
 
             let mut pos = g.nav.pos.clone();
             if pos.scene == id {
@@ -646,11 +687,42 @@ impl GraphStore {
     /// 返すものは、今行ったことの取り消し方（何も変わらなければ None）
     pub fn run_action(
         &self,
-        action: &Action,
+        action: &FootAction,
         undo: Option<Undo>,
         at: Instant,
     ) -> Result<Option<Undo>> {
         let _ops = self.ops.lock().unwrap();
+        self.run_action_inner(action, undo, at)
+    }
+
+    fn run_action_inner(
+        &self,
+        action: &FootAction,
+        undo: Option<Undo>,
+        at: Instant,
+    ) -> Result<Option<Undo>> {
+        // 短押しの録音（LooperRec）を 2 回踏みの重ね録り（LooperOverdub）へ切り替えるときは、
+        // 録音済みの出だしを捨てずにそのままオーバーダブへ移す
+        if matches!(
+            (action, &undo),
+            (FootAction::LooperOverdub, Some(Undo::LooperRecStarted))
+        ) {
+            let mut g = self.inner();
+            let Some((_, handle)) = g.looper.as_mut() else {
+                bail!("このパッチにはルーパーがありません");
+            };
+            handle.send(LooperCmd::RetargetRecToOverdub);
+            return Ok(None);
+        }
+        // 短押しの録音を長押し/2回踏みの Undo で置き換えるときは、取り消すだけで二重に Undo しない
+        if matches!(
+            (action, &undo),
+            (FootAction::LooperUndo, Some(Undo::LooperRecStarted))
+        ) {
+            self.revert(Undo::LooperRecStarted);
+            return Ok(None);
+        }
+
         let mut nav = self.inner().nav.clone();
         let mut back = None;
         match undo {
@@ -668,11 +740,11 @@ impl GraphStore {
             let g = self.inner();
             let lib = &g.lib;
             match action {
-                Action::PrevScene => lib.step_scene(&mut nav, false),
-                Action::NextScene => lib.step_scene(&mut nav, true),
-                Action::PrevPatch => lib.step_patch(&mut nav, false),
-                Action::NextPatch => lib.step_patch(&mut nav, true),
-                Action::Scene { scene } => lib.goto_scene(&mut nav, scene),
+                FootAction::PrevScene => lib.step_scene(&mut nav, false),
+                FootAction::NextScene => lib.step_scene(&mut nav, true),
+                FootAction::PrevPatch => lib.step_patch(&mut nav, false),
+                FootAction::NextPatch => lib.step_patch(&mut nav, true),
+                FootAction::Scene { scene } => lib.goto_scene(&mut nav, scene),
                 _ => false,
             }
         };
@@ -696,18 +768,62 @@ impl GraphStore {
             done = Some(Undo::Nav(before, held));
         }
         match action {
-            Action::Node { node, param } => done = Some(self.toggle_node(node, param)?),
-            Action::Boost => {
+            FootAction::Node { node, param } => done = Some(self.toggle_node(node, param)?),
+            FootAction::Boost => {
                 let old = self.boost.load();
                 let on = 10f32.powf(BOOST_DB / 20.0);
                 self.boost.store(if old > 1.0 { 1.0 } else { on });
                 done = Some(Undo::Boost(old));
             }
-            Action::Tap => done = Some(self.tap(at)),
+            FootAction::Tap => done = Some(self.tap(at)),
+            FootAction::Looper => {
+                let mut g = self.inner();
+                if !g.patch().has_looper() {
+                    bail!("このパッチにはルーパーがありません");
+                }
+                let prev = g.looper_mode;
+                g.looper_mode = true;
+                done = Some(Undo::LooperMode(prev));
+            }
+            FootAction::LooperExit => {
+                let mut g = self.inner();
+                let prev = g.looper_mode;
+                g.looper_mode = false;
+                done = Some(Undo::LooperMode(prev));
+            }
+            FootAction::LooperRec => {
+                self.send_looper(LooperCmd::Rec)?;
+                done = Some(Undo::LooperRecStarted);
+            }
+            FootAction::LooperOverdub => self.send_looper(LooperCmd::Overdub)?,
+            FootAction::LooperTrackRec { track } => {
+                self.send_looper(LooperCmd::TrackRec(*track))?;
+            }
+            FootAction::LooperPlayStop => self.send_looper(LooperCmd::PlayStop)?,
+            FootAction::LooperMute => self.send_looper(LooperCmd::Mute)?,
+            FootAction::LooperTrackMute { track } => {
+                self.send_looper(LooperCmd::TrackMute(*track))?;
+            }
+            FootAction::LooperNextTrack => self.send_looper(LooperCmd::NextTrack)?,
+            FootAction::LooperPrevTrack => self.send_looper(LooperCmd::PrevTrack)?,
+            FootAction::LooperUndo => self.send_looper(LooperCmd::Undo)?,
+            FootAction::LooperClearTrack => self.send_looper(LooperCmd::ClearTrack)?,
+            FootAction::LooperClearAll => self.send_looper(LooperCmd::ClearAll)?,
             _ => {}
         }
         self.mark_dirty();
         Ok(done)
+    }
+
+    fn send_looper(&self, cmd: LooperCmd) -> Result<()> {
+        let mut g = self.inner();
+        let Some((_, handle)) = g.looper.as_mut() else {
+            bail!("このパッチにはルーパーがありません");
+        };
+        if !handle.send(cmd) {
+            bail!("ルーパーの処理が混み合っているため操作を反映できません");
+        }
+        Ok(())
     }
 
     fn revert(&self, undo: Undo) {
@@ -746,6 +862,16 @@ impl GraphStore {
                 }
                 fresh
             }
+            Undo::LooperMode(prev) => {
+                g.looper_mode = prev;
+                false
+            }
+            Undo::LooperRecStarted => {
+                if let Some((_, handle)) = g.looper.as_mut() {
+                    handle.send(LooperCmd::Undo);
+                }
+                false
+            }
         };
         // 短押しで始まった下書きは、元に戻したので消す
         if fresh {
@@ -769,7 +895,7 @@ impl GraphStore {
                 fresh,
             });
         }
-        if n.kind == SWITCHER || (n.kind == OUTPUT && n.port == BROWSER) {
+        if n.kind == SWITCHER || n.kind == LOOPER || (n.kind == OUTPUT && n.port == BROWSER) {
             bail!("この機材は ON / OFF を切り替えられません");
         }
         let bypass = n.bypass;
@@ -837,21 +963,29 @@ impl GraphStore {
         g.record(id);
     }
 
-    pub fn resolve(&self, switch: &str, press: Press) -> Action {
+    pub fn resolve(&self, switch: &str, press: Press) -> FootAction {
         let g = self.inner();
-        g.lib.resolve(&g.nav.pos.patch, switch, press)
+        g.lib
+            .resolve(&g.nav.pos.patch, switch, press, g.looper_mode)
     }
 
     pub fn registered(&self, trigger: Trigger) -> Option<Registered> {
         let g = self.inner();
-        g.lib
+        let (index, w) = g
+            .lib
             .switches
             .iter()
-            .find(|w| w.trigger == trigger)
-            .map(|w| Registered {
-                id: w.id.clone(),
-                releases: w.releases,
-            })
+            .enumerate()
+            .find(|(_, w)| w.trigger == trigger)?;
+        let double = g
+            .lib
+            .resolve(&g.nav.pos.patch, &w.id, Press::Double, g.looper_mode);
+        let _ = index;
+        Some(Registered {
+            id: w.id.clone(),
+            releases: w.releases,
+            has_double: double != FootAction::None,
+        })
     }
 
     pub fn set_releases(&self, switch: &str, on: bool) {
@@ -880,6 +1014,10 @@ impl GraphStore {
                 long: Action::None,
                 // 離した信号が来たら true にする（PC には離した信号が無い）
                 releases: false,
+                double: None,
+                short_ext: None,
+                long_ext: None,
+                looper: None,
             });
         }
         self.save();
@@ -911,19 +1049,32 @@ impl GraphStore {
                     .filter(|n| has_scene_power(&n.kind) || n.kind == SWITCHER)
                     .map(|n| json!({"id": n.id, "kind": n.kind}))
                     .collect();
+                let assigns: serde_json::Map<String, Value> = p
+                    .assigns
+                    .iter()
+                    .map(|(k, a)| (k.clone(), a.to_view()))
+                    .collect();
                 json!({
                     "id": p.id, "name": p.name, "scenes": scenes,
-                    "nodes": nodes, "assigns": p.assigns,
+                    "nodes": nodes, "assigns": assigns,
                 })
             })
+            .collect();
+        let switches: Vec<Value> = g
+            .lib
+            .switches
+            .iter()
+            .enumerate()
+            .map(|(i, w)| w.to_view(i))
             .collect();
         json!({
             "patches": patches,
             "setlists": g.lib.setlists,
-            "switches": g.lib.switches,
+            "switches": switches,
             "position": g.nav.pos,
             "draft": g.saved.is_some(),
             "boost": self.boost.load() > 1.0,
+            "looper_mode": g.looper_mode,
             "learning": g.learn_until.is_some(),
             "samples": g.lib.has_samples(),
         })
@@ -950,7 +1101,9 @@ fn edits_current(g: &Inner, op: &LiveOp) -> bool {
     match op {
         LiveOp::SceneAdd { patch } => *patch == here.id,
         LiveOp::SceneUpdate { id, .. } | LiveOp::SceneMove { id, .. } => here.scene(id).is_some(),
-        LiveOp::SwitchAssign { patch: Some(p), .. } => *p == here.id,
+        LiveOp::SwitchAssign { patch: Some(p), .. } | LiveOp::LooperReset { patch: Some(p) } => {
+            *p == here.id
+        }
         _ => false,
     }
 }
@@ -1076,6 +1229,7 @@ fn edit(g: &mut Inner, op: LiveOp) -> Result<()> {
             press,
             action,
             patch,
+            looper,
         } => {
             let w = find(&mut g.lib.switches, |w| w.id == id, "スイッチ")?;
             match patch {
@@ -1084,26 +1238,49 @@ fn edit(g: &mut Inner, op: LiveOp) -> Result<()> {
                     if action.is_patch_only() {
                         bail!("シーンと機材は、パッチごとの割り当てでだけ選べます");
                     }
-                    match press {
-                        Press::Short => w.short = action,
-                        Press::Long => w.long = action,
+                    if looper {
+                        w.set_looper(press, action);
+                    } else {
+                        w.set_normal(press, action);
                     }
                 }
                 Some(patch) => {
                     let p = find(&mut g.lib.patches, |p| p.id == patch, "パッチ")?;
                     let known = match &action {
-                        Some(Action::Scene { scene }) => p.scene(scene).is_some(),
-                        Some(Action::Node { node, .. }) => p.nodes.iter().any(|n| n.id == *node),
+                        Some(FootAction::Scene { scene }) => p.scene(scene).is_some(),
+                        Some(FootAction::Node { node, .. }) => {
+                            p.nodes.iter().any(|n| n.id == *node)
+                        }
                         _ => true,
                     };
                     if !known {
                         bail!("このパッチに無いものは割り当てられません");
                     }
-                    *p.assigns.entry(id).or_default().slot(press) = action;
+                    let entry = p.assigns.entry(id).or_default();
+                    if looper {
+                        entry.set_looper(press, action);
+                    } else {
+                        entry.set_normal(press, action);
+                    }
                     p.drop_assigns(|_| false);
                 }
             }
         }
+        LiveOp::LooperReset { patch } => match patch {
+            None => {
+                for (i, w) in g.lib.switches.iter_mut().enumerate() {
+                    w.looper = None;
+                    let _ = (i, default_looper_action(i, Press::Short));
+                }
+            }
+            Some(patch) => {
+                let p = find(&mut g.lib.patches, |p| p.id == patch, "パッチ")?;
+                for a in p.assigns.values_mut() {
+                    a.looper = None;
+                }
+                p.drop_assigns(|_| false);
+            }
+        },
         LiveOp::SwitchRemove { id } => {
             find(&mut g.lib.switches, |w| w.id == id, "スイッチ")?;
             g.lib.switches.retain(|w| w.id != id);
@@ -1172,16 +1349,37 @@ fn renumber(p: &mut Patch, mut new_id: impl FnMut(&str) -> String) {
             .collect::<BTreeMap<_, _>>();
     }
     for a in p.assigns.values_mut() {
-        for slot in [&mut a.short, &mut a.long] {
+        let remap_legacy = |slot: &mut Option<Action>| {
             let (old, map) = match slot {
                 Some(Action::Scene { scene }) => (scene, &scenes),
                 Some(Action::Node { node, .. }) => (node, &nodes),
-                _ => continue,
+                _ => return,
             };
             match map.get(old.as_str()) {
                 Some(id) => old.clone_from(id),
                 None => *slot = None,
             }
+        };
+        let remap_foot = |slot: &mut Option<FootAction>| {
+            let (old, map) = match slot {
+                Some(FootAction::Scene { scene }) => (scene, &scenes),
+                Some(FootAction::Node { node, .. }) => (node, &nodes),
+                _ => return,
+            };
+            match map.get(old.as_str()) {
+                Some(id) => old.clone_from(id),
+                None => *slot = None,
+            }
+        };
+        remap_legacy(&mut a.short);
+        remap_legacy(&mut a.long);
+        remap_foot(&mut a.double);
+        remap_foot(&mut a.short_ext);
+        remap_foot(&mut a.long_ext);
+        if let Some(l) = &mut a.looper {
+            remap_foot(&mut l.short);
+            remap_foot(&mut l.double);
+            remap_foot(&mut l.long);
         }
     }
     p.drop_assigns(|_| false);
@@ -1260,6 +1458,7 @@ mod tests {
                             node: "n2".into(),
                             param: String::new(),
                         }),
+                        ..Assign::default()
                     },
                 ),
                 (
@@ -1270,6 +1469,7 @@ mod tests {
                             param: String::new(),
                         }),
                         long: None,
+                        ..Assign::default()
                     },
                 ),
             ]),
@@ -1292,6 +1492,7 @@ mod tests {
                 node: "n13".into(),
                 param: String::new(),
             }),
+            ..Assign::default()
         };
         assert_eq!(p.assigns, BTreeMap::from([("w1".to_string(), w1)]));
     }

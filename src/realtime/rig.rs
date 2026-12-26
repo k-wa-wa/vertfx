@@ -16,6 +16,7 @@ use std::time::Instant;
 
 use vertfx_dsp::core::BASE_RATE;
 
+use super::looper::LooperEngine;
 use crate::assets::wav::Sample;
 use crate::nodes::NodeDsp;
 use crate::sync::AtomicF32;
@@ -154,6 +155,7 @@ enum Body {
     Input(InputRt),
     Output(OutputRt),
     Switcher(Box<SwitcherRt>),
+    Looper(Box<LooperEngine>),
 }
 
 /// 置かれたノード 1 つ
@@ -216,6 +218,11 @@ impl Slot {
             shared,
             max_block,
         )
+    }
+
+    /// ルーパー。音量は shared の 0 番（dB）から読む
+    pub fn looper(engine: LooperEngine, shared: Arc<NodeShared>, max_block: usize) -> Box<Self> {
+        Self::with(Body::Looper(Box::new(engine)), shared, max_block)
     }
 
     /// 出口 buf の音（0 は OUT。スイッチャーの 1..=LOOPS はループの SEND）
@@ -481,6 +488,11 @@ impl Rig {
                 );
                 continue;
             }
+            if let Body::Looper(lp) = &mut slot.body {
+                let level = db_to_lin(slot.shared.get(0));
+                lp.process(&self.sum[..n], &mut slot.out[..n], level);
+                continue;
+            }
             if matches!(slot.body, Body::Effect(_)) {
                 slot.apply_params();
                 let target = if slot.shared.bypass.load(Ordering::Relaxed) {
@@ -584,7 +596,7 @@ impl Rig {
                         }
                     }
                 }
-                Body::Effect(_) | Body::Switcher(_) => unreachable!(),
+                Body::Effect(_) | Body::Switcher(_) | Body::Looper(_) => unreachable!(),
             }
         }
         for s in self.slots.iter().flatten() {

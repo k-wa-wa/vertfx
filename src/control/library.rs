@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::model::{Cable, GraphFile, INPUT, NodeDesc, OUTPUT, SWITCHER};
+use super::model::{Cable, GraphFile, INPUT, LOOPER, NodeDesc, OUTPUT, SWITCHER};
 
 /// 保存形式の版。読めない版のファイルはエラーにする
 pub const LIBRARY_VERSION: u32 = 3;
@@ -117,28 +117,279 @@ impl Action {
     }
 }
 
+/// 実行時および UI 通信で扱う全アクション（ルーパー操作とモード遷移を含む）。
+/// 保存時は前の版が知らない `do` を `switches[].short/long` や `assigns[].short/long` に入れないよう分離する
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum FootAction {
+    #[default]
+    None,
+    PrevScene,
+    NextScene,
+    PrevPatch,
+    NextPatch,
+    Scene {
+        scene: String,
+    },
+    Node {
+        node: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        param: String,
+    },
+    Boost,
+    Tap,
+    /// ルーパーモードに入る
+    Looper,
+    /// 新しいトラックに録音
+    LooperRec,
+    /// 選択中のトラックに重ね録り
+    LooperOverdub,
+    /// 番号のトラックに録音（空なら録音、あれば重ね録り）
+    LooperTrackRec {
+        track: usize,
+    },
+    /// 停止・頭から再生
+    LooperPlayStop,
+    /// 選択中をミュート（もう一度で戻す）
+    LooperMute,
+    /// 番号のトラックをミュート（もう一度で戻す）
+    LooperTrackMute {
+        track: usize,
+    },
+    /// 次のトラック
+    LooperNextTrack,
+    /// 前のトラック
+    LooperPrevTrack,
+    /// 取り消し / やり直し
+    LooperUndo,
+    /// 選択中を消す
+    LooperClearTrack,
+    /// 全部消す
+    LooperClearAll,
+    /// ルーパーを抜ける
+    LooperExit,
+}
+
+impl FootAction {
+    /// パッチの中のものを指すので、パッチごとの割り当てでだけ選べる
+    pub fn is_patch_only(&self) -> bool {
+        matches!(self, Self::Scene { .. } | Self::Node { .. })
+    }
+
+    /// 前の版の `Action` で表せるなら返す（ルーパー系は None）
+    pub fn to_legacy(&self) -> Option<Action> {
+        Some(match self {
+            Self::None => Action::None,
+            Self::PrevScene => Action::PrevScene,
+            Self::NextScene => Action::NextScene,
+            Self::PrevPatch => Action::PrevPatch,
+            Self::NextPatch => Action::NextPatch,
+            Self::Scene { scene } => Action::Scene {
+                scene: scene.clone(),
+            },
+            Self::Node { node, param } => Action::Node {
+                node: node.clone(),
+                param: param.clone(),
+            },
+            Self::Boost => Action::Boost,
+            Self::Tap => Action::Tap,
+            _ => return None,
+        })
+    }
+
+    /// ルーパー本体を必要とする操作か
+    pub fn needs_looper(&self) -> bool {
+        matches!(
+            self,
+            Self::Looper
+                | Self::LooperRec
+                | Self::LooperOverdub
+                | Self::LooperTrackRec { .. }
+                | Self::LooperPlayStop
+                | Self::LooperMute
+                | Self::LooperTrackMute { .. }
+                | Self::LooperNextTrack
+                | Self::LooperPrevTrack
+                | Self::LooperUndo
+                | Self::LooperClearTrack
+                | Self::LooperClearAll
+        )
+    }
+}
+
+impl From<Action> for FootAction {
+    fn from(a: Action) -> Self {
+        match a {
+            Action::None => Self::None,
+            Action::PrevScene => Self::PrevScene,
+            Action::NextScene => Self::NextScene,
+            Action::PrevPatch => Self::PrevPatch,
+            Action::NextPatch => Self::NextPatch,
+            Action::Scene { scene } => Self::Scene { scene },
+            Action::Node { node, param } => Self::Node { node, param },
+            Action::Boost => Self::Boost,
+            Action::Tap => Self::Tap,
+        }
+    }
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Press {
     Short,
+    Double,
     Long,
 }
 
-/// パッチごとの上書き。None は「全パッチ共通」のまま
+/// ルーパー中の 3 つの踏み方の割り当て。None は「初期値（Switch）または共通のまま（Assign）」
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LooperAssign {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short: Option<FootAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub double: Option<FootAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long: Option<FootAction>,
+}
+
+impl LooperAssign {
+    pub fn get(&self, press: Press) -> Option<&FootAction> {
+        match press {
+            Press::Short => self.short.as_ref(),
+            Press::Double => self.double.as_ref(),
+            Press::Long => self.long.as_ref(),
+        }
+    }
+
+    pub fn slot(&mut self, press: Press) -> &mut Option<FootAction> {
+        match press {
+            Press::Short => &mut self.short,
+            Press::Double => &mut self.double,
+            Press::Long => &mut self.long,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.short.is_none() && self.double.is_none() && self.long.is_none()
+    }
+}
+
+/// パッチごとの上書き。None は「全パッチ共通」のまま。
+/// 前の版が読めるよう `short`/`long` は旧 `Action` のみにし、新しい操作と 2 回踏み・ルーパー中は別欄に置く
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Assign {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub short: Option<Action>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub long: Option<Action>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub double: Option<FootAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short_ext: Option<FootAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long_ext: Option<FootAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub looper: Option<LooperAssign>,
 }
 
 impl Assign {
-    pub fn slot(&mut self, press: Press) -> &mut Option<Action> {
+    pub fn get_normal(&self, press: Press) -> Option<FootAction> {
         match press {
-            Press::Short => &mut self.short,
-            Press::Long => &mut self.long,
+            Press::Short => self
+                .short_ext
+                .clone()
+                .or_else(|| self.short.clone().map(Into::into)),
+            Press::Double => self.double.clone(),
+            Press::Long => self
+                .long_ext
+                .clone()
+                .or_else(|| self.long.clone().map(Into::into)),
         }
+    }
+
+    pub fn set_normal(&mut self, press: Press, action: Option<FootAction>) {
+        match press {
+            Press::Short => match action {
+                None => {
+                    self.short = None;
+                    self.short_ext = None;
+                }
+                Some(a) => match a.to_legacy() {
+                    Some(leg) => {
+                        self.short = Some(leg);
+                        self.short_ext = None;
+                    }
+                    None => {
+                        self.short = None;
+                        self.short_ext = Some(a);
+                    }
+                },
+            },
+            Press::Double => self.double = action,
+            Press::Long => match action {
+                None => {
+                    self.long = None;
+                    self.long_ext = None;
+                }
+                Some(a) => match a.to_legacy() {
+                    Some(leg) => {
+                        self.long = Some(leg);
+                        self.long_ext = None;
+                    }
+                    None => {
+                        self.long = None;
+                        self.long_ext = Some(a);
+                    }
+                },
+            },
+        }
+    }
+
+    pub fn get_looper(&self, press: Press) -> Option<&FootAction> {
+        self.looper.as_ref().and_then(|l| l.get(press))
+    }
+
+    pub fn set_looper(&mut self, press: Press, action: Option<FootAction>) {
+        if let Some(a) = action {
+            *self.looper.get_or_insert_default().slot(press) = Some(a);
+        } else if let Some(l) = &mut self.looper {
+            *l.slot(press) = None;
+            if l.is_empty() {
+                self.looper = None;
+            }
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.short.is_none()
+            && self.long.is_none()
+            && self.double.is_none()
+            && self.short_ext.is_none()
+            && self.long_ext.is_none()
+            && self.looper.as_ref().is_none_or(LooperAssign::is_empty)
+    }
+
+    /// 画面へ送る形（`short_ext`/`long_ext` を `short`/`long` に統合する）
+    pub fn to_view(&self) -> serde_json::Value {
+        let mut m = serde_json::Map::new();
+        for (k, p) in [
+            ("short", Press::Short),
+            ("double", Press::Double),
+            ("long", Press::Long),
+        ] {
+            if let Some(a) = self.get_normal(p) {
+                m.insert(k.into(), serde_json::to_value(a).expect("JSON にできる"));
+            }
+        }
+        if let Some(l) = &self.looper
+            && !l.is_empty()
+        {
+            m.insert(
+                "looper".into(),
+                serde_json::to_value(l).expect("JSON にできる"),
+            );
+        }
+        serde_json::Value::Object(m)
     }
 }
 
@@ -147,10 +398,113 @@ impl Assign {
 pub struct Switch {
     pub id: String,
     pub trigger: Trigger,
+    /// 前の版と互換の短押し。新しい操作が割り当てられているときは None
     pub short: Action,
+    /// 前の版と互換の長押し。新しい操作が割り当てられているときは None
     pub long: Action,
     /// 離した信号を送ってくるか。送らなければ長押しは効かない
     pub releases: bool,
+    /// 2 回踏みの割り当て（省略可。前の版は無視する）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub double: Option<FootAction>,
+    /// 通常時の短押しに新しい操作を入れたときの欄（省略可。前の版は無視する）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short_ext: Option<FootAction>,
+    /// 通常時の長押しに新しい操作を入れたときの欄（省略可。前の版は無視する）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long_ext: Option<FootAction>,
+    /// ルーパー中の 3 つの踏み方（省略可。None のスロットは `default_looper_action` を使う）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub looper: Option<LooperAssign>,
+}
+
+impl Switch {
+    pub fn get_normal(&self, press: Press) -> FootAction {
+        match press {
+            Press::Short => self
+                .short_ext
+                .clone()
+                .unwrap_or_else(|| self.short.clone().into()),
+            Press::Double => self.double.clone().unwrap_or(FootAction::None),
+            Press::Long => self
+                .long_ext
+                .clone()
+                .unwrap_or_else(|| self.long.clone().into()),
+        }
+    }
+
+    pub fn set_normal(&mut self, press: Press, action: FootAction) {
+        match press {
+            Press::Short => match action.to_legacy() {
+                Some(leg) => {
+                    self.short = leg;
+                    self.short_ext = None;
+                }
+                None => {
+                    self.short = Action::None;
+                    self.short_ext = Some(action);
+                }
+            },
+            Press::Double => {
+                self.double = (action != FootAction::None).then_some(action);
+            }
+            Press::Long => match action.to_legacy() {
+                Some(leg) => {
+                    self.long = leg;
+                    self.long_ext = None;
+                }
+                None => {
+                    self.long = Action::None;
+                    self.long_ext = Some(action);
+                }
+            },
+        }
+    }
+
+    pub fn get_looper(&self, index: usize, press: Press) -> FootAction {
+        self.looper
+            .as_ref()
+            .and_then(|l| l.get(press))
+            .cloned()
+            .unwrap_or_else(|| default_looper_action(index, press))
+    }
+
+    pub fn set_looper(&mut self, press: Press, action: FootAction) {
+        *self.looper.get_or_insert_default().slot(press) = Some(action);
+    }
+
+    /// 画面へ送る形
+    pub fn to_view(&self, index: usize) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.id,
+            "trigger": self.trigger,
+            "short": self.get_normal(Press::Short),
+            "double": self.get_normal(Press::Double),
+            "long": self.get_normal(Press::Long),
+            "releases": self.releases,
+            "looper": {
+                "short": self.get_looper(index, Press::Short),
+                "double": self.get_looper(index, Press::Double),
+                "long": self.get_looper(index, Press::Long),
+            },
+        })
+    }
+}
+
+/// ルーパー中の初期値（ボタン番号 0 始まり）
+pub fn default_looper_action(index: usize, press: Press) -> FootAction {
+    match (index, press) {
+        (0, Press::Short) => FootAction::LooperRec,
+        (0, Press::Double) => FootAction::LooperOverdub,
+        (0, Press::Long) => FootAction::LooperUndo,
+        (1, Press::Short) => FootAction::LooperMute,
+        (1, Press::Long) => FootAction::LooperClearTrack,
+        (2, Press::Short) => FootAction::LooperNextTrack,
+        (2, Press::Long) => FootAction::LooperExit,
+        (3, Press::Short) => FootAction::LooperPlayStop,
+        (3, Press::Long) => FootAction::LooperClearAll,
+        _ => FootAction::None,
+    }
 }
 
 /// ライブ中の位置
@@ -211,9 +565,10 @@ impl Nav {
     }
 }
 
-/// 機材が自分の ON / OFF をシーンに持つか。入出力の ON / OFF は「鳴らす・聴く」の操作なので、シーンで変えない
+/// 機材が自分の ON / OFF をシーンに持つか。入出力の ON / OFF は「鳴らす・聴く」の操作なので、シーンで変えない。
+/// スイッチャーとルーパーには機材の ON / OFF が無い
 pub fn has_scene_power(kind: &str) -> bool {
-    kind != INPUT && kind != OUTPUT && kind != SWITCHER
+    kind != INPUT && kind != OUTPUT && kind != SWITCHER && kind != LOOPER
 }
 
 pub fn scene_node(n: &NodeDesc) -> SceneNode {
@@ -223,18 +578,18 @@ pub fn scene_node(n: &NodeDesc) -> SceneNode {
     }
 }
 
-/// 最初のスイッチ（CC 20〜23）
+/// 最初のスイッチ（CC 20〜23）。新しく作る設定ではボタン 3 の長押しにルーパーを入れる
 pub fn default_switches() -> Vec<Switch> {
     let actions = [
-        (Action::PrevScene, Action::PrevPatch),
-        (Action::NextScene, Action::NextPatch),
-        (Action::None, Action::None),
-        (Action::None, Action::None),
+        (Action::PrevScene, Action::PrevPatch, None),
+        (Action::NextScene, Action::NextPatch, None),
+        (Action::None, Action::None, Some(FootAction::Looper)),
+        (Action::None, Action::None, None),
     ];
     actions
         .into_iter()
         .zip(1u8..)
-        .map(|((short, long), i)| Switch {
+        .map(|((short, long, long_ext), i)| Switch {
             id: format!("w{i}"),
             trigger: Trigger {
                 kind: TriggerKind::Cc,
@@ -243,6 +598,10 @@ pub fn default_switches() -> Vec<Switch> {
             short,
             long,
             releases: true,
+            double: None,
+            short_ext: None,
+            long_ext,
+            looper: None,
         })
         .collect()
 }
@@ -278,16 +637,42 @@ impl Patch {
         }
     }
 
+    /// パッチにルーパーが置かれているか
+    pub fn has_looper(&self) -> bool {
+        self.nodes.iter().any(|n| n.kind == LOOPER)
+    }
+
     /// 無くなった機材・シーンを指す割り当てを外す（共通の割り当てに戻る）
-    pub fn drop_assigns(&mut self, gone: impl Fn(&Action) -> bool) {
+    pub fn drop_assigns(&mut self, gone: impl Fn(&FootAction) -> bool) {
+        let is_gone_legacy = |a: &Action| gone(&FootAction::from(a.clone()));
         for a in self.assigns.values_mut() {
-            for slot in [&mut a.short, &mut a.long] {
-                if slot.as_ref().is_some_and(&gone) {
-                    *slot = None;
+            if a.short.as_ref().is_some_and(is_gone_legacy) {
+                a.short = None;
+            }
+            if a.long.as_ref().is_some_and(is_gone_legacy) {
+                a.long = None;
+            }
+            if a.double.as_ref().is_some_and(&gone) {
+                a.double = None;
+            }
+            if a.short_ext.as_ref().is_some_and(&gone) {
+                a.short_ext = None;
+            }
+            if a.long_ext.as_ref().is_some_and(&gone) {
+                a.long_ext = None;
+            }
+            if let Some(l) = &mut a.looper {
+                for slot in [&mut l.short, &mut l.double, &mut l.long] {
+                    if slot.as_ref().is_some_and(&gone) {
+                        *slot = None;
+                    }
+                }
+                if l.is_empty() {
+                    a.looper = None;
                 }
             }
         }
-        self.assigns.retain(|_, a| *a != Assign::default());
+        self.assigns.retain(|_, a| !a.is_empty());
     }
 }
 
@@ -457,22 +842,33 @@ impl Library {
     }
 
     /// パッチを開いているときの、スイッチの割り当て
-    pub fn resolve(&self, patch: &str, switch: &str, press: Press) -> Action {
-        let Some(w) = self.switches.iter().find(|w| w.id == switch) else {
-            return Action::None;
+    pub fn resolve(
+        &self,
+        patch: &str,
+        switch: &str,
+        press: Press,
+        looper_mode: bool,
+    ) -> FootAction {
+        let Some((index, w)) = self
+            .switches
+            .iter()
+            .enumerate()
+            .find(|(_, w)| w.id == switch)
+        else {
+            return FootAction::None;
         };
-        let common = match press {
-            Press::Short => &w.short,
-            Press::Long => &w.long,
-        };
+        if looper_mode {
+            return self
+                .patch(patch)
+                .and_then(|p| p.assigns.get(switch))
+                .and_then(|a| a.get_looper(press))
+                .cloned()
+                .unwrap_or_else(|| w.get_looper(index, press));
+        }
         self.patch(patch)
             .and_then(|p| p.assigns.get(switch))
-            .and_then(|a| match press {
-                Press::Short => a.short.as_ref(),
-                Press::Long => a.long.as_ref(),
-            })
-            .unwrap_or(common)
-            .clone()
+            .and_then(|a| a.get_normal(press))
+            .unwrap_or_else(|| w.get_normal(press))
     }
 }
 
@@ -625,12 +1021,123 @@ mod tests {
         let mut lib = library();
         let boost = Assign {
             short: Some(Action::Boost),
-            long: None,
+            ..Assign::default()
         };
         lib.patches[1].assigns.insert("w2".into(), boost);
-        assert_eq!(lib.resolve("p1", "w2", Press::Short), Action::NextScene);
-        assert_eq!(lib.resolve("p2", "w2", Press::Short), Action::Boost);
-        assert_eq!(lib.resolve("p2", "w2", Press::Long), Action::NextPatch);
-        assert_eq!(lib.resolve("p2", "無い", Press::Short), Action::None);
+        assert_eq!(
+            lib.resolve("p1", "w2", Press::Short, false),
+            FootAction::NextScene
+        );
+        assert_eq!(
+            lib.resolve("p2", "w2", Press::Short, false),
+            FootAction::Boost
+        );
+        assert_eq!(
+            lib.resolve("p2", "w2", Press::Long, false),
+            FootAction::NextPatch
+        );
+        assert_eq!(
+            lib.resolve("p2", "無い", Press::Short, false),
+            FootAction::None
+        );
+    }
+
+    #[test]
+    fn looper_mode_resolution_uses_defaults_and_overrides() {
+        let mut lib = library();
+        assert_eq!(
+            lib.resolve("p1", "w1", Press::Short, true),
+            FootAction::LooperRec
+        );
+        assert_eq!(
+            lib.resolve("p1", "w1", Press::Double, true),
+            FootAction::LooperOverdub
+        );
+        assert_eq!(
+            lib.resolve("p1", "w3", Press::Long, true),
+            FootAction::LooperExit
+        );
+        let mut a = Assign::default();
+        a.set_looper(Press::Short, Some(FootAction::LooperMute));
+        lib.patches[0].assigns.insert("w1".into(), a);
+        assert_eq!(
+            lib.resolve("p1", "w1", Press::Short, true),
+            FootAction::LooperMute
+        );
+        assert_eq!(
+            lib.resolve("p1", "w1", Press::Double, true),
+            FootAction::LooperOverdub
+        );
+    }
+
+    #[test]
+    fn new_looper_actions_keep_legacy_json_readable() {
+        // 前の版（master）相当の構造体（Action に新バリアント無し）
+        #[derive(Deserialize)]
+        struct OldLibrary {
+            version: u32,
+            switches: Vec<OldSwitch>,
+            patches: Vec<OldPatch>,
+        }
+        #[derive(Deserialize)]
+        struct OldSwitch {
+            short: Action,
+            long: Action,
+        }
+        #[derive(Deserialize)]
+        struct OldPatch {
+            #[serde(default)]
+            assigns: BTreeMap<String, OldAssign>,
+        }
+        #[derive(Deserialize)]
+        struct OldAssign {
+            #[serde(default)]
+            short: Option<Action>,
+            #[serde(default)]
+            long: Option<Action>,
+        }
+
+        let mut lib = library();
+        lib.switches[0].set_normal(Press::Short, FootAction::LooperRec);
+        lib.switches[0].set_normal(Press::Double, FootAction::LooperOverdub);
+        lib.switches[0].set_normal(Press::Long, FootAction::Looper);
+        lib.switches[0].set_looper(Press::Short, FootAction::LooperClearAll);
+        let mut a = Assign::default();
+        a.set_normal(Press::Short, Some(FootAction::LooperPlayStop));
+        a.set_normal(Press::Double, Some(FootAction::Boost));
+        a.set_looper(Press::Long, Some(FootAction::LooperExit));
+        lib.patches[0].assigns.insert("w1".into(), a);
+
+        let json = serde_json::to_string(&lib).unwrap();
+        let old: OldLibrary =
+            serde_json::from_str(&json).expect("前の版のバイナリが読めなくなった");
+        assert_eq!(old.version, LIBRARY_VERSION);
+        assert_eq!(old.switches[0].short, Action::None);
+        assert_eq!(old.switches[0].long, Action::None);
+        assert_eq!(old.patches[0].assigns["w1"].short, None);
+        assert_eq!(old.patches[0].assigns["w1"].long, None);
+
+        // 新しい版で読み戻せば新しい割り当てもそのまま残る
+        let round: Library = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            round.resolve("p2", "w1", Press::Short, false),
+            FootAction::LooperRec
+        );
+        assert_eq!(
+            round.resolve("p2", "w1", Press::Double, false),
+            FootAction::LooperOverdub
+        );
+        assert_eq!(
+            round.resolve("p2", "w1", Press::Long, false),
+            FootAction::Looper
+        );
+        assert_eq!(
+            round.resolve("p1", "w1", Press::Short, false),
+            FootAction::LooperPlayStop
+        );
+        assert_eq!(
+            round.resolve("p1", "w1", Press::Long, true),
+            FootAction::LooperExit
+        );
     }
 }

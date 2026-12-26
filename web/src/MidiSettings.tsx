@@ -14,7 +14,7 @@ import { Check, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Catalog, FootSwitch, Live, LiveOp, PatchInfo, Press, SwitchAction, Trigger } from "./api";
 import { t as staticT, useT, type NoArgMessageId, type TFunction } from "./i18n/t";
-import { actionLabel, COMMON_ACTIONS, gearName, triggerLabel } from "./live";
+import { actionLabel, COMMON_ACTIONS, gearName, LOOPER_ACTION_GROUPS, PRESSES, triggerLabel } from "./live";
 import { LOOPS } from "./SwitcherNode";
 import "./live.css";
 
@@ -33,9 +33,9 @@ interface Props {
 
 const PRESS_LABEL_IDS = {
   short: "midi.press.shortLabel",
+  double: "midi.press.doubleLabel",
   long: "midi.press.longLabel",
 } as const satisfies Record<Press, NoArgMessageId>;
-const PRESSES: Press[] = ["short", "long"];
 
 /** 機器の一覧に添える短い状態 */
 export function summarizeMidi(live: Live, t: TFunction = staticT): string {
@@ -70,11 +70,17 @@ export function MidiSettings({ live, catalog, signal, onOp }: Props) {
   const summary = (sw: FootSwitch) =>
     PRESSES.flatMap((press, i) => {
       const own = patch?.assigns[sw.id]?.[press];
-      const action = own ?? sw[press];
+      const action = own ?? sw[press] ?? { do: "none" as const };
       const label = actionLabel(action, patch ?? here, catalog);
+      const text =
+        press === "long"
+          ? t("midi.switch.longText", { action: label })
+          : press === "double"
+            ? t("midi.switch.doubleText", { action: label })
+            : label;
       const part = (
         <span key={press} className={patch ? (own ? "midi-own" : "midi-inherited") : undefined}>
-          {press === "long" ? t("midi.switch.longText", { action: label }) : label}
+          {text}
         </span>
       );
       return i === 0 ? [part] : [" · ", part];
@@ -211,6 +217,16 @@ function SwitchEditor({
           </optgroup>
         )}
         <ActionOptions actions={COMMON_ACTIONS} />
+        {LOOPER_ACTION_GROUPS.map((g) => ({
+          label: g.label,
+          actions: g.actions.filter((a) => a.action.do !== "looper_exit"),
+        }))
+          .filter((g) => g.actions.length > 0)
+          .map((g) => (
+            <optgroup key={g.label} label={g.label}>
+              <ActionOptions actions={g.actions} />
+            </optgroup>
+          ))}
         {patch && (
           <>
             <optgroup label={t("midi.assign.scenesGroupLabel")}>

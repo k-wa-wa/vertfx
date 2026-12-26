@@ -1,0 +1,159 @@
+import { Alert, Button, IconButton } from "@nuage/ui";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Circle,
+  Disc,
+  LogOut,
+  Play,
+  Redo2,
+  Square,
+  Trash2,
+  Undo2,
+  VolumeX,
+} from "lucide-react";
+import type { LiveOp, LooperMeter, SwitchAction } from "./api";
+import { useT } from "./i18n/t";
+import "./looper.css";
+
+function formatSec(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, "0")}`;
+}
+
+/** ルーパーモード中に画面下のシーンバーを置き換える操作バー */
+export function LooperBar({
+  meter,
+  onOp,
+}: {
+  meter?: LooperMeter;
+  onOp: (op: LiveOp) => void;
+}) {
+  const t = useT();
+  const phase = meter?.phase ?? "empty";
+  const isRec = phase === "rec_first" || phase === "rec_track";
+  const isOverdub = phase === "overdub";
+  const isPlaying = phase === "playing";
+  const loopLen = meter?.loop_len ?? 0;
+  const pos = meter?.position ?? 0;
+  const pct = loopLen > 0 ? Math.min(100, (pos / loopLen) * 100) : 0;
+  const fillCls = isRec ? "is-rec" : isOverdub ? "is-overdub" : isPlaying ? "is-play" : "";
+  const tracks = meter?.tracks ?? [];
+  const act = (action: SwitchAction) => onOp({ op: "looper_action", action });
+
+  return (
+    <div className="looper-bar" role="region" aria-label={t("looper.bar.ariaLabel")}>
+      {meter?.memory_full && <Alert tone="warn">{t("looper.bar.memoryFullNote")}</Alert>}
+
+      <div className="looper-bar-top">
+        <div className="looper-bar-progress-wrap">
+          <div className="looper-bar-progress" aria-hidden="true">
+            <div className={`looper-progress-fill ${fillCls}`} style={{ width: `${pct}%` }} />
+          </div>
+          <span className="looper-bar-time">
+            {formatSec(pos)} / {formatSec(loopLen)}
+          </span>
+        </div>
+
+        <div className="looper-track-row">
+          {tracks.length === 0 ? (
+            <span className="looper-track-empty">{t("looper.bar.noTracksText")}</span>
+          ) : (
+            tracks.map((tr) => (
+              <button
+                key={tr.id}
+                type="button"
+                className={`looper-track-chip nui-pressable is-${tr.state} ${tr.selected ? "is-selected" : ""} ${tr.muted ? "is-muted" : ""}`}
+                onClick={() => act({ do: "looper_track_mute", track: tr.number })}
+              >
+                <span className="looper-track-dot" aria-hidden="true" />
+                <span>{t("looper.bar.trackChipLabel", { number: String(tr.number) })}</span>
+              </button>
+            ))
+          )}
+        </div>
+
+        <Button
+          size="sm"
+          variant="secondary"
+          className="looper-bar-exit"
+          icon={<LogOut size={16} aria-hidden="true" />}
+          onClick={() => onOp({ op: "looper_mode", on: false })}
+        >
+          {t("looper.bar.exitLabel")}
+        </Button>
+      </div>
+
+      <div className="looper-bar-actions">
+        <Button
+          size="sm"
+          variant={isRec ? "danger" : "secondary"}
+          icon={<Circle size={15} aria-hidden="true" />}
+          onClick={() => act({ do: "looper_rec" })}
+        >
+          {t("looper.bar.recLabel")}
+        </Button>
+        <Button
+          size="sm"
+          variant={isOverdub ? "primary" : "secondary"}
+          icon={<Disc size={15} aria-hidden="true" />}
+          onClick={() => act({ do: "looper_overdub" })}
+        >
+          {t("looper.bar.overdubLabel")}
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          icon={isPlaying ? <Square size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
+          onClick={() => act({ do: "looper_play_stop" })}
+        >
+          {t(isPlaying ? "looper.bar.stopLabel" : "looper.bar.playLabel")}
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          icon={<VolumeX size={15} aria-hidden="true" />}
+          onClick={() => act({ do: "looper_mute" })}
+        >
+          {t("looper.bar.muteLabel")}
+        </Button>
+        <IconButton
+          label={t("looper.bar.prevTrackAriaLabel")}
+          icon={<ChevronLeft size={18} aria-hidden="true" />}
+          onClick={() => act({ do: "looper_prev_track" })}
+        />
+        <IconButton
+          label={t("looper.bar.nextTrackAriaLabel")}
+          icon={<ChevronRight size={18} aria-hidden="true" />}
+          onClick={() => act({ do: "looper_next_track" })}
+        />
+        <Button
+          size="sm"
+          variant="secondary"
+          icon={meter?.can_redo ? <Redo2 size={15} aria-hidden="true" /> : <Undo2 size={15} aria-hidden="true" />}
+          onClick={() => act({ do: "looper_undo" })}
+        >
+          {t(meter?.can_redo ? "looper.bar.redoLabel" : "looper.bar.undoLabel")}
+        </Button>
+        <span className="looper-bar-spacer" />
+        <Button
+          size="sm"
+          variant="secondary"
+          icon={<Trash2 size={15} aria-hidden="true" />}
+          onClick={() => act({ do: "looper_clear_track" })}
+        >
+          {t("looper.bar.clearTrackLabel")}
+        </Button>
+        <Button
+          size="sm"
+          variant="danger"
+          onClick={() => act({ do: "looper_clear_all" })}
+        >
+          {t("looper.bar.clearAllLabel")}
+        </Button>
+      </div>
+    </div>
+  );
+}

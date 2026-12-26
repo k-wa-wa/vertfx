@@ -1,4 +1,4 @@
-//! 足元のスイッチの押し方の判定（短押し・長押し）。時刻を外から受け取り、何をするかは決めない。
+//! 足元のスイッチの押し方の判定（短押し・2 回踏み・長押し）。時刻を外から受け取り、何をするかは決めない。
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -7,6 +7,8 @@ use super::library::{Trigger, TriggerKind};
 
 /// 長押しとみなす時間
 pub const LONG_PRESS: Duration = Duration::from_millis(500);
+/// 2 回踏みとみなす間隔
+pub const DOUBLE_TAP: Duration = Duration::from_millis(300);
 /// 踏んだとみなす値
 const DOWN: u8 = 64;
 
@@ -21,12 +23,16 @@ pub struct Msg {
 pub struct Registered {
     pub id: String,
     pub releases: bool,
+    /// 今のモード・パッチで 2 回踏みに何か割り当てられているか
+    pub has_double: bool,
 }
 
 #[derive(Debug, PartialEq)]
 pub enum Out<U> {
     /// 踏んだ
     Short { switch: String },
+    /// 短い間隔で 2 回目を踏んだ。undo は 1 回目の短押しの結果を取り消すもの
+    Double { switch: String, undo: Option<U> },
     /// そのまま踏み続けた。undo は短押しの結果を取り消すもの
     Long { switch: String, undo: Option<U> },
     /// 離した信号を送る機器かどうかが分かった
@@ -42,10 +48,17 @@ struct Held<U> {
     undo: Option<U>,
 }
 
+struct LastTap<U> {
+    key: Key,
+    expires: Instant,
+    undo: Option<U>,
+}
+
 /// 踏まれているスイッチの状態。番号は送り手（機器）ごとに分けて見る
 pub struct Switchboard<U> {
     last: HashMap<Key, u8>,
     held: Vec<Held<U>>,
+    taps: Vec<LastTap<U>>,
 }
 
 impl<U> Default for Switchboard<U> {
@@ -53,11 +66,28 @@ impl<U> Default for Switchboard<U> {
         Self {
             last: HashMap::new(),
             held: Vec::new(),
+            taps: Vec::new(),
         }
     }
 }
 
-impl<U> Switchboard<U> {
+impl<U: Clone> Switchboard<U> {
+    fn take_double(&mut self, key: Key, at: Instant) -> Option<LastTap<U>> {
+        self.taps.retain(|t| t.expires >= at || t.key == key);
+        let pos = self.taps.iter().position(|t| t.key == key)?;
+        let tap = self.taps.remove(pos);
+        (at <= tap.expires).then_some(tap)
+    }
+
+    fn record_tap(&mut self, key: Key, at: Instant) {
+        self.taps.retain(|t| t.key != key && t.expires >= at);
+        self.taps.push(LastTap {
+            key,
+            expires: at + DOUBLE_TAP,
+            undo: None,
+        });
+    }
+
     /// 信号を 1 つ受け取る。先に、その時刻までの長押し（`due`）を取り出しておくこと
     pub fn message(
         &mut self,
@@ -68,10 +98,23 @@ impl<U> Switchboard<U> {
     ) -> Vec<Out<U>> {
         let key = (source, msg.trigger);
         if msg.trigger.kind == TriggerKind::Pc {
-            return registered
-                .map(|r| Out::Short { switch: r.id })
-                .into_iter()
-                .collect();
+            let Some(r) = registered else {
+                return Vec::new();
+            };
+            if r.has_double
+                && let Some(tap) = self.take_double(key, at)
+            {
+                return vec![Out::Double {
+                    switch: r.id,
+                    undo: tap.undo,
+                }];
+            }
+            if r.has_double {
+                self.record_tap(key, at);
+            } else {
+                self.taps.retain(|t| t.key != key);
+            }
+            return vec![Out::Short { switch: r.id }];
         }
         let prev = self.last.insert(key, msg.value).unwrap_or(0);
         let (down, was_down) = (msg.value >= DOWN, prev >= DOWN);
@@ -81,6 +124,7 @@ impl<U> Switchboard<U> {
         }
         self.held.retain(|h| h.key != key);
         let Some(r) = registered else {
+            self.taps.retain(|t| t.key != key);
             return Vec::new();
         };
         let mut out = Vec::new();
@@ -93,18 +137,47 @@ impl<U> Switchboard<U> {
                         on: false,
                     });
                 }
-                out.push(Out::Short { switch: r.id });
+                if r.has_double
+                    && let Some(tap) = self.take_double(key, at)
+                {
+                    out.push(Out::Double {
+                        switch: r.id,
+                        undo: tap.undo,
+                    });
+                } else {
+                    if r.has_double {
+                        self.record_tap(key, at);
+                    } else {
+                        self.taps.retain(|t| t.key != key);
+                    }
+                    out.push(Out::Short { switch: r.id });
+                }
             }
             (false, true) => {
-                if r.releases {
-                    self.held.push(Held {
-                        key,
-                        switch: r.id.clone(),
-                        due: at + LONG_PRESS,
-                        undo: None,
+                if r.has_double
+                    && let Some(tap) = self.take_double(key, at)
+                {
+                    // 2 回踏みが確定したので、2 回目は短押し・長押しにしない
+                    out.push(Out::Double {
+                        switch: r.id,
+                        undo: tap.undo,
                     });
+                } else {
+                    if r.releases {
+                        self.held.push(Held {
+                            key,
+                            switch: r.id.clone(),
+                            due: at + LONG_PRESS,
+                            undo: None,
+                        });
+                    }
+                    if r.has_double {
+                        self.record_tap(key, at);
+                    } else {
+                        self.taps.retain(|t| t.key != key);
+                    }
+                    out.push(Out::Short { switch: r.id });
                 }
-                out.push(Out::Short { switch: r.id });
             }
             (true, false) if !r.releases => out.push(Out::Releases {
                 switch: r.id,
@@ -115,37 +188,50 @@ impl<U> Switchboard<U> {
         out
     }
 
-    /// 短押しで行ったことの取り消し方を、踏まれているスイッチに持たせる
+    /// 短押しで行ったことの取り消し方を、踏まれているスイッチと 2 回踏み候補に持たせる
     pub fn set_undo(&mut self, source: u64, trigger: Trigger, undo: Option<U>) {
-        if let Some(h) = self.held.iter_mut().find(|h| h.key == (source, trigger)) {
-            h.undo = undo;
+        let key = (source, trigger);
+        if let Some(h) = self.held.iter_mut().find(|h| h.key == key) {
+            h.undo = undo.clone();
+        }
+        if let Some(t) = self.taps.iter_mut().find(|t| t.key == key) {
+            t.undo = undo;
         }
     }
 
-    /// 踏まれているスイッチを、長押しにしない
+    /// 踏まれているスイッチを、長押し・2 回踏みにしない
     pub fn cancel(&mut self, source: u64, trigger: Trigger) {
-        self.held.retain(|h| h.key != (source, trigger));
+        let key = (source, trigger);
+        self.held.retain(|h| h.key != key);
+        self.taps.retain(|t| t.key != key);
     }
 
     /// now までに長押しになったもの
     pub fn due(&mut self, now: Instant) -> Vec<Out<U>> {
-        self.held
+        let out: Vec<Out<U>> = self
+            .held
             .extract_if(.., |h| h.due <= now)
-            .map(|h| Out::Long {
-                switch: h.switch,
-                undo: h.undo,
+            .map(|h| {
+                self.taps.retain(|t| t.key != h.key);
+                Out::Long {
+                    switch: h.switch,
+                    undo: h.undo,
+                }
             })
-            .collect()
+            .collect();
+        self.taps.retain(|t| t.expires >= now);
+        out
     }
 
     pub fn next_due(&self) -> Option<Instant> {
         self.held.iter().map(|h| h.due).min()
     }
 
-    /// 送り手がいなくなった。踏まれたままにせず、長押しにもしない
+    /// 送り手がいなくなった。踏まれたままにせず、長押し・2 回踏みにもしない
     pub fn gone(&mut self, source: u64) {
         self.last.retain(|(s, _), _| *s != source);
         self.held.retain(|h| h.key.0 != source);
+        self.taps.retain(|t| t.key.0 != source);
     }
 }
 
@@ -163,12 +249,31 @@ mod tests {
     }
 
     fn send(b: &mut Switchboard<u8>, value: u8, at: Instant, releases: bool) -> Vec<Out<u8>> {
+        send_d(b, value, at, releases, false)
+    }
+
+    fn send_d(
+        b: &mut Switchboard<u8>,
+        value: u8,
+        at: Instant,
+        releases: bool,
+        has_double: bool,
+    ) -> Vec<Out<u8>> {
         let id = "w1".to_string();
         let msg = Msg {
             trigger: CC20,
             value,
         };
-        b.message(1, msg, at, Some(Registered { id, releases }))
+        b.message(
+            1,
+            msg,
+            at,
+            Some(Registered {
+                id,
+                releases,
+                has_double,
+            }),
+        )
     }
 
     fn short() -> Out<u8> {
@@ -195,6 +300,52 @@ mod tests {
         // 0.5 秒より前に離せば、長押しにならない
         assert_eq!(send(&mut b, 127, t + ms(3000), true), [short()]);
         send(&mut b, 0, t + ms(3400), true);
+        assert!(b.due(t + ms(9000)).is_empty());
+    }
+
+    #[test]
+    fn double_tap_fires_with_undo_and_third_tap_starts_fresh() {
+        let mut b = Switchboard::default();
+        let t = Instant::now();
+        assert_eq!(send_d(&mut b, 127, t, true, true), [short()]);
+        b.set_undo(1, CC20, Some(42));
+        send_d(&mut b, 0, t + ms(80), true, true);
+        assert_eq!(
+            send_d(&mut b, 127, t + ms(250), true, true),
+            [Out::Double {
+                switch: "w1".into(),
+                undo: Some(42),
+            }]
+        );
+        // 2 回目は長押しにしない
+        assert!(b.due(t + ms(900)).is_empty());
+        send_d(&mut b, 0, t + ms(300), true, true);
+        // 3 回目は新しい短押し
+        assert_eq!(send_d(&mut b, 127, t + ms(400), true, true), [short()]);
+    }
+
+    #[test]
+    fn without_double_assigned_second_tap_is_plain_short() {
+        let mut b = Switchboard::default();
+        let t = Instant::now();
+        assert_eq!(send_d(&mut b, 127, t, true, false), [short()]);
+        send_d(&mut b, 0, t + ms(80), true, false);
+        assert_eq!(send_d(&mut b, 127, t + ms(180), true, false), [short()]);
+    }
+
+    #[test]
+    fn device_without_release_supports_double_tap_but_not_long_press() {
+        let mut b = Switchboard::default();
+        let t = Instant::now();
+        assert_eq!(send_d(&mut b, 127, t, false, true), [short()]);
+        b.set_undo(1, CC20, Some(9));
+        assert_eq!(
+            send_d(&mut b, 127, t + ms(200), false, true),
+            [Out::Double {
+                switch: "w1".into(),
+                undo: Some(9),
+            }]
+        );
         assert!(b.due(t + ms(9000)).is_empty());
     }
 
@@ -232,6 +383,7 @@ mod tests {
         let reg = Registered {
             id: "w1".into(),
             releases: true,
+            has_double: false,
         };
         assert_eq!(b.message(1, pc, t, Some(reg)), [short()]);
         assert!(b.next_due().is_none());
