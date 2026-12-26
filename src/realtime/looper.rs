@@ -4537,3 +4537,7 @@ mod tests {
         assert_eq!(h.snapshot().phase, LooperPhase::Playing);
     }
 }
+
+#[cfg(test)]
+#[path = "looper_matrix_tests.rs"]
+mod matrix_tests;
