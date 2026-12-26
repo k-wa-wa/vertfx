@@ -1221,6 +1221,64 @@ export const LockedManyScenes: Story = {
   },
 };
 
+export const LockedLongNames: Story = {
+  name: "演奏中 / 4 個で長い日本語・英字の名前でも切れない",
+  args: {
+    initialLive: {
+      ...liveInSetlist("l1", 0),
+      patches: MOCK_LIVE.patches.map((p) =>
+        p.id === "p1"
+          ? {
+              ...p,
+              scenes: [
+                { id: "s1", name: "Verse Clean Arpeggio", color: "blue" },
+                { id: "s2", name: "間奏（ファズ＆ディレイ）", color: "green" },
+                { id: "s3", name: "Bridge Crunch Rhythm", color: "orange" },
+                { id: "s4", name: "Solo Lead Boost", color: "red" },
+              ],
+            }
+          : p,
+      ),
+    },
+    onSend: fn(),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole("button", { name: "画面を固定" }));
+    await expect(canvasElement.querySelector(".stage-grid")).toHaveAttribute("data-layout", "4");
+    await expect(canvas.getByText("Verse Clean Arpeggio")).toBeVisible();
+    await expect(canvas.getByText("間奏（ファズ＆ディレイ）")).toBeVisible();
+  },
+};
+
+export const LockedEightScenes: Story = {
+  name: "演奏中 / シーンが 8 個（長い名前）",
+  args: {
+    initialLive: {
+      ...liveInSetlist("l1", 0),
+      patches: MOCK_LIVE.patches.map((p) =>
+        p.id === "p1"
+          ? {
+              ...p,
+              scenes: MANY_SCENE_BASE.map((name, i) => ({
+                id: `s${i + 1}`,
+                name: i === 0 ? "Verse Clean Arpeggio" : name,
+                color: (["blue", "green", "orange", "red", "gray"] as const)[i % 5],
+              })),
+            }
+          : p,
+      ),
+    },
+    onSend: fn(),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole("button", { name: "画面を固定" }));
+    await expect(canvasElement.querySelector(".stage-grid")).toHaveAttribute("data-layout", "many");
+    await expect(canvas.getByText("Verse Clean Arpeggio")).toBeVisible();
+  },
+};
+
 export const LockedSingleScene: Story = {
   name: "演奏中 / シーンが 1 個だけ",
   args: {

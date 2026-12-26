@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { expect, fireEvent, fn, userEvent, waitFor, within } from "storybook/test";
 import type { Live, LiveOp } from "../api";
 import { BUNDLED_CATALOG } from "../mocks/catalog";
@@ -181,29 +181,63 @@ export const OpenPatchFromAll: Story = {
   },
 };
 
-/** サーバーの返事が来る前に元の行を押し直しても、切り替え操作が捨てられない */
-export const SwitchBackWhilePending: Story = {
-  name: "すべてのパッチ / 切り替え中に元の行を押し直しても送られる",
-  render: ({ initialLive, onOp }) => (
+/** サーバーの返事が来る前の押し直し・要求の消失後の再送を通し、返事が届いた後の再タップだけ抑える */
+function PendingSwitchHarness({
+  initialLive,
+  onOp,
+}: {
+  initialLive: Live;
+  onOp: (op: LiveOp) => void;
+}) {
+  const [live, setLive] = useState(initialLive);
+  const calls = useRef(0);
+  return (
     <>
       <PedalDefs />
-      <SetlistModal live={initialLive} catalog={BUNDLED_CATALOG} onOp={onOp} onClose={() => {}} />
+      <SetlistModal
+        live={live}
+        catalog={BUNDLED_CATALOG}
+        onOp={(op) => {
+          calls.current += 1;
+          onOp(op);
+          // 4 回目の送信でサーバーから p2 の応答が届いたことを模擬する
+          if (calls.current === 4) {
+            setLive((prev) => applyLiveOp(prev, op));
+          }
+        }}
+        onClose={() => {}}
+      />
     </>
-  ),
+  );
+}
+
+export const SwitchBackWhilePending: Story = {
+  name: "すべてのパッチ / 切り替え中の押し直し・消失後の再送・応答後の抑止",
+  render: ({ initialLive, onOp }) => <PendingSwitchHarness initialLive={initialLive} onOp={onOp} />,
   play: async ({ args }) => {
     const body = within(document.body);
     const row1 = await body.findByRole("button", { name: /1.*歪み（直列）/ });
     const row2 = await body.findByRole("button", { name: /2.*広がり（並列）/ });
-    // まだ p1 が鳴っている状態で p2 を押す（返事待ちなので live.position は p1 のまま）
+    // 1. p1 発音中に p2 を押す（応答待ち）
     await userEvent.click(row2);
     await expect(args.onOp).toHaveBeenNthCalledWith(1, { op: "goto_patch", patch: "p2" });
-    // 返事待ちのまま p2 を再タップしても二重に送らない
+    // 2. 要求が失われた想定で同じ p2 を押し直しても、詰まらずに送られる
     await userEvent.click(row2);
-    await expect(args.onOp).toHaveBeenCalledTimes(1);
-    // 返事待ちのまま元の p1 を押し直すと、捨てられずに goto_patch p1 が送られる
+    await expect(args.onOp).toHaveBeenNthCalledWith(2, { op: "goto_patch", patch: "p2" });
+    // 3. 返事待ちのまま元の p1 を押し直しても、捨てられずに送られる
     await userEvent.click(row1);
-    await expect(args.onOp).toHaveBeenCalledTimes(2);
-    await expect(args.onOp).toHaveBeenNthCalledWith(2, { op: "goto_patch", patch: "p1" });
+    await expect(args.onOp).toHaveBeenNthCalledWith(3, { op: "goto_patch", patch: "p1" });
+    // 4. もう一度 p2 を押してサーバーの応答（p2）が届いた後、p2 を再タップすると抑止される
+    await userEvent.click(row2);
+    await expect(args.onOp).toHaveBeenNthCalledWith(4, { op: "goto_patch", patch: "p2" });
+    await waitFor(() =>
+      expect(body.getByRole("button", { name: /2.*広がり（並列）/ })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      ),
+    );
+    await userEvent.click(row2);
+    await expect(args.onOp).toHaveBeenCalledTimes(4);
   },
 };
 

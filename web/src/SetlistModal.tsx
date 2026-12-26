@@ -190,7 +190,7 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
         ? !live.patches.some((p) => p.id === pending.patch)
         : !live.setlists.find((l) => l.id === pending.setlist)?.patches[pending.at];
     if (missing) pendingDestRef.current = null;
-  }, [live.patches, live.setlists, live.position.patch, live.position.setlist, live.position.at]);
+  }, [live]);
 
   // 作ったセットリストの id はサーバーが決めるので、一覧に増えたらそれを開く
   const waiting = useRef<string[] | null>(null);
@@ -319,14 +319,12 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
                     {used.length > 0 && <span className="library-used">{used.join(" · ")}</span>}
                   </span>
                 }
-                // 最後の行き先と同じ再タップだけ抑える（セットリスト中から抜ける場合や切り替え中の押し直しは通す）
+                // 鳴っている行の再タップで、返事待ちも無いときだけ抑える（切り替え中の押し直しや切断後の再送は通す）
                 onClick={() => {
                   const next: Dest = { kind: "patch", patch: p.id };
-                  const current = pendingDestRef.current ?? destOfLive(live);
-                  if (!sameDest(current, next)) {
-                    pendingDestRef.current = next;
-                    onOp({ op: "goto_patch", patch: p.id });
-                  }
+                  if (pendingDestRef.current === null && sameDest(destOfLive(live), next)) return;
+                  pendingDestRef.current = next;
+                  onOp({ op: "goto_patch", patch: p.id });
                 }}
               />
             );
@@ -410,14 +408,12 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
                       </span>
                     ) : undefined
                   }
-                  // 最後の行き先と同じ再タップで先頭シーンへ戻さない（切り替え中の押し直しは通す）
+                  // 鳴っている行の再タップで、返事待ちも無いときだけ抑える（切り替え中の押し直しや切断後の再送は通す）
                   onClick={() => {
                     const next: Dest = { kind: "setlist", setlist: setlist.id, at: i };
-                    const current = pendingDestRef.current ?? destOfLive(live);
-                    if (!sameDest(current, next)) {
-                      pendingDestRef.current = next;
-                      onOp({ op: "goto_setlist", setlist: setlist.id, at: i });
-                    }
+                    if (pendingDestRef.current === null && sameDest(destOfLive(live), next)) return;
+                    pendingDestRef.current = next;
+                    onOp({ op: "goto_setlist", setlist: setlist.id, at: i });
                   }}
                   actions={
                     <IconButton
