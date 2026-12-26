@@ -91,9 +91,6 @@ const AnyNode = memo(function AnyNode(props: NodeProps<PedalFlowNode>) {
 const NODE_TYPES = { pedal: AnyNode };
 const EDGE_TYPES = { cable: CableEdge };
 
-/** 端末ごとに覚える、画面の開き方 */
-const DEMO_KEY = "vertfx-demo-pedals";
-
 interface PendingDropLink {
   x: number;
   y: number;
@@ -209,7 +206,6 @@ export function FlowWorkspace({
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [sceneListOpen, setSceneListOpen] = useState(false);
   const [editSceneId, setEditSceneId] = useState<string | null>(null);
-  const [demoOpen, setDemoOpen] = useState(() => localStorage.getItem(DEMO_KEY) !== "closed");
   const [modNodeId, setModNodeId] = useState<string | null>(null);
   // 足元スイッチ（試用）は開発者設定で出す（試用モードの起動では最初からオン）
   const footDemo = Boolean(system?.developer.foot_demo);
@@ -837,8 +833,6 @@ export function FlowWorkspace({
         graph={graph}
         live={live}
         locked={locked}
-        footDemo={footDemo}
-        demoOpen={demoOpen}
         status={status}
         connected={connected}
         debug={metricsDebug}
@@ -851,7 +845,6 @@ export function FlowWorkspace({
           setSelectedNodeId(null);
           setLibraryOpen(true);
         }}
-        onRename={(name) => sendLive({ op: "patch_rename", id: live.position.patch, name })}
         onSave={() => sendLive({ op: "patch_save", patch: live.position.patch })}
         onLock={(on) => {
           setSelectedNodeId(null);
@@ -859,10 +852,6 @@ export function FlowWorkspace({
           setPlacing(false);
           updateConnectionClickStart(null);
           setLocked(on);
-        }}
-        onToggleDemo={() => {
-          localStorage.setItem(DEMO_KEY, demoOpen ? "closed" : "open");
-          setDemoOpen(!demoOpen);
         }}
       />
 
@@ -989,47 +978,48 @@ export function FlowWorkspace({
         {locked && <Stage live={live} />}
       </div>
 
-      <SceneBar
-        live={live}
-        locked={locked}
-        onOp={sendLive}
-        onEditScene={setEditSceneId}
-        onOpenList={() => {
-          setSelectedNodeId(null);
-          setSceneListOpen(true);
-        }}
-        tools={
-          <>
-            <IconButton
-              label={t("app.controls.placementAriaLabel")}
-              icon={<Hand size={22} aria-hidden="true" />}
-              aria-pressed={placing}
-              onClick={() => {
-                setSelectedNodeId(null);
-                setPlacing((prev) => !prev);
-              }}
-            />
-            <IconButton
-              label={t("app.controls.fitViewAriaLabel")}
-              icon={<Scan size={22} aria-hidden="true" />}
-              onClick={() =>
-                void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: reducedMotion ? 0 : 250 })
-              }
-            />
-            <IconButton
-              variant="filled"
-              label={t("app.controls.addGearAriaLabel")}
-              icon={<Plus size={24} aria-hidden="true" />}
-              onClick={() => {
-                setPendingDropLink(null);
-                setBrowserOpen(true);
-              }}
-            />
-          </>
-        }
-      />
+      {!locked && (
+        <SceneBar
+          live={live}
+          onOp={sendLive}
+          onEditScene={setEditSceneId}
+          onOpenList={() => {
+            setSelectedNodeId(null);
+            setSceneListOpen(true);
+          }}
+          tools={
+            <>
+              <IconButton
+                label={t("app.controls.placementAriaLabel")}
+                icon={<Hand size={22} aria-hidden="true" />}
+                aria-pressed={placing}
+                onClick={() => {
+                  setSelectedNodeId(null);
+                  setPlacing((prev) => !prev);
+                }}
+              />
+              <IconButton
+                label={t("app.controls.fitViewAriaLabel")}
+                icon={<Scan size={22} aria-hidden="true" />}
+                onClick={() =>
+                  void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: reducedMotion ? 0 : 250 })
+                }
+              />
+              <IconButton
+                variant="filled"
+                label={t("app.controls.addGearAriaLabel")}
+                icon={<Plus size={24} aria-hidden="true" />}
+                onClick={() => {
+                  setPendingDropLink(null);
+                  setBrowserOpen(true);
+                }}
+              />
+            </>
+          }
+        />
+      )}
 
-      {footDemo && demoOpen && (
+      {footDemo && (
         <DemoPedals live={live} catalog={state.catalog} onSend={onSend} />
       )}
 

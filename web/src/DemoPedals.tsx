@@ -1,15 +1,26 @@
 import { useEffect, useRef, useState } from "react";
-import type { Catalog, Command, Live } from "./api";
+import type { Catalog, Command, Live, SwitchAction } from "./api";
 import { useT } from "./i18n/t";
-import { actionLabel, patchOf, resolveAction } from "./live";
+import { actionLabel, formatNumber, patchOf, resolveAction, sceneColorClass } from "./live";
 import "./live.css";
 
 /** 擬似の機器が送る番号（最初のスイッチと同じ CC 20〜23） */
 const FIRST_CC = 20;
 const PADS = [0, 1, 2, 3];
 
+/** 割り当ての種類からタイルの色を決める */
+function pedalColorClass(action: SwitchAction | undefined, live: Live): string {
+  if (!action) return sceneColorClass("gray");
+  if (action.do === "scene") {
+    const color = patchOf(live)?.scenes.find((s) => s.id === action.scene)?.color;
+    return sceneColorClass(color);
+  }
+  if (action.do === "boost") return sceneColorClass("orange");
+  return sceneColorClass("gray");
+}
+
 /**
- * 実際のスイッチャーの代わりに踏む 4 つの足元スイッチ（VERTFX_LIVE_DEMO=1 のときだけ）。
+ * 実際のスイッチャーの代わりに踏む 4 つの足元スイッチ（開発者設定の foot_demo がオンの間に出す）。
  * MIDI のメッセージを送るだけで、何が起きるかはサーバーの割り当てが決める
  */
 export function DemoPedals({
@@ -49,13 +60,20 @@ export function DemoPedals({
         const sw = live.switches.find(
           (s) => s.trigger.kind === "cc" && s.trigger.number === FIRST_CC + i,
         );
-        const label = (p: "short" | "long") =>
-          sw ? actionLabel(resolveAction(live, sw, p), patch, catalog) : t("demoPedals.unregisteredText");
+        const shortAction = sw ? resolveAction(live, sw, "short") : undefined;
+        const longAction = sw ? resolveAction(live, sw, "long") : undefined;
+        const shortLabel = shortAction
+          ? actionLabel(shortAction, patch, catalog)
+          : t("demoPedals.unregisteredText");
+        const longLabel = longAction
+          ? actionLabel(longAction, patch, catalog)
+          : t("demoPedals.unregisteredText");
+        const pressed = down.has(i);
         return (
           <button
             key={i}
             type="button"
-            className={`demo-pedal nui-pressable ${down.has(i) ? "is-down" : ""}`}
+            className={`demo-pedal scene-tile nui-pressable ${pedalColorClass(shortAction, live)} ${pressed ? "is-down is-current" : ""}`}
             aria-label={t("demoPedals.switchAriaLabel", { number: String(i + 1) })}
             onPointerDown={(e) => {
               if (e.button !== 0) return;
@@ -78,12 +96,10 @@ export function DemoPedals({
             onKeyUp={() => press(i, false)}
             onBlur={() => press(i, false)}
           >
-            <span className="demo-pedal-cap" aria-hidden="true">{i + 1}</span>
-            <span className="demo-pedal-text">
-              <span className="demo-pedal-short">{label("short")}</span>
-              <span className="demo-pedal-long">
-                {t("demoPedals.longText", { action: label("long") })}
-              </span>
+            <span className="scene-tile-number">{formatNumber(i)}</span>
+            <span className="demo-pedal-short">{shortLabel}</span>
+            <span className="demo-pedal-long">
+              {t("demoPedals.longText", { action: longLabel })}
             </span>
           </button>
         );

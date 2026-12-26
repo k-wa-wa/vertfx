@@ -176,10 +176,13 @@ export type MessageArgs = {
 	'seekBar.valueText': { seconds: string }
 	'setlist.addLabel': {}
 	'setlist.addPatchLabel': {}
+	'setlist.allCountText': { count: string }
+	'setlist.allPatchesLabel': {}
 	'setlist.detail.addBlankLabel': {}
 	'setlist.detail.addPatchLabel': {}
 	'setlist.detail.addPatchTitle': {}
 	'setlist.detail.dropAriaLabel': { name: string }
+	'setlist.detail.emptyText': {}
 	'setlist.detail.nameLabel': {}
 	'setlist.detail.remove.submitLabel': {}
 	'setlist.detail.remove.title': {}
@@ -188,15 +191,21 @@ export type MessageArgs = {
 	'setlist.newNameText': { number: string }
 	'setlist.newPatchNameText': { number: string }
 	'setlist.patch.copyAriaLabel': { name: string }
+	'setlist.patch.copyLabel': {}
 	'setlist.patch.copyNameText': { name: string }
 	'setlist.patch.remove.submitLabel': {}
 	'setlist.patch.remove.title': {}
 	'setlist.patch.remove.usedText': { setlists: string }
 	'setlist.patch.removeAriaLabel': { name: string }
+	'setlist.patch.removeLabel': {}
+	'setlist.patch.rename.nameLabel': {}
+	'setlist.patch.rename.submitLabel': {}
+	'setlist.patch.rename.title': {}
+	'setlist.patch.renameAriaLabel': { name: string }
+	'setlist.patch.renameLabel': {}
 	'setlist.patchCountText': { count: string }
 	'setlist.remove.nameText': { name: string }
-	'setlist.tabs.patchesLabel': {}
-	'setlist.tabs.setlistsLabel': {}
+	'setlist.setlistsTitle': {}
 	'setlist.title': {}
 	'settings.audio.bufferDefaultLabel': {}
 	'settings.audio.bufferPreset128Label': {}
@@ -235,7 +244,6 @@ export type MessageArgs = {
 	'sort.handleAriaLabel': { name: string }
 	'stage.lastPatchText': {}
 	'stage.nextPatchLabel': {}
-	'stage.sceneText': { count: string; number: string }
 	'switcher.handle.inAriaLabel': {}
 	'switcher.handle.outAriaLabel': {}
 	'switcher.handle.returnAriaLabel': { index: string }
@@ -248,7 +256,6 @@ export type MessageArgs = {
 	'systemOverlay.shuttingDown.title': {}
 	'topBar.connection.connectedAriaLabel': {}
 	'topBar.connection.connectingAriaLabel': {}
-	'topBar.demoPedalsAriaLabel': {}
 	'topBar.metrics.ampFailuresText': { count: string }
 	'topBar.metrics.ariaLabel': {}
 	'topBar.metrics.dspText': { pct: string }
@@ -263,7 +270,7 @@ export type MessageArgs = {
 	'topBar.metrics.rtUnsupportedText': {}
 	'topBar.metrics.underrunsText': { count: string }
 	'topBar.patch.ariaLabel': {}
-	'topBar.patch.nameLabel': {}
+	'topBar.patch.draftLabel': {}
 	'topBar.playingLabel': {}
 	'topBar.saveLabel': {}
 	'topBar.settings.rollbackDotAriaLabel': {}

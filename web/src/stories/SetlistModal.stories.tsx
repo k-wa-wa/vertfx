@@ -11,18 +11,23 @@ import { SetlistModal } from "../SetlistModal";
 /** 送った操作を手元でまねて、本体と同じように一覧を描き直す */
 function SetlistHarness({ initialLive, onOp }: { initialLive: Live; onOp: (op: LiveOp) => void }) {
   const [live, setLive] = useState(initialLive);
+  const [open, setOpen] = useState(true);
   return (
     <>
       <PedalDefs />
-      <SetlistModal
-        live={live}
-        catalog={BUNDLED_CATALOG}
-        onOp={(op) => {
-          onOp(op);
-          setLive((prev) => applyLiveOp(prev, op));
-        }}
-        onClose={() => {}}
-      />
+      {open ? (
+        <SetlistModal
+          live={live}
+          catalog={BUNDLED_CATALOG}
+          onOp={(op) => {
+            onOp(op);
+            setLive((prev) => applyLiveOp(prev, op));
+          }}
+          onClose={() => setOpen(false)}
+        />
+      ) : (
+        <p>閉じました</p>
+      )}
     </>
   );
 }
@@ -39,26 +44,28 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** パッチの行: 機材の見本と、使っているセットリスト。複製と削除は行の右のアイコン */
+/** 2 列構成: 左に「すべてのパッチ」とセットリスト、右に番号付きパッチ。複製・削除・名前変更は下の操作バー */
 export const AllPatches: Story = {
-  name: "パッチ（セットリストを開いていないとき）",
+  name: "すべてのパッチ（2 列と下の操作バー）",
   play: async () => {
     const body = within(document.body);
-    await body.findByRole("tab", { name: "パッチ", selected: true });
-    const row = (await body.findByText("広がり（並列）")).closest(".nui-list-row") as HTMLElement;
-    // 開く動きが終わるまでは透明である
-    await waitFor(() => expect(within(row).getByText("1/12 下北沢 · 2/3 渋谷")).toBeVisible());
-    await expect(within(row).getByRole("button", { name: "広がり（並列） を複製" })).toBeVisible();
-    const remove = within(row).getByRole("button", { name: "広がり（並列） を削除" });
-    await expect(remove).toBeVisible();
-    // ごみ箱は他の画面と同じく赤
-    await expect(remove).toHaveAttribute("data-variant", "danger");
-    // 名前は開いてから上のバーで書き換える（一覧に編集の画面は無い）
-    await expect(body.queryByRole("button", { name: /を編集$/ })).toBeNull();
+    await body.findByRole("dialog", { name: "パッチとセットリスト" });
+    const row = (await body.findByRole("button", { name: /02.*広がり（並列）/ })).closest(".nui-list-row") as HTMLElement;
+    await waitFor(() => expect(row).toBeVisible());
+    // 番号は 2 桁
+    await expect(row.querySelector(".library-number")).toHaveTextContent(/^02$/);
+    // 行には複製・削除ボタンを並べない
+    await expect(within(row).queryByRole("button", { name: /を複製/ })).toBeNull();
+    await expect(within(row).queryByRole("button", { name: /を削除/ })).toBeNull();
+    // 下の操作バーに名前変更・複製・削除がまとまる
+    const bar = document.querySelector(".library-action-bar") as HTMLElement;
+    await expect(within(bar).getByRole("button", { name: "歪み（直列） の名前を変更" })).toBeVisible();
+    await expect(within(bar).getByRole("button", { name: "歪み（直列） を複製" })).toBeVisible();
+    await expect(within(bar).getByRole("button", { name: "歪み（直列） を削除" })).toBeVisible();
   },
 };
 
-/** 開いたときから編集できる。名前は見出しで書き換え、削除は右上 */
+/** 開いたときから編集できる。セットリスト名は見出しで書き換え、削除は見出しの右端 */
 export const InSetlist: Story = {
   name: "セットリストの曲順（セットリストを開いているとき）",
   args: {
@@ -68,52 +75,84 @@ export const InSetlist: Story = {
     const body = within(document.body);
     const name = await body.findByRole("textbox", { name: "セットリスト名" });
     await expect(name).toHaveValue("1/12 下北沢");
-    // 中身の側で名前を出すのは見出しの 1 か所だけ（広い画面では左の一覧にも並ぶ）
-    const detail = name.closest(".library-scroll") as HTMLElement;
-    await expect(within(detail).queryByText("1/12 下北沢")).toBeNull();
     await waitFor(() => expect(body.getByRole("button", { name: "セットリストを削除" })).toBeVisible());
-    await expect(body.queryByRole("button", { name: "編集" })).toBeNull();
     await userEvent.clear(name);
     await userEvent.type(name, "1/12 下北沢 SHELTER{Enter}");
-    await expect(args.onOp).toHaveBeenCalledWith({ op: "setlist_rename", id: "l1", name: "1/12 下北沢 SHELTER" });
-  },
-};
-
-/** パッチとセットリストのタブは同じ書き方にし、どちらの一覧にも見出しを付けない */
-export const TopLevel: Story = {
-  name: "セットリスト一覧 / パッチから直接移る",
-  play: async () => {
-    const body = within(document.body);
-    await userEvent.click(await body.findByRole("tab", { name: "セットリスト" }));
-    // シートが開く途中でも、タブの切り替え自体は先に完了する
-    await waitFor(() => {
-      expect(body.getByRole("tab", { name: "パッチ" })).toBeVisible();
-      expect(body.getByText("1/12 下北沢")).toBeVisible();
-      expect(body.getByText("2/3 渋谷")).toBeVisible();
+    await expect(args.onOp).toHaveBeenCalledWith({
+      op: "setlist_rename",
+      id: "l1",
+      name: "1/12 下北沢 SHELTER",
     });
-    await expect(document.querySelector(".library-scroll .nui-list-title")).toBeNull();
   },
 };
 
-/** パッチは複数のセットリストに入りうるので、パッチを選んで開いてもセットリストは選ばない */
+/** 行を押すと音が切り替わり、一覧は開いたままにする */
 export const OpenPatchFromAll: Story = {
-  name: "パッチ / 押すとそのパッチを開く",
+  name: "すべてのパッチ / 行を押すと切り替わり一覧は開いたまま",
   play: async ({ args }) => {
     const body = within(document.body);
-    await userEvent.click(await body.findByText("広がり（並列）"));
+    const row = await body.findByRole("button", { name: /02.*広がり（並列）/ });
+    await userEvent.click(row);
     await expect(args.onOp).toHaveBeenCalledWith({ op: "goto_patch", patch: "p2" });
+    // モーダルは開いたまま、選択中と下の操作バーが切り替わる
+    await expect(body.getByRole("dialog", { name: "パッチとセットリスト" })).toBeVisible();
+    const bar = document.querySelector(".library-action-bar") as HTMLElement;
+    await waitFor(() => expect(within(bar).getByText("広がり（並列）")).toBeVisible());
+    await expect(bar.querySelector(".patch-number")).toHaveTextContent(/^02$/);
+  },
+};
+
+/** 下の操作バーから名前を変更する */
+export const RenameSelectedPatch: Story = {
+  name: "操作バー / 選択中のパッチの名前を変更する",
+  play: async ({ args }) => {
+    const body = within(document.body);
+    await userEvent.click(await body.findByRole("button", { name: "歪み（直列） の名前を変更" }));
+    const dialog = await body.findByRole("dialog", { name: "パッチ名を変更" });
+    const field = within(dialog).getByRole("textbox", { name: "パッチ名" });
+    await waitFor(() => expect(field).toHaveValue("歪み（直列）"));
+    await userEvent.clear(field);
+    await userEvent.type(field, "メインの歪み");
+    await userEvent.click(within(dialog).getByRole("button", { name: "変更" }));
+    await expect(args.onOp).toHaveBeenCalledWith({ op: "patch_rename", id: "p1", name: "メインの歪み" });
+    const bar = document.querySelector(".library-action-bar") as HTMLElement;
+    await waitFor(() => expect(within(bar).getByText("メインの歪み")).toBeVisible());
   },
 };
 
 /** 複製は開かずに一覧へ足す（演奏位置を変えない） */
 export const CopyPatch: Story = {
-  name: "パッチ / 行のアイコンで複製する",
+  name: "操作バー / 選択中のパッチを複製する",
   play: async ({ args }) => {
     const body = within(document.body);
     await userEvent.click(await body.findByRole("button", { name: "歪み（直列） を複製" }));
-    await expect(args.onOp).toHaveBeenCalledWith({ op: "patch_add", name: "歪み（直列） のコピー", from: "p1" });
+    await expect(args.onOp).toHaveBeenCalledWith({
+      op: "patch_add",
+      name: "歪み（直列） のコピー",
+      from: "p1",
+    });
     await expect(await body.findByText("歪み（直列） のコピー")).toBeVisible();
     await expect(args.onOp).not.toHaveBeenCalledWith(expect.objectContaining({ op: "goto_patch" }));
+  },
+};
+
+/** 選択中のパッチを消すと、残った先頭のパッチが選択される */
+export const RemoveUsedPatch: Story = {
+  name: "操作バー / パッチの削除で確認し、残りのパッチへ移る",
+  args: {
+    initialLive: { ...MOCK_LIVE, position: { ...MOCK_LIVE.position, patch: "p2" } },
+  },
+  play: async ({ args }) => {
+    const body = within(document.body);
+    await userEvent.click(await body.findByRole("button", { name: "広がり（並列） を削除" }));
+    const confirm = await body.findByRole("dialog", { name: "パッチを削除しますか？" });
+    await waitFor(() => expect(within(confirm).getByText("「広がり（並列）」")).toBeVisible());
+    await expect(within(confirm).getByText("1/12 下北沢、2/3 渋谷 からも外れます。")).toBeVisible();
+    await userEvent.click(within(confirm).getByRole("button", { name: "削除" }));
+    await expect(args.onOp).toHaveBeenCalledWith({ op: "patch_remove", id: "p2", with_setlists: true });
+    const bar = document.querySelector(".library-action-bar") as HTMLElement;
+    await waitFor(() => expect(within(bar).getByText("歪み（直列）")).toBeVisible());
+    await expect(within(bar).getByRole("button", { name: "歪み（直列） を削除" })).toBeDisabled();
   },
 };
 
@@ -124,10 +163,10 @@ export const ReorderByKeyboard: Story = {
   },
   play: async ({ args }) => {
     const body = within(document.body);
-    // モーダルは開いた直後に中へ注目を移すので、≡ へ直に矢印キーを送る
-    fireEvent.keyDown(await body.findByRole("button", { name: "歪み（直列） を並べ替え" }), { key: "ArrowDown" });
+    fireEvent.keyDown(await body.findByRole("button", { name: "歪み（直列） を並べ替え" }), {
+      key: "ArrowDown",
+    });
     await expect(args.onOp).toHaveBeenCalledWith({ op: "setlist_move", id: "l1", from: 0, to: 1 });
-    // 並べ替えた順に並ぶ
     const order = () =>
       [...document.querySelectorAll(".nui-sort-handle")].map(
         (h) => h.closest(".nui-list-row")?.querySelector(".nui-list-item-title")?.textContent,
@@ -146,7 +185,6 @@ export const AddBlankPatch: Story = {
     await userEvent.click(await body.findByText("パッチを追加"));
     await userEvent.click(body.getByRole("button", { name: "空のパッチを作る" }));
     await expect(args.onOp).toHaveBeenCalledWith({ op: "patch_add", name: "パッチ 3", setlist: "l1" });
-    // 曲順の最後に並ぶ
     const titles = () =>
       [...document.querySelectorAll(".nui-sort-handle")].map(
         (h) => h.closest(".nui-list-row")?.querySelector(".nui-list-item-title")?.textContent,
@@ -164,52 +202,74 @@ export const DropFromSetlist: Story = {
     const body = within(document.body);
     await userEvent.click(await body.findByRole("button", { name: "広がり（並列） をセットリストから外す" }));
     await expect(args.onOp).toHaveBeenCalledWith({ op: "setlist_drop", id: "l1", at: 1 });
-    // 知らせは出さず、曲順から消えることで分かる
     await waitFor(() =>
       expect(body.queryByRole("button", { name: "広がり（並列） をセットリストから外す" })).toBeNull(),
     );
   },
 };
 
-export const RemoveUsedPatch: Story = {
-  name: "パッチの削除 / 入っているセットリストを示して確かめる",
-  play: async ({ args }) => {
-    const body = within(document.body);
-    await userEvent.click(await body.findByRole("button", { name: "広がり（並列） を削除" }));
-    const confirm = await body.findByRole("dialog", { name: "パッチを削除しますか？" });
-    // 開く動きが終わるまでは透明である
-    await waitFor(() => expect(within(confirm).getByText("「広がり（並列）」")).toBeVisible());
-    await expect(within(confirm).getByText("1/12 下北沢、2/3 渋谷 からも外れます。")).toBeVisible();
-    await userEvent.click(within(confirm).getByRole("button", { name: "削除" }));
-    await expect(args.onOp).toHaveBeenCalledWith({ op: "patch_remove", id: "p2", with_setlists: true });
-  },
-};
-
 export const RemoveSetlist: Story = {
-  name: "セットリストの削除 / 右上のアイコンから確かめて消し、一覧へ戻る",
+  name: "セットリストの削除 / 右上のアイコンから確かめて消し、すべてのパッチへ戻る",
   args: { initialLive: liveInSetlist("l2", 0) },
   play: async ({ args }) => {
     const body = within(document.body);
     await userEvent.click(await body.findByRole("button", { name: "セットリストを削除" }));
     const confirm = await body.findByRole("dialog", { name: "セットリストを削除しますか？" });
-    // 本文は名前だけ（知らせることが無ければ添えない）
     await waitFor(() => expect(within(confirm).getByText("「2/3 渋谷」")).toBeVisible());
     await expect(confirm.querySelector(".settings-confirm-note")).toBeNull();
     await userEvent.click(within(confirm).getByRole("button", { name: "削除" }));
     await expect(args.onOp).toHaveBeenCalledWith({ op: "setlist_remove", id: "l2" });
     await waitFor(() => expect(body.queryByRole("textbox", { name: "セットリスト名" })).toBeNull());
-    await expect(body.getByText("1/12 下北沢")).toBeVisible();
-    await expect(body.queryByText("2/3 渋谷")).toBeNull();
+    await expect(document.querySelector(".library-heading-title")).toHaveTextContent("すべてのパッチ");
   },
 };
 
-/** 同じパッチが 2 回並んでも、押した行の位置で開く */
+/** 同じパッチが 2 回並んでも、押した行の位置で開く（一覧は開いたまま） */
 export const OpenFromSetlist: Story = {
-  name: "曲順 / 押した行の位置で開く",
+  name: "曲順 / 押した行の位置で開き一覧は開いたまま",
   args: { initialLive: liveInSetlist("l2", 0) },
   play: async ({ args }) => {
     const body = within(document.body);
-    await userEvent.click(await body.findByText("歪み（直列）"));
+    const second = (await body.findByText("02")).closest("button") as HTMLElement;
+    await userEvent.click(second);
     await expect(args.onOp).toHaveBeenCalledWith({ op: "goto_setlist", setlist: "l2", at: 1 });
+    await expect(body.getByRole("dialog", { name: "パッチとセットリスト" })).toBeVisible();
+  },
+};
+
+/** 名前が長いパッチとセットリストが混在する状態 */
+export const LongNames: Story = {
+  name: "長い名前が混在した状態",
+  args: {
+    initialLive: {
+      ...MOCK_LIVE,
+      setlists: MOCK_LIVE.setlists.map((l) =>
+        l.id === "l1" ? { ...l, name: "2026/12/26 下北沢 SHELTER 年末ワンマンライブ" } : l,
+      ),
+      patches: MOCK_LIVE.patches.map((p) =>
+        p.id === "p1"
+          ? { ...p, name: "イントロのクリーントーンから激しい歪みリフへ切り替えるパッチ" }
+          : p,
+      ),
+      draft: true,
+    },
+  },
+};
+
+/** 狭い画面では戻るボタンで左列へ戻り、セットリストを選んで右列へ進む */
+export const SidebarNavigation: Story = {
+  name: "左列と右列の切り替え（セットリストを選ぶ）",
+  play: async () => {
+    const body = within(document.body);
+    const root = document.querySelector(".library-body") as HTMLElement;
+    const back = document.querySelector(".library-back button") as HTMLButtonElement | null;
+    if (back && getComputedStyle(back.parentElement!).display !== "none") {
+      await userEvent.click(back);
+      await waitFor(() => expect(root).toHaveAttribute("data-detail", "false"));
+    }
+    const sidebar = document.querySelector(".library-col-left") as HTMLElement;
+    await userEvent.click(await within(sidebar).findByRole("button", { name: /2\/3 渋谷/ }));
+    await waitFor(() => expect(root).toHaveAttribute("data-detail", "true"));
+    await expect(await body.findByRole("textbox", { name: "セットリスト名" })).toHaveValue("2/3 渋谷");
   },
 };

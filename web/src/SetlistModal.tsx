@@ -6,20 +6,20 @@ import {
   ListItem,
   ListSection,
   Modal,
-  Segmented,
+  TextField,
 } from "@nuage/ui";
-import { Copy, FilePlus, Plus, Trash2, X } from "lucide-react";
+import { Copy, FilePlus, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Catalog, Live, LiveOp, PatchInfo, Setlist } from "./api";
 import { GearPreview } from "./GearBrowser";
 import { useT } from "./i18n/t";
-import { ListDetail } from "./ListDetail";
+import { formatNumber, patchOf, patchPositionOf } from "./live";
 import { CommitTextField } from "./ui/CommitTextField";
 import { ListActionItem } from "./ui/ListActionItem";
 import { SortableList } from "./ui/SortableList";
 import "./live.css";
 
-/** 右（狭い画面では重ねて）に開く中身: パッチの一覧か、セットリスト 1 つ */
+/** 右列に表示する場所: すべてのパッチか、セットリスト 1 つ */
 type Page = { kind: "all" } | { kind: "setlist"; id: string };
 
 interface Props {
@@ -53,7 +53,7 @@ function PatchGear({ patch, catalog }: { patch: PatchInfo; catalog: Catalog }) {
     <span className="library-gear" aria-hidden="true">
       {products.map((p, i) => (
         <span key={i} className="library-gear-item">
-          <GearPreview product={p} stageW={40} stageH={48} />
+          <GearPreview product={p} stageW={32} stageH={38} />
         </span>
       ))}
     </span>
@@ -65,131 +65,79 @@ function usedIn(live: Live, patch: string): string[] {
   return live.setlists.filter((l) => l.patches.includes(patch)).map((l) => l.name);
 }
 
-/**
- * セットリストの中身。開いたときから編集できる: 名前は見出しで書き換え、「≡」で並べ替え、× で外す。
- * 行を押すとその位置で開く
- */
-function SetlistDetail({
-  setlist,
-  live,
-  onOp,
-  onOpen,
-  onBack,
-  onAddBlank,
-  onConfirm,
+/** パッチ名の変更ダイアログ（下の操作バーから開く） */
+function RenamePatchModal({
+  patch,
+  onSubmit,
+  onClose,
 }: {
-  setlist: Setlist;
-  live: Live;
-  onOp: (op: LiveOp) => void;
-  onOpen: (at: number) => void;
-  onBack: () => void;
-  onAddBlank: () => void;
-  onConfirm: (c: Confirm) => void;
+  patch: PatchInfo | null;
+  onSubmit: (id: string, name: string) => void;
+  onClose: () => void;
 }) {
   const t = useT();
-  const [adding, setAdding] = useState(false);
-  const patchOf = (id: string) => live.patches.find((p) => p.id === id);
-  const nameOf = (id: string) => patchOf(id)?.name ?? id;
+  const [text, setText] = useState(patch?.name ?? "");
+
+  useEffect(() => {
+    if (patch) setText(patch.name);
+  }, [patch]);
+
+  const trimmed = text.trim();
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!patch || !trimmed) return;
+    if (trimmed !== patch.name) onSubmit(patch.id, trimmed);
+    onClose();
+  };
+
   return (
-    <div className="settings-stack">
-      <div className="library-heading">
-        <BackButton onClick={onBack} />
-        <CommitTextField
-          className="library-title-field"
-          label={t("setlist.detail.nameLabel")}
-          hideLabel
-          value={setlist.name}
-          onCommit={(name) => onOp({ op: "setlist_rename", id: setlist.id, name })}
+    <Modal
+      open={patch !== null}
+      elevated
+      size="sm"
+      title={t("setlist.patch.rename.title")}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            {t("common.action.cancel")}
+          </Button>
+          <Button type="submit" form="rename-patch-form" disabled={!trimmed}>
+            {t("setlist.patch.rename.submitLabel")}
+          </Button>
+        </>
+      }
+    >
+      <form id="rename-patch-form" onSubmit={submit}>
+        <TextField
+          label={t("setlist.patch.rename.nameLabel")}
+          value={text}
+          maxLength={40}
+          autoFocus
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => setText(e.target.value)}
         />
-        <IconButton
-          label={t("setlist.detail.removeLabel")}
-          icon={<Trash2 size={20} aria-hidden="true" />}
-          variant="danger"
-          onClick={() =>
-            onConfirm({
-              title: t("setlist.detail.remove.title"),
-              text: t("setlist.remove.nameText", { name: setlist.name }),
-              action: t("setlist.detail.remove.submitLabel"),
-              op: { op: "setlist_remove", id: setlist.id },
-            })
-          }
-        />
-      </div>
-      <ListSection>
-        <SortableList
-          items={setlist.patches}
-          keyOf={(id, i) => `${i}:${id}`}
-          handleLabel={(id) => t("sort.handleAriaLabel", { name: nameOf(id) })}
-          onMove={(from, to) => onOp({ op: "setlist_move", id: setlist.id, from, to })}
-        >
-          {(id, i, sortable) => {
-            const name = nameOf(id);
-            const playing = live.position.setlist === setlist.id && live.position.at === i;
-            return (
-              <ListActionItem
-                sortable={sortable}
-                selected={playing}
-                start={<span className="library-number">{i + 1}</span>}
-                title={name}
-                subtitle={patchOf(id)?.scenes.map((s) => s.name).join(" · ")}
-                onClick={() => onOpen(i)}
-                actions={
-                  <IconButton
-                    label={t("setlist.detail.dropAriaLabel", { name })}
-                    icon={<X size={16} aria-hidden="true" />}
-                    onClick={() => onOp({ op: "setlist_drop", id: setlist.id, at: i })}
-                  />
-                }
-              />
-            );
-          }}
-        </SortableList>
-        <ListItem
-          start={<Plus size={18} aria-hidden="true" />}
-          title={t("setlist.detail.addPatchLabel")}
-          onClick={() => setAdding((v) => !v)}
-        />
-      </ListSection>
-      {adding && (
-        <div>
-          <div className="section-caption">{t("setlist.detail.addPatchTitle")}</div>
-          <div className="inspector-chips">
-            <Button
-              size="sm"
-              icon={<FilePlus size={14} aria-hidden="true" />}
-              onClick={onAddBlank}
-            >
-              {t("setlist.detail.addBlankLabel")}
-            </Button>
-            {live.patches.map((p) => (
-              <Button
-                key={p.id}
-                size="sm"
-                variant="secondary"
-                icon={<Plus size={14} aria-hidden="true" />}
-                onClick={() => onOp({ op: "setlist_push", id: setlist.id, patch: p.id })}
-              >
-                {p.name}
-              </Button>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
+      </form>
+    </Modal>
   );
 }
 
 /**
- * パッチとセットリストの一覧・編集。パッチが主で、セットリストはそれを弾く順に並べたもの。
- * パッチとセットリストの一覧はタブで切り替える
+ * パッチとセットリストの一覧・編集。
+ * 広い画面は左に「すべてのパッチ」とセットリスト、右に番号付きパッチの 2 列。
+ * 狭い画面は左の列から右の列へ 1 段ずつ進む。行を押すと音が切り替わり、一覧は開いたままにする
  */
 export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
   const t = useT();
-  // 今いる場所（開いているセットリスト、無ければパッチの一覧）から始める
-  const [page, setPage] = useState<Page | null>(
+  // 今いる場所（開いているセットリスト、無ければすべてのパッチ）から始める
+  const [page, setPage] = useState<Page>(
     live.position.setlist ? { kind: "setlist", id: live.position.setlist } : { kind: "all" },
   );
+  // 狭い画面で右の列を出しているか
+  const [showDetail, setShowDetail] = useState(true);
+  const [adding, setAdding] = useState(false);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [renamingPatch, setRenamingPatch] = useState<PatchInfo | null>(null);
 
   // 作ったセットリストの id はサーバーが決めるので、一覧に増えたらそれを開く
   const waiting = useRef<string[] | null>(null);
@@ -200,41 +148,50 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
     if (!made) return;
     waiting.current = null;
     setPage({ kind: "setlist", id: made.id });
+    setAdding(false);
+    setShowDetail(true);
   }, [live]);
+
+  const setlist: Setlist | undefined =
+    page.kind === "setlist" ? live.setlists.find((l) => l.id === page.id) : undefined;
+  const activePage: Page = page.kind === "setlist" && !setlist ? { kind: "all" } : page;
+
   const newPatchName = () =>
     newName(
       (n) => t("setlist.newPatchNameText", { number: String(n) }),
       live.patches.map((p) => p.name),
     );
 
-  const open = (op: LiveOp) => {
-    onOp(op);
-    onClose();
+  const selectPage = (next: Page) => {
+    setPage(next);
+    setAdding(false);
+    setShowDetail(true);
   };
 
-  const setlist =
-    page?.kind === "setlist" ? live.setlists.find((l) => l.id === page.id) : undefined;
-  const openInList = (at: number) => {
-    if (!setlist) return;
-    if (setlist.id === live.position.setlist && at === live.position.at) onClose();
-    else open({ op: "goto_setlist", setlist: setlist.id, at });
-  };
-  const openPatch = (id: string) => {
-    if (!live.position.setlist && live.position.patch === id) onClose();
-    else open({ op: "goto_patch", patch: id });
-  };
+  const selectedPatch = patchOf(live);
+  const selectedPosition = patchPositionOf(live);
+  const selectedUsed = selectedPatch ? usedIn(live, selectedPatch.id) : [];
 
-  const setlists = (
-    <>
+  const sidebar = (
+    <div className="library-sidebar nui-scroll">
       <ListSection>
+        <ListItem
+          selected={activePage.kind === "all"}
+          title={t("setlist.allPatchesLabel")}
+          subtitle={t("setlist.allCountText", { count: String(live.patches.length) })}
+          chevron
+          onClick={() => selectPage({ kind: "all" })}
+        />
+      </ListSection>
+      <ListSection title={t("setlist.setlistsTitle")}>
         {live.setlists.map((l) => (
           <ListItem
             key={l.id}
-            selected={page?.kind === "setlist" && page.id === l.id}
+            selected={activePage.kind === "setlist" && activePage.id === l.id}
             title={l.name}
             subtitle={t("setlist.patchCountText", { count: String(l.patches.length) })}
             chevron
-            onClick={() => setPage({ kind: "setlist", id: l.id })}
+            onClick={() => selectPage({ kind: "setlist", id: l.id })}
           />
         ))}
         <ListItem
@@ -253,107 +210,250 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
         />
       </ListSection>
       {live.setlists.length === 0 && <EmptyState>{t("setlist.emptyText")}</EmptyState>}
+    </div>
+  );
+
+  const allPatchesContent = (
+    <>
+      <div className="library-heading">
+        <span className="library-back">
+          <BackButton onClick={() => setShowDetail(false)} />
+        </span>
+        <strong className="library-heading-title">{t("setlist.allPatchesLabel")}</strong>
+        <span className="library-heading-count">
+          {t("setlist.allCountText", { count: String(live.patches.length) })}
+        </span>
+      </div>
+      <div className="library-scroll nui-scroll">
+        <ListSection>
+          {live.patches.map((p, i) => {
+            const used = usedIn(live, p.id);
+            const isCurrent = p.id === live.position.patch;
+            return (
+              <ListActionItem
+                key={p.id}
+                selected={isCurrent}
+                start={<span className="library-number">{formatNumber(i)}</span>}
+                title={
+                  <span className={isCurrent && live.draft ? "library-patch-draft" : undefined}>
+                    {p.name}
+                  </span>
+                }
+                subtitle={
+                  <span className="library-patch-sub">
+                    <PatchGear patch={p} catalog={catalog} />
+                    {used.length > 0 && <span className="library-used">{used.join(" · ")}</span>}
+                  </span>
+                }
+                onClick={() => onOp({ op: "goto_patch", patch: p.id })}
+              />
+            );
+          })}
+          <ListItem
+            start={<FilePlus size={18} aria-hidden="true" />}
+            title={t("setlist.addPatchLabel")}
+            onClick={() => onOp({ op: "patch_add", name: newPatchName() })}
+          />
+        </ListSection>
+      </div>
     </>
   );
 
-  // 名前は、開いてから上のバーで書き換える
-  const patches = (
-    <ListSection>
-      {live.patches.map((p) => {
-        const used = usedIn(live, p.id);
-        return (
-          <ListActionItem
-            key={p.id}
-            selected={p.id === live.position.patch}
-            title={p.name}
-            subtitle={
-              <span className="library-patch-sub">
-                <PatchGear patch={p} catalog={catalog} />
-                {used.length > 0 && <span className="library-used">{used.join(" · ")}</span>}
-              </span>
+  const setlistContent = setlist ? (
+    <>
+      <div className="library-heading">
+        <span className="library-back">
+          <BackButton onClick={() => setShowDetail(false)} />
+        </span>
+        <CommitTextField
+          className="library-title-field"
+          label={t("setlist.detail.nameLabel")}
+          hideLabel
+          value={setlist.name}
+          onCommit={(name) => onOp({ op: "setlist_rename", id: setlist.id, name })}
+        />
+        <IconButton
+          label={t("setlist.detail.removeLabel")}
+          icon={<Trash2 size={20} aria-hidden="true" />}
+          variant="danger"
+          onClick={() =>
+            setConfirm({
+              title: t("setlist.detail.remove.title"),
+              text: t("setlist.remove.nameText", { name: setlist.name }),
+              action: t("setlist.detail.remove.submitLabel"),
+              op: { op: "setlist_remove", id: setlist.id },
+            })
+          }
+        />
+      </div>
+      <div className="library-scroll nui-scroll" key={setlist.id}>
+        <ListSection>
+          <SortableList
+            items={setlist.patches}
+            keyOf={(id, i) => `${i}:${id}`}
+            handleLabel={(id) =>
+              t("sort.handleAriaLabel", { name: patchOf(live, id)?.name ?? id })
             }
-            onClick={() => openPatch(p.id)}
-            actions={
-              <>
-                <IconButton
-                  label={t("setlist.patch.copyAriaLabel", { name: p.name })}
-                  icon={<Copy size={18} aria-hidden="true" />}
-                  onClick={() =>
-                    onOp({
-                      op: "patch_add",
-                      name: t("setlist.patch.copyNameText", { name: p.name }),
-                      from: p.id,
-                    })
+            onMove={(from, to) => onOp({ op: "setlist_move", id: setlist.id, from, to })}
+          >
+            {(id, i, sortable) => {
+              const p = patchOf(live, id);
+              const name = p?.name ?? id;
+              const playing = live.position.setlist === setlist.id && live.position.at === i;
+              return (
+                <ListActionItem
+                  sortable={sortable}
+                  selected={playing}
+                  start={<span className="library-number">{formatNumber(i)}</span>}
+                  title={
+                    <span className={playing && live.draft ? "library-patch-draft" : undefined}>
+                      {name}
+                    </span>
+                  }
+                  subtitle={
+                    p ? (
+                      <span className="library-patch-sub">
+                        <PatchGear patch={p} catalog={catalog} />
+                        <span className="library-used">
+                          {p.scenes.map((s) => s.name).join(" · ")}
+                        </span>
+                      </span>
+                    ) : undefined
+                  }
+                  onClick={() => onOp({ op: "goto_setlist", setlist: setlist.id, at: i })}
+                  actions={
+                    <IconButton
+                      label={t("setlist.detail.dropAriaLabel", { name })}
+                      icon={<X size={16} aria-hidden="true" />}
+                      onClick={() => onOp({ op: "setlist_drop", id: setlist.id, at: i })}
+                    />
                   }
                 />
-                <IconButton
-                  label={t("setlist.patch.removeAriaLabel", { name: p.name })}
-                  icon={<Trash2 size={18} aria-hidden="true" />}
-                  variant="danger"
-                  disabled={live.patches.length === 1}
-                  onClick={() =>
-                    setConfirm({
-                      title: t("setlist.patch.remove.title"),
-                      text: t("setlist.remove.nameText", { name: p.name }),
-                      note:
-                        used.length > 0
-                          ? t("setlist.patch.remove.usedText", { setlists: used.join("、") })
-                          : undefined,
-                      action: t("setlist.patch.remove.submitLabel"),
-                      op: { op: "patch_remove", id: p.id, with_setlists: used.length > 0 },
-                    })
-                  }
-                />
-              </>
-            }
+              );
+            }}
+          </SortableList>
+          <ListItem
+            start={<Plus size={18} aria-hidden="true" />}
+            title={t("setlist.detail.addPatchLabel")}
+            onClick={() => setAdding((v) => !v)}
           />
-        );
-      })}
-      <ListItem
-        start={<FilePlus size={18} aria-hidden="true" />}
-        title={t("setlist.addPatchLabel")}
-        onClick={() => onOp({ op: "patch_add", name: newPatchName() })}
-      />
-    </ListSection>
-  );
+        </ListSection>
+        {setlist.patches.length === 0 && !adding && (
+          <EmptyState>{t("setlist.detail.emptyText")}</EmptyState>
+        )}
+        {adding && (
+          <div>
+            <div className="section-caption">{t("setlist.detail.addPatchTitle")}</div>
+            <div className="inspector-chips">
+              <Button
+                size="sm"
+                icon={<FilePlus size={14} aria-hidden="true" />}
+                onClick={() =>
+                  onOp({ op: "patch_add", name: newPatchName(), setlist: setlist.id })
+                }
+              >
+                {t("setlist.detail.addBlankLabel")}
+              </Button>
+              {live.patches.map((p) => (
+                <Button
+                  key={p.id}
+                  size="sm"
+                  variant="secondary"
+                  icon={<Plus size={14} aria-hidden="true" />}
+                  onClick={() => onOp({ op: "setlist_push", id: setlist.id, patch: p.id })}
+                >
+                  {p.name}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </>
+  ) : null;
 
   return (
     <>
-      <Modal open size="md" onClose={onClose} title={t("setlist.title")}>
-        <div className="library-body">
-          <div className="library-tabs">
-            <Segmented
-              label={t("setlist.title")}
-              options={[
-                { value: "all", label: t("setlist.tabs.patchesLabel") },
-                { value: "setlists", label: t("setlist.tabs.setlistsLabel") },
-              ]}
-              value={page?.kind === "all" ? "all" : "setlists"}
-              onChange={(v) => setPage(v === "all" ? { kind: "all" } : null)}
-            />
-          </div>
-          <ListDetail
-            list={<div className="library-scroll nui-scroll">{page?.kind === "all" ? patches : setlists}</div>}
-            detail={
-              setlist ? (
-                <div className="library-scroll nui-scroll" key={setlist.id}>
-                  <SetlistDetail
-                    setlist={setlist}
-                    live={live}
-                    onOp={onOp}
-                    onOpen={openInList}
-                    onBack={() => setPage(null)}
-                    onAddBlank={() =>
-                      onOp({ op: "patch_add", name: newPatchName(), setlist: setlist.id })
-                    }
-                    onConfirm={setConfirm}
-                  />
+      <Modal open size="lg" onClose={onClose} title={t("setlist.title")}>
+        <div className="library-body" data-detail={showDetail ? "true" : "false"}>
+          <div className="library-columns">
+            <div className="library-col-left">{sidebar}</div>
+            <div className="library-col-right">
+              {activePage.kind === "setlist" && setlistContent ? setlistContent : allPatchesContent}
+              {selectedPatch && (
+                <div className="library-action-bar">
+                  <div className="library-selected">
+                    <span className="patch-number">{selectedPosition.number}</span>
+                    <span
+                      className={`library-selected-name ${live.draft ? "library-patch-draft" : ""}`}
+                    >
+                      {selectedPatch.name}
+                    </span>
+                  </div>
+                  <div className="library-action-buttons">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon={<Pencil size={16} aria-hidden="true" />}
+                      aria-label={t("setlist.patch.renameAriaLabel", { name: selectedPatch.name })}
+                      onClick={() => setRenamingPatch(selectedPatch)}
+                    >
+                      <span className="library-action-label">{t("setlist.patch.renameLabel")}</span>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon={<Copy size={16} aria-hidden="true" />}
+                      aria-label={t("setlist.patch.copyAriaLabel", { name: selectedPatch.name })}
+                      onClick={() =>
+                        onOp({
+                          op: "patch_add",
+                          name: t("setlist.patch.copyNameText", { name: selectedPatch.name }),
+                          from: selectedPatch.id,
+                        })
+                      }
+                    >
+                      <span className="library-action-label">{t("setlist.patch.copyLabel")}</span>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      icon={<Trash2 size={16} aria-hidden="true" />}
+                      aria-label={t("setlist.patch.removeAriaLabel", { name: selectedPatch.name })}
+                      disabled={live.patches.length === 1}
+                      onClick={() =>
+                        setConfirm({
+                          title: t("setlist.patch.remove.title"),
+                          text: t("setlist.remove.nameText", { name: selectedPatch.name }),
+                          note:
+                            selectedUsed.length > 0
+                              ? t("setlist.patch.remove.usedText", {
+                                  setlists: selectedUsed.join("、"),
+                                })
+                              : undefined,
+                          action: t("setlist.patch.remove.submitLabel"),
+                          op: {
+                            op: "patch_remove",
+                            id: selectedPatch.id,
+                            with_setlists: selectedUsed.length > 0,
+                          },
+                        })
+                      }
+                    >
+                      <span className="library-action-label">{t("setlist.patch.removeLabel")}</span>
+                    </Button>
+                  </div>
                 </div>
-              ) : null
-            }
-          />
+              )}
+            </div>
+          </div>
         </div>
       </Modal>
+      <RenamePatchModal
+        patch={renamingPatch}
+        onSubmit={(id, name) => onOp({ op: "patch_rename", id, name })}
+        onClose={() => setRenamingPatch(null)}
+      />
       <Modal
         open={confirm !== null}
         elevated
@@ -370,8 +470,11 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
               onClick={() => {
                 if (!confirm) return;
                 onOp(confirm.op);
-                // 消したセットリストからは一覧へ戻る
-                if (confirm.op.op === "setlist_remove") setPage(null);
+                // 消したセットリストからはすべてのパッチへ戻す（狭い画面は一覧へ戻る）
+                if (confirm.op.op === "setlist_remove") {
+                  setPage({ kind: "all" });
+                  setShowDetail(false);
+                }
                 setConfirm(null);
               }}
             >

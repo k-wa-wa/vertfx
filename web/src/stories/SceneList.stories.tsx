@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
-import type { Live, LiveOp } from "../api";
+import type { Live, LiveOp, SceneColor } from "../api";
 import { MOCK_LIVE } from "../mocks/fixtures";
 import { applyLiveOp } from "../mocks/live";
 import { SceneEditor } from "../SceneEditor";
@@ -25,6 +25,33 @@ function SceneListHarness({ initialLive, onOp }: { initialLive: Live; onOp: (op:
   );
 }
 
+const COLORS: SceneColor[] = ["blue", "green", "orange", "red", "gray"];
+
+const EIGHT_SCENES_LIVE: Live = {
+  ...MOCK_LIVE,
+  patches: MOCK_LIVE.patches.map((p) =>
+    p.id === "p1"
+      ? {
+          ...p,
+          scenes: [
+            "イントロ（クリーン）",
+            "Aメロ（アルペジオ）",
+            "Bメロ（クランチ）",
+            "サビ（ドライブリズム）",
+            "間奏（ファズ＆ディレイ）",
+            "落ちサビ（深いリバーブ）",
+            "ギターソロ（ブースト）",
+            "アウトロ（余韻フェード）",
+          ].map((name, i) => ({
+            id: `s${i + 1}`,
+            name,
+            color: COLORS[i % COLORS.length],
+          })),
+        }
+      : p,
+  ),
+};
+
 const meta = {
   title: "周辺画面/シーンの一覧 (SceneList)",
   component: SceneListHarness,
@@ -38,7 +65,32 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {
-  name: "一覧（今のシーンの行を色で示す）",
+  name: "一覧（番号と色のタイルで示す）",
+  play: async () => {
+    const body = within(document.body);
+    const current = await body.findByRole("button", { name: /01.*クリーン/ });
+    await expect(current).toHaveAttribute("aria-current", "step");
+    await expect(current).toHaveClass("scene-tile", "is-current");
+  },
+};
+
+export const ManyScenes: Story = {
+  name: "シーンが多い（8 個・長い名前）",
+  args: {
+    initialLive: EIGHT_SCENES_LIVE,
+  },
+};
+
+export const SingleScene: Story = {
+  name: "シーンが 1 個だけ",
+  args: {
+    initialLive: {
+      ...MOCK_LIVE,
+      patches: MOCK_LIVE.patches.map((p) =>
+        p.id === "p1" ? { ...p, scenes: p.scenes.slice(0, 1) } : p,
+      ),
+    },
+  },
 };
 
 export const EditScene: Story = {
@@ -49,7 +101,11 @@ export const EditScene: Story = {
     const editor = await body.findByRole("dialog", { name: "シーンを編集" });
     await userEvent.click(within(editor).getByRole("button", { name: "赤" }));
     await expect(args.onOp).toHaveBeenCalledWith({ op: "scene_update", id: "s3", color: "red" });
-    await expect(within(editor).getByRole("button", { name: "赤" })).toHaveAttribute("aria-pressed", "true");
+    await expect(within(editor).getByRole("button", { name: "赤" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(editor.querySelector(".scene-editor-preview")).toHaveClass("scene-color-red");
   },
 };
 
@@ -58,7 +114,9 @@ export const ConfirmRemoval: Story = {
   args: {
     initialLive: {
       ...MOCK_LIVE,
-      patches: MOCK_LIVE.patches.map((p) => (p.id === "p1" ? { ...p, scenes: p.scenes.slice(0, 2) } : p)),
+      patches: MOCK_LIVE.patches.map((p) =>
+        p.id === "p1" ? { ...p, scenes: p.scenes.slice(0, 2) } : p,
+      ),
     },
   },
   play: async ({ args }) => {
@@ -82,7 +140,7 @@ export const AddScene: Story = {
     const dialog = await body.findByRole("dialog", { name: "歪み（直列） のシーン" });
     await userEvent.click(within(dialog).getByText("シーンを追加"));
     await expect(args.onOp).toHaveBeenCalledWith({ op: "scene_add", patch: "p1" });
-    const added = await within(dialog).findByRole("button", { name: "シーン 5" });
+    const added = await within(dialog).findByRole("button", { name: /05.*シーン 5/ });
     await expect(added).toHaveAttribute("aria-pressed", "true");
   },
 };
