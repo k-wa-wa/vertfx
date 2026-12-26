@@ -3058,6 +3058,10 @@ impl LooperEngine {
                 let id = *track_id;
                 if !*undone {
                     *undone = true;
+                    if self.play_gain <= 0.0 {
+                        // 停止中（無音）に取り消した場合は即座に 0 にして、後の録音開始や置換で突然鳴らないようにする
+                        self.tracks[slot as usize].vis_gain = 0.0;
+                    }
                     self.order.retain(|&s| s != slot);
                     if self.selected_id == id {
                         self.selected_id =
@@ -3069,10 +3073,7 @@ impl LooperEngine {
                     }
                 } else {
                     *undone = false;
-                    // 唯一のトラックの残響がまだ鳴っているなら 0 から切り直さず今の音量から戻す
-                    if !(self.order.is_empty() && self.play_gain > 0.0) {
-                        self.tracks[slot as usize].vis_gain = 0.0;
-                    }
+                    // トラックの本数によらず今の vis_gain から滑らかに 1.0 へ戻す（残響中なら切らず、無音ならフェードインする）
                     self.insert_order_sorted(slot);
                     self.selected_id = id;
                     if self.order.len() == 1 && self.loop_len > 0 {
@@ -5000,6 +5001,127 @@ mod tests {
                     "follow={follow:?} offset={offset}: 1周超え重ね録りの Undo 置換で段差 step={step}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn undo_while_stopped_never_pops_on_next_recording_or_retarget() {
+        let omega = std::f64::consts::TAU * 97.3 / 48_000.0;
+        let sine = |start: usize, len: usize| -> Vec<f64> {
+            (start..start + len)
+                .map(|i| 0.3 * (omega * i as f64).sin())
+                .collect()
+        };
+        for case in [
+            "rec_then_rec",
+            "rec_then_stop",
+            "short_rec_retarget_overdub",
+            "short_rec_replace_stop",
+        ] {
+            for offset in (0..12).map(|k| k * 40) {
+                let (mut eng, mut h) = new_looper(test_cfg(16));
+                // トラック 1（無音）とトラック 2（1 周の正弦波）
+                send_act(&mut h, LooperAction::Rec);
+                run(&mut eng, &vec![0.0; 48_000]);
+                send_act(&mut h, LooperAction::Rec);
+                run(&mut eng, &vec![0.0; 500]);
+                send_act(&mut h, LooperAction::Rec);
+                run(&mut eng, &sine(0, 48_000));
+                send_act(&mut h, LooperAction::Rec);
+                run(&mut eng, &vec![0.0; 500]);
+
+                // 停止して取り消し
+                send_act(&mut h, LooperAction::PlayStop);
+                run(&mut eng, &vec![0.0; 500 + offset]);
+                send_act(&mut h, LooperAction::Undo);
+                run(&mut eng, &vec![0.0; 500]);
+
+                let mut out = Vec::new();
+                match case {
+                    "rec_then_rec" => {
+                        send_act(&mut h, LooperAction::Rec);
+                        out.extend(run(&mut eng, &vec![0.0; 4_000]));
+                        send_act(&mut h, LooperAction::Rec);
+                        out.extend(run(&mut eng, &vec![0.0; 2_000]));
+                    }
+                    "rec_then_stop" => {
+                        send_act(&mut h, LooperAction::Rec);
+                        out.extend(run(&mut eng, &vec![0.0; 4_000]));
+                        send_act(&mut h, LooperAction::PlayStop);
+                        out.extend(run(&mut eng, &vec![0.0; 2_000]));
+                    }
+                    "short_rec_retarget_overdub" => {
+                        h.send(LooperCmd::BeginShort {
+                            token: 1,
+                            action: LooperAction::Rec,
+                        });
+                        out.extend(run(&mut eng, &vec![0.0; 4_000]));
+                        h.send(LooperCmd::ReplaceShort {
+                            token: 1,
+                            action: LooperAction::Overdub,
+                        });
+                        out.extend(run(&mut eng, &vec![0.0; 2_000]));
+                    }
+                    "short_rec_replace_stop" => {
+                        h.send(LooperCmd::BeginShort {
+                            token: 1,
+                            action: LooperAction::Rec,
+                        });
+                        out.extend(run(&mut eng, &vec![0.0; 4_000]));
+                        h.send(LooperCmd::ReplaceShort {
+                            token: 1,
+                            action: LooperAction::PlayStop,
+                        });
+                        out.extend(run(&mut eng, &vec![0.0; 2_000]));
+                    }
+                    _ => unreachable!(),
+                }
+                let step = max_step(&out);
+                assert!(
+                    step < 0.02,
+                    "case={case} offset={offset}: 停止中に取り消したトラックが鳴って段差が出た step={step}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn undone_second_track_short_undo_replaced_by_undo_fades_without_step() {
+        let omega = std::f64::consts::TAU * 97.3 / 48_000.0;
+        let sine = |start: usize, len: usize| -> Vec<f64> {
+            (start..start + len)
+                .map(|i| 0.3 * (omega * i as f64).sin())
+                .collect()
+        };
+        for offset in (0..12).map(|k| k * 40) {
+            let (mut eng, mut h) = new_looper(test_cfg(16));
+            send_act(&mut h, LooperAction::Rec);
+            run(&mut eng, &vec![0.0; 48_000]);
+            send_act(&mut h, LooperAction::Rec);
+            run(&mut eng, &vec![0.0; 500]);
+            send_act(&mut h, LooperAction::Rec);
+            run(&mut eng, &sine(0, 48_000));
+            send_act(&mut h, LooperAction::Rec);
+            run(&mut eng, &vec![0.0; 500 + offset]);
+            send_act(&mut h, LooperAction::Undo);
+            run(&mut eng, &vec![0.0; 500]);
+
+            // 短押しでやり直し（0.5 秒再生）→ 長押しの取り消しで置換しても切れない
+            h.send(LooperCmd::BeginShort {
+                token: 1,
+                action: LooperAction::Undo,
+            });
+            let mut out = run(&mut eng, &vec![0.0; 24_000]);
+            h.send(LooperCmd::ReplaceShort {
+                token: 1,
+                action: LooperAction::Undo,
+            });
+            out.extend(run(&mut eng, &vec![0.0; 2_000]));
+            let step = max_step(&out);
+            assert!(
+                step < 0.02,
+                "offset={offset}: 2 本目の Undo 置換（Undo→Undo）で段差が出た step={step}"
+            );
         }
     }
 }
