@@ -367,3 +367,52 @@ fn switching_scenes_and_patches_does_not_allocate() {
         "鳴らないパッチがある: {heard:?}"
     );
 }
+
+#[test]
+fn stella_recovery_does_not_allocate() {
+    // 強い 4kHz 信号と NaN を含む音源を stella へ流し、失敗と自動復帰の経路でも
+    // 音声スレッド（Engine::render）がヒープを確保しないことを確かめる
+    let mut frames = Vec::with_capacity(48000);
+    for t in 0..4800 {
+        frames.push((2.0 * std::f32::consts::PI * 4000.0 * t as f32 / 48000.0).sin() * 2.0);
+    }
+    frames.extend(std::iter::repeat_n(f32::NAN, 128));
+    frames.extend(std::iter::repeat_n(0.0f32, 48000 - frames.len()));
+    let samples = Arc::new(vec![Arc::new(Sample {
+        name: "fault".into(),
+        path: PathBuf::from("fault"),
+        frames,
+        source_rate: 48000,
+        source_channels: 1,
+    })]);
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+    });
+    let graph = GraphStore::load(None, res, samples, MAX_BLOCK).unwrap();
+    let (input, out) = ("n1", "n2");
+    let stella = graph.add_node("stella", 0.0, 0.0).unwrap();
+    graph.connect(input, &stella).unwrap();
+    graph.connect(&stella, out).unwrap();
+    let shared = Arc::new(Shared::new(graph));
+    let mut engine = Engine::new(shared.clone(), None);
+    let g = &shared.graph;
+    g.set_bypass(input, false).unwrap();
+
+    for _ in 0..100 {
+        COUNTING.with(|c| c.set(true));
+        engine.render(256, None);
+        COUNTING.with(|c| c.set(false));
+        for t in g.taps().iter_mut() {
+            let n = t.ring.slots();
+            t.ring.read_chunk(n).unwrap().commit_all();
+        }
+    }
+    let failures = shared.meters.amp_failures.load(Ordering::Relaxed);
+    assert!(failures > 0, "失敗・復帰の経路が通っていない");
+    assert_eq!(
+        ALLOCS.load(Ordering::Relaxed),
+        0,
+        "失敗・復帰時に Engine::render がヒープを確保・解放した"
+    );
+}
