@@ -39,12 +39,24 @@ export type MessageArgs = {
 	'common.unit.dbNegativeInfinity': {}
 	'common.unit.ms': { value: string }
 	'common.wav': {}
+	'demoPedals.ariaLabel': {}
+	'demoPedals.longText': { action: string }
+	'demoPedals.switchAriaLabel': { number: string }
+	'demoPedals.unregisteredText': {}
 	'developer.examples.galleryTitle': {}
 	'developer.examples.title': {}
 	'developer.metrics.subtitle': {}
 	'developer.metrics.title': {}
 	'developer.ssh.subtitle': {}
 	'developer.ssh.title': {}
+	'developer.trial.addLabel': {}
+	'developer.trial.footDemoTitle': {}
+	'developer.trial.remove.submitLabel': {}
+	'developer.trial.remove.text': {}
+	'developer.trial.remove.title': {}
+	'developer.trial.removeLabel': {}
+	'developer.trial.samplesTitle': {}
+	'developer.trial.title': {}
 	'gearBrowser.searchEmpty': {}
 	'gearBrowser.searchPlaceholder': {}
 	'gearBrowser.title': {}
@@ -75,6 +87,56 @@ export type MessageArgs = {
 	'inspector.port.unavailableWithReasonNote': { reason: string }
 	'inspector.port.wavOptionLabel': {}
 	'inspector.powerAriaLabel': { title: string }
+	'inspector.scene.confirmLabel': {}
+	'inspector.scene.confirmText': { scene: string }
+	'inspector.scene.confirmTitle': {}
+	'inspector.scene.spreadLabel': {}
+	'live.action.boostLabel': {}
+	'live.action.gearPowerText': { name: string }
+	'live.action.loopText': { number: string }
+	'live.action.missingGearText': {}
+	'live.action.missingSceneText': {}
+	'live.action.nextPatchLabel': {}
+	'live.action.nextSceneLabel': {}
+	'live.action.noneLabel': {}
+	'live.action.prevPatchLabel': {}
+	'live.action.prevSceneLabel': {}
+	'live.action.tapLabel': {}
+	'live.color.blueLabel': {}
+	'live.color.grayLabel': {}
+	'live.color.greenLabel': {}
+	'live.color.orangeLabel': {}
+	'live.color.redLabel': {}
+	'live.trigger.ccText': { number: string }
+	'live.trigger.noteText': { number: string }
+	'live.trigger.pcText': { number: string }
+	'lock.lockAriaLabel': {}
+	'lock.unlockLabel': {}
+	'midi.assign.commonGroupLabel': {}
+	'midi.assign.gearGroupLabel': {}
+	'midi.assign.scenesGroupLabel': {}
+	'midi.assign.switcherLoopLabel': { number: string }
+	'midi.devices.connectedText': {}
+	'midi.devices.disconnectedText': {}
+	'midi.devices.emptyTitle': {}
+	'midi.devices.lastSignalText': { trigger: string; value: string }
+	'midi.devices.lastSignalTitle': {}
+	'midi.devices.title': {}
+	'midi.learn.addLabel': {}
+	'midi.learn.waitingLabel': {}
+	'midi.press.longLabel': {}
+	'midi.press.shortLabel': {}
+	'midi.scope.commonLabel': {}
+	'midi.scope.label': {}
+	'midi.summary.disconnectedText': {}
+	'midi.summary.unavailableText': {}
+	'midi.switch.editorTitle': { name: string; scope: string }
+	'midi.switch.longText': { action: string }
+	'midi.switch.noReleaseNote': {}
+	'midi.switch.remove.submitLabel': {}
+	'midi.switch.remove.title': { name: string }
+	'midi.switch.removeAriaLabel': { number: string }
+	'midi.switch.title': { number: string }
 	'modifyModal.closeAriaLabel': {}
 	'modifyModal.groupPresetsTitle': {}
 	'modifyModal.legend.changedLabel': {}
@@ -97,8 +159,45 @@ export type MessageArgs = {
 	'pedalNode.powerAriaLabel': { title: string }
 	'pedalNode.preview.inputLabel': {}
 	'pedalNode.preview.outputLabel': {}
+	'sceneBar.listAriaLabel': {}
+	'sceneBar.scenesAriaLabel': {}
+	'sceneEditor.colorAriaLabel': {}
+	'sceneEditor.confirm.submitLabel': {}
+	'sceneEditor.confirm.title': { name: string }
+	'sceneEditor.deleteLabel': {}
+	'sceneEditor.doneLabel': {}
+	'sceneEditor.nameLabel': {}
+	'sceneEditor.title': {}
+	'sceneList.addLabel': {}
+	'sceneList.editAriaLabel': { name: string }
+	'sceneList.modalTitle': { name: string }
+	'sceneList.title': {}
 	'seekBar.ariaLabel': {}
 	'seekBar.valueText': { seconds: string }
+	'setlist.addLabel': {}
+	'setlist.addPatchLabel': {}
+	'setlist.detail.addBlankLabel': {}
+	'setlist.detail.addPatchLabel': {}
+	'setlist.detail.addPatchTitle': {}
+	'setlist.detail.dropAriaLabel': { name: string }
+	'setlist.detail.nameLabel': {}
+	'setlist.detail.remove.submitLabel': {}
+	'setlist.detail.remove.title': {}
+	'setlist.detail.removeLabel': {}
+	'setlist.emptyText': {}
+	'setlist.newNameText': { number: string }
+	'setlist.newPatchNameText': { number: string }
+	'setlist.patch.copyAriaLabel': { name: string }
+	'setlist.patch.copyNameText': { name: string }
+	'setlist.patch.remove.submitLabel': {}
+	'setlist.patch.remove.title': {}
+	'setlist.patch.remove.usedText': { setlists: string }
+	'setlist.patch.removeAriaLabel': { name: string }
+	'setlist.patchCountText': { count: string }
+	'setlist.remove.nameText': { name: string }
+	'setlist.tabs.patchesLabel': {}
+	'setlist.tabs.setlistsLabel': {}
+	'setlist.title': {}
 	'settings.audio.bufferDefaultLabel': {}
 	'settings.audio.bufferPreset128Label': {}
 	'settings.audio.bufferPreset256Label': {}
@@ -110,6 +209,7 @@ export type MessageArgs = {
 	'settings.audio.bufferSizeTitle': {}
 	'settings.categories.audioTitle': {}
 	'settings.categories.developerTitle': {}
+	'settings.categories.midiTitle': {}
 	'settings.categories.updateTitle': {}
 	'settings.categories.wifiTitle': {}
 	'settings.closeAriaLabel': {}
@@ -132,6 +232,10 @@ export type MessageArgs = {
 	'settings.wifi.summary.loadingText': {}
 	'settings.wifi.summary.unavailableText': {}
 	'settings.wifi.summary.unfetchedText': {}
+	'sort.handleAriaLabel': { name: string }
+	'stage.lastPatchText': {}
+	'stage.nextPatchLabel': {}
+	'stage.sceneText': { count: string; number: string }
 	'switcher.handle.inAriaLabel': {}
 	'switcher.handle.outAriaLabel': {}
 	'switcher.handle.returnAriaLabel': { index: string }
@@ -144,6 +248,7 @@ export type MessageArgs = {
 	'systemOverlay.shuttingDown.title': {}
 	'topBar.connection.connectedAriaLabel': {}
 	'topBar.connection.connectingAriaLabel': {}
+	'topBar.demoPedalsAriaLabel': {}
 	'topBar.metrics.ampFailuresText': { count: string }
 	'topBar.metrics.ariaLabel': {}
 	'topBar.metrics.dspText': { pct: string }
@@ -157,6 +262,10 @@ export type MessageArgs = {
 	'topBar.metrics.rtUnknownText': {}
 	'topBar.metrics.rtUnsupportedText': {}
 	'topBar.metrics.underrunsText': { count: string }
+	'topBar.patch.ariaLabel': {}
+	'topBar.patch.nameLabel': {}
+	'topBar.playingLabel': {}
+	'topBar.saveLabel': {}
 	'topBar.settings.rollbackDotAriaLabel': {}
 	'update.checkError.summaryText': {}
 	'update.currentVersion.title': {}

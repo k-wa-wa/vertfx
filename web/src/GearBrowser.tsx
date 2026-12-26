@@ -35,7 +35,7 @@ function previewRawSize(p: Product): { w: number; h: number } {
   return { w: 184, h: 94 };
 }
 
-const GearPreview = memo(function GearPreview({
+export const GearPreview = memo(function GearPreview({
   product,
   stageW = 114,
   stageH = 104,

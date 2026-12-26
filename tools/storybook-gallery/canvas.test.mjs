@@ -157,7 +157,7 @@ for (const touch of [false, true]) {
 
     await stroke({ x: 60, y: 120 }, 30, 40);
     assert.notEqual(await view(), initial, "背景を引いても画面が動かない");
-    await tap(page.locator(".fit-view-button"));
+    await tap(page.getByRole("button", { name: "全体を表示" }));
     await page.waitForFunction(value => document.querySelector(".react-flow__viewport").style.transform === value, initial);
 
     await stroke(await head(), 0, 0, () => close.waitFor());
@@ -188,7 +188,9 @@ for (const touch of [false, true]) {
     await expectAttr(foot, "aria-pressed", "true");
 
     const popup = page.locator(".knob-zoom");
-    await stroke(await point(knob, 0.5, 0.28), 0, -40, () => popup.waitFor());
+    // タッチの座標は float32 で持たれるので、端数の位置から引くと値に誤差が乗る。整数の位置から引く
+    const grip = await point(knob, 0.5, 0.28);
+    await stroke({ x: Math.round(grip.x), y: Math.round(grip.y) }, 0, -40, () => popup.waitFor());
     await popup.waitFor({ state: "hidden" });
     await expectAttr(knob, "aria-valuenow", "0.7");
     await expectAttr(foot, "aria-pressed", "true");
@@ -233,7 +235,7 @@ for (const touch of [false, true]) {
       const goal = await point(trash);
       await stroke(grip, goal.x - grip.x, goal.y - grip.y, undefined, beforeMove);
     };
-    await tap(page.locator(".fit-view-button"));
+    await tap(page.getByRole("button", { name: "全体を表示" }));
     await delay(400);
     const placed = await point(switcher);
     await toTrash(() => close.waitFor());
@@ -242,7 +244,7 @@ for (const touch of [false, true]) {
     await tap(close);
     await close.waitFor({ state: "hidden" });
     // 面板を開いていなければ、右下のゴミ箱へ引いて消せる。
-    await tap(page.locator(".fit-view-button"));
+    await tap(page.getByRole("button", { name: "全体を表示" }));
     await delay(400);
     await toTrash();
     await switcher.waitFor({ state: "detached" });

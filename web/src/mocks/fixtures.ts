@@ -2,6 +2,7 @@ import type {
   DeviceInfo,
   Graph,
   GraphNode,
+  Live,
   SampleInfo,
   ServerState,
   Status,
@@ -124,11 +125,84 @@ export const GRAPH_WITH_MISSING: Graph = {
   ],
 };
 
+/** 見本のパッチ・シーン・セットリスト。p1 は GRAPH_SERIAL、p2 は GRAPH_PARALLEL_SWITCHER の配線 */
+export const MOCK_LIVE: Live = {
+  patches: [
+    {
+      id: "p1",
+      name: "歪み（直列）",
+      scenes: [
+        { id: "s1", name: "クリーン", color: "blue" },
+        { id: "s2", name: "クランチ", color: "green" },
+        { id: "s3", name: "サビ", color: "orange" },
+        { id: "s4", name: "ソロ", color: "red" },
+      ],
+      nodes: [
+        { id: "ts1", kind: "ts808" },
+        { id: "amp1", kind: "deluxe" },
+        { id: "cab1", kind: "ir:01-greenback-sm57-a" },
+        { id: "rev1", kind: "reverb" },
+      ],
+      assigns: { w3: { long: { do: "scene", scene: "s4" } } },
+    },
+    {
+      id: "p2",
+      name: "広がり（並列）",
+      scenes: [
+        { id: "s5", name: "しずか", color: "blue" },
+        { id: "s6", name: "ひろがり", color: "green" },
+        { id: "s7", name: "山場", color: "orange" },
+      ],
+      nodes: [
+        { id: "sw1", kind: "switcher" },
+        { id: "bd1", kind: "bd2" },
+        { id: "bm1", kind: "bigmuff" },
+        { id: "dm1", kind: "dm2" },
+        { id: "cab1", kind: "ir:04-greenback-e606" },
+        { id: "spr1", kind: "spring" },
+      ],
+      assigns: { w3: { short: { do: "node", node: "dm1" } } },
+    },
+  ],
+  setlists: [
+    { id: "l1", name: "1/12 下北沢", patches: ["p1", "p2"] },
+    { id: "l2", name: "2/3 渋谷", patches: ["p2", "p1"] },
+  ],
+  switches: [
+    { id: "w1", trigger: { kind: "cc", number: 20 }, short: { do: "prev_scene" }, long: { do: "prev_patch" }, releases: true },
+    { id: "w2", trigger: { kind: "cc", number: 21 }, short: { do: "next_scene" }, long: { do: "next_patch" }, releases: true },
+    { id: "w3", trigger: { kind: "cc", number: 22 }, short: { do: "boost" }, long: { do: "none" }, releases: true },
+    { id: "w4", trigger: { kind: "cc", number: 23 }, short: { do: "tap" }, long: { do: "none" }, releases: true },
+  ],
+  position: { patch: "p1", scene: "s1", setlist: null, at: 0 },
+  draft: false,
+  boost: false,
+  learning: false,
+  midi: {
+    unavailable_reason: null,
+    devices: [{ name: "Pisound MIDI PS-1", connected: true }],
+  },
+  samples: false,
+};
+
+/** セットリストを開いて、その at 番目のパッチの最初のシーンにいる見本 */
+export function liveInSetlist(setlist: string, at: number, overrides: Partial<Live> = {}): Live {
+  const l = MOCK_LIVE.setlists.find((x) => x.id === setlist);
+  const patch = MOCK_LIVE.patches.find((p) => p.id === l?.patches[at]);
+  if (!l || !patch) throw new Error(`見本に無いセットリストの位置: ${setlist} ${at}`);
+  return {
+    ...MOCK_LIVE,
+    position: { patch: patch.id, scene: patch.scenes[0].id, setlist, at },
+    ...overrides,
+  };
+}
+
 export function makeServerState(overrides: Partial<ServerState> = {}): ServerState {
   return {
     t: "state",
     catalog: STORYBOOK_CATALOG,
     graph: GRAPH_SERIAL,
+    live: MOCK_LIVE,
     samples: MOCK_SAMPLES,
     devices: MOCK_DEVICES,
     interface: "none",
@@ -245,6 +319,7 @@ export const SYSTEM_LATEST: SystemState = {
     metrics: false,
     ssh_enabled: true,
     channel: "master",
+    foot_demo: false,
   },
   ssh: {
     available: true,
@@ -358,6 +433,7 @@ export const SYSTEM_SSH_UNAVAILABLE: SystemState = {
     metrics: true,
     ssh_enabled: false,
     channel: "master",
+    foot_demo: false,
   },
   ssh: {
     available: false,

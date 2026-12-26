@@ -1,0 +1,646 @@
+/* シーンのバー・錠・足元スイッチ・パッチとセットリストの一覧 */
+
+.scene-color-blue { --scene-color: var(--accent); }
+.scene-color-green { --scene-color: var(--success); }
+.scene-color-orange { --scene-color: var(--blocked); }
+.scene-color-red { --scene-color: var(--warn); }
+.scene-color-gray { --scene-color: var(--muted); }
+
+.scene-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--scene-color);
+  flex-shrink: 0;
+}
+
+/* ---------------------------------------------------------------- 上部バー */
+.topbar-left {
+  flex: 1 1 0;
+}
+
+/* パッチ名（押すとその場で書き換える）と、一覧を開く ⌄ */
+.topbar-patch {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.topbar-patch-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+/* 上のバーに収まる、小さめの入力欄 */
+.topbar-patch-field {
+  width: min(14rem, 42vw);
+}
+
+.topbar-patch-field .nui-input {
+  padding: 2px var(--space-2);
+  font-weight: 600;
+}
+
+/* マウスで触る端末では文字も小さくする（スマホは拡大を防ぐため 16px のまま） */
+@media (hover: hover) and (pointer: fine) {
+  .topbar-patch-field .nui-input {
+    font-size: 14px;
+  }
+}
+
+.topbar-library {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.topbar-patch-where {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-patch-where {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.topbar-patch-name {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* セットリストの中で、パッチ名の頭に付ける何曲目か（上のバーと演奏画面） */
+.patch-number {
+  margin-inline-end: 0.5em;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+/* 保存。パッチ名が長くても縮めない */
+.topbar-save {
+  flex-shrink: 0;
+}
+
+.stage-mode {
+  white-space: nowrap;
+  color: var(--accent);
+  font-size: 14px;
+}
+
+/* 出し入れせず、いつも置いておく（iOS でタップが効かなくなるのを防ぐ） */
+.topbar-boost {
+  visibility: hidden;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--blocked-emphasis);
+  color: var(--blocked);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.topbar-boost.on {
+  visibility: visible;
+}
+
+.topbar-right button[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+@media (max-width: 767px) {
+  .topbar-brand {
+    display: none;
+  }
+
+  .topbar-boost:not(.on) {
+    position: absolute;
+  }
+
+  .topbar-right {
+    flex: 0 0 auto;
+    gap: 0;
+  }
+}
+
+/* ---------------------------------------------------------------- キャンバス */
+/* 固定している間に触れなくするための入れ物。箱を作らず、中の配置は今までどおり .canvas-wrap を基準にする */
+.wire-view {
+  display: contents;
+}
+
+/* 固定中もキャンバスの寸法とズームを維持する */
+.wire-view[inert] > .react-flow {
+  visibility: hidden;
+}
+
+.stage {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  overflow: auto;
+  padding: clamp(14px, 4vmin, 44px) max(5vw, var(--safe-right)) clamp(14px, 4vmin, 44px) max(5vw, var(--safe-left));
+  background: radial-gradient(ellipse at 50% 50%, color-mix(in srgb, var(--scene-color) 10%, var(--bg)), var(--bg) 76%);
+  color: var(--muted);
+  font-size: clamp(14px, 2.2vmin, 22px);
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.stage strong {
+  display: block;
+  color: var(--fg);
+  margin-top: 6px;
+}
+
+.stage-song strong {
+  font-size: clamp(22px, 6vmin, 52px);
+}
+
+.stage-current {
+  align-self: center;
+  text-align: center;
+  padding: 12px 0;
+  color: var(--scene-color);
+  font-weight: 600;
+}
+
+.stage-current strong {
+  color: inherit;
+  font-size: clamp(32px, min(15vw, 14dvh), 120px);
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+}
+
+.stage-next {
+  border-top: 1px solid var(--line);
+  padding-top: 2.4vmin;
+}
+
+.stage-next strong {
+  font-size: clamp(18px, 4.6vmin, 36px);
+}
+
+@media (max-height: 520px) {
+  .stage {
+    grid-template-columns: 2fr 3fr;
+    grid-template-rows: 1fr 1fr;
+    align-items: center;
+    column-gap: 16px;
+  }
+
+  .stage-current {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+}
+
+/* ---------------------------------------------------------------- 下のバー（シーンと道具） */
+.scene-bar {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  padding: var(--space-2) calc(var(--space-3) + var(--safe-right))
+    calc(var(--space-2) + var(--safe-bottom)) calc(var(--space-3) + var(--safe-left));
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.scene-row {
+  position: relative;
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.scene-row::-webkit-scrollbar {
+  display: none;
+}
+
+.scene-slot {
+  display: flex;
+  flex: 1 0 104px;
+  min-width: 0;
+  max-width: 220px;
+}
+
+.scene-button {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-width: 0;
+  min-height: 52px;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--line);
+  border-left: 5px solid var(--scene-color);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  color: var(--fg);
+  text-align: left;
+  touch-action: manipulation;
+}
+
+.scene-button-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.scene-button.is-current {
+  border-color: var(--scene-color);
+  background: var(--scene-color);
+  color: var(--on-accent);
+}
+
+/* 演奏中は、シーンを遠くから読める大きさにする */
+.scene-bar.is-locked .scene-button {
+  min-height: clamp(44px, 10dvh, 84px);
+}
+
+.scene-bar.is-locked .scene-button-name {
+  font-size: clamp(18px, 3vw, 26px);
+}
+
+.scene-bar-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+/* 立って踏む機材の画面なので、バーのボタンは指で押しやすい大きさにする */
+.scene-bar-tools .nui-icon-button {
+  width: 44px;
+  height: 44px;
+}
+
+.scene-bar-tools .nui-icon-button[aria-pressed="true"] {
+  background: var(--accent-emphasis);
+  color: var(--accent);
+}
+
+.scene-bar-divider {
+  align-self: stretch;
+  width: 1px;
+  margin: var(--space-1) var(--space-2);
+  background: var(--line);
+}
+
+/* シーンの横幅を道具に奪われないよう、狭い画面では独立した段にする */
+@media (max-width: 799px) {
+  .scene-bar {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .scene-bar:has(+ .demo-pedals) {
+    padding-bottom: 6px;
+  }
+
+  .scene-row {
+    flex: none;
+    gap: 6px;
+  }
+
+  .scene-slot {
+    flex-basis: 80px;
+  }
+
+  .scene-button,
+  .scene-bar.is-locked .scene-button {
+    min-height: 48px;
+    padding: 4px 6px;
+    align-items: center;
+    border-left-width: 3px;
+  }
+
+  .scene-button-name,
+  .scene-bar.is-locked .scene-button-name {
+    font-size: 14px;
+  }
+
+  .scene-bar-divider {
+    margin: 0 auto 0 0;
+    background: transparent;
+  }
+}
+
+/* ---------------------------------------------------------------- シーンの編集 */
+.scene-colors {
+  display: flex;
+  gap: 12px;
+}
+
+.scene-color {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--scene-color);
+  color: var(--on-accent);
+}
+
+.scene-color[aria-pressed="true"] {
+  box-shadow: 0 0 0 3px var(--card), 0 0 0 5px var(--scene-color);
+}
+
+/* 面板の、変更が入るシーンの案内 */
+.inspector-scene {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.inspector-scene .note {
+  margin: 0;
+}
+
+.inspector-scene button {
+  flex-shrink: 0;
+}
+
+/* ---------------------------------------------------------------- セットリストとパッチの一覧 */
+/* 一覧と詳細を重ねるので、機材を追加する画面と同じく高さを決めて中で送る */
+.nui-modal:has(.library-body) {
+  height: min(85dvh, 760px);
+}
+
+@media (max-width: 768px) {
+  .nui-modal:has(.library-body) {
+    height: calc(100dvh - var(--safe-top) - var(--space-6));
+  }
+}
+
+.nui-modal:has(.library-body) .nui-modal-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.library-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.library-tabs,
+.library-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* セットリストの名前は、見出しの場所でそのまま書き換える */
+.library-heading .library-title-field {
+  flex: 1;
+  min-width: 0;
+}
+
+/* パッチの行の下: 機材の見本と、使っているセットリスト */
+.library-patch-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.library-used {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.library-tabs {
+  padding: 0 4px 12px;
+}
+
+.library-tabs > .nui-segmented {
+  flex: 1;
+}
+
+.library-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  height: 100%;
+  overflow-y: auto;
+  padding: 4px 4px 16px;
+}
+
+.library-scroll > * {
+  flex-shrink: 0;
+}
+
+.library-number {
+  min-width: 1.2em;
+  color: var(--muted);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.library-gear {
+  display: flex;
+  gap: 4px;
+  overflow: hidden;
+  padding-top: 4px;
+}
+
+.library-gear-item {
+  position: relative;
+  width: 40px;
+  height: 48px;
+  flex-shrink: 0;
+}
+
+.library-gear-item .gear-preview-stage {
+  height: 100%;
+}
+
+.library-gear-item .gear-preview-stage::after {
+  display: none;
+}
+
+/* ---------------------------------------------------------------- MIDI の設定 */
+/* 共通の割り当てを引き継いでいる所は、値だけを薄く出す */
+.midi-inherited,
+.midi-inherited select {
+  color: var(--muted);
+}
+
+/* 今のパッチだけ上書きした割り当ては、行の補足の中でも濃く出す */
+.midi-own {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.midi-switch-summary {
+  overflow-wrap: anywhere;
+}
+
+/* 覚えさせている間は、待っている表示と取り消しを並べる */
+.midi-learn {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.midi-learn > .nui-button:first-child {
+  flex: 1;
+}
+
+/* ---------------------------------------------------------------- 試すための足元スイッチ */
+.demo-pedals {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 8px calc(12px + var(--safe-right)) calc(8px + var(--safe-bottom, 0px))
+    calc(12px + var(--safe-left));
+  border-top: 1px solid var(--line);
+  background: #1c1d1f;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.demo-pedal {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 56px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--fg);
+  text-align: left;
+  /* 長押しを取るので、nui-pressable の manipulation より強く止める */
+  touch-action: none;
+}
+
+/* 押した動きは nui-pressable に任せる。キーボードで踏んだときも同じに縮める */
+.demo-pedal.is-down {
+  transform: scale(var(--scale-button-active));
+  transition: transform var(--duration-press) var(--ease-snappy);
+}
+
+.demo-pedal-cap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 32%, #f3f6f9, #9aa4af 60%, #727c88);
+  color: #14181d;
+  font-weight: 700;
+}
+
+.demo-pedal-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.demo-pedal-short,
+.demo-pedal-long {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.demo-pedal-short {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.demo-pedal-long {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+@media (max-width: 719px) {
+  .demo-pedals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .demo-pedal {
+    min-height: 52px;
+    gap: 6px;
+    padding: 4px 6px;
+  }
+
+  .demo-pedal-cap {
+    width: 26px;
+    height: 26px;
+  }
+
+  .demo-pedal-long {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-height: 480px) {
+  .demo-pedals {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding-block: 4px max(4px, var(--safe-bottom));
+  }
+
+  .demo-pedal {
+    min-height: 44px;
+  }
+}
+
+/* 削除を左端、完了や複製を右端に離して置く */
+.library-actions {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.library-actions .nui-icon-button,
+.library-heading .nui-icon-button {
+  width: 44px;
+  height: 44px;
+}
+
+/* 確認のモーダルで、消すものの名前の下に添える知らせ */
+.settings-confirm-note {
+  margin: var(--space-2) 0 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}

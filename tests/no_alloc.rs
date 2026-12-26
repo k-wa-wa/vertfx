@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use vertfx::assets::nam::load_nam;
 use vertfx::assets::wav::Sample;
-use vertfx::control::{Engine, GraphStore, Shared};
+use vertfx::control::library::Action;
+use vertfx::control::{Engine, GraphStore, LiveOp, Shared, demo};
 use vertfx::nodes::Resources;
 use vertfx::realtime::rig::Capture;
 use vertfx::realtime::{AudioRtConfig, CpuSet, MAX_BLOCK, RtThreadKind, apply_audio_thread_rt};
@@ -302,4 +303,64 @@ fn render_does_not_allocate() {
     assert!(buf.iter().all(|v| v.is_finite()));
     assert!(heard > 0.1, "インターフェースへ音が出ていない");
     assert!(browser_peak > -60.0, "ブラウザ出力に音が出ていない");
+}
+
+#[test]
+fn switching_scenes_and_patches_does_not_allocate() {
+    // 見本のパッチはキャビに IR を使う（無いと部品が作られず鳴らない）
+    let h: Vec<f64> = (0..600).map(|i| if i == 0 { 1.0 } else { 0.0 }).collect();
+    let ir = Ir::from_samples("04-greenback-e606", &h, 48000.0).unwrap();
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![Arc::new(ir)],
+    });
+    let samples = ["riff1", "riff3"].map(|n| Arc::new(sample(n, 48000)));
+    let samples = Arc::new(samples.to_vec());
+    let graph = GraphStore::load_or(None, res, samples, MAX_BLOCK, demo::library()).unwrap();
+    let shared = Arc::new(Shared::new(graph));
+    let mut engine = Engine::new(shared.clone(), None);
+    let g = &shared.graph;
+    let open = |at: usize| {
+        let setlist = "l40".to_string();
+        g.live_op(LiveOp::GotoSetlist { setlist, at }).unwrap();
+    };
+    open(0);
+    g.set_bypass("n1", false).unwrap();
+    let mut heard = [0f32; 3];
+    let mut at = 0;
+    for i in 0..240 {
+        let now = std::time::Instant::now();
+        // シーンを 1 つずつ進め、パッチの最後まで来たらセットリストの次（別のパッチ）へ替える
+        if g.run_action(&Action::NextScene, None, now)
+            .unwrap()
+            .is_none()
+        {
+            at = (at + 1) % 3;
+            open(at);
+        }
+        if i % 5 == 0 {
+            g.run_action(&Action::Boost, None, now).unwrap();
+        }
+        for _ in 0..4 {
+            COUNTING.with(|c| c.set(true));
+            engine.render(480, None);
+            COUNTING.with(|c| c.set(false));
+        }
+        for t in g.taps().iter_mut() {
+            let c = t.ring.read_chunk(t.ring.slots()).unwrap();
+            let (a, b) = c.as_slices();
+            let peak = a.iter().chain(b).fold(0f32, |m, v| m.max(v.abs()));
+            heard[at] = heard[at].max(peak);
+            c.commit_all();
+        }
+    }
+    assert_eq!(
+        ALLOCS.load(Ordering::Relaxed),
+        0,
+        "Engine::render がヒープを確保・解放した"
+    );
+    assert!(
+        heard.iter().all(|p| *p > 0.01),
+        "鳴らないパッチがある: {heard:?}"
+    );
 }

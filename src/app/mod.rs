@@ -15,7 +15,7 @@ use crate::assets::{ir::load_ir, load_irs, load_nams, wav};
 use crate::audio_io::{
     AudioManager, DEFAULT_BUFFER_SIZE, alsa_topology_signature, fake, list_devices,
 };
-use crate::control::{GraphStore, NO_INTERFACE, Shared};
+use crate::control::{GraphStore, NO_INTERFACE, Shared, demo};
 use crate::nodes::{GENRES, Resources};
 use crate::offline::chain::Chain;
 use crate::offline::params::{self, PARAMS, SharedParams};
@@ -57,6 +57,16 @@ fn log_selected_ir(params: &SharedParams, irs: &[Arc<Ir>]) {
         if let Some(ir) = irs.get(idx) {
             tracing::info!("IR 選択: [{idx}] {}", ir.name);
         }
+    }
+}
+
+/// 足元のスイッチが無くてもライブ運用を試せるモードか。知らない値はエラーにする
+fn live_demo() -> Result<bool> {
+    match std::env::var("VERTFX_LIVE_DEMO").as_deref() {
+        Ok("1") => Ok(true),
+        Ok("" | "0") | Err(std::env::VarError::NotPresent) => Ok(false),
+        Ok(v) => bail!("VERTFX_LIVE_DEMO の値が不正: {v}（1 を指定する）"),
+        Err(e) => bail!("VERTFX_LIVE_DEMO を読めない: {e}"),
     }
 }
 
@@ -108,7 +118,13 @@ pub fn serve(
         irs: irs.into_iter().map(Arc::new).collect(),
     });
     let samples = Arc::new(samples.into_iter().map(Arc::new).collect());
-    let graph = GraphStore::load(Some(graph_path), res, samples, MAX_BLOCK)?;
+    let live_demo = live_demo()?;
+    let graph = if live_demo {
+        tracing::info!("ライブ運用を試すモード（VERTFX_LIVE_DEMO）で起動する");
+        GraphStore::load_or(Some(graph_path), res, samples, MAX_BLOCK, demo::library())?
+    } else {
+        GraphStore::load(Some(graph_path), res, samples, MAX_BLOCK)?
+    };
     tracing::info!("配線: {}", graph_path.display());
     let initial_topology = alsa_topology_signature();
     let devices = list_devices(graph.required_device().as_deref());
@@ -127,6 +143,11 @@ pub fn serve(
     }
     let wifi = WifiConfig::from_env()?;
     let system = SystemManager::load(SystemConfig::from_env(Some(graph_path)));
+    if live_demo {
+        // 試用モードでは足元スイッチ（試用）を最初から出す。消すのは開発者設定から
+        system.default_foot_demo_on()?;
+    }
+    let (foot_tx, foot_rx) = std::sync::mpsc::channel();
     let app = Arc::new(App {
         shared,
         audio,
@@ -136,6 +157,9 @@ pub fn serve(
         wifi,
         system,
         listen_port: AtomicU16::new(listen.port()),
+        midi: Arc::default(),
+        foot_tx,
+        publishing: std::sync::Mutex::new(()),
     });
     // 開けなければ「なし」で回し、数秒ごとに再試行して見えたら開く（箱の選択は書き換えない）
     if let Err(e) = app.audio.select(&interface) {
@@ -145,7 +169,13 @@ pub fn serve(
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    rt.block_on(server::serve(app, listen, fail_rx, initial_topology))
+    rt.block_on(server::serve(
+        app,
+        listen,
+        fail_rx,
+        foot_rx,
+        initial_topology,
+    ))
 }
 
 pub fn render(

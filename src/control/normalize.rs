@@ -3,11 +3,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
+use anyhow::{Result, bail};
+
 use super::compile::{edges, reaches};
+use super::library::{Action, COLORS, LIBRARY_VERSION, Library, Position, Scene, scene_node};
 use super::model::{BROWSER, Cable, GraphFile, INPUT, NodeDesc, OUTPUT, SWITCHER, WAV};
 use super::ports::{in_port, out_port, parse_channel, port_value};
 use crate::assets::wav::Sample;
-use crate::nodes::Resources;
+use crate::nodes::{ParamSpec, Resources};
 use crate::realtime::MAX_BUFFER_SIZE;
 use crate::realtime::rig::MAX_NODES;
 
@@ -49,6 +52,17 @@ pub(super) fn initial(samples: &[Arc<Sample>]) -> GraphFile {
     }
 }
 
+/// つまみの値を範囲に収め、足りない分を既定値で埋める
+fn fill_params(specs: &[ParamSpec], old: &BTreeMap<String, f64>) -> BTreeMap<String, f64> {
+    specs
+        .iter()
+        .map(|s| {
+            let v = old.get(s.id).map_or(s.default, |v| s.clamp(*v));
+            (s.id.to_string(), v)
+        })
+        .collect()
+}
+
 /// つまみの値を範囲に収めて足りない分を既定値で埋め、入出力の port と音源を整える。WAV の入力は OFF にする
 pub(super) fn fill_node(n: &mut NodeDesc, res: &Resources, samples: &[Arc<Sample>]) {
     let Some(specs) = res.params_of(&n.kind) else {
@@ -62,10 +76,7 @@ pub(super) fn fill_node(n: &mut NodeDesc, res: &Resources, samples: &[Arc<Sample
         return;
     };
     let old = std::mem::take(&mut n.params);
-    for s in specs {
-        let v = old.get(s.id).map_or(s.default, |v| s.clamp(*v));
-        n.params.insert(s.id.to_string(), v);
-    }
+    n.params = fill_params(specs, &old);
     match n.kind.as_str() {
         INPUT | OUTPUT => {
             if port_value(&n.kind, &n.port).is_err() {
@@ -95,30 +106,33 @@ pub(super) fn fill_node(n: &mut NodeDesc, res: &Resources, samples: &[Arc<Sample
 }
 
 /// 読み込んだ配線を整える: ノードを整え、知らないノードへのケーブル・ループを外す
-pub(super) fn normalize(file: &mut GraphFile, res: &Resources, samples: &[Arc<Sample>]) {
-    file.buffer_size = file.buffer_size.map(|v| v.min(MAX_BUFFER_SIZE));
+fn normalize(
+    nodes: &mut Vec<NodeDesc>,
+    cables: &mut Vec<Cable>,
+    res: &Resources,
+    samples: &[Arc<Sample>],
+) {
     let mut seen = HashSet::new();
-    file.nodes.retain(|n| {
+    nodes.retain(|n| {
         let ok = seen.insert(n.id.clone());
         if !ok {
             tracing::warn!("同じ id のノードが 2 つある。後のものを外す: {}", n.id);
         }
         ok
     });
-    if file.nodes.len() > MAX_NODES {
+    if nodes.len() > MAX_NODES {
         tracing::warn!("ノードが {MAX_NODES} 個を超えている。超えた分を外す");
-        file.nodes.truncate(MAX_NODES);
+        nodes.truncate(MAX_NODES);
     }
-    for n in &mut file.nodes {
+    for n in nodes.iter_mut() {
         fill_node(n, res, samples);
     }
-    let kinds: HashMap<String, String> = file
-        .nodes
+    let kinds: HashMap<String, String> = nodes
         .iter()
         .map(|n| (n.id.clone(), n.kind.clone()))
         .collect();
     let mut kept: Vec<Cable> = Vec::new();
-    for c in std::mem::take(&mut file.cables) {
+    for c in std::mem::take(cables) {
         let ends = match (kinds.get(&c.from), kinds.get(&c.to)) {
             (Some(f), Some(t)) => out_port(f, &c.from_port)
                 .zip(in_port(t, &c.to_port))
@@ -131,7 +145,7 @@ pub(super) fn normalize(file: &mut GraphFile, res: &Resources, samples: &[Arc<Sa
                     && k.to == c.to
                     && k.from_port == c.from_port
                     && k.to_port == c.to_port
-            }) && !reaches(&edges(&file.nodes, &kept), (&c.to, ts), (&c.from, fs))
+            }) && !reaches(&edges(nodes, &kept), (&c.to, ts), (&c.from, fs))
         });
         if ok {
             kept.push(c);
@@ -145,15 +159,104 @@ pub(super) fn normalize(file: &mut GraphFile, res: &Resources, samples: &[Arc<Sa
             );
         }
     }
-    file.cables = kept;
-    // id の番号が重ならないようにする
-    let max_id = file
-        .nodes
-        .iter()
-        .map(|n| n.id.as_str())
-        .chain(file.cables.iter().map(|c| c.id.as_str()))
+    *cables = kept;
+}
+
+/// 読み込んだ全体を整える。シーンが無いパッチには今の値のシーンを作り、位置が無効なら先頭のシーンにする
+pub(super) fn normalize_library(
+    lib: &mut Library,
+    res: &Resources,
+    samples: &[Arc<Sample>],
+) -> Result<()> {
+    if lib.version != LIBRARY_VERSION {
+        bail!(
+            "知らない版のファイルである（版 {}。読めるのは {LIBRARY_VERSION}）",
+            lib.version
+        );
+    }
+    if lib.patches.is_empty() {
+        bail!("パッチが 1 つも無い");
+    }
+    lib.buffer_size = lib.buffer_size.map(|v| v.min(MAX_BUFFER_SIZE));
+    for p in &mut lib.patches {
+        normalize(&mut p.nodes, &mut p.cables, res, samples);
+    }
+    let max_id = max_id(lib);
+    lib.next_id = lib.next_id.max(max_id);
+    for i in 0..lib.patches.len() {
+        if lib.patches[i].scenes.is_empty() {
+            tracing::warn!(
+                "シーンの無いパッチに、今の値のシーンを作る: {}",
+                lib.patches[i].name
+            );
+            let id = lib.new_id("s");
+            lib.patches[i].scenes.push(Scene {
+                id,
+                name: "シーン 1".into(),
+                color: COLORS[0].into(),
+                nodes: BTreeMap::new(),
+            });
+        }
+        let p = &mut lib.patches[i];
+        for s in &mut p.scenes {
+            if !COLORS.contains(&s.color.as_str()) {
+                s.color = COLORS[0].into();
+            }
+            let old = std::mem::take(&mut s.nodes);
+            for n in &p.nodes {
+                let mut v = old.get(&n.id).cloned().unwrap_or_else(|| scene_node(n));
+                if let Some(specs) = res.params_of(&n.kind) {
+                    v.params = fill_params(specs, &v.params);
+                }
+                s.nodes.insert(n.id.clone(), v);
+            }
+        }
+        // 無い機材・シーンを指す割り当ては外す（複製のときに id を付け直せない）
+        let nodes: HashSet<String> = p.nodes.iter().map(|n| n.id.clone()).collect();
+        let scenes: HashSet<String> = p.scenes.iter().map(|s| s.id.clone()).collect();
+        p.drop_assigns(|a| match a {
+            Action::Scene { scene } => !scenes.contains(scene),
+            Action::Node { node, .. } => !nodes.contains(node),
+            _ => false,
+        });
+    }
+
+    let patches: HashSet<String> = lib.patches.iter().map(|p| p.id.clone()).collect();
+    for l in &mut lib.setlists {
+        let before = l.patches.len();
+        l.patches.retain(|p| patches.contains(p));
+        if l.patches.len() != before {
+            tracing::warn!("無いパッチをセットリストから外す: {}", l.name);
+        }
+    }
+
+    if !lib.is_valid(&lib.position) {
+        let p = &lib.patches[0];
+        lib.position = Position {
+            patch: p.id.clone(),
+            scene: p.scenes[0].id.clone(),
+            ..Position::default()
+        };
+    }
+    let Position { patch, scene, .. } = lib.position.clone();
+    lib.patch_mut(&patch)
+        .expect("位置は確かめてある")
+        .load_scene(&scene);
+    Ok(())
+}
+
+/// 使っている id の番号の最大（新しい id が重ならないようにする）
+fn max_id(lib: &Library) -> u64 {
+    let patches = lib.patches.iter().flat_map(|p| {
+        std::iter::once(&p.id)
+            .chain(p.nodes.iter().map(|n| &n.id))
+            .chain(p.cables.iter().map(|c| &c.id))
+            .chain(p.scenes.iter().map(|s| &s.id))
+    });
+    patches
+        .chain(lib.setlists.iter().map(|l| &l.id))
+        .chain(lib.switches.iter().map(|w| &w.id))
         .filter_map(|id| id.get(1..).and_then(|s| s.parse::<u64>().ok()))
         .max()
-        .unwrap_or(0);
-    file.next_id = file.next_id.max(max_id);
+        .unwrap_or(0)
 }

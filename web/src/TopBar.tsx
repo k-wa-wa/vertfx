@@ -1,11 +1,21 @@
 import { Chip, IconButton } from "@nuage/ui";
-import { Settings } from "lucide-react";
-import type { AudioRtStatus, Graph, ServerState, Status } from "./api";
+import { ChevronDown, Footprints, Save, Settings } from "lucide-react";
+import type { AudioRtStatus, Graph, Live, ServerState, Status } from "./api";
 import { useT } from "./i18n/t";
+import { patchOf, setlistOf } from "./live";
+import { LockButton } from "./LockButton";
+import { CommitTextField } from "./ui/CommitTextField";
+import "./live.css";
 
 interface Props {
   state: ServerState;
   graph: Graph;
+  live: Live;
+  /** 画面を固定している間は、錠と足元スイッチの開閉のほかは押せない */
+  locked: boolean;
+  /** 足元スイッチ（試用）を使える（`VERTFX_LIVE_DEMO=1` か開発者設定） */
+  footDemo: boolean;
+  demoOpen: boolean;
   status: Status | null;
   connected: boolean;
   /** 計測表示。真のときだけ計測値を出す */
@@ -13,16 +23,32 @@ interface Props {
   /** 更新後に自動ロールバックした通知があるか */
   hasRollback?: boolean;
   onOpenSettings: () => void;
+  onOpenLibrary: () => void;
+  /** 今のパッチの名前を変える */
+  onRename: (name: string) => void;
+  /** 今のパッチの下書きを保存する */
+  onSave: () => void;
+  onLock: (locked: boolean) => void;
+  onToggleDemo: () => void;
 }
 
 export function TopBar({
   state,
   graph,
+  live,
+  locked,
+  footDemo,
+  demoOpen,
   status,
   connected,
   debug,
   hasRollback = false,
   onOpenSettings,
+  onOpenLibrary,
+  onRename,
+  onSave,
+  onLock,
+  onToggleDemo,
 }: Props) {
   const t = useT();
   // 入出力の音量は、それぞれの箱のメーターで見る。ここではリミッターだけを集める
@@ -85,6 +111,9 @@ export function TopBar({
   const outRt = describeRt(status?.audio_rt);
   const inRt = describeRt(status?.audio_input_rt);
 
+  const setlist = setlistOf(live);
+  const patch = patchOf(live);
+
   // 計測値はヘッダーの下の別の行に出す（値の長さでヘッダーが 2 行に折り返さないように）
   return (
     <>
@@ -99,22 +128,81 @@ export function TopBar({
             }
           />
           <strong className="topbar-brand">vertfx</strong>
+          {locked ? (
+            <strong className="stage-mode">{t("topBar.playingLabel")}</strong>
+          ) : (
+            <span className="topbar-patch">
+              {/* パッチ名はいつも入力欄にし、その場で書き換える。一覧は右の ⌄ で開く。
+                  セットリストの中にいるときだけ、セットリストの名前と、名前の頭に何曲目かを添える。
+                  名前に日付（「2/3」など）が入っても位置と見分けられるよう、位置は分数にしない */}
+              <span className="topbar-patch-text">
+                {setlist && <span className="topbar-patch-where">{setlist.name}</span>}
+                <span className="topbar-patch-name">
+                  {setlist && <span className="patch-number">{live.position.at + 1}</span>}
+                  {patch && (
+                    <CommitTextField
+                      key={patch.id}
+                      className="topbar-patch-field"
+                      label={t("topBar.patch.nameLabel")}
+                      hideLabel
+                      value={patch.name}
+                      onCommit={onRename}
+                    />
+                  )}
+                </span>
+              </span>
+              <IconButton
+                className="topbar-library"
+                label={t("topBar.patch.ariaLabel")}
+                icon={<ChevronDown size={18} aria-hidden="true" />}
+                onClick={onOpenLibrary}
+              />
+            </span>
+          )}
+          {/* 保存はパッチに対する操作なので、パッチ名の隣に置く。押せばすぐ保存する。
+              出し入れせずいつも置き、保存していない変更が無いあいだは押せなくする。
+              変更を捨てたいときは、保存せずに別のパッチへ移る */}
+          {!locked && (
+            <IconButton
+              className="topbar-save"
+              label={t("topBar.saveLabel")}
+              icon={<Save size={18} aria-hidden="true" />}
+              variant={live.draft ? "filled" : "ghost"}
+              disabled={!live.draft}
+              onClick={onSave}
+            />
+          )}
         </div>
 
         <div className="topbar-right">
-          <div className="topbar-settings-wrap">
+          {/* 出し入れせず、いつも置いておく（iOS でタップが効かなくなるのを防ぐ） */}
+          <span className={`topbar-boost ${live.boost ? "on" : ""}`} aria-hidden={!live.boost}>
+            BOOST
+          </span>
+          {footDemo && (
             <IconButton
-              label={t("settings.title")}
-              icon={<Settings size={20} aria-hidden="true" />}
-              onClick={onOpenSettings}
+              label={t("topBar.demoPedalsAriaLabel")}
+              icon={<Footprints size={20} aria-hidden="true" />}
+              aria-pressed={demoOpen}
+              onClick={onToggleDemo}
             />
-            {hasRollback && (
-              <span
-                className="topbar-settings-dot"
-                aria-label={t("topBar.settings.rollbackDotAriaLabel")}
+          )}
+          <LockButton locked={locked} onLock={onLock} />
+          {!locked && (
+            <div className="topbar-settings-wrap">
+              <IconButton
+                label={t("settings.title")}
+                icon={<Settings size={20} aria-hidden="true" />}
+                onClick={onOpenSettings}
               />
-            )}
-          </div>
+              {hasRollback && (
+                <span
+                  className="topbar-settings-dot"
+                  aria-label={t("topBar.settings.rollbackDotAriaLabel")}
+                />
+              )}
+            </div>
+          )}
         </div>
       </header>
       {debug && (

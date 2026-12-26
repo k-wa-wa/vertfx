@@ -37,6 +37,7 @@ export default {
       "SEND",
       "RTN",
       "LOOP SWITCHER",
+      "BOOST",
     ],
   },
 };

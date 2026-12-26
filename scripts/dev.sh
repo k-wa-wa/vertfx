@@ -8,6 +8,7 @@
 #   ./scripts/dev.sh
 #   VERTFX_WIFI_FAKE=ap ./scripts/dev.sh
 #   ./scripts/dev.sh --wifi-fake client --system-fake
+#   ./scripts/dev.sh --live-demo
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -16,12 +17,14 @@ cd "${SCRIPT_DIR}/.."
 
 usage() {
   cat <<'EOF'
-使い方: ./scripts/dev.sh [--wifi-fake ap|client] [--system-fake] [--audio-fake hxstomp]
+使い方: ./scripts/dev.sh [--wifi-fake ap|client] [--system-fake] [--audio-fake hxstomp] [--live-demo]
 
 オプション:
   --wifi-fake <ap|client>  Wi-Fi 設定画面の擬似モードを指定する（環境変数 VERTFX_WIFI_FAKE でも可）
   --system-fake            システム設定の擬似モードを有効にする（環境変数 VERTFX_SYSTEM_FAKE=1 でも可）
   --audio-fake <hxstomp>   HX Stomp をつないだときの入出力の一覧をまねる（環境変数 VERTFX_AUDIO_FAKE でも可）
+  --live-demo              画面から踏む足元スイッチと、見本のパッチ・曲で始める（環境変数 VERTFX_LIVE_DEMO=1 でも可）
+                           保存先は live-demo.patches.json（消せば見本からやり直せる）
   -h, --help               このヘルプを表示する
 EOF
 }
@@ -42,6 +45,10 @@ while [ $# -gt 0 ]; do
       ;;
     --system-fake)
       export VERTFX_SYSTEM_FAKE=1
+      shift
+      ;;
+    --live-demo)
+      export VERTFX_LIVE_DEMO=1
       shift
       ;;
     --audio-fake)
@@ -82,6 +89,18 @@ case "${VERTFX_AUDIO_FAKE:-}" in
   ""|hxstomp) ;;
   *)
     echo "エラー: VERTFX_AUDIO_FAKE は hxstomp を指定する（現在: ${VERTFX_AUDIO_FAKE}）" >&2
+    exit 1
+    ;;
+esac
+
+case "${VERTFX_LIVE_DEMO:-}" in
+  ""|0) ;;
+  1)
+    # 普段の配線を見本で置き換えないよう、別のファイルを使う（保存は live-demo.patches.json に入る）
+    export VERTFX_GRAPH="${VERTFX_GRAPH:-$PWD/live-demo.json}"
+    ;;
+  *)
+    echo "エラー: VERTFX_LIVE_DEMO は 1 を指定する（現在: ${VERTFX_LIVE_DEMO}）" >&2
     exit 1
     ;;
 esac
@@ -242,11 +261,13 @@ echo "=========================================="
 echo "vertfx 開発環境を起動した"
 echo "  ブランチ:       ${BRANCH:-（不明）}"
 echo "  作業ディレクトリ: $PWD"
-echo "  配線ファイル:   $PWD/graph.json"
+GRAPH_FILE="${VERTFX_GRAPH:-$PWD/graph.json}"
+echo "  保存ファイル:   ${GRAPH_FILE%.*}.patches.json"
 echo "  サーバー:       http://$BACKEND_ADDR/"
 echo "  Wi-Fi 擬似:     ${VERTFX_WIFI_FAKE:-なし}"
 echo "  システム擬似:   ${VERTFX_SYSTEM_FAKE:-なし}"
 echo "  I/F 擬似:       ${VERTFX_AUDIO_FAKE:-なし}"
+echo "  ライブ試用:     ${VERTFX_LIVE_DEMO:-なし}"
 echo "  開く URL:       http://${LAN_HOST}:${UI_PORT}/"
 echo "  終了:           Ctrl+C"
 echo "=========================================="

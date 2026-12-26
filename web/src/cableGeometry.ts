@@ -27,7 +27,7 @@ export interface CableSample {
   maxY: number;
 }
 
-const LOOPS = 4;
+export const LOOPS = 4;
 
 /** React Flow の端子の id を、ケーブルの端子名にする（普通の端子は空文字） */
 export function portOf(handle: string | null | undefined): string {

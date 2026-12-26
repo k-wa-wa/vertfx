@@ -2,9 +2,13 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { http, HttpResponse } from "msw";
 import { useEffect, useState } from "react";
 import { expect, userEvent, waitFor, within } from "storybook/test";
-import type { SystemState } from "../api";
+import type { Live, SystemState } from "../api";
+import type { MidiSignal } from "../MidiSettings";
 import { SettingsModal, type SettingsCategory } from "../SettingsModal";
+import { BUNDLED_CATALOG } from "../mocks/catalog";
+import { applyLiveOp } from "../mocks/live";
 import {
+  MOCK_LIVE,
   SYSTEM_LATEST,
   SYSTEM_POWEROFF_UNAVAILABLE,
   SYSTEM_REBOOTING,
@@ -28,6 +32,8 @@ function SettingsHarness({
   wifiHostname = "vertfx.local",
   isKiosk = false,
   failWifiFetch = false,
+  initialLive = MOCK_LIVE,
+  midiSignal = null,
   failWifiNetwork = false,
   failRollbackDismiss = false,
 }: {
@@ -37,9 +43,12 @@ function SettingsHarness({
   wifiHostname?: string;
   isKiosk?: boolean;
   failWifiFetch?: boolean;
+  initialLive?: Live;
+  midiSignal?: MidiSignal | null;
   failWifiNetwork?: boolean;
   failRollbackDismiss?: boolean;
 }) {
+  const [live, setLive] = useState(initialLive);
   const [size, setSize] = useState(bufferSize);
   const [system, setSystem] = useState<SystemState | null>(initialSystem);
   const needsFetchMock = failWifiFetch || failWifiNetwork || failRollbackDismiss;
@@ -75,6 +84,10 @@ function SettingsHarness({
   return (
     <SettingsModal
       bufferSize={size}
+      live={live}
+      catalog={BUNDLED_CATALOG}
+      midiSignal={midiSignal}
+      onLiveOp={(op) => setLive((prev) => applyLiveOp(prev, op))}
       system={system}
       initialCategory={initialCategory}
       wifiHostname={wifiHostname}
@@ -110,6 +123,111 @@ export const Audio: Story = {
   args: {
     initialCategory: "audio",
     bufferSize: 128,
+  },
+};
+
+export const Midi: Story = {
+  name: "MIDI（機器・スイッチの一覧）",
+  args: {
+    initialCategory: "midi",
+    midiSignal: { trigger: { kind: "cc", number: 21 }, value: 127 },
+  },
+  play: async () => {
+    const screen = within(document.body);
+    // スイッチは一覧の行で、割り当てを短く添える
+    const sw1 = await screen.findByRole("button", { name: /^スイッチ 1/ });
+    await expect(sw1).toHaveTextContent("前のシーン · 長押し 前のパッチ");
+    await expect(sw1).toHaveTextContent("CC 20");
+    await expect(screen.getByText("CC 21 · 127")).toBeInTheDocument();
+  },
+};
+
+/** スイッチを押すと短押し・長押しを選ぶ画面が開き、選ぶと一覧にも出る */
+export const MidiEditSwitch: Story = {
+  name: "MIDI / スイッチを開いて割り当てを変える",
+  args: {
+    initialCategory: "midi",
+  },
+  play: async () => {
+    const screen = within(document.body);
+    await userEvent.click(await screen.findByRole("button", { name: /^スイッチ 3/ }));
+    const dialog = await screen.findByRole("dialog", { name: "スイッチ 3 · 全パッチ共通" });
+    await userEvent.selectOptions(within(dialog).getByLabelText("長押し"), "前のパッチ");
+    await userEvent.click(within(dialog).getByRole("button", { name: "完了" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^スイッチ 3/ })).toHaveTextContent("長押し 前のパッチ"),
+    );
+  },
+};
+
+export const MidiPatchOverride: Story = {
+  name: "MIDI / 今のパッチだけ上書き（シーン・機材を選べる）",
+  args: {
+    initialCategory: "midi",
+  },
+  play: async () => {
+    const screen = within(document.body);
+    await userEvent.click(await screen.findByRole("tab", { name: "歪み（直列）" }));
+    // 短押しは共通のまま（薄く出す）、長押しはこのパッチだけソロへ
+    const sw3 = screen.getByRole("button", { name: /^スイッチ 3/ });
+    await expect(sw3).toHaveTextContent("ブースト（+3 dB） · 長押し ソロ");
+    await expect(within(sw3).getByText("ブースト（+3 dB）")).toHaveClass("midi-inherited");
+    await expect(within(sw3).getByText("長押し ソロ")).toHaveClass("midi-own");
+    await userEvent.click(screen.getByRole("button", { name: /^スイッチ 4/ }));
+    const dialog = await screen.findByRole("dialog", { name: "スイッチ 4 · 歪み（直列）" });
+    // 共通の割り当て（タップテンポ）を引き継いでいる間は、値を薄く出す
+    await expect(within(dialog).getByLabelText("短押し")).toHaveDisplayValue("タップテンポ");
+    await expect(within(dialog).getByLabelText("短押し").closest(".nui-field")).toHaveClass("midi-inherited");
+    await userEvent.selectOptions(within(dialog).getByLabelText("短押し"), "TS808");
+    await expect(within(dialog).getByLabelText("短押し")).toHaveDisplayValue("TS808");
+    await expect(within(dialog).getByLabelText("短押し").closest(".nui-field")).not.toHaveClass("midi-inherited");
+  },
+};
+
+/** 削除は、開いた画面のごみ箱から確かめてから行う */
+export const MidiRemoveSwitch: Story = {
+  name: "MIDI / スイッチを確かめてから削除する",
+  args: {
+    initialCategory: "midi",
+  },
+  play: async () => {
+    const screen = within(document.body);
+    await userEvent.click(await screen.findByRole("button", { name: /^スイッチ 4/ }));
+    const dialog = await screen.findByRole("dialog", { name: "スイッチ 4 · 全パッチ共通" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "スイッチ 4 を削除" }));
+    await expect(within(dialog).getByText("「スイッチ 4」を削除しますか？")).toBeVisible();
+    await userEvent.click(within(dialog).getByRole("button", { name: "削除" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^スイッチ 4/ })).toBeNull());
+  },
+};
+
+export const MidiLearning: Story = {
+  name: "MIDI / スイッチの追加を待っている・機器なし",
+  args: {
+    initialCategory: "midi",
+    initialLive: {
+      ...MOCK_LIVE,
+      learning: true,
+      midi: { unavailable_reason: null, devices: [] },
+      switches: MOCK_LIVE.switches.map((w, i) => (i === 3 ? { ...w, trigger: { kind: "pc", number: 5 }, releases: false } : w)),
+    },
+  },
+  play: async () => {
+    const screen = within(document.body);
+    await expect(await screen.findByRole("button", { name: /踏んでください…/ })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "キャンセル" }));
+    await expect(await screen.findByRole("button", { name: "スイッチを追加" })).toBeEnabled();
+  },
+};
+
+export const MidiUnavailable: Story = {
+  name: "MIDI / ALSA の MIDI を開けない",
+  args: {
+    initialCategory: "midi",
+    initialLive: {
+      ...MOCK_LIVE,
+      midi: { unavailable_reason: "ALSA のシーケンサーを開けません: No such file or directory", devices: [] },
+    },
   },
 };
 
@@ -625,6 +743,36 @@ export const DeveloperSshUnavailable: Story = {
     msw: {
       handlers: createApiHandlers({ system: SYSTEM_SSH_UNAVAILABLE, wifi: WIFI_AP }),
     },
+  },
+};
+
+/** 試用: 足元スイッチ（試用）のオン・オフと、見本の追加・確認してから消す */
+export const DeveloperTrial: Story = {
+  name: "開発者設定 / 試用（足元スイッチと見本）",
+  args: {
+    initialCategory: "developer",
+    initialSystem: SYSTEM_LATEST,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_AP }),
+    },
+  },
+  play: async () => {
+    // 広い画面では設定がモーダルとして body に開く
+    const canvas = within(document.body);
+    const toggle = await canvas.findByRole("switch", { name: "足元スイッチ（試用）" });
+    await expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+
+    const row = () => canvas.getByText("見本のパッチとセットリスト").closest(".nui-list-item") as HTMLElement;
+    await userEvent.click(within(row()).getByRole("button", { name: "追加" }));
+    await userEvent.click(within(row()).getByRole("button", { name: "削除" }));
+    const body = within(document.body);
+    const confirm = await body.findByRole("dialog", { name: "見本を削除しますか？" });
+    await userEvent.click(within(confirm).getByRole("button", { name: "削除" }));
+    await waitFor(() => expect(within(row()).getByRole("button", { name: "追加" })).toBeVisible());
   },
 };
 

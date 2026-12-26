@@ -94,10 +94,128 @@ export interface SampleInfo {
   source_channels: number;
 }
 
+export type SceneColor = "blue" | "green" | "orange" | "red" | "gray";
+
+export interface Scene {
+  id: string;
+  name: string;
+  color: SceneColor;
+}
+
+/** スイッチの番号（チャンネルは見分けない） */
+export interface Trigger {
+  kind: "cc" | "pc" | "note";
+  number: number;
+}
+
+/** スイッチに割り当てる機能。scene と node は、パッチごとの割り当てでだけ選べる */
+export type SwitchAction =
+  | { do: "none" }
+  | { do: "prev_scene" }
+  | { do: "next_scene" }
+  | { do: "prev_patch" }
+  | { do: "next_patch" }
+  | { do: "scene"; scene: string }
+  /** param はスイッチャーのループ（loop1..loop4）。無ければ機材そのものの ON / OFF */
+  | { do: "node"; node: string; param?: string }
+  | { do: "boost" }
+  | { do: "tap" };
+
+export type Press = "short" | "long";
+
+export interface PatchInfo {
+  id: string;
+  name: string;
+  scenes: Scene[];
+  /** ON / OFF を割り当てられる機材 */
+  nodes: { id: string; kind: string }[];
+  /** 全パッチ共通の割り当ての上書き（スイッチの id → 押し方ごとの機能） */
+  assigns: Record<string, Partial<Record<Press, SwitchAction>>>;
+}
+
+/** ライブ 1 本ぶんの、パッチの演奏順。同じパッチを複数のセットリストで使える */
+export interface Setlist {
+  id: string;
+  name: string;
+  /** パッチの id の並び（同じパッチが 2 回出てもよい） */
+  patches: string[];
+  /** 開発者設定から足した見本（「見本を消す」で消す） */
+  sample?: boolean;
+}
+
+export interface FootSwitch {
+  id: string;
+  trigger: Trigger;
+  short: SwitchAction;
+  long: SwitchAction;
+  /** 離した信号を送ってくるか。送らなければ長押しは効かない */
+  releases: boolean;
+}
+
+export interface MidiDevice {
+  name: string;
+  connected: boolean;
+  error?: string;
+}
+
+/** パッチ・シーン・セットリストと、全端末で共通の位置 */
+export interface Live {
+  patches: PatchInfo[];
+  setlists: Setlist[];
+  switches: FootSwitch[];
+  position: {
+    patch: string;
+    scene: string;
+    /** 開いているセットリスト。無ければパッチを直に開いている */
+    setlist: string | null;
+    /** セットリストの何番目か（0 始まり） */
+    at: number;
+  };
+  /** 今のパッチに保存していない変更（下書き）がある。別のパッチへ移ると捨てる */
+  draft: boolean;
+  boost: boolean;
+  /** 足すスイッチが踏まれるのを待っている */
+  learning: boolean;
+  midi: { unavailable_reason: string | null; devices: MidiDevice[] };
+  /** 開発者設定から足した見本のパッチかセットリストが入っている */
+  samples: boolean;
+}
+
+export type LiveOp =
+  /** パッチの最初のシーンへ。パッチは複数のセットリストに入りうるので、セットリストは閉じる */
+  | { op: "goto_patch"; patch: string }
+  | { op: "goto_scene"; scene: string }
+  | { op: "goto_setlist"; setlist: string; at: number }
+  /** from で複製、無ければ空。setlist があれば、その最後に足す。演奏位置は保つ */
+  | { op: "patch_add"; name: string; from?: string; setlist?: string }
+  | { op: "patch_rename"; id: string; name: string }
+  /** 今のパッチの下書きを保存する。patch は画面で開いていたパッチ（今のパッチと違えば断られる） */
+  | { op: "patch_save"; patch: string }
+  | { op: "patch_remove"; id: string; with_setlists?: boolean }
+  /** 開いているパッチなら、今のシーンを複製して選ぶ */
+  | { op: "scene_add"; patch: string }
+  | { op: "scene_update"; id: string; name?: string; color?: SceneColor }
+  | { op: "scene_move"; id: string; to: number }
+  | { op: "scene_remove"; id: string }
+  | { op: "scene_spread"; node: string }
+  | { op: "setlist_add"; name: string }
+  | { op: "setlist_rename"; id: string; name: string }
+  | { op: "setlist_remove"; id: string }
+  | { op: "setlist_push"; id: string; patch: string }
+  | { op: "setlist_move"; id: string; from: number; to: number }
+  | { op: "setlist_drop"; id: string; at: number }
+  /** patch があればそのパッチだけの割り当て。その action を省くと「全パッチ共通」に戻す */
+  | { op: "switch_assign"; id: string; press: Press; action?: SwitchAction; patch?: string }
+  | { op: "switch_remove"; id: string }
+  | { op: "learn"; on: boolean }
+  | { op: "sample_add" }
+  | { op: "sample_remove" };
+
 export interface ServerState {
   t: "state";
   catalog: Catalog;
   graph: Graph;
+  live: Live;
   samples: SampleInfo[];
   devices: DeviceInfo[];
   /** 今開いているインターフェース（入出力の箱が選んだチャンネルから決まる。使っていなければ none） */
@@ -182,12 +300,19 @@ export type Command =
   | { t: "seek"; id: string; pos: number }
   | { t: "listen"; on: boolean; out?: string }
   | { t: "set_buffer_size"; size: number }
+  | { t: "live"; op: LiveOp }
+  /** 擬似スイッチを踏む・離す（MIDI のメッセージそのもの） */
+  | { t: "midi_sim"; bytes: number[] }
   /** タップの記録（?debug のときだけ送る） */
   | { t: "debug"; msg: string };
 
 export interface Handlers {
   onState: (s: ServerState) => void;
   onGraph: (g: Graph) => void;
+  /** パッチ・シーン・セットリスト・位置が変わった。g はその位置での配線とつまみ */
+  onLive: (live: Live, g: Graph) => void;
+  /** 足元のスイッチの信号が届いた */
+  onMidiIn: (trigger: Trigger, value: number) => void;
   onNodeParam: (id: string, param: string, v: number) => void;
   onStatus: (s: Status) => void;
   onSystem?: (s: SystemState) => void;
@@ -200,12 +325,15 @@ export interface DeveloperSettings {
   metrics: boolean;
   ssh_enabled: boolean;
   channel: string;
+  /** 画面に足元スイッチ（試用）を出す */
+  foot_demo: boolean;
 }
 
 export interface DeveloperSettingsPatch {
   metrics?: boolean;
   ssh_enabled?: boolean;
   channel?: string;
+  foot_demo?: boolean;
 }
 
 export interface SshState {
@@ -509,6 +637,12 @@ export class Connection {
         case "graph":
           this.h.onGraph(msg.graph as Graph);
           break;
+        case "live":
+          this.h.onLive(msg.live as Live, msg.graph as Graph);
+          break;
+        case "midi_in":
+          this.h.onMidiIn(msg.trigger as Trigger, msg.value);
+          break;
         case "node_param":
           this.h.onNodeParam(msg.id, msg.param, msg.v);
           break;
@@ -543,6 +677,11 @@ export class Connection {
     this.listening = on;
     this.listeningOut = on ? out : undefined;
     this.send(on && out ? { t: "listen", on: true, out } : { t: "listen", on });
+  }
+
+  /** サーバーがパッチの切り替えに合わせて聴かせる出力を替えたので、つなぎ直すときの相手だけを替える */
+  followListen(out: string) {
+    this.listeningOut = out;
   }
 
   close() {

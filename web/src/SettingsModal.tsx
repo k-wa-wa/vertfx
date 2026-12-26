@@ -22,6 +22,9 @@ import {
   fetchWifiState,
   formatApiError,
   requestPoweroff,
+  type Catalog,
+  type Live,
+  type LiveOp,
   type SystemState,
   type WifiState,
 } from "./api";
@@ -33,6 +36,7 @@ import {
   isSystemUpdateAvailable,
 } from "./UpdateSettings";
 import { ListDetail } from "./ListDetail";
+import { MidiSettings, summarizeMidi, type MidiSignal } from "./MidiSettings";
 import { WifiSettings } from "./WifiSettings";
 
 const BUFFER_SIZES: { value: number; labelId: NoArgMessageId }[] = [
@@ -44,10 +48,11 @@ const BUFFER_SIZES: { value: number; labelId: NoArgMessageId }[] = [
   { value: 0, labelId: "settings.audio.bufferDefaultLabel" },
 ];
 
-export type SettingsCategory = "audio" | "wifi" | "update" | "developer";
+export type SettingsCategory = "audio" | "midi" | "wifi" | "update" | "developer";
 
 const CATEGORY_TITLE_IDS = {
   audio: "settings.categories.audioTitle",
+  midi: "settings.categories.midiTitle",
   wifi: "settings.categories.wifiTitle",
   update: "settings.categories.updateTitle",
   developer: "settings.categories.developerTitle",
@@ -55,11 +60,15 @@ const CATEGORY_TITLE_IDS = {
 
 interface Props {
   bufferSize: number;
+  live: Live;
+  catalog: Catalog;
+  midiSignal: MidiSignal | null;
   system: SystemState | null;
   initialCategory?: SettingsCategory;
   wifiHostname?: string;
   isKiosk?: boolean;
   onChangeBufferSize: (size: number) => void;
+  onLiveOp: (op: LiveOp) => void;
   onSystemChange: (s: SystemState) => void;
   onClose: () => void;
 }
@@ -93,14 +102,18 @@ function summarizeWifi(
   }
 }
 
-/** 設定（オーディオ・Wi-Fi・ソフトウェア・アップデート・開発者設定） */
+/** 設定（オーディオ・MIDI・Wi-Fi・ソフトウェア・アップデート・開発者設定） */
 export function SettingsModal({
   bufferSize,
+  live,
+  catalog,
+  midiSignal,
   system,
   initialCategory,
   wifiHostname = location.hostname,
   isKiosk = false,
   onChangeBufferSize,
+  onLiveOp,
   onSystemChange,
   onClose,
 }: Props) {
@@ -288,6 +301,10 @@ export function SettingsModal({
             </ListRadioGroup>
           </div>
         );
+      case "midi":
+        return (
+          <MidiSettings live={live} catalog={catalog} signal={midiSignal} onOp={onLiveOp} />
+        );
       case "wifi":
         return (
           <WifiSettings
@@ -317,6 +334,8 @@ export function SettingsModal({
             systemError={systemError}
             onRetrySystem={loadSystem}
             onSystemChange={onSystemChange}
+            samples={live.samples}
+            onLiveOp={onLiveOp}
           />
         );
     }
@@ -351,6 +370,15 @@ export function SettingsModal({
                     chevron
                     onClick={() => {
                       setCategory("audio");
+                      setMobileShowDetail(true);
+                    }}
+                  />
+                  <ListItem
+                    title={t(CATEGORY_TITLE_IDS.midi)}
+                    end={summarizeMidi(live, t)}
+                    chevron
+                    onClick={() => {
+                      setCategory("midi");
                       setMobileShowDetail(true);
                     }}
                   />
@@ -430,6 +458,15 @@ export function SettingsModal({
                   selected={category === "audio"}
                   onClick={() => {
                     setCategory("audio");
+                    setMobileShowDetail(true);
+                  }}
+                />
+                <ListItem
+                  title={t(CATEGORY_TITLE_IDS.midi)}
+                  subtitle={summarizeMidi(live, t)}
+                  selected={category === "midi"}
+                  onClick={() => {
+                    setCategory("midi");
                     setMobileShowDetail(true);
                   }}
                 />

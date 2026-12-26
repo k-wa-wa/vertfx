@@ -116,7 +116,7 @@ ssh root@vertfx.local systemctl restart vertfx
 
 ### 配線の保存場所
 
-Web UI で組んだ配線やツマミの値は `/var/lib/vertfx/graph.json` に保存される（`fsync` + `rename` で電源断に備えている）。
+Web UI で組んだ配線・ツマミの値・パッチ・シーン・セットリストは `/var/lib/vertfx/graph.patches.json` に保存される（前の形式の `graph.json` は、初回にパッチ 1 つとして読み込み、書き換えない）（`fsync` + `rename` で電源断に備えている）。
 
 ## 7. Pi 5 での処理負荷（未計測）
 

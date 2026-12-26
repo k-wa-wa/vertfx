@@ -1,6 +1,6 @@
-import { Alert, Button, Chip, IconButton, Segmented, SelectField } from "@nuage/ui";
+import { Alert, Button, Chip, IconButton, Modal, Segmented, SelectField } from "@nuage/ui";
 import { Power, Trash2, X } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { DeviceInfo, GraphNode, ParamSpec, Product, ServerState, Status } from "./api";
 import type { PlayerStats } from "./audio";
 import { getGearDisplayName } from "./gearLooks";
@@ -44,6 +44,9 @@ interface Props {
   onListenOutput: (nodeId: string) => void;
   onChangeBufferMs: (ms: number) => void;
   onOpenMod: (nodeId: string) => void;
+  /** つまみの変更が入るシーン。シーンが 1 つだけなら渡さない */
+  sceneName?: string;
+  onSpreadScene: (nodeId: string) => void;
 }
 
 /** 入出力のポートの選択欄。既定（WAV・ブラウザ）と、インターフェースごとのチャンネルを並べる */
@@ -130,8 +133,11 @@ export function InspectorPanel({
   onListenOutput,
   onChangeBufferMs,
   onOpenMod,
+  sceneName,
+  onSpreadScene,
 }: Props) {
   const t = useT();
+  const [spread, setSpread] = useState(false);
   const isInput = node.kind === "input";
   const isOutput = node.kind === "output";
   const isEffect = !isInput && !isOutput;
@@ -476,6 +482,36 @@ export function InspectorPanel({
               </>
             )}
           </>
+        )}
+
+        {sceneName !== undefined && !node.missing && Boolean(product?.params.length) && (
+          <section className="inspector-section inspector-scene">
+            <Button size="sm" variant="secondary" onClick={() => setSpread(true)}>
+              {t("inspector.scene.spreadLabel")}
+            </Button>
+            <Modal
+              open={spread}
+              size="sm"
+              elevated
+              title={t("inspector.scene.confirmTitle")}
+              onClose={() => setSpread(false)}
+              footer={
+                <>
+                  <Button variant="secondary" onClick={() => setSpread(false)}>
+                    {t("common.action.cancel")}
+                  </Button>
+                  <Button variant="danger" onClick={() => {
+                    setSpread(false);
+                    onSpreadScene(node.id);
+                  }}>
+                    {t("inspector.scene.confirmLabel")}
+                  </Button>
+                </>
+              }
+            >
+              {t("inspector.scene.confirmText", { scene: sceneName })}
+            </Modal>
+          </section>
         )}
 
         {/* 削除は取り消せないので、閉じるボタンから離して下端の右に置く */}
