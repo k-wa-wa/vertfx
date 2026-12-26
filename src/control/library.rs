@@ -461,12 +461,12 @@ impl Switch {
         }
     }
 
-    pub fn get_looper(&self, press: Press) -> FootAction {
+    pub fn get_looper(&self, index: usize, press: Press) -> FootAction {
         self.looper
             .as_ref()
             .and_then(|l| l.get(press))
             .cloned()
-            .unwrap_or_else(|| default_looper_action_for_id(&self.id, press))
+            .unwrap_or_else(|| default_looper_action_for_index(index, press))
     }
 
     pub fn set_looper(&mut self, press: Press, action: FootAction) {
@@ -474,7 +474,7 @@ impl Switch {
     }
 
     /// 画面へ送る形
-    pub fn to_view(&self) -> serde_json::Value {
+    pub fn to_view(&self, index: usize) -> serde_json::Value {
         serde_json::json!({
             "id": self.id,
             "trigger": self.trigger,
@@ -483,9 +483,9 @@ impl Switch {
             "long": self.get_normal(Press::Long),
             "releases": self.releases,
             "looper": {
-                "short": self.get_looper(Press::Short),
-                "double": self.get_looper(Press::Double),
-                "long": self.get_looper(Press::Long),
+                "short": self.get_looper(index, Press::Short),
+                "double": self.get_looper(index, Press::Double),
+                "long": self.get_looper(index, Press::Long),
             },
         })
     }
@@ -505,18 +505,6 @@ pub fn default_looper_action_for_index(index: usize, press: Press) -> FootAction
         (3, Press::Long) => FootAction::LooperClearAll,
         _ => FootAction::None,
     }
-}
-
-/// 既存保存ファイルで `looper` が未設定の場合のフォールバック（w1〜w4 は削除でずれない）
-pub fn default_looper_action_for_id(id: &str, press: Press) -> FootAction {
-    let idx = match id {
-        "w1" => 0,
-        "w2" => 1,
-        "w3" => 2,
-        "w4" => 3,
-        _ => return FootAction::None,
-    };
-    default_looper_action_for_index(idx, press)
 }
 
 /// 並び順 index 用の `LooperAssign` を作る
@@ -873,7 +861,12 @@ impl Library {
         press: Press,
         looper_mode: bool,
     ) -> FootAction {
-        let Some(w) = self.switches.iter().find(|w| w.id == switch) else {
+        let Some((idx, w)) = self
+            .switches
+            .iter()
+            .enumerate()
+            .find(|(_, w)| w.id == switch)
+        else {
             return FootAction::None;
         };
         if looper_mode {
@@ -882,7 +875,7 @@ impl Library {
                 .and_then(|p| p.assigns.get(switch))
                 .and_then(|a| a.get_looper(press))
                 .cloned()
-                .unwrap_or_else(|| w.get_looper(press));
+                .unwrap_or_else(|| w.get_looper(idx, press));
         }
         self.patch(patch)
             .and_then(|p| p.assigns.get(switch))
@@ -1176,5 +1169,71 @@ mod tests {
             round.resolve("p1", "w1", Press::Long, true),
             FootAction::LooperExit
         );
+    }
+
+    #[test]
+    fn legacy_relearned_switches_without_looper_field_fall_back_by_index() {
+        let json = r#"{
+            "version": 3,
+            "next_id": 60,
+            "patches": [{
+                "id": "p1",
+                "name": "p1",
+                "nodes": [],
+                "cables": [],
+                "scenes": [{"id": "s1", "name": "s1", "color": "blue", "nodes": {}}]
+            }],
+            "switches": [
+                {"id": "w50", "trigger": {"kind": "cc", "number": 1}, "short": {"do": "none"}, "long": {"do": "none"}, "releases": true},
+                {"id": "w51", "trigger": {"kind": "cc", "number": 2}, "short": {"do": "none"}, "long": {"do": "none"}, "releases": true},
+                {"id": "w52", "trigger": {"kind": "cc", "number": 3}, "short": {"do": "none"}, "long": {"do": "none"}, "releases": true},
+                {"id": "w53", "trigger": {"kind": "cc", "number": 4}, "short": {"do": "none"}, "long": {"do": "none"}, "releases": true}
+            ]
+        }"#;
+        let lib: Library = serde_json::from_str(json).unwrap();
+        let expected = [
+            (
+                "w50",
+                FootAction::LooperRec,
+                FootAction::LooperOverdub,
+                FootAction::LooperUndo,
+            ),
+            (
+                "w51",
+                FootAction::LooperMute,
+                FootAction::None,
+                FootAction::LooperClearTrack,
+            ),
+            (
+                "w52",
+                FootAction::LooperNextTrack,
+                FootAction::None,
+                FootAction::LooperExit,
+            ),
+            (
+                "w53",
+                FootAction::LooperPlayStop,
+                FootAction::None,
+                FootAction::LooperClearAll,
+            ),
+        ];
+        for (idx, (id, short, double, long)) in expected.iter().enumerate() {
+            assert_eq!(lib.resolve("p1", id, Press::Short, true), *short);
+            assert_eq!(lib.resolve("p1", id, Press::Double, true), *double);
+            assert_eq!(lib.resolve("p1", id, Press::Long, true), *long);
+            let view = lib.switches[idx].to_view(idx);
+            assert_eq!(
+                serde_json::from_value::<FootAction>(view["looper"]["short"].clone()).unwrap(),
+                *short
+            );
+            assert_eq!(
+                serde_json::from_value::<FootAction>(view["looper"]["double"].clone()).unwrap(),
+                *double
+            );
+            assert_eq!(
+                serde_json::from_value::<FootAction>(view["looper"]["long"].clone()).unwrap(),
+                *long
+            );
+        }
     }
 }

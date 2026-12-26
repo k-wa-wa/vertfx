@@ -1065,7 +1065,13 @@ impl GraphStore {
                 })
             })
             .collect();
-        let switches: Vec<Value> = g.lib.switches.iter().map(Switch::to_view).collect();
+        let switches: Vec<Value> = g
+            .lib
+            .switches
+            .iter()
+            .enumerate()
+            .map(|(i, w)| w.to_view(i))
+            .collect();
         json!({
             "patches": patches,
             "setlists": g.lib.setlists,
