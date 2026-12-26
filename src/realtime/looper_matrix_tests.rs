@@ -509,11 +509,12 @@ fn check_invariants(eng: &LooperEngine, ctx: &str, record: &mut impl FnMut(&str,
         seen_c[i] = true;
     }
     let live_chunks = eng.chunks.iter().filter(|c| c.is_some()).count();
-    if eng.used_chunks + eng.pending_trash.len() != live_chunks {
+    // `free_chunk` は `pending_trash` へ積むときに `used_chunks` を減らさないため、`live_chunks` と直接比較する
+    if eng.used_chunks != live_chunks {
         record(
             "invariant_chunks",
             format!(
-                "{ctx}: used_chunks={} + pending_trash={} != live_chunks={live_chunks}",
+                "{ctx}: used_chunks={} != live_chunks={live_chunks} (pending_trash={})",
                 eng.used_chunks,
                 eng.pending_trash.len()
             ),

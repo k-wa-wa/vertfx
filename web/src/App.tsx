@@ -1031,42 +1031,42 @@ export function FlowWorkspace({
         !locked && (
           <SceneBar
             live={live}
-          onOp={sendLive}
-          onEditScene={setEditSceneId}
-          onOpenList={() => {
-            setSelectedNodeId(null);
-            setSceneListOpen(true);
-          }}
-          tools={
-            <>
-              <IconButton
-                label={t("app.controls.placementAriaLabel")}
-                icon={<Hand size={22} aria-hidden="true" />}
-                aria-pressed={placing}
-                onClick={() => {
-                  setSelectedNodeId(null);
-                  setPlacing((prev) => !prev);
-                }}
-              />
-              <IconButton
-                label={t("app.controls.fitViewAriaLabel")}
-                icon={<Scan size={22} aria-hidden="true" />}
-                onClick={() =>
-                  void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: reducedMotion ? 0 : 250 })
-                }
-              />
-              <IconButton
-                variant="filled"
-                label={t("app.controls.addGearAriaLabel")}
-                icon={<Plus size={24} aria-hidden="true" />}
-                onClick={() => {
-                  setPendingDropLink(null);
-                  setBrowserOpen(true);
-                }}
-              />
-            </>
-          }
-        />
+            onOp={sendLive}
+            onEditScene={setEditSceneId}
+            onOpenList={() => {
+              setSelectedNodeId(null);
+              setSceneListOpen(true);
+            }}
+            tools={
+              <>
+                <IconButton
+                  label={t("app.controls.placementAriaLabel")}
+                  icon={<Hand size={22} aria-hidden="true" />}
+                  aria-pressed={placing}
+                  onClick={() => {
+                    setSelectedNodeId(null);
+                    setPlacing((prev) => !prev);
+                  }}
+                />
+                <IconButton
+                  label={t("app.controls.fitViewAriaLabel")}
+                  icon={<Scan size={22} aria-hidden="true" />}
+                  onClick={() =>
+                    void reactFlow.fitView({ padding: 0.25, maxZoom: 1, duration: reducedMotion ? 0 : 250 })
+                  }
+                />
+                <IconButton
+                  variant="filled"
+                  label={t("app.controls.addGearAriaLabel")}
+                  icon={<Plus size={24} aria-hidden="true" />}
+                  onClick={() => {
+                    setPendingDropLink(null);
+                    setBrowserOpen(true);
+                  }}
+                />
+              </>
+            }
+          />
         )
       )}
 

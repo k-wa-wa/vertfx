@@ -129,7 +129,6 @@ export function LooperBar({
         <Button
           size="sm"
           variant="secondary"
-          disabled={locked}
           className="looper-bar-exit"
           icon={<LogOut size={16} aria-hidden="true" />}
           onClick={() => onOp({ op: "looper_mode", on: false })}
@@ -209,7 +208,8 @@ export function LooperBar({
         <Button
           size="sm"
           disabled={locked}
-          variant="danger"
+          variant="secondary"
+          className="looper-bar-clear-all"
           onClick={() => act({ do: "looper_clear_all" })}
         >
           {t("looper.bar.clearAllLabel")}

@@ -306,16 +306,22 @@ export const ModeBarEmptyUndoDisabled: Story = {
 
 export const ModeBarLocked: Story = {
   name: "ルーパーモードのバー（画面固定中）",
-  render: () => (
+  args: {
+    onOpSpy: fn(),
+  },
+  render: ({ onOpSpy }) => (
     <div style={{ width: "100%", maxWidth: 960 }}>
-      <LooperBar meter={METER_PLAYING} locked onOp={fn()} />
+      <LooperBar meter={METER_PLAYING} locked onOp={onOpSpy ?? (() => {})} />
     </div>
   ),
-  play: async ({ canvasElement }) => {
+  play: async ({ canvasElement, args }) => {
     const bar = within(canvasElement);
     await expect(bar.getByRole("button", { name: "録音" })).toBeDisabled();
     await expect(bar.getByRole("button", { name: "全消去" })).toBeDisabled();
-    await expect(bar.getByRole("button", { name: "抜ける" })).toBeDisabled();
+    const exitBtn = bar.getByRole("button", { name: "抜ける" });
+    await expect(exitBtn).not.toBeDisabled();
+    await userEvent.click(exitBtn);
+    await expect(args.onOpSpy).toHaveBeenCalledWith({ op: "looper_mode", on: false });
   },
 };
 
@@ -395,14 +401,8 @@ function LooperWorkspaceHarness({
 
 export const WorkspaceEditing: Story = {
   name: "全体画面（編集中・ルーパーモードと足元スイッチ）",
-  args: {
-    onOpSpy: fn(),
-  },
-  render: ({ onOpSpy }) => (
-    <LooperWorkspaceHarness
-      initialLive={{ ...liveInSetlist("l1", 0), looper_mode: true }}
-      onOpSpy={onOpSpy}
-    />
+  render: () => (
+    <LooperWorkspaceHarness initialLive={{ ...liveInSetlist("l1", 0), looper_mode: true }} />
   ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -424,8 +424,8 @@ export const WorkspaceEditing: Story = {
   },
 };
 
-export const WorkspaceLocked: Story = {
-  name: "全体画面（固定中・Stage とルーパーバーと足元スイッチ）",
+export const WorkspaceExitEditing: Story = {
+  name: "全体画面（編集中・抜けるとシーンバーへ戻る）",
   args: {
     onOpSpy: fn(),
   },
@@ -435,6 +435,23 @@ export const WorkspaceLocked: Story = {
       onOpSpy={onOpSpy}
     />
   ),
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    const bar = within(canvas.getByRole("region", { name: "ルーパーの操作バー" }));
+    await userEvent.click(bar.getByRole("button", { name: "抜ける" }));
+    await expect(args.onOpSpy).toHaveBeenCalledWith({ op: "looper_mode", on: false });
+    await waitFor(() => {
+      expect(canvasElement.querySelector(".looper-bar")).toBeNull();
+      expect(canvasElement.querySelector(".scene-bar")).toBeVisible();
+    });
+  },
+};
+
+export const WorkspaceLocked: Story = {
+  name: "全体画面（固定中・Stage とルーパーバーと足元スイッチ）",
+  render: () => (
+    <LooperWorkspaceHarness initialLive={{ ...liveInSetlist("l1", 0), looper_mode: true }} />
+  ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await userEvent.click(await canvas.findByRole("button", { name: "画面を固定" }));
@@ -443,8 +460,11 @@ export const WorkspaceLocked: Story = {
     await expect(canvasElement.querySelector(".scene-bar")).toBeNull();
     const barEl = canvas.getByRole("region", { name: "ルーパーの操作バー" });
     const bar = within(barEl);
-    await expect(bar.getByRole("button", { name: "抜ける" })).toBeVisible();
-    await expect(bar.getByRole("button", { name: "抜ける" })).toBeDisabled();
+    await expect(bar.getByRole("button", { name: "録音" })).toBeDisabled();
+    await expect(bar.getByRole("button", { name: "全消去" })).toBeDisabled();
+    const exitBtn = bar.getByRole("button", { name: "抜ける" });
+    await expect(exitBtn).toBeVisible();
+    await expect(exitBtn).not.toBeDisabled();
     await expect(bar.getByText("0:04 / 0:12")).toBeVisible();
     await expect(bar.getByRole("button", { name: /トラック 1/ })).toBeVisible();
     // 足元スイッチ帯も下に出て、重ならず枠内に収まっている
@@ -454,8 +474,36 @@ export const WorkspaceLocked: Story = {
     const demoRect = demoEl.getBoundingClientRect();
     await expect(barRect.top).toBeGreaterThanOrEqual(stageRect.bottom - 1);
     await expect(demoRect.top).toBeGreaterThanOrEqual(barRect.bottom - 1);
-    const exitRect = bar.getByRole("button", { name: "抜ける" }).getBoundingClientRect();
+    const exitRect = exitBtn.getBoundingClientRect();
     await expect(exitRect.right).toBeLessThanOrEqual(barRect.right + 1);
+  },
+};
+
+export const WorkspaceExitLocked: Story = {
+  name: "全体画面（固定中・抜けても固定は解かれない）",
+  args: {
+    onOpSpy: fn(),
+  },
+  render: ({ onOpSpy }) => (
+    <LooperWorkspaceHarness
+      initialLive={{ ...liveInSetlist("l1", 0), looper_mode: true }}
+      onOpSpy={onOpSpy}
+    />
+  ),
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole("button", { name: "画面を固定" }));
+    const bar = within(canvas.getByRole("region", { name: "ルーパーの操作バー" }));
+    await expect(bar.getByRole("button", { name: "録音" })).toBeDisabled();
+    const exitBtn = bar.getByRole("button", { name: "抜ける" });
+    await expect(exitBtn).not.toBeDisabled();
+    await userEvent.click(exitBtn);
+    await expect(args.onOpSpy).toHaveBeenCalledWith({ op: "looper_mode", on: false });
+    await waitFor(() => {
+      expect(canvasElement.querySelector(".looper-bar")).toBeNull();
+      expect(canvasElement.querySelector(".stage-grid")).toBeVisible();
+      expect(canvasElement.querySelector(".scene-bar")).toBeNull();
+    });
   },
 };
 

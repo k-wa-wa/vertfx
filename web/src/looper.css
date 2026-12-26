@@ -423,10 +423,20 @@
   color: var(--bg);
 }
 
+/* 全消去は録音中の明るい赤塗りと見分けるため、非選択の赤タイル（暗くした赤＋明るい文字）にする */
+.looper-bar .nui-button[data-variant='secondary'].looper-bar-clear-all {
+  background: color-mix(in srgb, var(--scene-red) var(--scene-dim-ratio), var(--bg));
+  color: var(--fg);
+}
+
 @media (hover: hover) {
   .looper-bar .nui-button[data-variant='secondary']:hover:not(:disabled),
   .looper-bar .nui-icon-button:hover:not(:disabled) {
     background: color-mix(in srgb, var(--scene-gray) var(--scene-hover-ratio), var(--bg));
+  }
+
+  .looper-bar .nui-button[data-variant='secondary'].looper-bar-clear-all:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--scene-red) var(--scene-hover-ratio), var(--bg));
   }
 
   .looper-track-chip:hover:not(:disabled):not(.is-selected) {
