@@ -324,11 +324,17 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-1);
   flex: 1;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+}
+
+.looper-track-row-inner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: max-content;
 }
 
 .looper-track-row::-webkit-scrollbar {

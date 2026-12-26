@@ -2089,6 +2089,17 @@ impl LooperEngine {
         }
     }
 
+    /// 隙間入力の書き戻し途中で録音が自動終了した際、残りの退避入力をポストロールに使う
+    fn feed_first_tail_from_rec_gap(&mut self, start: usize, end: usize) {
+        for j in start..end {
+            if self.first_tail_capture.is_none() {
+                break;
+            }
+            let post = self.rec_gap_buf[j] as f64;
+            self.step_first_tail_capture(post);
+        }
+    }
+
     fn abort_empty_first_rec(&mut self, slot: u16) {
         self.order.retain(|&s| s != slot);
         self.free_track_slot(slot);
@@ -2517,6 +2528,8 @@ impl LooperEngine {
                         if self.play_pos >= self.cfg.max_loop_samples {
                             let _ = self.event_tx.push(LooperEvent::MaxLengthReached);
                             self.finish_recording_now();
+                            // 書き戻しきれなかった入力をそのままポストロールへ流し、継ぎ目の段差を防ぐ
+                            self.feed_first_tail_from_rec_gap(i, written);
                             return;
                         }
                         let sample = self.rec_gap_buf[i];
@@ -2525,9 +2538,16 @@ impl LooperEngine {
                             t.rec_written += 1;
                             t.last_written = self.play_pos + 1;
                             self.play_pos += 1;
+                            if self.play_pos >= self.cfg.max_loop_samples {
+                                let _ = self.event_tx.push(LooperEvent::MaxLengthReached);
+                                self.finish_recording_now();
+                                self.feed_first_tail_from_rec_gap(i + 1, written);
+                                return;
+                            }
                         } else {
                             self.notify_memory_full();
                             self.finish_recording_now();
+                            self.feed_first_tail_from_rec_gap(i, written);
                             return;
                         }
                     }
@@ -5336,6 +5356,41 @@ mod tests {
             assert!(
                 step < 0.03,
                 "elapsed={elapsed}: 最初の録音終了取り消し（継ぎ目付近）で段差 step={step}"
+            );
+        }
+    }
+
+    #[test]
+    fn first_rec_finish_reverted_reaching_max_len_has_seamless_join() {
+        // 書き戻し後に残るサンプル数が f（240）以上・途中・0 のいずれでも継ぎ目に段差を出さない
+        for (rec_len, cancel_elapsed) in [(9_605, 24_000), (25_900, 200), (25_000, 1_000)] {
+            let max_len = 26_000;
+            let cfg = LooperConfig {
+                sample_rate: 48_000,
+                max_chunks: 16,
+                reserve_chunks: 8,
+                max_loop_samples: max_len,
+            };
+            let (mut eng, mut h) = new_looper(cfg);
+            send_act(&mut h, LooperAction::Rec);
+            run(&mut eng, &test_sine_wave(97.3, 0, rec_len));
+            h.send(LooperCmd::BeginShort {
+                token: 1,
+                action: LooperAction::Rec,
+            });
+            run(&mut eng, &test_sine_wave(97.3, rec_len, cancel_elapsed));
+            h.send(LooperCmd::RevertShort { token: 1 });
+            // 取り消し後に 1 周半以上回して継ぎ目を通過させる
+            let out = run(
+                &mut eng,
+                &test_sine_wave(97.3, rec_len + cancel_elapsed, max_len + 10_000),
+            );
+            assert_eq!(eng.loop_len, max_len);
+            // 最初のフェードアウト（約 240 サンプル）が終わった後の継ぎ目で大きな段差が無いことを確かめる
+            let step = max_step(&out[1_000..]);
+            assert!(
+                step < 0.05,
+                "rec_len={rec_len}, elapsed={cancel_elapsed}: 最長到達時の短押し取り消しで継ぎ目に段差 step={step}"
             );
         }
     }
