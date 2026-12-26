@@ -1109,13 +1109,13 @@ export const DraftDroppedOnLeave: Story = {
     await expect(headerPatch).toHaveAttribute("data-draft", "true");
     await userEvent.click(headerPatch);
     const library = await body.findByRole("dialog", { name: "パッチとセットリスト" });
-    await userEvent.click(await within(library).findByRole("button", { name: /2.*広がり（並列）/ }));
+    await userEvent.click(await within(library).findByText("広がり（並列）"));
     await expect(args.onSend).toHaveBeenCalledWith({ t: "live", op: { op: "goto_patch", patch: "p2" } });
-    // 行を押しても一覧は開いたまま
-    await waitFor(() => expect(library).toBeVisible());
+    // 行を押すと切り替わって一覧を閉じる
+    await waitFor(() => expect(body.queryByRole("dialog", { name: "パッチとセットリスト" })).toBeNull());
     await waitFor(() => expect(canvas.getByRole("button", { name: "保存" })).toBeDisabled());
-    await userEvent.click(await within(library).findByText("歪み（直列）"));
-    await userEvent.click(within(library).getByRole("button", { name: "閉じる" }));
+    await userEvent.click(canvasElement.querySelector(".topbar-patch") as HTMLElement);
+    await userEvent.click(await body.findByText("歪み（直列）"));
     await waitFor(() => expect(body.queryByRole("dialog", { name: "パッチとセットリスト" })).toBeNull());
     await waitFor(() => expect(hasSolo(canvasElement)).toBe(true));
   },

@@ -176,13 +176,10 @@ export type MessageArgs = {
 	'seekBar.valueText': { seconds: string }
 	'setlist.addLabel': {}
 	'setlist.addPatchLabel': {}
-	'setlist.allCountText': { count: string }
-	'setlist.allPatchesLabel': {}
 	'setlist.detail.addBlankLabel': {}
 	'setlist.detail.addPatchLabel': {}
 	'setlist.detail.addPatchTitle': {}
 	'setlist.detail.dropAriaLabel': { name: string }
-	'setlist.detail.emptyText': {}
 	'setlist.detail.nameLabel': {}
 	'setlist.detail.remove.submitLabel': {}
 	'setlist.detail.remove.title': {}
@@ -191,21 +188,19 @@ export type MessageArgs = {
 	'setlist.newNameText': { number: string }
 	'setlist.newPatchNameText': { number: string }
 	'setlist.patch.copyAriaLabel': { name: string }
-	'setlist.patch.copyLabel': {}
 	'setlist.patch.copyNameText': { name: string }
 	'setlist.patch.remove.submitLabel': {}
 	'setlist.patch.remove.title': {}
 	'setlist.patch.remove.usedText': { setlists: string }
 	'setlist.patch.removeAriaLabel': { name: string }
-	'setlist.patch.removeLabel': {}
 	'setlist.patch.rename.nameLabel': {}
 	'setlist.patch.rename.submitLabel': {}
 	'setlist.patch.rename.title': {}
 	'setlist.patch.renameAriaLabel': { name: string }
-	'setlist.patch.renameLabel': {}
 	'setlist.patchCountText': { count: string }
 	'setlist.remove.nameText': { name: string }
-	'setlist.setlistsTitle': {}
+	'setlist.tabs.patchesLabel': {}
+	'setlist.tabs.setlistsLabel': {}
 	'setlist.title': {}
 	'settings.audio.bufferDefaultLabel': {}
 	'settings.audio.bufferPreset128Label': {}

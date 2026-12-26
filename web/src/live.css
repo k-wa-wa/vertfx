@@ -146,7 +146,7 @@ button.scene-tile.is-current:focus-visible {
   font-style: italic;
 }
 
-/* パッチ名の頭に付ける番号（上のバー・演奏画面・次のパッチ・操作バー）。太い番号と標準の太さの名前を同じ大きさで並べる */
+/* パッチ名の頭に付ける番号（上のバー・演奏画面・次のパッチ）。太い番号と標準の太さの名前を同じ大きさで並べる */
 .patch-number {
   flex-shrink: 0;
   margin-inline-end: 0.45em;
@@ -673,12 +673,12 @@ button.scene-tile.is-current:focus-visible {
 }
 
 /* ---------------------------------------------------------------- セットリストとパッチの一覧 */
+/* 一覧と詳細を重ねるので、機材を追加する画面と同じく高さを決めて中で送る */
 .nui-modal:has(.library-body) {
-  height: min(88dvh, 760px);
-  overflow: hidden;
+  height: min(85dvh, 760px);
 }
 
-@media (max-width: 679px) {
+@media (max-width: 768px) {
   .nui-modal:has(.library-body) {
     height: calc(100dvh - var(--safe-top) - var(--space-6));
   }
@@ -690,7 +690,6 @@ button.scene-tile.is-current:focus-visible {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  padding: 0;
 }
 
 .library-body {
@@ -700,207 +699,17 @@ button.scene-tile.is-current:focus-visible {
   min-height: 0;
 }
 
-.library-columns {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(196px, 240px) minmax(0, 1fr);
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.library-col-left {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  border-right: 1px solid var(--line);
-  background: var(--bg);
-}
-
-.library-sidebar {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0;
-}
-
-.library-col-right {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-}
-
-.library-back {
-  display: none;
-}
-
+.library-tabs,
 .library-heading {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  flex-shrink: 0;
-  padding: var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--line);
-}
-
-.library-heading-title {
-  font-size: 16px;
-  font-weight: 700;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.library-heading-count {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
+  gap: 8px;
 }
 
 /* セットリストの名前は、見出しの場所でそのまま書き換える */
 .library-heading .library-title-field {
   flex: 1;
   min-width: 0;
-}
-
-.library-heading .nui-icon-button {
-  width: 44px;
-  height: 44px;
-}
-
-.library-scroll {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0;
-}
-
-.library-scroll > * {
-  flex-shrink: 0;
-}
-
-.library-add-panel {
-  padding: var(--space-3) var(--space-4) var(--space-4);
-  border-top: 1px solid var(--line);
-}
-
-/* 一覧は角丸の箱に入れ子にせず、列の端から端までの平らな行と細い区切り線にする */
-.library-body .nui-list-section {
-  margin: 0;
-}
-
-.library-body .nui-list-header {
-  margin: 0;
-  padding: var(--space-3) var(--space-3) var(--space-1);
-}
-
-.library-body .nui-list {
-  border: 0;
-  margin: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.library-body .nui-list-row,
-.library-body .nui-list-row[data-split="true"] {
-  background: transparent;
-}
-
-/* 並べ替えでつかんだ行は透けさせず、選択中は反転の地を保つ */
-.library-body .nui-list-row[data-split="true"][data-lifted="true"] {
-  background: var(--card);
-}
-
-.library-body .nui-list-row[data-split="true"][data-lifted="true"]:has(> .nui-list-item[data-selected="true"]) {
-  background: var(--fg);
-}
-
-.library-body .nui-list-item-title {
-  font-weight: 400;
-}
-
-.library-body .nui-list-item:focus-visible,
-.library-body .nui-sort-handle:focus-visible,
-.library-body .nui-icon-button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -3px;
-}
-
-/* 選択中の行は明るい地に暗い文字の反転にし、中の番号・補足・つまみ・ボタン・フォーカスも読める色にする */
-.library-body .nui-list-item[data-selected="true"],
-.library-body .nui-list-row[data-split="true"]:has(> .nui-list-item[data-selected="true"]) {
-  background: var(--fg);
-  color: var(--bg);
-}
-
-@media (hover: hover) {
-  .library-body .nui-list-item[data-selected="true"].nui-pressable:hover,
-  .library-body
-    .nui-list-row[data-split="true"]:has(> .nui-list-item[data-selected="true"].nui-pressable:hover) {
-    background: var(--fg);
-  }
-}
-
-.library-body .nui-list-item[data-selected="true"].nui-pressable:active,
-.library-body
-  .nui-list-row[data-split="true"]:has(> .nui-list-item[data-selected="true"].nui-pressable:active) {
-  background: var(--fg);
-}
-
-.library-body .nui-list-row[data-split="true"] > .nui-list-item[data-selected="true"] {
-  background: transparent;
-}
-
-.library-body
-  [data-selected="true"]
-  :is(.library-number, .library-used, .nui-list-item-subtitle, .nui-list-item-start, .nui-list-item-end, .nui-list-item-chevron),
-.library-body
-  .nui-list-row:has([data-selected="true"])
-  :is(.nui-sort-handle, .nui-icon-button) {
-  color: var(--bg);
-}
-
-.library-body .nui-list-item[data-selected="true"]:focus-visible,
-.library-body .nui-list-row:has([data-selected="true"]) :is(.nui-sort-handle, .nui-icon-button):focus-visible {
-  outline: 2px solid var(--bg);
-  outline-offset: -3px;
-}
-
-.library-scroll .nui-list-item-actions .nui-icon-button {
-  width: 44px;
-  height: 44px;
-}
-
-/* 2 列で並ぶ幅では、左の列に「>」を出さない */
-@media (min-width: 680px) {
-  .library-sidebar .nui-list-item-chevron {
-    display: none;
-  }
-}
-
-.library-number {
-  min-width: 1.5em;
-  color: var(--fg);
-  font-family: inherit;
-  font-size: var(--text-md);
-  font-weight: 700;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-  opacity: 1;
-}
-
-.library-patch-draft {
-  font-style: italic;
 }
 
 /* パッチの行の下: 機材の見本と、使っているセットリスト */
@@ -919,17 +728,54 @@ button.scene-tile.is-current:focus-visible {
   color: var(--muted);
 }
 
+.library-tabs {
+  padding: 0 4px 12px;
+}
+
+.library-tabs > .nui-segmented {
+  flex: 1;
+}
+
+.library-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  height: 100%;
+  overflow-y: auto;
+  padding: 4px 4px 16px;
+}
+
+.library-scroll > * {
+  flex-shrink: 0;
+}
+
+.library-scroll .nui-list-item-actions {
+  gap: 0;
+}
+
+.library-scroll .nui-list-item-actions .nui-icon-button {
+  width: 44px;
+  height: 44px;
+}
+
+.library-number {
+  min-width: 1.2em;
+  color: var(--muted);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 .library-gear {
   display: flex;
-  gap: 2px;
+  gap: 4px;
   overflow: hidden;
-  padding-top: var(--space-1);
+  padding-top: 4px;
 }
 
 .library-gear-item {
   position: relative;
-  width: 32px;
-  height: 38px;
+  width: 40px;
+  height: 48px;
   flex-shrink: 0;
 }
 
@@ -941,142 +787,9 @@ button.scene-tile.is-current:focus-visible {
   display: none;
 }
 
-/* 右列の下に固定する操作バー（選択中のパッチの名前変更・複製・削除） */
-.library-action-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-3);
-  flex-shrink: 0;
-  padding: var(--space-2) var(--space-4) max(var(--space-2), var(--safe-bottom));
-  border-top: 1px solid var(--line);
-  background: var(--bg);
-}
-
-.library-selected {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  min-width: 0;
-  font-size: 14px;
-  font-weight: 400;
-  line-height: 1.2;
-}
-
-.library-selected-where {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--muted);
-}
-
-.library-selected-main {
-  display: flex;
-  align-items: baseline;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.library-selected-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.library-action-buttons {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  flex-shrink: 0;
-}
-
-.library-action-buttons .nui-button {
-  min-height: 44px;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  font-weight: 500;
-}
-
-@media (hover: hover) {
-  .library-action-buttons .nui-button:hover:not(:disabled) {
-    background: var(--muted-subtle);
-  }
-
-  .library-action-buttons .nui-button[data-variant="danger"]:hover:not(:disabled) {
-    background: var(--warn-subtle);
-  }
-}
-
-/* 狭い画面（スマホ）では左の列から右の列へ 1 段ずつ進む */
-@media (max-width: 679px) {
-  .library-columns {
-    display: block;
-    overflow: clip;
-  }
-
-  .library-col-left,
-  .library-col-right {
-    position: absolute;
-    inset: 0;
-    border-right: none;
-    transition: transform var(--duration-nav) var(--ease-nav);
-  }
-
-  .library-body[data-detail="true"] .library-col-left {
-    transform: translateX(-100%);
-    pointer-events: none;
-  }
-
-  .library-body[data-detail="false"] .library-col-right {
-    transform: translateX(100%);
-    pointer-events: none;
-  }
-
-  .library-back {
-    display: inline-flex;
-  }
-
-  .library-heading {
-    padding: var(--space-2) var(--space-3);
-  }
-
-  .library-action-bar {
-    flex-direction: column;
-    align-items: stretch;
-    padding: var(--space-2) var(--space-3) max(var(--space-2), var(--safe-bottom));
-  }
-
-  .library-action-buttons {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .library-action-buttons .nui-button {
-    padding-inline: var(--space-2);
-  }
-}
-
-/* 高さ 480px の kiosk 向けに、モーダルの上限と余白を詰める */
-@media (max-height: 520px) {
-  .nui-modal-backdrop:has(.library-body) {
-    padding-block: var(--space-2);
-  }
-
-  .nui-modal:has(.library-body) {
-    height: calc(100dvh - var(--space-4));
-    max-height: calc(100dvh - var(--space-4));
-  }
-
-  .library-heading {
-    padding: var(--space-1) var(--space-3);
-  }
-
-  .library-action-bar {
-    padding: var(--space-1) var(--space-3);
+@media (max-width: 480px) {
+  .library-scroll .nui-list-item {
+    padding-right: var(--space-1);
   }
 }
 

@@ -71,11 +71,6 @@ export function nextPatchEntryOf(live: Live): { patch: PatchInfo; number: string
   return { patch: live.patches[i + 1], number: formatNumber(i + 1) };
 }
 
-/** 長押しで次に進むパッチ。セットリストを開いていればその順、開いていなければパッチの一覧の順（サーバーの step_patch と同じ） */
-export function nextPatchOf(live: Live): PatchInfo | undefined {
-  return nextPatchEntryOf(live)?.patch;
-}
-
 export function triggerLabel(trigger: Trigger): string {
   const number = String(trigger.number);
   switch (trigger.kind) {
