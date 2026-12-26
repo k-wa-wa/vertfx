@@ -14,6 +14,7 @@ use vertfx_dsp::core::BASE_RATE;
 
 use super::FailureTx;
 use super::buffer::resolve_buffer_size;
+use super::devices::{device_id, direct_id, openable};
 use crate::control::engine::Shared;
 use crate::realtime::rig::{Capture, MAX_CHANNELS};
 use crate::realtime::{AUDIO_INPUT_RT_PRIORITY, RtThreadKind, apply_audio_thread_rt_with_priority};
@@ -33,12 +34,23 @@ impl Drop for CaptureStream {
     }
 }
 
-/// cpal の入力デバイスを id で探す
-pub fn find_input(dev_id: &str) -> Option<cpal::Device> {
+/// id がそのまま一致する入力デバイスを探す
+pub(super) fn find_input_exact(dev_id: &str) -> Option<cpal::Device> {
     cpal::default_host()
         .input_devices()
         .ok()?
-        .find(|d| d.id().map(|id| id.to_string() == dev_id).unwrap_or(false))
+        .find(|d| device_id(d).as_deref() == Some(dev_id))
+}
+
+/// 録音に使う入力デバイスを id で探す。共有ミキサーを指す id なら、同じ機器へ直接つなぐ PCM を優先する
+pub fn find_input(dev_id: &str) -> Option<cpal::Device> {
+    let direct = direct_id(dev_id)
+        .and_then(|id| find_input_exact(&id))
+        .filter(|d| {
+            d.default_input_config()
+                .is_ok_and(|c| openable(&c, d.supported_input_configs()))
+        });
+    direct.or_else(|| find_input_exact(dev_id))
 }
 
 /// 入力デバイスのチャンネル数（入力を持たなければ 0）
@@ -129,7 +141,8 @@ fn open_stream(
     };
     stream.play()?;
     tracing::info!(
-        "入力ストリーム: {}Hz, {channels}ch, {:?}, buffer_size={resolved_buf:?}",
+        "入力ストリーム: {}, {}Hz, {channels}ch, {:?}, buffer_size={resolved_buf:?}",
+        device_id(&device).as_deref().unwrap_or(dev_id),
         BASE_RATE,
         default.sample_format()
     );
