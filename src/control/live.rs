@@ -17,7 +17,7 @@ use super::demo;
 use super::foot::Registered;
 use super::library::{
     Action, COLORS, FootAction, Nav, Patch, Position, Press, Scene, Setlist, Switch, Trigger,
-    has_scene_power,
+    default_looper_assign, has_scene_power,
 };
 use super::model::{BROWSER, INPUT, LOOPER, NodeDesc, OUTPUT, SWITCHER, WAV};
 use super::store::{GraphStore, Inner, Live, make_shared, send};
@@ -1010,6 +1010,7 @@ impl GraphStore {
                 return Learned::Known(format!("{trigger} はスイッチ {} に登録済みです", i + 1));
             }
             let id = g.lib.new_id("w");
+            let idx = g.lib.switches.len();
             g.lib.switches.push(Switch {
                 id,
                 trigger,
@@ -1020,7 +1021,8 @@ impl GraphStore {
                 double: None,
                 short_ext: None,
                 long_ext: None,
-                looper: None,
+                // 登録し直したスイッチにも並び順の初期値を入れる
+                looper: Some(default_looper_assign(idx)),
             });
         }
         self.save();
@@ -1283,8 +1285,8 @@ fn edit(g: &mut Inner, op: LiveOp) -> Result<()> {
         }
         LiveOp::LooperReset { patch } => match patch {
             None => {
-                for w in &mut g.lib.switches {
-                    w.looper = None;
+                for (i, w) in g.lib.switches.iter_mut().enumerate() {
+                    w.looper = Some(default_looper_assign(i));
                 }
             }
             Some(patch) => {

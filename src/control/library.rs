@@ -491,19 +491,40 @@ impl Switch {
     }
 }
 
-/// ルーパー中の初期値（スイッチの id で決める。w1 を消しても残りの初期値がずれない）
-pub fn default_looper_action_for_id(id: &str, press: Press) -> FootAction {
-    match (id, press) {
-        ("w1", Press::Short) => FootAction::LooperRec,
-        ("w1", Press::Double) => FootAction::LooperOverdub,
-        ("w1", Press::Long) => FootAction::LooperUndo,
-        ("w2", Press::Short) => FootAction::LooperMute,
-        ("w2", Press::Long) => FootAction::LooperClearTrack,
-        ("w3", Press::Short) => FootAction::LooperNextTrack,
-        ("w3", Press::Long) => FootAction::LooperExit,
-        ("w4", Press::Short) => FootAction::LooperPlayStop,
-        ("w4", Press::Long) => FootAction::LooperClearAll,
+/// ルーパー中の初期値（並び順 0..4 の表。新規登録や「初期値に戻す」で使う）
+pub fn default_looper_action_for_index(index: usize, press: Press) -> FootAction {
+    match (index, press) {
+        (0, Press::Short) => FootAction::LooperRec,
+        (0, Press::Double) => FootAction::LooperOverdub,
+        (0, Press::Long) => FootAction::LooperUndo,
+        (1, Press::Short) => FootAction::LooperMute,
+        (1, Press::Long) => FootAction::LooperClearTrack,
+        (2, Press::Short) => FootAction::LooperNextTrack,
+        (2, Press::Long) => FootAction::LooperExit,
+        (3, Press::Short) => FootAction::LooperPlayStop,
+        (3, Press::Long) => FootAction::LooperClearAll,
         _ => FootAction::None,
+    }
+}
+
+/// 既存保存ファイルで `looper` が未設定の場合のフォールバック（w1〜w4 は削除でずれない）
+pub fn default_looper_action_for_id(id: &str, press: Press) -> FootAction {
+    let idx = match id {
+        "w1" => 0,
+        "w2" => 1,
+        "w3" => 2,
+        "w4" => 3,
+        _ => return FootAction::None,
+    };
+    default_looper_action_for_index(idx, press)
+}
+
+/// 並び順 index 用の `LooperAssign` を作る
+pub fn default_looper_assign(index: usize) -> LooperAssign {
+    LooperAssign {
+        short: Some(default_looper_action_for_index(index, Press::Short)),
+        double: Some(default_looper_action_for_index(index, Press::Double)),
+        long: Some(default_looper_action_for_index(index, Press::Long)),
     }
 }
 
@@ -588,20 +609,23 @@ pub fn default_switches() -> Vec<Switch> {
     ];
     actions
         .into_iter()
-        .zip(1u8..)
-        .map(|((short, long, long_ext), i)| Switch {
-            id: format!("w{i}"),
-            trigger: Trigger {
-                kind: TriggerKind::Cc,
-                number: 19 + i,
-            },
-            short,
-            long,
-            releases: true,
-            double: None,
-            short_ext: None,
-            long_ext,
-            looper: None,
+        .zip(0usize..)
+        .map(|((short, long, long_ext), idx)| {
+            let i = idx + 1;
+            Switch {
+                id: format!("w{i}"),
+                trigger: Trigger {
+                    kind: TriggerKind::Cc,
+                    number: 19 + i as u8,
+                },
+                short,
+                long,
+                releases: true,
+                double: None,
+                short_ext: None,
+                long_ext,
+                looper: Some(default_looper_assign(idx)),
+            }
         })
         .collect()
 }

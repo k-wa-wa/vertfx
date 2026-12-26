@@ -966,3 +966,49 @@ fn disconnected_looper_rejects_commands_instead_of_queuing() {
             .is_err()
     );
 }
+
+#[test]
+fn re_learned_switches_get_looper_defaults_and_reset_restores_them() {
+    let g = store(None);
+    // 4 つ全部削除して別の CC（40〜43）で登録し直す（id は w5〜w8 になる）
+    for id in ["w1", "w2", "w3", "w4"] {
+        op(&g, json!({"op": "switch_remove", "id": id})).unwrap();
+    }
+    for cc in 40u8..44 {
+        op(&g, json!({"op": "learn", "on": true})).unwrap();
+        g.learn(vertfx::control::library::Trigger {
+            kind: vertfx::control::library::TriggerKind::Cc,
+            number: cc,
+        });
+    }
+    let _lp = g.add_node("looper", 0.0, 0.0).unwrap();
+    op(&g, json!({"op": "looper_mode", "on": true})).unwrap();
+    let ids: Vec<String> = g.live_view()["switches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids.len(), 4);
+    assert_eq!(g.resolve(&ids[0], Press::Short), FootAction::LooperRec);
+    assert_eq!(g.resolve(&ids[0], Press::Double), FootAction::LooperOverdub);
+    assert_eq!(g.resolve(&ids[0], Press::Long), FootAction::LooperUndo);
+    assert_eq!(g.resolve(&ids[2], Press::Long), FootAction::LooperExit);
+    assert_eq!(g.resolve(&ids[3], Press::Long), FootAction::LooperClearAll);
+
+    // 1 つ変更してから「初期値に戻す」で表の初期値へ戻る
+    op(
+        &g,
+        json!({
+            "op": "switch_assign",
+            "id": ids[0],
+            "press": "short",
+            "action": {"do": "none"},
+            "looper": true,
+        }),
+    )
+    .unwrap();
+    assert_eq!(g.resolve(&ids[0], Press::Short), FootAction::None);
+    op(&g, json!({"op": "looper_reset"})).unwrap();
+    assert_eq!(g.resolve(&ids[0], Press::Short), FootAction::LooperRec);
+}
