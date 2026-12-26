@@ -3,7 +3,7 @@
 
 use std::f64::consts::PI;
 
-use vertfx_dsp::circuits::bigmuff::{BigMuff, BigMuffKnobs};
+use vertfx_dsp::circuits::bigmuff::{BigMuff, BigMuffKnobs, BigMuffMods, V1_TRIANGLE};
 use vertfx_dsp::circuits::dumbloid::{Dumbloid, DumbloidKnobs};
 use vertfx_dsp::circuits::janray::{JanRay, JanRayKnobs};
 use vertfx_dsp::circuits::monica::{Monica, MonicaKnobs};
@@ -213,13 +213,18 @@ fn stella_recovers_while_continuing_to_play() {
                 .map(|t| 0.3 * (2.0 * PI * 196.0 * t as f64 / FS).sin())
                 .collect();
             let mut ref_out = vec![0.0; play_samples];
+            let mut f_ref_start = 0;
             let mut pos = 0;
             while pos < play_samples {
                 let end = (pos + block).min(play_samples);
                 ref_st.process(&play[pos..end], &mut ref_out[pos..end]);
+                if pos < play_samples - 9600 && end >= play_samples - 9600 {
+                    f_ref_start = ref_st.newton_failures();
+                }
                 pos = end;
             }
             let ref_rms = rms(&ref_out[play_samples - 9600..]);
+            let ref_tail_f = ref_st.newton_failures() - f_ref_start;
 
             for &amp in &AMPS {
                 for &freq in &FREQS {
@@ -259,13 +264,15 @@ fn stella_recovers_while_continuing_to_play() {
                     });
                     let got_rms = rms(&out[check_start..]);
                     let ratio_err = (got_rms - ref_rms).abs() / ref_rms;
+                    // 既定つまみでは最後の 0.2 秒で失敗 0、最大つまみでは参照との差が小さいことを要求する
+                    let tail_limit = if ref_tail_f == 0 { 0 } else { ref_tail_f + 10 };
                     if !overall_peak.is_finite()
                         || overall_peak > 10.0
                         || ratio_err > 0.05
-                        || tail_f > 200
+                        || tail_f > tail_limit
                     {
                         problems.push(format!(
-                            "stella {label} blk={block} amp={amp} freq={freq}: burst_f={f_burst} tail_f={tail_f} peak={overall_peak:.3} rms={got_rms:.4} ref={ref_rms:.4}"
+                            "stella {label} blk={block} amp={amp} freq={freq}: burst_f={f_burst} tail_f={tail_f} (ref={ref_tail_f}) peak={overall_peak:.3} rms={got_rms:.4} ref={ref_rms:.4}"
                         ));
                     }
                 }
@@ -504,4 +511,252 @@ fn other_dk_pedals_recover_without_getting_stuck() {
     }
 
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+fn low500_rms(s: &[f64], fs: f64) -> f64 {
+    let n = s.len();
+    let mut sum_w2 = 0.0;
+    let mut win = Vec::with_capacity(n);
+    for i in 0..n {
+        let w = 0.5 * (1.0 - (2.0 * PI * i as f64 / n as f64).cos());
+        win.push(w);
+        sum_w2 += w * w;
+    }
+    let k_max = (500.0 * n as f64 / fs).floor() as usize;
+    let mut power = 0.0;
+    for k in 0..=k_max {
+        let mut re = 0.0;
+        let mut im = 0.0;
+        let omega = 2.0 * PI * k as f64 / n as f64;
+        for (i, (&x, &w)) in s.iter().zip(&win).enumerate() {
+            let a = omega * i as f64;
+            re += x * w * a.cos();
+            im -= x * w * a.sin();
+        }
+        let scale = if k == 0 { 1.0 } else { 2.0 };
+        power += scale * (re * re + im * im);
+    }
+    (power / (n as f64 * sum_w2)).sqrt()
+}
+
+#[test]
+fn sustained_high_tones_do_not_repeat_recovery() {
+    // 強い高音を 0.5 秒続けたとき、20ms 窓による直流への巻き戻しを繰り返さず、
+    // RMS と 500Hz 以下の成分が窓なしの時と同程度に収まることを確かめる
+    let n = (FS * 0.5) as usize;
+    let blk = 32;
+    let rms = |s: &[f64]| (s.iter().map(|v| v * v).sum::<f64>() / s.len() as f64).sqrt();
+
+    for (amp, freq, max_rms, max_low500) in [(0.5, 4000.0, 1.45, 0.45), (0.5, 2500.0, 1.45, 0.55)] {
+        let inp: Vec<f64> = (0..n)
+            .map(|t| amp * (2.0 * PI * freq * t as f64 / FS).sin())
+            .collect();
+        let mut out = vec![0.0; n];
+        let mut p = Dumbloid::new(FS, blk);
+        p.set_knobs(DumbloidKnobs {
+            volume: 1.0,
+            drive: 1.0,
+            tone: 1.0,
+            accent: 1.0,
+            jazz: false,
+        });
+        p.jump_to_target();
+        for pos in (0..n).step_by(blk) {
+            let end = (pos + blk).min(n);
+            p.process(&inp[pos..end], &mut out[pos..end]);
+        }
+        let r = rms(&out);
+        let l = low500_rms(&out, FS);
+        assert!(
+            p.recoveries() <= 1,
+            "dumbloid max {freq}Hz {amp}V: 復帰を繰り返した ({})",
+            p.recoveries()
+        );
+        assert!(
+            r < max_rms && l < max_low500,
+            "dumbloid max {freq}Hz {amp}V: rms={r:.4} (limit {max_rms}) low500={l:.4} (limit {max_low500})"
+        );
+    }
+
+    for &freq in &[2000.0, 3000.0, 4000.0, 5000.0] {
+        for &amp in &[0.3, 0.5, 1.0] {
+            let inp: Vec<f64> = (0..n)
+                .map(|t| amp * (2.0 * PI * freq * t as f64 / FS).sin())
+                .collect();
+            let mut out = vec![0.0; n];
+            let mut p = Stella::new(FS, blk);
+            p.set_knobs(StellaKnobs::default());
+            p.jump_to_target();
+            for pos in (0..n).step_by(blk) {
+                let end = (pos + blk).min(n);
+                p.process(&inp[pos..end], &mut out[pos..end]);
+            }
+            let r = rms(&out);
+            let l = low500_rms(&out, FS);
+            assert!(
+                p.recoveries() <= 1,
+                "stella def {freq}Hz {amp}V: 復帰を繰り返した ({})",
+                p.recoveries()
+            );
+            assert!(
+                r < 0.08 && l < 0.045,
+                "stella def {freq}Hz {amp}V: rms={r:.4} low500={l:.4}"
+            );
+        }
+    }
+}
+
+#[test]
+fn stella_recovers_after_minus_3db_burst_while_playing() {
+    // -3dB 相当（約 0.707V）の一撃の後、中程度の演奏（0.3V・196Hz）を続けても
+    // 短時間で失敗が 0 に戻り、参照 RMS と一致する
+    let blk = 32;
+    let play_samples = 48000usize;
+    let check_start = BURST_SAMPLES + (play_samples - 9600);
+    let rms = |s: &[f64]| (s.iter().map(|v| v * v).sum::<f64>() / s.len() as f64).sqrt();
+
+    let mut ref_st = Stella::new(FS, blk);
+    ref_st.set_knobs(StellaKnobs::default());
+    ref_st.jump_to_target();
+    let play: Vec<f64> = (0..play_samples)
+        .map(|t| 0.3 * (2.0 * PI * 196.0 * t as f64 / FS).sin())
+        .collect();
+    let mut ref_out = vec![0.0; play_samples];
+    for pos in (0..play_samples).step_by(blk) {
+        let end = (pos + blk).min(play_samples);
+        ref_st.process(&play[pos..end], &mut ref_out[pos..end]);
+    }
+    let ref_rms = rms(&ref_out[play_samples - 9600..]);
+
+    let total = BURST_SAMPLES + play_samples;
+    let mut inp = vec![0.0; total];
+    for (t, s) in inp[..BURST_SAMPLES].iter_mut().enumerate() {
+        *s = 0.707 * (2.0 * PI * 4000.0 * t as f64 / FS).sin();
+    }
+    inp[BURST_SAMPLES..].copy_from_slice(&play);
+    let mut out = vec![0.0; total];
+    let mut st = Stella::new(FS, blk);
+    st.set_knobs(StellaKnobs::default());
+    st.jump_to_target();
+    let mut f_check_start = 0;
+    let mut pos = 0;
+    while pos < total {
+        let end = (pos + blk).min(total);
+        st.process(&inp[pos..end], &mut out[pos..end]);
+        if pos < check_start && end >= check_start {
+            f_check_start = st.newton_failures();
+        }
+        pos = end;
+    }
+    assert!(st.newton_failures() > 0, "一撃で失敗が起きていない");
+    assert_eq!(st.newton_failures() - f_check_start, 0);
+    assert!(st.recoveries() <= 2, "復帰回数が多い: {}", st.recoveries());
+    let got_rms = rms(&out[check_start..]);
+    assert!(
+        (got_rms - ref_rms).abs() / ref_rms < 0.05,
+        "rms={got_rms:.4} ref={ref_rms:.4}"
+    );
+}
+
+#[test]
+fn bigmuff_v1_updates_dc_snapshot_under_noise() {
+    // 部品を V1 Triangle に替えて落ち着いた後、-100dB・-80dB の実機相当ノイズ下でも
+    // 直流の動作点の控えが更新され、復帰後の段差が小さくなることを確かめる
+    let blk = 32;
+    let mut state: u64 = 0x1234_5678_9abc_def0;
+    let mut next_noise = || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        ((state >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0
+    };
+    for (label, amp, limit) in [
+        ("zero", 0.0, 0.001),
+        ("-100dB", 1e-5, 0.002),
+        ("-80dB", 1e-4, 0.01),
+    ] {
+        let mut bm = BigMuff::new(FS, blk);
+        bm.set_knobs(BigMuffKnobs::default());
+        bm.jump_to_target();
+        bm.set_mods(BigMuffMods {
+            parts: V1_TRIANGLE,
+            ..BigMuffMods::default()
+        });
+        let mut ib = vec![0.0; blk];
+        let mut ob = vec![0.0; blk];
+        for _ in (0..(FS * 2.5) as usize).step_by(blk) {
+            for s in &mut ib {
+                *s = amp * next_noise();
+            }
+            bm.process(&ib, &mut ob);
+        }
+        ib.fill(f64::NAN);
+        for _ in 0..4 {
+            bm.process(&ib, &mut ob);
+        }
+        ib.fill(0.0);
+        let mut peak = 0.0f64;
+        for _ in 0..100 {
+            bm.process(&ib, &mut ob);
+            for &v in &ob {
+                peak = peak.max(v.abs());
+            }
+        }
+        assert!(
+            peak < limit,
+            "bigmuff V1 ({label}): 復帰後の段差が大きい ({peak:.6}V >= {limit}V)"
+        );
+    }
+}
+
+#[test]
+fn dumbloid_max_does_not_save_mid_discharge_as_dc() {
+    // 196Hz・0.3V を止めてまだ大きく放電している最中（-0.19V 付近）に復帰させても、
+    // 放電途中の値を直流の動作点として保存していないことを確かめる
+    let blk = 32;
+    let n_play = (FS * 0.2) as usize;
+    let play: Vec<f64> = (0..n_play)
+        .map(|t| 0.3 * (2.0 * PI * 196.0 * t as f64 / FS).sin())
+        .collect();
+    let ib_zero = vec![0.0; blk];
+    let ib_nan = vec![f64::NAN; blk];
+    let mut ob = vec![0.0; blk];
+
+    let mut dm = Dumbloid::new(FS, blk);
+    dm.set_knobs(DumbloidKnobs {
+        volume: 1.0,
+        drive: 1.0,
+        tone: 1.0,
+        accent: 1.0,
+        jazz: false,
+    });
+    dm.jump_to_target();
+    for pos in (0..n_play).step_by(blk) {
+        let end = (pos + blk).min(n_play);
+        dm.process(&play[pos..end], &mut ob);
+    }
+    for _ in (0..(FS * 0.15) as usize).step_by(blk) {
+        dm.process(&ib_zero, &mut ob);
+    }
+    assert!(
+        ob[blk - 1].abs() > 0.1,
+        "放電途中を作れていない: {}",
+        ob[blk - 1]
+    );
+    for _ in 0..4 {
+        dm.process(&ib_nan, &mut ob);
+    }
+    // 5ms フェードが完了した直後（32 サンプル × 12 = 8ms 後）のピークを確認する
+    for _ in 0..12 {
+        dm.process(&ib_zero, &mut ob);
+    }
+    let mut post_fade_peak = 0.0f64;
+    for _ in 0..20 {
+        dm.process(&ib_zero, &mut ob);
+        for &v in &ob {
+            post_fade_peak = post_fade_peak.max(v.abs());
+        }
+    }
+    assert!(
+        post_fade_peak < 0.02,
+        "放電途中の値を直流の動作点として保存した: {post_fade_peak:.6}V"
+    );
 }

@@ -242,7 +242,11 @@ const RECOVERY_WINDOW_SECS: f64 = 0.020;
 const RECOVERY_FADE_SECS: f64 = 0.005;
 /// 無音で安定した状態を検知して直流の動作点の控えを更新する条件
 const DC_SETTLE_SECS: f64 = 0.05;
-const DC_SETTLE_INPUT: f64 = 1e-6;
+/// 無音とみなす入力振幅の上限（約 -66dB）。実機の無音ノイズ（約 -80dB）でも更新を止めない
+const DC_SETTLE_INPUT: f64 = 5e-4;
+/// 連続する 2 つの無音窓の平均値で許容する電圧の変化（V）とコイル電流の変化（A）
+const DC_SETTLE_VTOL: f64 = 5e-4;
+const DC_SETTLE_ITOL: f64 = 5e-7;
 const DC_SETTLE_RTOL: f64 = 1e-6;
 
 /// 離散化した回路
@@ -332,14 +336,28 @@ pub struct Dk<D: Devices> {
     /// 連続して失敗したときに自動復帰する回数
     recovery_threshold: u64,
     consecutive_failures: u64,
-    /// 一定時間内の失敗割合で自動復帰する窓（間欠的に壊れ続ける状態も拾う）
+    /// 一定時間内の失敗割合で自動復帰する窓（間欠的に壊れ続ける状態も拾う）。
+    /// 窓復帰した後は、失敗率が再アームしきい値未満の健全な窓を通過するまで再復帰を抑止する
     window_len: u64,
     window_fail_threshold: u64,
+    window_rearm_threshold: u64,
     window_samples: u64,
     window_failures: u64,
-    /// 無音で安定した状態を数えて直流の動作点の控えを更新する
+    window_armed: bool,
+    /// 無音で安定した状態を 2 つの窓の平均値の差で判定し、直流の動作点の控えを更新する
     dc_settle_len: u64,
+    dc_settle_inv: f64,
     dc_settle_count: u64,
+    dc_prev_valid: bool,
+    dc_acc_x: Vec<f64>,
+    dc_acc_v: Vec<f64>,
+    dc_acc_i: Vec<f64>,
+    dc_acc_p: Vec<f64>,
+    dc_acc_y: Vec<f64>,
+    dc_prev_x: Vec<f64>,
+    dc_prev_v: Vec<f64>,
+    dc_prev_y: Vec<f64>,
+    dc_tol_x: Vec<f64>,
     /// 最後のサンプルでニュートン法が収束しなかった回数の累計
     pub newton_failures: u64,
     /// 直流の動作点へ自動復帰した回数の累計
@@ -388,6 +406,7 @@ impl<D: Devices> Dk<D> {
         }
         let res = circuit.resistors.iter().map(|r| r.2).collect();
         let window_len = (RECOVERY_WINDOW_SECS * fs).round().max(1.0) as u64;
+        let dc_settle_len = (DC_SETTLE_SECS * fs).round().max(1.0) as u64;
         let mut dk = Self {
             devices,
             fs,
@@ -456,10 +475,23 @@ impl<D: Devices> Dk<D> {
             consecutive_failures: 0,
             window_len,
             window_fail_threshold: (window_len / 4).max(1),
+            window_rearm_threshold: (window_len / 20).max(1),
             window_samples: 0,
             window_failures: 0,
-            dc_settle_len: (DC_SETTLE_SECS * fs).round().max(1.0) as u64,
+            window_armed: true,
+            dc_settle_len,
+            dc_settle_inv: 1.0 / dc_settle_len as f64,
             dc_settle_count: 0,
+            dc_prev_valid: false,
+            dc_acc_x: vec![0.0; ns],
+            dc_acc_v: vec![0.0; nn],
+            dc_acc_i: vec![0.0; nn],
+            dc_acc_p: vec![0.0; nn],
+            dc_acc_y: vec![0.0; ny],
+            dc_prev_x: vec![0.0; ns],
+            dc_prev_v: vec![0.0; nn],
+            dc_prev_y: vec![0.0; ny],
+            dc_tol_x: vec![0.0; ns],
             newton_failures: 0,
             recoveries: 0,
             newton_iters: 0,
@@ -736,6 +768,15 @@ impl<D: Devices> Dk<D> {
                 self.fy[o * nn + j] = -self.tdiff(cn + j, a, b);
             }
         }
+        for k in 0..ns {
+            let is_l = self.circuit.reactive[k].3;
+            self.dc_tol_x[k] = if is_l {
+                DC_SETTLE_ITOL
+            } else {
+                self.g[k] * DC_SETTLE_VTOL
+            };
+        }
+        self.reset_dc_settle();
     }
 
     /// 今の v で素子を評価し、-F = v - p - K i と残差の 2 乗和を ji_t / i_t / fv_t に入れる
@@ -984,7 +1025,8 @@ impl<D: Devices> Dk<D> {
 
     /// ニュートン法が収束しなかったときの立て直し。前のサンプルの解（p_last で成り立っている）から始め、
     /// p を今の値へ動かしながら解き直す。解けなければ刻みを半分にし、解ければ倍にする。
-    /// 収束したら true。素子の評価回数が予算を超えたら途中でやめ、最後に解けた途中の点を使う
+    /// 収束したら true。素子の評価回数が予算を超えたか刻みが下限を下回ったら途中でやめ、
+    /// 状態更新をしないよう false を返す（step 側で直前の整合した状態を保つ）
     fn continuation(&mut self) -> bool {
         let nn = self.nn;
         self.continuations += 1;
@@ -1095,8 +1137,23 @@ impl<D: Devices> Dk<D> {
         self.consecutive_failures = 0;
         self.window_samples = 0;
         self.window_failures = 0;
-        self.dc_settle_count = 0;
+        self.window_armed = true;
+        self.reset_dc_settle();
         self.fade_left = 0;
+    }
+
+    /// 無音安定の積算を初期化する
+    #[inline]
+    fn reset_dc_settle(&mut self) {
+        if self.dc_settle_count > 0 || self.dc_prev_valid {
+            self.dc_acc_x.fill(0.0);
+            self.dc_acc_v.fill(0.0);
+            self.dc_acc_i.fill(0.0);
+            self.dc_acc_p.fill(0.0);
+            self.dc_acc_y.fill(0.0);
+            self.dc_settle_count = 0;
+            self.dc_prev_valid = false;
+        }
     }
 
     /// 状態・ポート電圧・電流を直流の動作点へ戻す。ヒープを確保しない
@@ -1122,7 +1179,7 @@ impl<D: Devices> Dk<D> {
         self.consecutive_failures = 0;
         self.window_samples = 0;
         self.window_failures = 0;
-        self.dc_settle_count = 0;
+        self.reset_dc_settle();
         self.recoveries += 1;
     }
 
@@ -1139,19 +1196,128 @@ impl<D: Devices> Dk<D> {
         }
     }
 
-    /// 失敗を記録し、連続回数または一定時間内の失敗割合がしきい値を超えたら true を返す
+    /// 窓を 1 サンプル進め、満了時に窓復帰の発火または再アームを判定する
+    #[inline]
+    fn advance_window(&mut self) -> bool {
+        self.window_samples += 1;
+        if self.window_samples < self.window_len {
+            return false;
+        }
+        let failures = self.window_failures;
+        self.window_samples = 0;
+        self.window_failures = 0;
+        if failures >= self.window_fail_threshold {
+            if self.window_armed {
+                self.window_armed = false;
+                return true;
+            }
+        } else if failures < self.window_rearm_threshold {
+            self.window_armed = true;
+        }
+        false
+    }
+
+    /// 失敗を記録し、連続回数または窓満了時の失敗割合がしきい値を超えたら true を返す。
+    /// 窓による復帰が一度発火した後は、再アームしきい値未満の健全な窓を通過するまで
+    /// 窓による再復帰を抑止し、強い高音の持続中に直流への巻き戻しを繰り返すのを防ぐ
     #[inline]
     fn record_failure(&mut self) -> bool {
         self.newton_failures += 1;
         self.consecutive_failures += 1;
-        self.window_samples += 1;
         self.window_failures += 1;
-        let window_tripped = self.window_failures >= self.window_fail_threshold;
-        if self.window_samples >= self.window_len {
-            self.window_samples = 0;
-            self.window_failures = 0;
-        }
+        let window_tripped = self.advance_window();
         self.consecutive_failures >= self.recovery_threshold || window_tripped
+    }
+
+    /// 無音中の状態平均を積算し、連続する 2 窓の差が小さければ直流の動作点の控えを更新する
+    #[inline]
+    fn update_dc_snapshot(&mut self) {
+        for (a, &v) in self.dc_acc_x.iter_mut().zip(&self.x_next) {
+            *a += v;
+        }
+        for (a, &v) in self.dc_acc_v.iter_mut().zip(&self.v) {
+            *a += v;
+        }
+        for (a, &v) in self.dc_acc_i.iter_mut().zip(&self.i) {
+            *a += v;
+        }
+        for (a, &v) in self.dc_acc_p.iter_mut().zip(&self.p) {
+            *a += v;
+        }
+        for (a, &v) in self.dc_acc_y.iter_mut().zip(&self.y_raw) {
+            *a += v;
+        }
+        self.dc_settle_count += 1;
+        if self.dc_settle_count < self.dc_settle_len {
+            return;
+        }
+        let inv = self.dc_settle_inv;
+        let mut stable = self.dc_prev_valid;
+        if stable {
+            for ((&acc, &prev), &tol) in self
+                .dc_acc_x
+                .iter()
+                .zip(&self.dc_prev_x)
+                .zip(&self.dc_tol_x)
+            {
+                let cur = acc * inv;
+                if (cur - prev).abs() > tol + DC_SETTLE_RTOL * prev.abs() {
+                    stable = false;
+                    break;
+                }
+            }
+        }
+        if stable {
+            for (&acc, &prev) in self.dc_acc_v.iter().zip(&self.dc_prev_v) {
+                let cur = acc * inv;
+                if (cur - prev).abs() > DC_SETTLE_VTOL + DC_SETTLE_RTOL * prev.abs() {
+                    stable = false;
+                    break;
+                }
+            }
+        }
+        if stable {
+            for (&acc, &prev) in self.dc_acc_y.iter().zip(&self.dc_prev_y) {
+                let cur = acc * inv;
+                if (cur - prev).abs() > DC_SETTLE_VTOL + DC_SETTLE_RTOL * prev.abs() {
+                    stable = false;
+                    break;
+                }
+            }
+        }
+        if stable {
+            for (dst, &acc) in self.x_dc.iter_mut().zip(&self.dc_acc_x) {
+                *dst = acc * inv;
+            }
+            for (dst, &acc) in self.v_dc.iter_mut().zip(&self.dc_acc_v) {
+                *dst = acc * inv;
+            }
+            for (dst, &acc) in self.i_dc.iter_mut().zip(&self.dc_acc_i) {
+                *dst = acc * inv;
+            }
+            for (dst, &acc) in self.p_dc.iter_mut().zip(&self.dc_acc_p) {
+                *dst = acc * inv;
+            }
+            for (dst, &acc) in self.y_dc.iter_mut().zip(&self.dc_acc_y) {
+                *dst = acc * inv;
+            }
+        }
+        for (prev, &acc) in self.dc_prev_x.iter_mut().zip(&self.dc_acc_x) {
+            *prev = acc * inv;
+        }
+        for (prev, &acc) in self.dc_prev_v.iter_mut().zip(&self.dc_acc_v) {
+            *prev = acc * inv;
+        }
+        for (prev, &acc) in self.dc_prev_y.iter_mut().zip(&self.dc_acc_y) {
+            *prev = acc * inv;
+        }
+        self.dc_prev_valid = true;
+        self.dc_acc_x.fill(0.0);
+        self.dc_acc_v.fill(0.0);
+        self.dc_acc_i.fill(0.0);
+        self.dc_acc_p.fill(0.0);
+        self.dc_acc_y.fill(0.0);
+        self.dc_settle_count = 0;
     }
 
     /// 1 サンプル進める。u は入力信号。出力は `output(k)` で読む。ヒープを確保しない
@@ -1180,14 +1346,27 @@ impl<D: Devices> Dk<D> {
             self.p_prev2[q] = v2;
             self.p_prev[q] = v1;
         }
-        let solved = self.newton(false, &[]) || self.continuation();
+        let solved = if nn == 0 {
+            true
+        } else {
+            self.newton(false, &[]) || self.continuation()
+        };
         if !solved {
             let tripped = self.record_failure();
-            let all_finite = self.v.iter().all(|v| v.is_finite())
-                && self.i.iter().all(|v| v.is_finite())
-                && self.x.iter().all(|v| v.is_finite())
-                && self.y.iter().all(|v| v.is_finite());
-            if !all_finite || tripped {
+            let mut sum = 0.0;
+            for &v in &self.v {
+                sum += v;
+            }
+            for &v in &self.i {
+                sum += v;
+            }
+            for &v in &self.x {
+                sum += v;
+            }
+            for &v in &self.y {
+                sum += v;
+            }
+            if !sum.is_finite() || tripped {
                 self.recover_to_dc();
             } else {
                 // 食い違った (u, i) で状態 x を進めるとコンデンサが暴走するため、
@@ -1197,68 +1376,63 @@ impl<D: Devices> Dk<D> {
                 self.p_prev.copy_from_slice(&self.v_last);
                 self.p_prev2.copy_from_slice(&self.v_last);
                 self.need_factor = true;
+                self.reset_dc_settle();
             }
             self.finish_fade();
             return;
         }
+        let mut finite_sum = 0.0;
         for o in 0..ny {
-            self.y_raw[o] = self.ey[o] * u
+            let val = self.ey[o] * u
                 + self.eyc[o]
                 + dot(&self.dy[o * ns..(o + 1) * ns], &self.x)
                 + dot(&self.fy[o * nn..(o + 1) * nn], &self.i);
+            self.y_raw[o] = val;
+            finite_sum += val;
         }
         for k in 0..ns {
-            self.x_next[k] = self.b[k] * u
+            let val = self.b[k] * u
                 + self.bc[k]
                 + dot(&self.a[k * ns..(k + 1) * ns], &self.x)
                 + dot(&self.c[k * nn..(k + 1) * nn], &self.i);
+            self.x_next[k] = val;
+            finite_sum += val;
         }
-        let all_finite = self.y_raw.iter().all(|v| v.is_finite())
-            && self.x_next.iter().all(|v| v.is_finite())
-            && self.v.iter().all(|v| v.is_finite())
-            && self.i.iter().all(|v| v.is_finite());
-        if !all_finite {
+        if nn > 0 {
+            for &v in &self.v {
+                finite_sum += v;
+            }
+            for &v in &self.i {
+                finite_sum += v;
+            }
+        }
+        if !finite_sum.is_finite() {
             self.newton_failures += 1;
             self.recover_to_dc();
             self.finish_fade();
             return;
         }
         self.consecutive_failures = 0;
-        self.window_samples += 1;
-        if self.window_samples >= self.window_len {
-            self.window_samples = 0;
-            self.window_failures = 0;
+        if (nn > 0 || self.window_samples > 0) && self.advance_window() {
+            self.recover_to_dc();
+            self.finish_fade();
+            return;
         }
         if u.abs() < DC_SETTLE_INPUT && self.fade_left == 0 {
-            let settled = self
-                .x
-                .iter()
-                .zip(&self.x_next)
-                .all(|(&a, &b)| (b - a).abs() <= DC_SETTLE_RTOL * (1.0 + a.abs()));
-            if settled {
-                self.dc_settle_count += 1;
-                if self.dc_settle_count >= self.dc_settle_len {
-                    self.x_dc.copy_from_slice(&self.x_next);
-                    self.v_dc.copy_from_slice(&self.v);
-                    self.i_dc.copy_from_slice(&self.i);
-                    self.p_dc.copy_from_slice(&self.p);
-                    self.y_dc.copy_from_slice(&self.y_raw);
-                    self.dc_settle_count = 0;
-                }
-            } else {
-                self.dc_settle_count = 0;
-            }
-        } else {
-            self.dc_settle_count = 0;
+            self.update_dc_snapshot();
+        } else if self.dc_settle_count > 0 || self.dc_prev_valid {
+            self.reset_dc_settle();
         }
-        self.p_last.copy_from_slice(&self.p);
-        self.v_last.copy_from_slice(&self.v);
-        self.i_last.copy_from_slice(&self.i);
+        if nn > 0 {
+            std::mem::swap(&mut self.p_last, &mut self.p);
+            self.v_last.copy_from_slice(&self.v);
+            self.i_last.copy_from_slice(&self.i);
+        }
         std::mem::swap(&mut self.x, &mut self.x_next);
         if self.fade_left > 0 {
             self.finish_fade();
         } else {
-            self.y.copy_from_slice(&self.y_raw);
+            std::mem::swap(&mut self.y, &mut self.y_raw);
         }
     }
 
@@ -1602,14 +1776,41 @@ mod tests {
         assert_eq!(dk.newton_failures, dk.recovery_threshold);
         assert!(dk.output(0).abs() < 1e-9);
 
-        // 2) 成功を挟む間欠的（50%）な有限失敗でも窓の割合で自動復帰する
+        // 2) 成功を挟む間欠的（50%）な有限失敗でも窓の割合で自動復帰し、
+        // 再アームしきい値（5%）未満の健全な窓を通るまで再発火しない
         let mut dk = make();
         for t in 0..dk.window_len {
             dk.devices.stuck.store(t % 2 == 0, Ordering::Relaxed);
             dk.step(0.1);
             assert!(dk.output(0).is_finite());
         }
-        assert!(dk.recoveries >= 1, "間欠的な失敗割合でも直流へ戻る");
+        assert_eq!(dk.recoveries, 1, "間欠的な失敗割合でも直流へ戻る");
+        // 50% 失敗が続いても、健全な窓を通るまでは繰り返さない
+        for t in 0..dk.window_len * 3 {
+            dk.devices.stuck.store(t % 2 == 0, Ordering::Relaxed);
+            dk.step(0.1);
+        }
+        assert_eq!(dk.recoveries, 1, "失敗が続く間は窓復帰を繰り返さない");
+        // 20% 失敗（発火しきい値 25% 未満だが再アームしきい値 5% 以上）でも再アームされない
+        for t in 0..dk.window_len {
+            dk.devices.stuck.store(t % 5 == 0, Ordering::Relaxed);
+            dk.step(0.1);
+        }
+        for t in 0..dk.window_len {
+            dk.devices.stuck.store(t % 2 == 0, Ordering::Relaxed);
+            dk.step(0.1);
+        }
+        assert_eq!(dk.recoveries, 1, "境界付近の失敗率では再アームされない");
+        // 健全な窓（失敗 0）を 1 回通過すると再アームされ、次の 50% 失敗で再び復帰する
+        dk.devices.stuck.store(false, Ordering::Relaxed);
+        for _ in 0..dk.window_len {
+            dk.step(0.0);
+        }
+        for t in 0..dk.window_len {
+            dk.devices.stuck.store(t % 2 == 0, Ordering::Relaxed);
+            dk.step(0.1);
+        }
+        assert_eq!(dk.recoveries, 2, "健全な窓を通過した後は再び復帰できる");
         dk.devices.stuck.store(false, Ordering::Relaxed);
         let f_before = dk.newton_failures;
         for _ in 0..500 {
@@ -1662,34 +1863,67 @@ mod tests {
 
     #[test]
     fn dc_snapshot_updates_after_settling_in_silence() {
+        // 時定数が長い回路（4k // 1k = 800Ω、C = 100µF → τ = 80ms）で検証する。
+        // 控えの更新が働かず古い 1.0V へ戻ると、フェード完了直後も 0.9V 以上に留まって落ちる
+        let fs = 48000.0;
         let mut c = Circuit::new();
         let s = c.node("s");
         let o = c.node("o");
         c.vsource(s, GND, Source::Dc(2.0));
         let r_top = c.resistor(s, o, 1e3);
         c.resistor(o, GND, 1e3);
-        c.capacitor(o, GND, 10e-9);
+        c.capacitor(o, GND, 100e-6);
         c.output(o, GND);
-        let mut dk = Dk::new(c, NoDevices, 48000.0);
-        // 初期の直流出力は 1.0V。抵抗を変えて分圧比を 0.4V にし、無音で落ち着かせる
+        let mut dk = Dk::new(c, NoDevices, fs);
         assert!((dk.output(0) - 1.0).abs() < 1e-6);
         dk.set_resistance(r_top, 4e3);
         dk.rebuild();
-        for _ in 0..4000 {
+
+        // 放電途中（100ms 後、出力がまだ 0.57V 付近で降下中）の強制復帰では、
+        // 途中値を直流の動作点として保存せず古い 1.0V 側へ戻る
+        for _ in 0..(fs * 0.1) as usize {
             dk.step(0.0);
         }
-        assert!((dk.output(0) - 0.4).abs() < 1e-4);
-        // 復帰しても古い 1.0V ではなく更新後の 0.4V を保つ
+        let mid_y = dk.output(0);
+        assert!(mid_y > 0.5 && mid_y < 0.7, "放電途中の値: {mid_y}");
         for _ in 0..dk.recovery_threshold {
             dk.step(f64::NAN);
         }
         assert_eq!(dk.recoveries, 1);
-        for _ in 0..300 {
+        for _ in 0..dk.fade_len {
             dk.step(0.0);
         }
         assert!(
+            dk.output(0) > 0.85,
+            "放電途中の値 {mid_y} を動作点として保存した: {}",
+            dk.output(0)
+        );
+
+        // 十分に落ち着いた後（1.5s）なら、-80dB のノイズ下でも控えが 0.4V に更新される
+        let mut state: u64 = 0x1234_5678_9abc_def0;
+        let mut next_noise = || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (((state >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0) * 1e-4
+        };
+        for _ in 0..(fs * 1.5) as usize {
+            dk.step(next_noise());
+        }
+        assert!(
             (dk.output(0) - 0.4).abs() < 1e-3,
-            "古い動作点へ戻っていない: {}",
+            "収束後: {}",
+            dk.output(0)
+        );
+        for _ in 0..dk.recovery_threshold {
+            dk.step(f64::NAN);
+        }
+        assert_eq!(dk.recoveries, 2);
+        // フェード完了直後（時定数 80ms に対して 5ms）に更新後の 0.4V を保つことを確認する
+        for _ in 0..dk.fade_len {
+            dk.step(0.0);
+        }
+        assert!(
+            (dk.output(0) - 0.4).abs() < 1e-2,
+            "古い動作点へ戻っている: {}",
             dk.output(0)
         );
     }

@@ -409,10 +409,35 @@ fn stella_recovery_does_not_allocate() {
         }
     }
     let failures = shared.meters.amp_failures.load(Ordering::Relaxed);
-    assert!(failures > 0, "失敗・復帰の経路が通っていない");
+    assert!(failures > 0, "失敗の経路が通っていない");
     assert_eq!(
         ALLOCS.load(Ordering::Relaxed),
         0,
         "失敗・復帰時に Engine::render がヒープを確保・解放した"
+    );
+
+    // 同じ信号で Stella 自体を回し、実際に自動復帰（recoveries > 0）を通りつつ
+    // ヒープを確保しないことも確かめる
+    let mut st = vertfx_dsp::circuits::stella::Stella::new(48000.0, 256);
+    st.jump_to_target();
+    let mut out = vec![0.0; 256];
+    for pos in (0..25600).step_by(256) {
+        let inp: Vec<f64> = g.samples()[0].frames[pos..pos + 256]
+            .iter()
+            .map(|&v| v as f64)
+            .collect();
+        COUNTING.with(|c| c.set(true));
+        st.process(&inp, &mut out);
+        COUNTING.with(|c| c.set(false));
+    }
+    assert!(
+        st.recoveries() > 0,
+        "自動復帰の経路が通っていない (failures={})",
+        st.newton_failures()
+    );
+    assert_eq!(
+        ALLOCS.load(Ordering::Relaxed),
+        0,
+        "自動復帰時に Stella::process がヒープを確保・解放した"
     );
 }
