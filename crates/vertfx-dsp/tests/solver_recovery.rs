@@ -185,6 +185,97 @@ fn stella_core_recovers_even_with_tiny_eval_budget() {
 }
 
 #[test]
+fn stella_recovers_while_continuing_to_play() {
+    // 一撃の後に無音ではなく中程度の演奏（振幅 0.3、196Hz）を続けても、
+    // 失敗が収まり正しい音量（参照と一致する RMS）へ戻ることを確かめる。
+    let play_samples = 48000usize; // 1.0 秒
+    let check_start = BURST_SAMPLES + (play_samples - 9600); // 最後の 0.2 秒
+    let rms = |s: &[f64]| (s.iter().map(|v| v * v).sum::<f64>() / s.len() as f64).sqrt();
+    let mut problems = Vec::new();
+    for block in [32usize, 128] {
+        for (label, knobs) in [
+            ("def", StellaKnobs::default()),
+            (
+                "gain_treble_max",
+                StellaKnobs {
+                    volume: 0.35,
+                    gain: 1.0,
+                    treble: 1.0,
+                    bass: 0.5,
+                },
+            ),
+        ] {
+            // 参照: 一撃なしの中程度演奏だけを与えたときの定常 RMS
+            let mut ref_st = Stella::new(FS, block);
+            ref_st.set_knobs(knobs);
+            ref_st.jump_to_target();
+            let play: Vec<f64> = (0..play_samples)
+                .map(|t| 0.3 * (2.0 * PI * 196.0 * t as f64 / FS).sin())
+                .collect();
+            let mut ref_out = vec![0.0; play_samples];
+            let mut pos = 0;
+            while pos < play_samples {
+                let end = (pos + block).min(play_samples);
+                ref_st.process(&play[pos..end], &mut ref_out[pos..end]);
+                pos = end;
+            }
+            let ref_rms = rms(&ref_out[play_samples - 9600..]);
+
+            for &amp in &AMPS {
+                for &freq in &FREQS {
+                    let mut st = Stella::new(FS, block);
+                    st.set_knobs(knobs);
+                    st.jump_to_target();
+                    let total = BURST_SAMPLES + play_samples;
+                    let mut inp = vec![0.0; total];
+                    for (t, s) in inp[..BURST_SAMPLES].iter_mut().enumerate() {
+                        *s = amp * (2.0 * PI * freq * t as f64 / FS).sin();
+                    }
+                    for (t, s) in inp[BURST_SAMPLES..].iter_mut().enumerate() {
+                        *s = 0.3 * (2.0 * PI * 196.0 * t as f64 / FS).sin();
+                    }
+                    let mut out = vec![0.0; total];
+                    let mut f_burst = 0;
+                    let mut f_check_start = 0;
+                    let mut pos = 0;
+                    while pos < total {
+                        let end = (pos + block).min(total);
+                        st.process(&inp[pos..end], &mut out[pos..end]);
+                        if pos < BURST_SAMPLES && end >= BURST_SAMPLES {
+                            f_burst = st.newton_failures();
+                        }
+                        if pos < check_start && end >= check_start {
+                            f_check_start = st.newton_failures();
+                        }
+                        pos = end;
+                    }
+                    let tail_f = st.newton_failures() - f_check_start;
+                    let overall_peak = out.iter().fold(0.0f64, |m, v| {
+                        if v.is_finite() {
+                            m.max(v.abs())
+                        } else {
+                            f64::INFINITY
+                        }
+                    });
+                    let got_rms = rms(&out[check_start..]);
+                    let ratio_err = (got_rms - ref_rms).abs() / ref_rms;
+                    if !overall_peak.is_finite()
+                        || overall_peak > 10.0
+                        || ratio_err > 0.05
+                        || tail_f > 200
+                    {
+                        problems.push(format!(
+                            "stella {label} blk={block} amp={amp} freq={freq}: burst_f={f_burst} tail_f={tail_f} peak={overall_peak:.3} rms={got_rms:.4} ref={ref_rms:.4}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
 fn other_dk_pedals_recover_without_getting_stuck() {
     type StepFn = Box<dyn FnMut(&[f64], &mut [f64]) -> u64>;
     type MakeStepFn = Box<dyn FnMut() -> StepFn>;
@@ -197,9 +288,9 @@ fn other_dk_pedals_recover_without_getting_stuck() {
                 let mut step = make();
                 let (bf, tf, overall_peak, tail_peak) =
                     run_burst(block, amp, freq, |i, o| step(i, o));
-                // 壊れて失敗し続ける状態や、非有限・異常な爆音（10V 超）を残さないこと
-                // （コンデンサの自然放電による小さな直流テールは許容する）
-                if tf > 0 || !overall_peak.is_finite() || overall_peak > 15.0 || tail_peak > 10.0 {
+                // 壊れて失敗し続ける状態や、非有限・異常な爆音を残さないこと
+                // （コンデンサの自然放電による直流テールは octavia で約 1.3V 程度ある）
+                if tf > 0 || !overall_peak.is_finite() || overall_peak > 10.0 || tail_peak > 2.0 {
                     problems.push(format!(
                         "{name} amp={amp} freq={freq}: burst_f={bf} tail_f={tf} peak={overall_peak:.4} tail_peak={tail_peak:.4}"
                     ));

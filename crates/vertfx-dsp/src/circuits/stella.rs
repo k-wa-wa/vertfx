@@ -19,7 +19,7 @@ pub const STELLA_FACTOR: usize = 2;
 /// ポットの値を追いかけて行列を組み直す間隔（基本レートのサンプル数）
 const REBUILD_EVERY: usize = 32;
 /// 素子を評価してよい回数（内部サンプルあたりの平均）
-const EVAL_BUDGET_PER_SAMPLE: u64 = 16;
+const EVAL_BUDGET_PER_SAMPLE: u64 = 6;
 /// ポットのなめらか化の時定数（秒）
 const POT_TAU: f64 = 0.03;
 /// ポットの端の抵抗の下限（ワイパーの接触抵抗程度）
