@@ -220,9 +220,10 @@ impl Tuner {
             }
         };
 
-        // 基音が弱い低音弦で 2 倍音に引っかかった場合、2 倍周期の谷が明らかに深ければそちらを選ぶ
+        // 基音が弱い低音弦で 2 倍音に引っかかった場合、2 周期目がほぼ完全に一致するときだけ採る。
+        // 残響や 50/60Hz ハムが混ざる場合は 2 周期目の谷が十分に落ちないため、これでオクターブ下の誤検出を防ぐ
         let oct_center = tau.saturating_mul(2);
-        if self.cmnd[tau] > 0.01 && oct_center <= self.tau_max {
+        if self.cmnd[tau] > 0.03 && oct_center <= self.tau_max {
             let margin = (tau / 16).max(2);
             let lo = oct_center.saturating_sub(margin).max(self.tau_min);
             let hi = (oct_center + margin).min(self.tau_max);
@@ -230,8 +231,8 @@ impl Tuner {
                 .iter()
                 .enumerate()
                 .min_by(|a, b| a.1.total_cmp(b.1))
-                && val < self.cmnd[tau] * 0.7
-                && val < YIN_THRESHOLD
+                && val < self.cmnd[tau] * 0.02
+                && val < 0.01
             {
                 tau = lo + offset;
             }
@@ -370,6 +371,63 @@ mod tests {
             let p = tuner.detect(&sig).expect("検出できる");
             assert_eq!((p.note, p.octave), (note, octave), "freq={freq}, got={p:?}");
             assert!(p.cents.abs() < 1.5, "freq={freq}, cents={}", p.cents);
+        }
+    }
+
+    #[test]
+    fn does_not_drop_an_octave_with_resonance_or_hum() {
+        let mut tuner = Tuner::new(SR);
+        let harmonic = |freq: f64, len: usize, phase: f64| -> Vec<f32> {
+            (0..len)
+                .map(|i| {
+                    let p = TAU * freq * i as f64 / SR + phase;
+                    (0.25 * (1.0 * p.sin() + 0.5 * (2.0 * p).sin() + 0.25 * (3.0 * p).sin())) as f32
+                })
+                .collect()
+        };
+        let hum = |freq: f64, len: usize, phase: f64| -> Vec<f32> {
+            (0..len)
+                .map(|i| (0.25 * (TAU * freq * i as f64 / SR + phase).sin()) as f32)
+                .collect()
+        };
+
+        let cases = [
+            (246.9417, "B", 3, 110.0, false),
+            (195.9977, "G", 3, 110.0, false),
+            (195.9977, "G", 3, 82.4069, false),
+            (146.8324, "D", 3, 82.4069, false),
+            (110.0, "A", 2, 61.7354, false),
+            (110.0, "A", 2, 50.0, true),
+            (110.0, "A", 2, 60.0, true),
+            (146.8324, "D", 3, 60.0, true),
+        ];
+        let n = tuner.window_samples();
+        for gain in [0.05, 0.1, 0.14, 0.2] {
+            for (main_hz, note, octave, int_hz, is_hum) in cases {
+                let main = harmonic(main_hz, n, 0.0);
+                for k in 0..20 {
+                    let phase = TAU * k as f64 / 20.0;
+                    let interfere = if is_hum {
+                        hum(int_hz, n, phase)
+                    } else {
+                        harmonic(int_hz, n, phase)
+                    };
+                    let mixed: Vec<f32> = main
+                        .iter()
+                        .zip(&interfere)
+                        .map(|(&m, &x)| m + gain * x)
+                        .collect();
+                    tuner.reset();
+                    let p = tuner.detect(&mixed).unwrap_or_else(|| {
+                        panic!("main={main_hz}Hz, int={int_hz}Hz, gain={gain}, k={k} で未検出")
+                    });
+                    assert_eq!(
+                        (p.note, p.octave),
+                        (note, octave),
+                        "main={main_hz}Hz, int={int_hz}Hz, gain={gain}, k={k}, got={p:?}"
+                    );
+                }
+            }
         }
     }
 
