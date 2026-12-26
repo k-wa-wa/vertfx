@@ -140,6 +140,10 @@ pub enum LiveOp {
     SampleAdd,
     /// 見本のパッチとセットリストを消す。今のパッチが見本なら、自分のパッチへ移る
     SampleRemove,
+    /// チューナーを開閉する（保存しない）
+    Tuner {
+        open: bool,
+    },
 }
 
 /// 短押しで行ったことの取り消し方。fresh は、その操作で下書きが始まったこと（取り消すと下書きも消す）
@@ -259,6 +263,10 @@ impl GraphStore {
             }
             LiveOp::Learn { on } => {
                 self.inner().learn_until = on.then(|| Instant::now() + LEARN_WAIT);
+                return Ok(());
+            }
+            LiveOp::Tuner { open } => {
+                self.set_tuner(open);
                 return Ok(());
             }
             op => {
@@ -704,6 +712,7 @@ impl GraphStore {
                 done = Some(Undo::Boost(old));
             }
             Action::Tap => done = Some(self.tap(at)),
+            Action::Tuner => self.set_tuner(!self.tuner_open()),
             _ => {}
         }
         self.mark_dirty();
@@ -924,6 +933,7 @@ impl GraphStore {
             "position": g.nav.pos,
             "draft": g.saved.is_some(),
             "boost": self.boost.load() > 1.0,
+            "tuner": self.tuner_open(),
             "learning": g.learn_until.is_some(),
             "samples": g.lib.has_samples(),
         })

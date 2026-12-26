@@ -857,3 +857,100 @@ fn removing_samples_while_playing_one_moves_to_a_patch_of_your_own() {
         .collect();
     assert_eq!(kinds.len(), 2, "入出力だけのはず: {kinds:?}");
 }
+
+#[test]
+fn tuner_defaults_to_switch_four_long_press_and_is_not_persisted() {
+    let d = Dir::new("tuner_persist");
+    {
+        let g = store(Some(&d.graph()));
+        assert_eq!(g.resolve("w4", Press::Long), Action::Tuner);
+        op(&g, json!({"op": "tuner", "open": true})).unwrap();
+        assert!(g.tuner_open());
+        assert_eq!(g.live_view()["tuner"], json!(true));
+        // 下書きは始まらず、別の設定変更で保存してもチューナー状態は入らない
+        assert!(!draft(&g));
+        op(&g, json!({"op": "patch_rename", "id": "p1", "name": "曲"})).unwrap();
+    }
+    let g = store(Some(&d.graph()));
+    assert!(!g.tuner_open());
+    assert_eq!(g.live_view()["tuner"], json!(false));
+}
+
+#[test]
+fn tuner_mutes_output_with_fade_and_captures_loudest_on_input() {
+    let samples = Arc::new(vec![
+        Arc::new(Sample {
+            name: "quiet".into(),
+            path: PathBuf::from("quiet"),
+            frames: (0..48000)
+                .map(|i| (0.05 * (std::f64::consts::TAU * 110.0 * i as f64 / FS).sin()) as f32)
+                .collect(),
+            source_rate: 48000,
+            source_channels: 1,
+        }),
+        Arc::new(Sample {
+            name: "loud".into(),
+            path: PathBuf::from("loud"),
+            frames: (0..48000)
+                .map(|i| (0.4 * (std::f64::consts::TAU * 220.0 * i as f64 / FS).sin()) as f32)
+                .collect(),
+            source_rate: 48000,
+            source_channels: 1,
+        }),
+    ]);
+    let g = GraphStore::load(None, res(), samples, MAX_BLOCK).unwrap();
+    let mut rig = g.build_rig(None);
+    let in2 = g.add_node("input", 0.0, 0.0).unwrap();
+    g.set_sample(&in2, 1).unwrap();
+    g.set_bypass("n1", false).unwrap();
+    g.set_bypass(&in2, false).unwrap();
+    // 出力につなぐのは小さい方（n1）だけにし、大きい方（in2）は未接続のままでも拾えることを確かめる
+    g.connect("n1", "n2").unwrap();
+
+    let normal = run(&g, &mut rig, "n2", 0.05);
+    let normal_rms = rms(&normal[1024..]);
+    assert!(normal_rms > 0.02, "通常時に音が出ていない: {normal_rms}");
+
+    // チューナーを開くとフェードアウトして無音になる
+    op(&g, json!({"op": "tuner", "open": true})).unwrap();
+    let fading_out = run(&g, &mut rig, "n2", 0.03);
+    let max_step_out = fading_out
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0f32, f32::max);
+    assert!(max_step_out < 0.05, "ミュート時に急変した: {max_step_out}");
+    assert!(
+        rms(&fading_out[512..]) < 1e-6,
+        "チューナー中に音が残っている: {}",
+        rms(&fading_out[512..])
+    );
+
+    // ON の入力のうち大きい方（in2: 220Hz, 0.4）の波形がチューナーへ渡される
+    let mut captured = Vec::new();
+    g.take_tuner_samples(&mut captured);
+    assert!(!captured.is_empty());
+    let cap_rms = rms(&captured);
+    assert!(
+        (cap_rms - 0.4 / std::f64::consts::SQRT_2).abs() < 0.05,
+        "大きい方の入力が選ばれていない: {cap_rms}"
+    );
+
+    // 大きい方の入力を OFF にすると、ON のまま残る小さい方（n1: 0.05）へ切り替わる
+    g.set_bypass(&in2, true).unwrap();
+    captured.clear();
+    run(&g, &mut rig, "n2", 0.03);
+    g.take_tuner_samples(&mut captured);
+    let quiet_rms = rms(&captured[512..]);
+    assert!(
+        (quiet_rms - 0.05 / std::f64::consts::SQRT_2).abs() < 0.02,
+        "OFF の入力を除いた最大が選ばれていない: {quiet_rms}"
+    );
+
+    // チューナーを閉じるとフェードインして元の音量に戻る
+    op(&g, json!({"op": "tuner", "open": false})).unwrap();
+    let fading_in = run(&g, &mut rig, "n2", 0.05);
+    assert!(
+        (rms(&fading_in[1024..]) - normal_rms).abs() < 0.005,
+        "復帰後の音量が元に戻らない"
+    );
+}

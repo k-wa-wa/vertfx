@@ -38,6 +38,7 @@ import {
   type ServerState,
   type Status,
   type SystemState,
+  type TunerReading,
 } from "./api";
 import { PcmPlayer, type PlayerStats } from "./audio";
 import { CableConnectionLine, CableEdge, type CableFlowEdge } from "./CableEdge";
@@ -77,6 +78,7 @@ import { LOOPS, SwitcherNode, type SwitcherData } from "./SwitcherNode";
 import { TopBar } from "./TopBar";
 import { SettingsModal, type SettingsCategory } from "./SettingsModal";
 import { SystemOverlay, resolveSystemOverlayMode } from "./SystemOverlay";
+import { TunerOverlay } from "./TunerOverlay";
 import {
   createTapDebug,
   hasDebugQueryParam,
@@ -1137,6 +1139,7 @@ function AppContent() {
   const [live, setLive] = useState<Live | null>(null);
   const [midiSignal, setMidiSignal] = useState<MidiSignal | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
+  const [tunerReading, setTunerReading] = useState<TunerReading | null>(null);
   const [systemState, setSystemState] = useState<SystemState | null>(null);
   const [connected, setConnected] = useState(false);
   const [synced, setSynced] = useState(false);
@@ -1214,6 +1217,7 @@ function AppContent() {
         });
       },
       onStatus: setStatus,
+      onTuner: setTunerReading,
       onSystem: applySystemState,
       onAudio: (buf) => player.current.push(buf, headerBytesRef.current),
       onError: showError,
@@ -1417,11 +1421,18 @@ function AppContent() {
     player.current.setTarget(ms);
   }, []);
 
+  const tunerOpen = Boolean(live?.tuner);
+
+  useEffect(() => {
+    if (!tunerOpen) setTunerReading(null);
+  }, [tunerOpen]);
+
   const systemLocked = resolveSystemOverlayMode(systemState, shuttingDown) !== null;
+  const overlayLocked = systemLocked || tunerOpen;
 
   return (
     <div className="nui-app" data-theme="dark">
-      <div className="app-shell" inert={systemLocked || undefined}>
+      <div className="app-shell" inert={overlayLocked || undefined}>
         {!state || !graph || !live ? (
           <LoadingState
             fill
@@ -1453,6 +1464,11 @@ function AppContent() {
           </ReactFlowProvider>
         )}
       </div>
+      <TunerOverlay
+        open={tunerOpen && !systemLocked}
+        reading={tunerReading}
+        onClose={() => send({ t: "live", op: { op: "tuner", open: false } })}
+      />
       <SystemOverlay system={systemState} shuttingDown={shuttingDown} />
     </div>
   );

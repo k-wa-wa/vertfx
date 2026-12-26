@@ -225,6 +225,8 @@ function apply(live: Live, op: LiveOp): Live {
       return { ...live, switches: live.switches.filter((w) => w.id !== op.id) };
     case "learn":
       return { ...live, learning: op.on };
+    case "tuner":
+      return { ...live, tuner: op.open };
     // 見本は、今のパッチを並べたセットリスト 1 つで代える（本物はパッチ 4 つとセットリスト 2 つ）
     case "sample_add":
       if (live.samples) return live;

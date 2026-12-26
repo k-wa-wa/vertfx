@@ -127,6 +127,11 @@ impl<U> Switchboard<U> {
         self.held.retain(|h| h.key != (source, trigger));
     }
 
+    /// 踏まれているスイッチをすべて、長押しにしない
+    pub fn cancel_all(&mut self) {
+        self.held.clear();
+    }
+
     /// now までに長押しになったもの
     pub fn due(&mut self, now: Instant) -> Vec<Out<U>> {
         self.held

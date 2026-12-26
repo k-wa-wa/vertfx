@@ -34,6 +34,8 @@ pub const MAX_CHANNELS: usize = 32;
 pub const PORT_DEFAULT: i32 = -1;
 /// ブラウザ出力のリングバッファの長さ（0.2 秒）
 pub const BROWSER_RING: usize = 9600;
+/// チューナー入力のリングバッファの長さ（約 0.34 秒）
+pub const TUNER_RING: usize = 16384;
 /// バイパス・音量のなめらか化の時間
 const XFADE_SEC: f64 = 0.01;
 /// 配線の切り替えで出力を絞る時間
@@ -314,6 +316,12 @@ pub struct Capture {
     pub channels: usize,
 }
 
+/// チューナーへ渡す状態と入力音の送り口
+pub struct TunerSink {
+    pub open: Arc<AtomicBool>,
+    pub tx: rtrb::Producer<f32>,
+}
+
 /// ブロックごとの計測値（全体）
 #[derive(Copy, Clone, Debug, Default)]
 pub struct RigMeters {
@@ -331,6 +339,13 @@ pub struct Rig {
     capture: Option<Capture>,
     /// 出力に掛ける音量ブースト（倍率。制御スレッドが書く）
     boost: Arc<AtomicF32>,
+    /// チューナーが開いているか（開いている間は出力をミュートし、入力音を渡す）
+    tuner: Arc<AtomicBool>,
+    tuner_tx: rtrb::Producer<f32>,
+    tuner_buf: Vec<f64>,
+    tuner_in: Vec<f32>,
+    tuner_gain: f64,
+    tuner_last_slot: Option<u16>,
     /// 録音から取り出したこのブロックの入力（フレームごとにチャンネルが並ぶ）
     dev_in: Vec<f32>,
     dev_in_channels: usize,
@@ -358,12 +373,18 @@ impl Rig {
         samples: Arc<Vec<Arc<Sample>>>,
         capture: Option<Capture>,
         boost: Arc<AtomicF32>,
+        tuner: TunerSink,
         max_block: usize,
     ) -> (Self, Link) {
         assert_eq!(slots.len(), SLOTS);
         let (cmd_tx, cmd_rx) = rtrb::RingBuffer::new(QUEUE_LEN);
         let (trash_tx, trash_rx) = rtrb::RingBuffer::new(QUEUE_LEN);
         let fs = BASE_RATE as f64;
+        let tuner_gain = if tuner.open.load(Ordering::Relaxed) {
+            0.0
+        } else {
+            1.0
+        };
         let rig = Self {
             slots,
             topo,
@@ -373,6 +394,12 @@ impl Rig {
             samples,
             capture,
             boost,
+            tuner: tuner.open,
+            tuner_tx: tuner.tx,
+            tuner_buf: vec![tuner_gain; max_block],
+            tuner_in: vec![0.0; max_block],
+            tuner_gain,
+            tuner_last_slot: None,
             dev_in: vec![0.0; max_block * MAX_CHANNELS],
             dev_in_channels: 0,
             capture_primed: false,
@@ -460,12 +487,22 @@ impl Rig {
             self.duck = step_toward(self.duck, duck_target, self.duck_step);
             *d = self.duck;
         }
+        // チューナーで絞る量（開閉時はノイズを防ぐためフェードする）
+        let tuner_open = self.tuner.load(Ordering::Relaxed);
+        let tuner_target = if tuner_open { 0.0 } else { 1.0 };
+        for t in &mut self.tuner_buf[..n] {
+            self.tuner_gain = step_toward(self.tuner_gain, tuner_target, self.play_fade_step);
+            *t = self.tuner_gain;
+        }
+        let mut tuner_best_energy = -1.0f64;
+        let mut tuner_best_slot: Option<u16> = None;
 
         let fs = BASE_RATE as f64;
         let mut dev_out = dev_out;
         for k in 0..self.topo.steps.len() {
             let step = &self.topo.steps[k];
-            let i = step.slot as usize;
+            let slot_id = step.slot;
+            let i = slot_id as usize;
             sum_into(&mut self.sum[..n], &step.inputs, &self.slots);
             let Some(slot) = self.slots[i].as_mut() else {
                 continue;
@@ -535,11 +572,28 @@ impl Rig {
                         out.fill(0.0);
                     }
                     let mut peak = 0f64;
+                    let mut energy = 0f64;
                     for o in out.iter_mut() {
                         *o *= gain;
                         peak = peak.max(o.abs());
+                        energy += *o * *o;
                     }
                     slot.shared.peak.fetch_max(peak as f32);
+                    if tuner_open && !slot.shared.bypass.load(Ordering::Relaxed) {
+                        // 音量が近い入力同士で毎ブロック切り替わらないよう、直前の入力に余裕を持たせる
+                        let score = if self.tuner_last_slot == Some(slot_id) {
+                            energy * 2.0
+                        } else {
+                            energy
+                        };
+                        if score > tuner_best_energy {
+                            tuner_best_energy = score;
+                            tuner_best_slot = Some(slot_id);
+                            for (d, &s) in self.tuner_in[..n].iter_mut().zip(out.iter()) {
+                                *d = s as f32;
+                            }
+                        }
+                    }
                 }
                 Body::Output(rt) => {
                     let port = slot.shared.port.load(Ordering::Relaxed);
@@ -555,7 +609,7 @@ impl Rig {
                         // ピークのエンベロープ（即座に上がり、ゆっくり下がる）でゲインを決める
                         rt.env = x.abs().max(rt.env * self.release);
                         let g = if rt.env > LIMIT { LIMIT / rt.env } else { 1.0 };
-                        let y = (x * g * self.duck_buf[j]).clamp(-1.0, 1.0);
+                        let y = (x * g * self.duck_buf[j] * self.tuner_buf[j]).clamp(-1.0, 1.0);
                         lim = lim.min(g as f32);
                         peak = peak.max(y.abs() as f32);
                         slot.out[j] = y;
@@ -591,6 +645,22 @@ impl Rig {
             if let Body::Effect(dsp) = &s.body {
                 m.amp_failures += dsp.failures();
             }
+        }
+
+        if tuner_open {
+            self.tuner_last_slot = tuner_best_slot;
+            if tuner_best_slot.is_some() {
+                let k = n.min(self.tuner_tx.slots());
+                if let Ok(mut c) = self.tuner_tx.write_chunk(k) {
+                    let (a, b) = c.as_mut_slices();
+                    for (d, &s) in a.iter_mut().chain(b.iter_mut()).zip(&self.tuner_in[..k]) {
+                        *d = s;
+                    }
+                    c.commit_all();
+                }
+            }
+        } else {
+            self.tuner_last_slot = None;
         }
 
         // 絞りきったら順番を差し替える（次のブロックから戻していく）

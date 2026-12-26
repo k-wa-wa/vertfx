@@ -74,6 +74,7 @@
 .settings-overlay,
 .settings-split,
 .system-overlay,
+.tuner-overlay,
 .gear-browser-body,
 .gear-showcase,
 .gear-floor-corner,
@@ -2528,6 +2529,235 @@ button.amp-channel:active {
   font-size: var(--text-sm);
   color: var(--muted);
   line-height: 1.5;
+}
+
+/* ---------------------------------------------------------------- 全画面チューナー */
+.tuner-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 350;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  align-items: center;
+  padding: max(var(--space-5), var(--safe-top)) max(var(--space-6), var(--safe-right))
+    max(var(--space-5), var(--safe-bottom)) max(var(--space-6), var(--safe-left));
+  background: radial-gradient(ellipse at 50% 45%, color-mix(in srgb, var(--fg) 6%, var(--bg)), var(--bg) 72%);
+  color: var(--fg);
+  cursor: pointer;
+  outline: none;
+  touch-action: manipulation;
+  font-variant-numeric: tabular-nums;
+}
+
+.tuner-overlay[data-tone="in-tune"] {
+  background: radial-gradient(ellipse at 50% 45%, color-mix(in srgb, var(--success) 32%, var(--bg)), color-mix(in srgb, var(--success) 8%, var(--bg)) 72%);
+}
+
+.tuner-overlay[data-tone="flat"],
+.tuner-overlay[data-tone="sharp"] {
+  background: radial-gradient(ellipse at 50% 45%, color-mix(in srgb, var(--blocked) 16%, var(--bg)), var(--bg) 74%);
+}
+
+.tuner-overlay[data-state="open"] {
+  animation: nui-fade-in var(--duration-nav) var(--ease-nav);
+}
+
+.tuner-overlay[data-state="exiting"] {
+  animation: nui-fade-out var(--duration-exit) var(--ease-exit) forwards;
+  pointer-events: none;
+}
+
+.tuner-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.tuner-title {
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.tuner-ref {
+  font-family: var(--font-mono);
+}
+
+.tuner-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(18px, 4dvh, 40px);
+  width: min(680px, 100%);
+  margin: 0 auto;
+}
+
+.tuner-note-wrap {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  line-height: 1;
+  min-height: clamp(100px, min(32vw, 34dvh), 260px);
+}
+
+.tuner-note {
+  font-size: clamp(96px, min(32vw, 34dvh), 256px);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  color: var(--fg);
+}
+
+.tuner-acc {
+  font-size: clamp(44px, min(14vw, 15dvh), 116px);
+  font-weight: 600;
+  margin-left: 0.04em;
+  align-self: flex-start;
+  margin-top: 0.12em;
+}
+
+.tuner-octave {
+  font-size: clamp(32px, min(10vw, 10dvh), 76px);
+  font-weight: 500;
+  color: var(--muted);
+  margin-left: 0.1em;
+}
+
+.tuner-overlay[data-tone="in-tune"] .tuner-note,
+.tuner-overlay[data-tone="in-tune"] .tuner-acc,
+.tuner-overlay[data-tone="in-tune"] .tuner-cents {
+  color: var(--success);
+}
+
+.tuner-overlay[data-tone="flat"] .tuner-note,
+.tuner-overlay[data-tone="flat"] .tuner-acc,
+.tuner-overlay[data-tone="sharp"] .tuner-note,
+.tuner-overlay[data-tone="sharp"] .tuner-acc {
+  color: var(--fg);
+}
+
+.tuner-overlay[data-tone="idle"] .tuner-note {
+  color: var(--muted);
+}
+
+.tuner-meter {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.tuner-meter-track {
+  position: relative;
+  height: clamp(20px, 3.6dvh, 32px);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--card) 85%, transparent);
+  border: 1px solid var(--line);
+  overflow: visible;
+}
+
+.tuner-meter-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 45%;
+  width: 10%;
+  background: color-mix(in srgb, var(--success) 20%, transparent);
+  border-inline: 1px solid color-mix(in srgb, var(--success) 45%, transparent);
+}
+
+.tuner-overlay[data-tone="in-tune"] .tuner-meter-zone {
+  background: color-mix(in srgb, var(--success) 45%, transparent);
+  border-color: var(--success);
+}
+
+.tuner-meter-tick {
+  position: absolute;
+  top: 25%;
+  bottom: 25%;
+  width: 1px;
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+  transform: translateX(-50%);
+}
+
+.tuner-meter-tick.is-center {
+  top: -6px;
+  bottom: -6px;
+  width: 2px;
+  background: var(--fg);
+}
+
+.tuner-meter-tick.is-edge {
+  opacity: 0;
+}
+
+.tuner-meter-needle {
+  position: absolute;
+  top: -10px;
+  bottom: -10px;
+  width: 8px;
+  border-radius: 999px;
+  background: var(--blocked);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--blocked) 70%, transparent);
+  transform: translateX(-50%);
+}
+
+.tuner-overlay[data-tone="in-tune"] .tuner-meter-needle {
+  background: var(--success);
+  box-shadow: 0 0 20px color-mix(in srgb, var(--success) 85%, transparent);
+}
+
+.tuner-meter-labels {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.tuner-readout {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  min-height: 2.5rem;
+}
+
+.tuner-cents {
+  font-family: var(--font-mono);
+  font-size: clamp(24px, 4.5vmin, 38px);
+  font-weight: 700;
+  min-width: 4.5ch;
+  text-align: center;
+}
+
+.tuner-freq {
+  font-family: var(--font-mono);
+  font-size: clamp(16px, 2.8vmin, 22px);
+  color: var(--muted);
+}
+
+.tuner-badge {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--success) 24%, transparent);
+  color: var(--success);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+.tuner-waiting {
+  color: var(--muted);
+  font-size: clamp(16px, 2.8vmin, 22px);
+}
+
+.tuner-hint {
+  margin: 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--text-sm);
 }
 
 .wifi-url-link {

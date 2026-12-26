@@ -172,11 +172,12 @@ export const MOCK_LIVE: Live = {
     { id: "w1", trigger: { kind: "cc", number: 20 }, short: { do: "prev_scene" }, long: { do: "prev_patch" }, releases: true },
     { id: "w2", trigger: { kind: "cc", number: 21 }, short: { do: "next_scene" }, long: { do: "next_patch" }, releases: true },
     { id: "w3", trigger: { kind: "cc", number: 22 }, short: { do: "boost" }, long: { do: "none" }, releases: true },
-    { id: "w4", trigger: { kind: "cc", number: 23 }, short: { do: "tap" }, long: { do: "none" }, releases: true },
+    { id: "w4", trigger: { kind: "cc", number: 23 }, short: { do: "tap" }, long: { do: "tuner" }, releases: true },
   ],
   position: { patch: "p1", scene: "s1", setlist: null, at: 0 },
   draft: false,
   boost: false,
+  tuner: false,
   learning: false,
   midi: {
     unavailable_reason: null,
