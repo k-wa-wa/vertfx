@@ -728,17 +728,31 @@ impl GraphStore {
         at: Instant,
         is_short: bool,
     ) -> Result<Option<Undo>> {
-        // 短押しの録音（LooperRec）を 2 回踏みの重ね録り（LooperOverdub）へ切り替えるときは、
-        // 録音済みの出だしを捨てずにそのままオーバーダブへ移す（終了短押しの場合はエンジン側で戻して実行）
-        if matches!(
-            (action, &undo),
-            (FootAction::LooperOverdub, Some(Undo::LooperShort { .. }))
-        ) {
-            let Some(Undo::LooperShort { token }) = undo else {
-                unreachable!()
-            };
-            self.send_looper(LooperCmd::RetargetShortToOverdub { token })?;
-            return Ok(None);
+        // 短押しのルーパー操作を別のルーパー操作（2 回踏み・長押し）へ置き換えるときは
+        // 1 つの命令として送り、最初の録音の確定位置や Overdub への継ぎ目なし切替を音声スレッドで扱う
+        if let Some(Undo::LooperShort { token }) = &undo {
+            if let Some(la) = foot_to_looper_action(action) {
+                self.send_looper(LooperCmd::ReplaceShort {
+                    token: *token,
+                    action: la,
+                })?;
+                self.mark_dirty();
+                return Ok(None);
+            }
+            if *action == FootAction::LooperExit {
+                let mut g = self.inner();
+                let prev = g.looper_mode;
+                g.looper_mode = false;
+                if g.looper_connected
+                    && let Some((_, handle)) = g.looper.as_mut()
+                {
+                    let _ = handle.send(LooperCmd::ReplaceShort {
+                        token: *token,
+                        action: LooperAction::FinishRec,
+                    });
+                }
+                return Ok(Some(Undo::LooperMode(prev)));
+            }
         }
 
         let mut nav = self.inner().nav.clone();

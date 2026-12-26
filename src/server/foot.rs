@@ -84,9 +84,20 @@ fn message(app: &App, board: &mut Switchboard<Pending>, source: u64, msg: Msg, a
     }
     if tuner_open {
         let mut pressed = unregistered_cc && prev == 0 && msg.value == 127;
+        let mut double_from_tuner = None;
         for o in out {
             match o {
-                Out::Short { .. } | Out::Double { .. } => pressed = true,
+                Out::Short { .. } => pressed = true,
+                Out::Double { undo, .. } => {
+                    if let Some(p) = undo
+                        && matches!(p.undo, Some(Undo::Tuner(_)))
+                        && p.double != FootAction::None
+                    {
+                        double_from_tuner = Some(p);
+                    } else {
+                        pressed = true;
+                    }
+                }
                 Out::Releases { switch, on } if !switch.is_empty() => {
                     graph.set_releases(&switch, on);
                     send_live(app);
@@ -94,6 +105,14 @@ fn message(app: &App, board: &mut Switchboard<Pending>, source: u64, msg: Msg, a
                 Out::Releases { .. } => {}
                 Out::Long { .. } => unreachable!("due だけが返す"),
             }
+        }
+        if let Some(p) = double_from_tuner {
+            let was_open = graph.tuner_open();
+            act(app, &p.double, p.undo, at);
+            if !was_open && graph.tuner_open() {
+                board.cancel_all();
+            }
+            return;
         }
         if pressed {
             // 閉じた踏みでは本来の動作も長押しも起こさない
@@ -534,6 +553,30 @@ mod tests {
         // 長押し（次のパッチ）が成立し、短押しで開いたチューナーは取り消される
         assert!(!app.shared.graph.tuner_open());
         assert_eq!(place(&app), (json!(1), json!("s25")));
+    }
+
+    #[test]
+    fn short_press_tuner_still_cancels_into_its_own_double_tap() {
+        let app = app();
+        op(
+            &app,
+            json!({"op": "switch_assign", "id": "w2", "press": "short", "action": {"do": "tuner"}}),
+        );
+        op(
+            &app,
+            json!({"op": "switch_assign", "id": "w2", "press": "double", "action": {"do": "boost"}}),
+        );
+        let t0 = Instant::now().checked_sub(Duration::from_secs(5)).unwrap();
+        play(&app, |tx| {
+            tx.send(cc(21, 127, t0)).unwrap();
+            tx.send(cc(21, 0, t0 + Duration::from_millis(80))).unwrap();
+            tx.send(cc(21, 127, t0 + Duration::from_millis(200)))
+                .unwrap();
+            tx.send(cc(21, 0, t0 + Duration::from_millis(280))).unwrap();
+        });
+        // 短押しで開いたチューナーは取り消され、2 回踏み（ブースト）が効く
+        assert!(!app.shared.graph.tuner_open());
+        assert_eq!(app.shared.graph.live_view()["boost"], json!(true));
     }
 
     #[test]

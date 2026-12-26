@@ -292,6 +292,14 @@ fn render_does_not_allocate() {
                 g.run_action(&FootAction::LooperRec, None, std::time::Instant::now())
                     .unwrap();
             }
+            115 => {
+                // 短押しを取り消す（RevertShort）経路も音声スレッドで確保しない
+                let u = g
+                    .run_short_action(&FootAction::LooperMute, std::time::Instant::now())
+                    .unwrap();
+                g.run_action(&FootAction::Boost, u, std::time::Instant::now())
+                    .unwrap();
+            }
             130 => {
                 g.run_action(&FootAction::LooperClearAll, None, std::time::Instant::now())
                     .unwrap();

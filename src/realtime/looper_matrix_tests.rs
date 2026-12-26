@@ -434,14 +434,18 @@ fn max_step(samples: &[f64]) -> f64 {
         .fold(0.0f64, f64::max)
 }
 
-/// `short=Rec` + `follow=Overdub`（`RetargetShortToOverdub`）の期待値。
-/// 短押し `Rec` をそのまま維持して `elapsed` 後に `Overdub` 相当へ切り替えた結果と一致する。
-fn expected_retarget(state: InitState, elapsed: usize) -> StateView {
+/// `Empty` 状態での `short=Overdub|TrackRec1|TrackRec2` + `follow=Overdub` や、
+/// `short=Rec` + `follow=Overdub`（`ReplaceShort` の Overdub 切替）の期待値。
+/// 短押しをそのまま維持して `elapsed` 後に `Overdub` 相当へ切り替えた結果と一致する。
+fn expected_retarget(state: InitState, short: Op, elapsed: usize) -> StateView {
     let (mut eng, mut h, _) = setup_state(state);
-    send_act(&mut h, LooperAction::Rec);
+    send_act(&mut h, short.to_action().unwrap());
     process_silent(&mut eng, DRY_CONT, elapsed);
-    // すでに録音中（Empty / Stopped / Playing 等）なら同じ位置でそのまま重ね録り相当へ進む
-    if matches!(state, InitState::RecFirst) {
+    // すでに録音中（RecFirst / RecTrack / Overdub）なら短押しで終わっている
+    if matches!(
+        state,
+        InitState::RecFirst | InitState::RecTrack | InitState::Overdub
+    ) {
         send_act(&mut h, LooperAction::Overdub);
     } else if !matches!(state, InitState::Empty) {
         // 2 本目の録音中をそのままオーバーダブへ変換したのと同じ状態
@@ -530,15 +534,17 @@ fn looper_exhaustive_state_short_follow_matrix() {
                     }
                     process_const(&mut eng, DRY_CONT, elapsed, &mut out);
 
-                    if short == Op::Rec && follow == Op::Overdub {
-                        assert!(h.send(LooperCmd::RetargetShortToOverdub { token: 1 }));
-                    } else {
+                    if let Some(fa) = follow.to_action() {
                         if short != Op::None {
-                            assert!(h.send(LooperCmd::RevertShort { token: 1 }));
-                        }
-                        if let Some(fa) = follow.to_action() {
+                            assert!(h.send(LooperCmd::ReplaceShort {
+                                token: 1,
+                                action: fa
+                            }));
+                        } else {
                             send_act(&mut h, fa);
                         }
+                    } else if short != Op::None {
+                        assert!(h.send(LooperCmd::RevertShort { token: 1 }));
                     }
                     process_const(&mut eng, DRY_CONT, AFTER_SAMPLES, &mut out);
 
@@ -550,9 +556,13 @@ fn looper_exhaustive_state_short_follow_matrix() {
 
                     // 2. 状態比較
                     let got = capture_view(&eng, &mut h);
-                    let expected = if short == Op::Rec && follow == Op::Overdub {
-                        // 短押しの Rec を 2 回踏みの Overdub へ継ぎ目なく付け替える仕様
-                        expected_retarget(state, elapsed)
+                    let is_retarget = follow == Op::Overdub
+                        && ((short == Op::Rec && state != InitState::Overdub)
+                            || (state == InitState::Empty
+                                && matches!(short, Op::Overdub | Op::TrackRec1 | Op::TrackRec2)));
+                    let expected = if is_retarget {
+                        // 短押しの録音開始を 2 回踏みの Overdub（空なら First 継続）へ継ぎ目なく付け替える仕様
+                        expected_retarget(state, short, elapsed)
                     } else if state == InitState::RecFirst
                         && short != Op::None
                         && follow.is_non_rec_looper_op()
@@ -581,10 +591,7 @@ fn looper_exhaustive_state_short_follow_matrix() {
                             LooperPhase::RecFirst | LooperPhase::RecTrack | LooperPhase::Overdub
                         )
                     {
-                        record(
-                            "rec_not_finished",
-                            format!("{ctx}: phase={:?}", got.phase),
-                        );
+                        record("rec_not_finished", format!("{ctx}: phase={:?}", got.phase));
                     }
 
                     // 4. 不変条件と領域漏れ
