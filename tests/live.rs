@@ -1190,6 +1190,64 @@ fn exiting_looper_mode_finishes_recording_after_short_press_revert() {
 }
 
 #[test]
+fn short_looper_exit_reverts_recording_and_mode_and_errors_when_full() {
+    let g = store(None);
+    let lp = g.add_node("looper", 0.0, 0.0).unwrap();
+    g.connect("n1", &lp).unwrap();
+    g.connect(&lp, "n2").unwrap();
+    let mut rig = g.build_rig(None);
+    op(&g, json!({"op": "looper_mode", "on": true})).unwrap();
+
+    // 1. 最初の録音中に短押し「抜ける」→ ルーパー以外（Boost）で録音とモードの両方が戻る
+    g.run_action(&FootAction::LooperRec, None, Instant::now())
+        .unwrap();
+    let _ = run(&g, &mut rig, "n2", 0.05);
+    let undo = g
+        .run_short_action(&FootAction::LooperExit, Instant::now())
+        .unwrap();
+    let _ = run(&g, &mut rig, "n2", 0.05);
+    assert_eq!(g.live_view()["looper_mode"], json!(false));
+    assert_eq!(g.take_meters()[&lp]["looper"]["phase"], json!("playing"));
+    g.run_action(&FootAction::Boost, undo, Instant::now())
+        .unwrap();
+    let _ = run(&g, &mut rig, "n2", 0.05);
+    assert_eq!(g.live_view()["looper_mode"], json!(true));
+    assert_eq!(g.take_meters()[&lp]["looper"]["phase"], json!("rec_first"));
+
+    // 2. 最初の録音中に短押し「抜ける」→ 2 回踏み「録音」で 2 本目へ進まず 1 本目のまま確定する
+    let undo2 = g
+        .run_short_action(&FootAction::LooperExit, Instant::now())
+        .unwrap();
+    let _ = run(&g, &mut rig, "n2", 0.05);
+    g.run_action(&FootAction::LooperRec, undo2, Instant::now())
+        .unwrap();
+    let _ = run(&g, &mut rig, "n2", 0.05);
+    assert_eq!(g.live_view()["looper_mode"], json!(true));
+    let lp_state = g.take_meters()[&lp]["looper"].clone();
+    assert_eq!(lp_state["phase"], json!("playing"));
+    assert_eq!(lp_state["tracks"].as_array().unwrap().len(), 1);
+
+    // 3. コマンド列が満杯のとき、「抜ける」（画面・足元とも）はエラーを返しモードを維持する
+    let mut filled = false;
+    for _ in 0..300 {
+        if g.run_action(&FootAction::LooperMute, None, Instant::now())
+            .is_err()
+        {
+            filled = true;
+            break;
+        }
+    }
+    assert!(filled, "コマンド列が満杯にならなかった");
+    assert!(op(&g, json!({"op": "looper_mode", "on": false})).is_err());
+    assert_eq!(g.live_view()["looper_mode"], json!(true));
+    assert!(
+        g.run_action(&FootAction::LooperExit, None, Instant::now())
+            .is_err()
+    );
+    assert_eq!(g.live_view()["looper_mode"], json!(true));
+}
+
+#[test]
 fn tuner_keeps_picking_louder_low_string_across_small_blocks() {
     use vertfx_dsp::tuner::Tuner;
 

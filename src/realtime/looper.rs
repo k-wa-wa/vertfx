@@ -1817,9 +1817,11 @@ impl LooperEngine {
         // 2. ループ長が決まっていない、または生きているトラックが 0 本（Undo 中を含む）
         if self.loop_len == 0 || self.order.is_empty() {
             self.play_gain = step_toward(self.play_gain, 0.0, fade_step);
+            // Undo / ClearTrack でトラックが 0 本になっても、最初の録音直後のポストロール捕捉は実時間どおり完了させる
+            self.step_first_tail_capture(dry);
             if self.play_gain > 0.0 && self.loop_len > 0 {
                 // Undo された唯一のトラックのフェードアウト残響を流す（ミュート中なら無音）。
-                // 分岐 4 と同じ音量式（vis_gain * mute_gain * play_gain）に揃えて取り消し時の段差を防ぐ。
+                // 分岐 4 と同じ音量式（vis_gain * mute_gain * play_gain）に揃え、位置も進めて取り消し時の段差を防ぐ。
                 if let UndoSlot::NewTrack {
                     track_slot,
                     undone: true,
@@ -1828,10 +1830,16 @@ impl LooperEngine {
                 {
                     let t = &self.tracks[track_slot as usize];
                     let vg = t.vis_gain * if t.muted { 0.0 } else { t.mute_gain } * self.play_gain;
-                    if vg > 0.0 {
-                        return fading_sum
-                            + self.read_sample(track_slot, self.play_pos) as f64 * vg;
+                    let sample = if vg > 0.0 {
+                        self.read_sample(track_slot, self.play_pos) as f64 * vg
+                    } else {
+                        0.0
+                    };
+                    self.play_pos += 1;
+                    if self.play_pos >= self.loop_len {
+                        self.play_pos = 0;
                     }
+                    return fading_sum + sample;
                 }
             }
             return fading_sum;
@@ -1933,17 +1941,7 @@ impl LooperEngine {
         sum += fading_sum;
 
         // 最初の録音終了直後のポストロール捕捉（再生位置がまだ先頭 `f` サンプル内）
-        if let Some(mut cap) = self.first_tail_capture.take() {
-            let w = cap.written;
-            self.first_orig_head[w] = self.read_sample(cap.slot, w);
-            self.first_post_roll[w] = dry as f32;
-            cap.written += 1;
-            if cap.written >= cap.target_len {
-                self.finalize_first_seam(&cap);
-            } else {
-                self.first_tail_capture = Some(cap);
-            }
-        }
+        self.step_first_tail_capture(dry);
 
         // 5. 2 本目以降の録音 / 重ね録りの書き込み（再生後に足すことで 1 周目は二重にならず、2 周目で重なる）
         match self.rec {
@@ -1987,6 +1985,21 @@ impl LooperEngine {
         }
 
         sum
+    }
+
+    /// 最初の録音終了直後のポストロール捕捉を 1 サンプル進める
+    fn step_first_tail_capture(&mut self, dry: f64) {
+        if let Some(mut cap) = self.first_tail_capture.take() {
+            let w = cap.written;
+            self.first_orig_head[w] = self.read_sample(cap.slot, w);
+            self.first_post_roll[w] = dry as f32;
+            cap.written += 1;
+            if cap.written >= cap.target_len {
+                self.finalize_first_seam(&cap);
+            } else {
+                self.first_tail_capture = Some(cap);
+            }
+        }
     }
 
     fn abort_empty_first_rec(&mut self, slot: u16) {
@@ -2205,7 +2218,9 @@ impl LooperEngine {
         match action {
             LooperAction::FinishRec => {
                 if !matches!(self.rec, ActiveRec::None) {
-                    self.finish_recording_now();
+                    return self
+                        .finish_recording_snapshot(is_short)
+                        .map(|rf| (PendingShortKind::Noop, Some(rf)));
                 }
                 return None;
             }
@@ -2294,7 +2309,10 @@ impl LooperEngine {
                     } else {
                         self.stopping = false;
                         self.playing = true;
-                        self.play_pos = 0;
+                        // 停止フェード中（まだ音が鳴っている）は頭へ飛ばさず今の位置から滑らかに戻す
+                        if self.play_gain <= 0.0 {
+                            self.play_pos = 0;
+                        }
                     }
                     self.dirty_events = true;
                     is_short.then_some(PendingShortKind::PlayStopToggle {
@@ -2472,12 +2490,43 @@ impl LooperEngine {
             self.rec_env = 0.0;
             return;
         }
+        let loop_len = self.loop_len;
+        let f = self.fade_len.min(loop_len / 2).max(1);
+        let wraps_near_play_pos = written + f > loop_len;
+        if wraps_near_play_pos {
+            // 短いループで書き戻し範囲が現在の再生位置付近に掛かる場合、
+            // 再生位置の前後と書き戻し先頭を滑らかに絞り、段差を残さない
+            let cur_pos = advance_pos(prev_play_pos, written, loop_len);
+            self.clear_deltas();
+            for i in 0..written {
+                let pos = advance_pos(prev_play_pos, i, loop_len);
+                let dist_before = (cur_pos + loop_len - pos - 1) % loop_len;
+                let dist_after = (pos + loop_len - cur_pos) % loop_len;
+                let g_pos = (dist_before as f64 / f as f64)
+                    .min(dist_after as f64 / f as f64)
+                    .min(1.0);
+                let g_head = ((i + 1) as f64 / f as f64).min(1.0);
+                let sample = (self.rec_gap_buf[i] as f64 * g_pos * g_head) as f32;
+                if self.add_sample(slot, pos, sample) {
+                    self.record_delta(pos, sample);
+                    let t = &mut self.tracks[slot as usize];
+                    t.rec_written += 1;
+                    t.last_written = pos + 1;
+                } else {
+                    self.notify_memory_full();
+                    self.finish_recording_now();
+                    return;
+                }
+            }
+            self.rec_env = 0.0;
+            return;
+        }
         if applied_delta_fade > 0 {
             self.restore_delta_fade(slot, applied_delta_fade);
         }
         self.rec_env = 1.0;
         for i in 0..written {
-            let pos = advance_pos(prev_play_pos, i, self.loop_len);
+            let pos = advance_pos(prev_play_pos, i, loop_len);
             let sample = self.rec_gap_buf[i];
             if self.add_sample(slot, pos, sample) {
                 self.record_delta(pos, sample);
@@ -2541,7 +2590,10 @@ impl LooperEngine {
             if !self.playing || self.stopping {
                 self.playing = true;
                 self.stopping = false;
-                self.play_pos = 0;
+                // 停止フェード中（まだ音が鳴っている）は頭へ飛ばさず今の位置から滑らかに戻す
+                if self.play_gain <= 0.0 {
+                    self.play_pos = 0;
+                }
             }
             self.insert_order_sorted(slot);
             self.selected_id = id;
@@ -2612,7 +2664,10 @@ impl LooperEngine {
         if !self.playing || self.stopping {
             self.playing = true;
             self.stopping = false;
-            self.play_pos = 0;
+            // 停止フェード中（まだ音が鳴っている）は頭へ飛ばさず今の位置から滑らかに戻す
+            if self.play_gain <= 0.0 {
+                self.play_pos = 0;
+            }
         }
         self.clear_deltas();
         self.rec_env = 0.0;
@@ -2652,10 +2707,16 @@ impl LooperEngine {
             }
             self.playing = true;
             self.stopping = false;
-        } else if self.play_gain > 0.0 && self.loop_len > 0 && !self.order.is_empty() {
-            // 鳴っている音を波形の途中で切らず、位置を進めたまま 5ms で絞って停止する
-            self.playing = true;
-            self.stopping = true;
+        } else if self.play_gain > 0.0 && self.loop_len > 0 {
+            if !self.order.is_empty() {
+                // 鳴っている音を波形の途中で切らず、位置を進めたまま 5ms で絞って停止する
+                self.playing = true;
+                self.stopping = true;
+            } else {
+                // 唯一のトラックを Undo した残響の途中なので、位置を戻さず絞り切る
+                self.playing = prev_playing;
+                self.stopping = prev_stopping;
+            }
         } else {
             self.play_pos = prev_play_pos;
             self.playing = prev_playing;
@@ -2961,8 +3022,24 @@ impl LooperEngine {
                 ..
             })
         );
+        // 最初の録音終了を 1 回目の位置で既に確定した場合、続く「録音」や同じ番号の録音で
+        // 2 本目の録音や重ね録りへ進まず、そのまま再生へ移った状態を保つ
+        let already_finished_first = keep_first_finish
+            && match (action, p.finished_rec) {
+                (LooperAction::Rec | LooperAction::FinishRec, _) => true,
+                (
+                    LooperAction::TrackRec(num),
+                    Some(RecFinishSnapshot {
+                        prev_rec: ActiveRec::First { slot },
+                        ..
+                    }),
+                ) => self.tracks[slot as usize].in_use && self.tracks[slot as usize].number == num,
+                _ => false,
+            };
         self.revert_short_inner(&p, keep_first_finish);
-        let _ = self.exec_action(action, None);
+        if !already_finished_first {
+            let _ = self.exec_action(action, None);
+        }
     }
 
     fn toggle_undo(&mut self, is_short: bool) -> Option<PendingShortKind> {
@@ -3095,12 +3172,12 @@ impl LooperEngine {
         let soft_play_gain = if self.playing { self.play_gain } else { 0.0 };
 
         self.rec = ActiveRec::None;
-        self.first_tail_capture = None;
         let u = std::mem::replace(&mut self.undo, UndoSlot::None);
         if is_short {
             self.saved_order.clear();
             std::mem::swap(&mut self.order, &mut self.saved_order);
         } else {
+            self.first_tail_capture = None;
             match u {
                 UndoSlot::NewTrack {
                     track_slot, undone, ..
@@ -4746,6 +4823,30 @@ mod tests {
             assert_eq!(h.snapshot().phase, LooperPhase::Playing);
             assert_eq!(eng.loop_len, 96_000);
         }
+    }
+
+    #[test]
+    fn first_rec_finish_undo_then_redo_keeps_smooth_seam() {
+        let (mut eng, mut h) = new_looper(test_cfg(16));
+        let omega = std::f64::consts::TAU * 313.7 / 48_000.0;
+        let sine = |start: usize, len: usize| -> Vec<f64> {
+            (start..start + len)
+                .map(|i| 0.3 * (omega * i as f64).sin())
+                .collect()
+        };
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &sine(0, 20_000));
+        send_act(&mut h, LooperAction::Rec);
+        // 短押しを使わず直後に Undo し、しばらく進めてから Redo する
+        send_act(&mut h, LooperAction::Undo);
+        run(&mut eng, &sine(20_000, 24_000));
+        send_act(&mut h, LooperAction::Undo);
+        let out = run(&mut eng, &vec![0.0; 20_000 * 3]);
+        let step = max_step(&out);
+        assert!(
+            step < 0.06,
+            "Undo → Redo 後のループ継ぎ目に段差が残った: step={step}"
+        );
     }
 }
 

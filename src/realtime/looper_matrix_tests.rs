@@ -1,26 +1,26 @@
 //! 「状態 × 短押し × 続く操作 × 経過時間」を総当たりで検証する表テスト。
 //!
-//! 期待値は「短押しをせず、`elapsed` サンプルだけ進めてから続く操作を実行した場合（基準）」
-//! および仕様上の不変条件（最初の録音を終える踏みの後に録音終了系操作が続いた場合は 1 回目の位置で確定、
-//! `short=Rec` + `follow=Overdub` は出だしを保って切り替え）から決める。
-//! 出力の段差、ループ長、再生位置、トラックの数・番号・選択・ミュート・状態、
-//! 録音が終わるべき操作で終わっていること、領域の漏れ・二重解放が無いことをまとめて検査する。
+//! 入力には経過時間（100 / 12000 / 24000 サンプル）と周期が割り切れない連続正弦波（313.7Hz）を用い、
+//! 取り消し・置換の後も 1 周以上（`loop_len + 1024` サンプル）回して、
+//! 位置の飛び・違う場所の音の混入・毎周の継ぎ目雑音・不変条件違反・領域漏れを検出する。
+//! 期待値は「短押しをせず経過分だけ進めてから続く操作だけをした場合（基準）」や、
+//! 外部から観測できる仕様上の不変条件など、実装とは独立した根拠から決める。
 
 use std::collections::BTreeMap;
 
 use super::*;
 
 const SAMPLE_RATE: usize = 48_000;
-const LOOP_LEN: usize = 48_000; // 1.0 秒（0.25s と 0.50s がループ内に収まり、first_gap_buf 上限内）
+const SINE_FREQ: f64 = 313.7;
+const SINE_AMP: f64 = 0.3;
 const REC_FIRST_LEN: usize = 20_000;
 const MID_FADE_ELAPSED: usize = 100; // フェード（240 サンプル）およびポストロールの途中
 const DOUBLE_ELAPSED: usize = 12_000; // 0.25 秒（2 回踏み）
 const LONG_ELAPSED: usize = 24_000; // 0.50 秒（長押し）
-const AFTER_SAMPLES: usize = 1024; // 5ms (240 サンプル) のフェードが十分収まる長さ
-const STEP_LIMIT: f64 = 0.05;
-const DRY_T1: f64 = 0.25;
-const DRY_T2: f64 = 0.15;
-const DRY_CONT: f64 = 0.20;
+const EXTRA_AFTER: usize = 1024;
+// 313.7Hz・振幅 0.3 の自然な 1 サンプル差分は約 0.0123。2〜3 本重なった場合も余裕を見つつ、
+// 位置跳び・ハードカット・継ぎ目雑音（0.08 以上）を確実に検出するしきい値
+const STEP_LIMIT: f64 = 0.06;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum InitState {
@@ -93,7 +93,8 @@ impl Op {
         }
     }
 
-    fn finishes_recording(self) -> bool {
+    /// 録音中であれば録音を終えて非録音状態へ移るべき操作か
+    fn must_end_recording(self) -> bool {
         matches!(
             self,
             Self::PlayStop
@@ -107,10 +108,6 @@ impl Op {
                 | Self::ClearAll
                 | Self::FinishRec
         )
-    }
-
-    fn is_non_rec_looper_op(self) -> bool {
-        self != Self::None
     }
 }
 
@@ -149,8 +146,6 @@ impl Timing {
     }
 }
 
-const ALL_TIMINGS: [Timing; 3] = [Timing::MidFade, Timing::Double, Timing::Long];
-
 fn cfg() -> LooperConfig {
     LooperConfig {
         sample_rate: SAMPLE_RATE,
@@ -160,26 +155,46 @@ fn cfg() -> LooperConfig {
     }
 }
 
-fn process_const(eng: &mut LooperEngine, val: f64, n: usize, out: &mut Vec<f64>) {
-    let mut rem = n;
-    let in_buf = [val; 512];
-    let mut out_buf = [0.0f64; 512];
-    while rem > 0 {
-        let take = rem.min(512);
-        eng.process(&in_buf[..take], &mut out_buf[..take], 1.0);
-        out.extend_from_slice(&out_buf[..take]);
-        rem -= take;
-    }
+struct SineGen {
+    idx: usize,
 }
 
-fn process_silent(eng: &mut LooperEngine, val: f64, n: usize) {
-    let mut rem = n;
-    let in_buf = [val; 512];
-    let mut out_buf = [0.0f64; 512];
-    while rem > 0 {
-        let take = rem.min(512);
-        eng.process(&in_buf[..take], &mut out_buf[..take], 1.0);
-        rem -= take;
+impl SineGen {
+    fn new() -> Self {
+        Self { idx: 0 }
+    }
+
+    fn process_record(&mut self, eng: &mut LooperEngine, n: usize, out: &mut Vec<f64>) {
+        let mut rem = n;
+        let mut in_buf = [0.0f64; 512];
+        let mut out_buf = [0.0f64; 512];
+        let omega = std::f64::consts::TAU * SINE_FREQ / SAMPLE_RATE as f64;
+        while rem > 0 {
+            let take = rem.min(512);
+            for slot in &mut in_buf[..take] {
+                *slot = SINE_AMP * (omega * self.idx as f64).sin();
+                self.idx += 1;
+            }
+            eng.process(&in_buf[..take], &mut out_buf[..take], 1.0);
+            out.extend_from_slice(&out_buf[..take]);
+            rem -= take;
+        }
+    }
+
+    fn process_skip(&mut self, eng: &mut LooperEngine, n: usize) {
+        let mut rem = n;
+        let mut in_buf = [0.0f64; 512];
+        let mut out_buf = [0.0f64; 512];
+        let omega = std::f64::consts::TAU * SINE_FREQ / SAMPLE_RATE as f64;
+        while rem > 0 {
+            let take = rem.min(512);
+            for slot in &mut in_buf[..take] {
+                *slot = SINE_AMP * (omega * self.idx as f64).sin();
+                self.idx += 1;
+            }
+            eng.process(&in_buf[..take], &mut out_buf[..take], 1.0);
+            rem -= take;
+        }
     }
 }
 
@@ -187,126 +202,131 @@ fn send_act(h: &mut LooperHandle, a: LooperAction) {
     assert!(h.send(LooperCmd::Action(a)));
 }
 
-fn setup_state(state: InitState) -> (LooperEngine, LooperHandle, f64) {
+fn setup_state(
+    state: InitState,
+    loop_len: usize,
+) -> (LooperEngine, LooperHandle, SineGen, f64, StateView) {
     let (mut eng, mut h) = new_looper(cfg());
+    let mut osc = SineGen::new();
     match state {
         InitState::Empty => {}
         InitState::RecFirst => {
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_T1, REC_FIRST_LEN);
+            osc.process_skip(&mut eng, REC_FIRST_LEN);
         }
         InitState::RecTrack => {
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_T1, LOOP_LEN);
+            osc.process_skip(&mut eng, loop_len);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_CONT, 1_000);
+            osc.process_skip(&mut eng, 1_000);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_T2, 2_000);
+            osc.process_skip(&mut eng, 2_000);
         }
         InitState::Overdub => {
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_T1, LOOP_LEN);
+            osc.process_skip(&mut eng, loop_len);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_CONT, 1_000);
+            osc.process_skip(&mut eng, 1_000);
             send_act(&mut h, LooperAction::Overdub);
-            process_silent(&mut eng, DRY_T2, 2_000);
+            osc.process_skip(&mut eng, 2_000);
         }
         InitState::PlayingOne => {
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_T1, LOOP_LEN);
+            osc.process_skip(&mut eng, loop_len);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_CONT, 1_000);
+            osc.process_skip(&mut eng, 1_000);
         }
         InitState::PlayingMulti => {
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_T1, LOOP_LEN);
+            osc.process_skip(&mut eng, loop_len);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_CONT, 500);
+            osc.process_skip(&mut eng, 500);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_T2, 4_000);
+            osc.process_skip(&mut eng, 4_000);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_CONT, 500);
+            osc.process_skip(&mut eng, 500);
         }
         InitState::Stopped => {
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_T1, LOOP_LEN);
+            osc.process_skip(&mut eng, loop_len);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_CONT, 500);
+            osc.process_skip(&mut eng, 500);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_T2, 4_000);
+            osc.process_skip(&mut eng, 4_000);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_CONT, 500);
+            osc.process_skip(&mut eng, 500);
             send_act(&mut h, LooperAction::PlayStop);
-            process_silent(&mut eng, DRY_CONT, 500);
+            osc.process_skip(&mut eng, 500);
         }
         InitState::Muted => {
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_T1, LOOP_LEN);
+            osc.process_skip(&mut eng, loop_len);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_CONT, 500);
+            osc.process_skip(&mut eng, 500);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_T2, 4_000);
+            osc.process_skip(&mut eng, 4_000);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_CONT, 500);
+            osc.process_skip(&mut eng, 500);
             send_act(&mut h, LooperAction::Mute);
-            process_silent(&mut eng, DRY_CONT, 500);
+            osc.process_skip(&mut eng, 500);
         }
         InitState::UndoneTrack => {
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_T1, LOOP_LEN);
+            osc.process_skip(&mut eng, loop_len);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_CONT, 500);
+            osc.process_skip(&mut eng, 500);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_T2, 4_000);
+            osc.process_skip(&mut eng, 4_000);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_CONT, 500);
+            osc.process_skip(&mut eng, 500);
             send_act(&mut h, LooperAction::Undo);
-            process_silent(&mut eng, DRY_CONT, 500);
+            osc.process_skip(&mut eng, 500);
         }
         InitState::UndoneOverdub => {
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_T1, LOOP_LEN);
+            osc.process_skip(&mut eng, loop_len);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_CONT, 500);
+            osc.process_skip(&mut eng, 500);
             send_act(&mut h, LooperAction::Overdub);
-            process_silent(&mut eng, DRY_T2, 4_000);
+            osc.process_skip(&mut eng, 4_000);
             send_act(&mut h, LooperAction::Overdub);
-            process_silent(&mut eng, DRY_CONT, 500);
+            osc.process_skip(&mut eng, 500);
             send_act(&mut h, LooperAction::Undo);
-            process_silent(&mut eng, DRY_CONT, 500);
+            osc.process_skip(&mut eng, 500);
         }
         InitState::Merging => {
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_T1, LOOP_LEN);
+            osc.process_skip(&mut eng, loop_len);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_CONT, 500);
+            osc.process_skip(&mut eng, 500);
             send_act(&mut h, LooperAction::Overdub);
-            process_silent(&mut eng, DRY_T2, LOOP_LEN);
+            osc.process_skip(&mut eng, loop_len);
             send_act(&mut h, LooperAction::Overdub);
             // 次の録音開始で pending_merges を積み、同一ブロックで閉じて Playing + Merging を作る
             h.send(LooperCmd::Action(LooperAction::Rec));
             h.send(LooperCmd::Action(LooperAction::Rec));
-            process_silent(&mut eng, DRY_CONT, 256);
+            osc.process_skip(&mut eng, 256);
             assert!(!eng.pending_merges.is_empty(), "Merging 状態を作れなかった");
         }
         InitState::Fading => {
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_T1, LOOP_LEN);
+            osc.process_skip(&mut eng, loop_len);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_CONT, 500);
+            osc.process_skip(&mut eng, 500);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_T2, 4_000);
+            osc.process_skip(&mut eng, 4_000);
             send_act(&mut h, LooperAction::Rec);
-            process_silent(&mut eng, DRY_CONT, 500);
+            osc.process_skip(&mut eng, 500);
             send_act(&mut h, LooperAction::ClearTrack);
             // 1 サンプルだけ進めてフェード途中を作る
-            process_silent(&mut eng, DRY_CONT, 1);
+            osc.process_skip(&mut eng, 1);
             assert!(!eng.fading_frees.is_empty(), "Fading 状態を作れなかった");
         }
     }
     let mut tail = Vec::with_capacity(1);
-    process_const(&mut eng, DRY_CONT, 1, &mut tail);
-    (eng, h, tail[0])
+    osc.process_record(&mut eng, 1, &mut tail);
+    let view = capture_view(&eng, &mut h);
+    (eng, h, osc, tail[0], view)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -324,7 +344,12 @@ fn capture_view(eng: &LooperEngine, h: &mut LooperHandle) -> StateView {
     StateView {
         phase: snap.phase,
         loop_len: eng.loop_len,
-        play_pos: eng.play_pos,
+        // Empty（トラック 0 本）時の内部フェードアウト位置は外部へ公開されないため、公開位置を使う
+        play_pos: if snap.phase == LooperPhase::Empty {
+            0
+        } else {
+            eng.play_pos
+        },
         tracks: snap
             .tracks
             .iter()
@@ -396,12 +421,13 @@ fn check_invariants(eng: &LooperEngine, ctx: &str, record: &mut impl FnMut(&str,
 fn check_no_leak(
     eng: &mut LooperEngine,
     h: &mut LooperHandle,
+    osc: &mut SineGen,
     ctx: &str,
     record: &mut impl FnMut(&str, String),
 ) {
     let max_c = eng.cfg.max_chunks;
     send_act(h, LooperAction::ClearAll);
-    process_silent(eng, 0.0, AFTER_SAMPLES);
+    osc.process_skip(eng, EXTRA_AFTER);
     h.maintain();
     if eng.used_chunks != 0
         || !eng.order.is_empty()
@@ -434,96 +460,155 @@ fn max_step(samples: &[f64]) -> f64 {
         .fold(0.0f64, f64::max)
 }
 
-/// `Empty` 状態での `short=Overdub|TrackRec1|TrackRec2` + `follow=Overdub` や、
-/// `short=Rec` + `follow=Overdub`（`ReplaceShort` の Overdub 切替）の期待値。
-/// 短押しをそのまま維持して `elapsed` 後に `Overdub` 相当へ切り替えた結果と一致する。
-fn expected_retarget(state: InitState, short: Op, elapsed: usize) -> StateView {
-    let (mut eng, mut h, _) = setup_state(state);
-    send_act(&mut h, short.to_action().unwrap());
-    process_silent(&mut eng, DRY_CONT, elapsed);
-    // すでに録音中（RecFirst / RecTrack / Overdub）なら短押しで終わっている
-    if matches!(
-        state,
-        InitState::RecFirst | InitState::RecTrack | InitState::Overdub
-    ) {
-        send_act(&mut h, LooperAction::Overdub);
-    } else if !matches!(state, InitState::Empty) {
-        // 2 本目の録音中をそのままオーバーダブへ変換したのと同じ状態
-        if let ActiveRec::Track {
-            slot,
-            prev_selected_slot,
-            prev_selected_id,
-        } = eng.rec
-        {
-            eng.order.retain(|&s| s != slot);
-            eng.tracks[slot as usize].is_layer = true;
-            eng.tracks[slot as usize].id = 0;
-            eng.tracks[slot as usize].number = 0;
-            eng.selected_id = prev_selected_id;
-            eng.active_layer_gain = 1.0;
-            eng.rec = ActiveRec::Overdub {
-                target_slot: prev_selected_slot,
-                target_id: prev_selected_id,
-                layer_slot: slot,
+/// 実装の内部構造を写さず、外部仕様だけから Overdub 切替（`ReplaceShort`）の結果を組み立てる
+fn expected_retarget_spec(
+    state: InitState,
+    short: Op,
+    init: &StateView,
+    elapsed: usize,
+    after: usize,
+) -> StateView {
+    match state {
+        InitState::Empty => {
+            let num = match short {
+                Op::TrackRec2 => 2,
+                _ => 1,
             };
-            eng.dirty_events = true;
+            StateView {
+                phase: LooperPhase::RecFirst,
+                loop_len: 0,
+                play_pos: elapsed + after,
+                tracks: vec![(num, false, true, TrackState::Recording)],
+                can_undo: false,
+                can_redo: false,
+            }
+        }
+        InitState::RecFirst => {
+            let len = REC_FIRST_LEN + 1;
+            StateView {
+                phase: LooperPhase::Overdub,
+                loop_len: len,
+                play_pos: (elapsed + after) % len,
+                tracks: vec![(1, false, true, TrackState::Overdubbing)],
+                can_undo: false,
+                can_redo: false,
+            }
+        }
+        InitState::RecTrack => {
+            // 既に録音中（2 本目）なので 1 回目で終わり、経過後に選択中のトラックへ重ね録り
+            let len = init.loop_len;
+            let tracks = init
+                .tracks
+                .iter()
+                .map(|&(num, muted, selected, _)| {
+                    let st = if selected {
+                        TrackState::Overdubbing
+                    } else if muted {
+                        TrackState::Muted
+                    } else {
+                        TrackState::Playing
+                    };
+                    (num, muted, selected, st)
+                })
+                .collect();
+            StateView {
+                phase: LooperPhase::Overdub,
+                loop_len: len,
+                play_pos: (init.play_pos + elapsed + after) % len,
+                tracks,
+                can_undo: false,
+                can_redo: false,
+            }
+        }
+        _ => {
+            let len = init.loop_len;
+            let base_pos = if state == InitState::Stopped {
+                0
+            } else {
+                init.play_pos
+            };
+            let tracks = init
+                .tracks
+                .iter()
+                .map(|&(num, muted, selected, _)| {
+                    let st = if selected {
+                        TrackState::Overdubbing
+                    } else if muted {
+                        TrackState::Muted
+                    } else {
+                        TrackState::Playing
+                    };
+                    (num, muted, selected, st)
+                })
+                .collect();
+            StateView {
+                phase: LooperPhase::Overdub,
+                loop_len: len,
+                play_pos: (base_pos + elapsed + after) % len,
+                tracks,
+                can_undo: false,
+                can_redo: false,
+            }
         }
     }
-    process_silent(&mut eng, DRY_CONT, AFTER_SAMPLES);
-    capture_view(&eng, &mut h)
 }
 
-/// `RecFirst` 中に短押しで録音終了し、続く操作が録音終了系だった場合の期待値（1 回目の位置で確定）。
-fn expected_rec_first_keep_first_len(elapsed: usize, follow: Op) -> StateView {
-    let (mut eng, mut h, _) = setup_state(InitState::RecFirst);
+/// `RecFirst` 中に短押しで録音終了し、続く操作がルーパー操作だった場合の期待値（1 回目の位置で確定）。
+/// 続く操作が「録音」「番号 1 に録音」「ルーパーを抜ける」のときは二重に働かず再生のまま残る。
+fn expected_rec_first_keep_first_len(elapsed: usize, after: usize, follow: Op) -> StateView {
+    let (mut eng, mut h, mut osc, _, _) = setup_state(InitState::RecFirst, REC_FIRST_LEN);
     send_act(&mut h, LooperAction::Rec);
-    process_silent(&mut eng, DRY_CONT, elapsed);
-    if let Some(a) = follow.to_action() {
+    osc.process_skip(&mut eng, elapsed);
+    if !matches!(follow, Op::Rec | Op::TrackRec1 | Op::FinishRec)
+        && let Some(a) = follow.to_action()
+    {
         send_act(&mut h, a);
     }
-    process_silent(&mut eng, DRY_CONT, AFTER_SAMPLES);
+    osc.process_skip(&mut eng, after);
     capture_view(&eng, &mut h)
 }
 
-#[test]
-fn looper_exhaustive_state_short_follow_matrix() {
+fn run_matrix(
+    states: &[InitState],
+    timings: &[Timing],
+    loop_len: usize,
+    after_extra: usize,
+    label: &str,
+) {
+    let after = loop_len + after_extra;
     let mut by_kind: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut total_cases = 0usize;
     let mut record = |kind: &str, msg: String| {
         by_kind.entry(kind.to_string()).or_default().push(msg);
     };
 
-    for state in ALL_STATES {
-        for timing in ALL_TIMINGS {
+    for &state in states {
+        for &timing in timings {
             let elapsed = timing.elapsed();
 
-            // 基準（短押しをせず elapsed サンプル進めてから follow だけを実行）
             let baselines: Vec<StateView> = ALL_OPS
                 .iter()
                 .map(|&follow| {
-                    let (mut eng, mut h, _) = setup_state(state);
-                    process_silent(&mut eng, DRY_CONT, elapsed);
+                    let (mut eng, mut h, mut osc, _, _) = setup_state(state, loop_len);
+                    osc.process_skip(&mut eng, elapsed);
                     if let Some(a) = follow.to_action() {
                         send_act(&mut h, a);
                     }
-                    process_silent(&mut eng, DRY_CONT, AFTER_SAMPLES);
+                    osc.process_skip(&mut eng, after);
                     capture_view(&eng, &mut h)
                 })
                 .collect();
 
             for short in ALL_OPS {
-                // `FinishRec`（ルーパーを抜ける）は live.rs で Action(FinishRec) として送られ、
-                // 取り消し対象にならないため、この表では「取り消される短押し」から除外する。
-                if short == Op::FinishRec {
-                    continue;
-                }
                 for (fi, &follow) in ALL_OPS.iter().enumerate() {
-                    let ctx =
-                        format!("{state:?} / {timing:?} / short={short:?} / follow={follow:?}");
+                    let ctx = format!(
+                        "{label} / {state:?} / {timing:?} / short={short:?} / follow={follow:?}"
+                    );
                     total_cases += 1;
 
-                    let (mut eng, mut h, prev_sample) = setup_state(state);
-                    let mut out = Vec::with_capacity(1 + elapsed + AFTER_SAMPLES);
+                    let (mut eng, mut h, mut osc, prev_sample, init_view) =
+                        setup_state(state, loop_len);
+                    let mut out = Vec::with_capacity(1 + elapsed + after);
                     out.push(prev_sample);
 
                     if let Some(sa) = short.to_action() {
@@ -532,7 +617,7 @@ fn looper_exhaustive_state_short_follow_matrix() {
                             action: sa
                         }));
                     }
-                    process_const(&mut eng, DRY_CONT, elapsed, &mut out);
+                    osc.process_record(&mut eng, elapsed, &mut out);
 
                     if let Some(fa) = follow.to_action() {
                         if short != Op::None {
@@ -546,9 +631,9 @@ fn looper_exhaustive_state_short_follow_matrix() {
                     } else if short != Op::None {
                         assert!(h.send(LooperCmd::RevertShort { token: 1 }));
                     }
-                    process_const(&mut eng, DRY_CONT, AFTER_SAMPLES, &mut out);
+                    osc.process_record(&mut eng, after, &mut out);
 
-                    // 1. 段差検査
+                    // 1. 段差検査（1 周以上先まで通して位置跳び・継ぎ目雑音を検出する）
                     let step = max_step(&out);
                     if step >= STEP_LIMIT {
                         record("step", format!("{ctx}: step={step:.4}"));
@@ -561,18 +646,33 @@ fn looper_exhaustive_state_short_follow_matrix() {
                             || (state == InitState::Empty
                                 && matches!(short, Op::Overdub | Op::TrackRec1 | Op::TrackRec2)));
                     let expected = if is_retarget {
-                        // 短押しの録音開始を 2 回踏みの Overdub（空なら First 継続）へ継ぎ目なく付け替える仕様
-                        expected_retarget(state, short, elapsed)
+                        expected_retarget_spec(state, short, &init_view, elapsed, after)
                     } else if state == InitState::RecFirst
                         && short != Op::None
-                        && follow.is_non_rec_looper_op()
+                        && follow != Op::None
                         && !matches!(follow, Op::ClearTrack | Op::ClearAll)
                     {
-                        // 最初の録音を終える短押しの後に録音終了系操作が続いたら、
-                        // 1 回目に踏んだ位置（REC_FIRST_LEN + 1）で長さを確定する
-                        expected_rec_first_keep_first_len(elapsed, follow)
+                        expected_rec_first_keep_first_len(elapsed, after, follow)
                     } else {
-                        baselines[fi].clone()
+                        let mut exp = baselines[fi].clone();
+                        // 停止状態から短押しで再生を始めており、まだ停止フェード中で音が鳴っている間に
+                        // 再生・録音系の操作で置き換えた場合は、頭へ飛ばさず今の位置から滑らかに続ける
+                        let short_starts_play = matches!(
+                            short,
+                            Op::Rec | Op::Overdub | Op::TrackRec1 | Op::TrackRec2 | Op::PlayStop
+                        );
+                        let follow_resumes = matches!(
+                            follow,
+                            Op::Rec | Op::Overdub | Op::TrackRec1 | Op::TrackRec2 | Op::PlayStop
+                        );
+                        if state == InitState::Stopped
+                            && short_starts_play
+                            && follow_resumes
+                            && exp.loop_len > 0
+                        {
+                            exp.play_pos = (elapsed + after) % exp.loop_len;
+                        }
+                        exp
                     };
                     if got != expected {
                         record(
@@ -585,7 +685,7 @@ fn looper_exhaustive_state_short_follow_matrix() {
                     if matches!(
                         state,
                         InitState::RecFirst | InitState::RecTrack | InitState::Overdub
-                    ) && follow.finishes_recording()
+                    ) && follow.must_end_recording()
                         && matches!(
                             got.phase,
                             LooperPhase::RecFirst | LooperPhase::RecTrack | LooperPhase::Overdub
@@ -596,7 +696,7 @@ fn looper_exhaustive_state_short_follow_matrix() {
 
                     // 4. 不変条件と領域漏れ
                     check_invariants(&eng, &ctx, &mut record);
-                    check_no_leak(&mut eng, &mut h, &ctx, &mut record);
+                    check_no_leak(&mut eng, &mut h, &mut osc, &ctx, &mut record);
                 }
             }
         }
@@ -619,8 +719,11 @@ fn looper_exhaustive_state_short_follow_matrix() {
                 *groups.entry(key).or_default() += 1;
             }
             summary.push_str(&format!("\n[{kind}: {} 件]\n", items.len()));
-            for (g, cnt) in &groups {
+            for (g, cnt) in groups.iter().take(20) {
                 summary.push_str(&format!("  {g}: {cnt} 件\n"));
+            }
+            if groups.len() > 20 {
+                summary.push_str(&format!("  ... 他 {} グループ\n", groups.len() - 20));
             }
             summary.push_str("  -- サンプル --\n");
             for item in items.iter().take(4) {
@@ -629,6 +732,48 @@ fn looper_exhaustive_state_short_follow_matrix() {
                 summary.push('\n');
             }
         }
-        panic!("総当たりテスト失敗: {total_fail} 件 / {total_cases} ケース{summary}");
+        panic!("総当たりテスト失敗 ({label}): {total_fail} 件 / {total_cases} ケース{summary}");
     }
+}
+
+#[test]
+fn looper_exhaustive_state_short_follow_matrix() {
+    run_matrix(
+        &ALL_STATES,
+        &[Timing::MidFade, Timing::Double, Timing::Long],
+        48_000,
+        EXTRA_AFTER,
+        "loop=1.0s",
+    );
+}
+
+#[test]
+fn looper_short_loop_long_press_matrix() {
+    // 0.42 秒・0.50 秒の短いループでは長押し（0.50 秒）の隙間書き戻しが再生位置付近へ掛かる
+    run_matrix(
+        &[
+            InitState::RecTrack,
+            InitState::Overdub,
+            InitState::PlayingOne,
+            InitState::Stopped,
+            InitState::UndoneTrack,
+        ],
+        &[Timing::Long],
+        20_160,
+        EXTRA_AFTER,
+        "loop=0.42s",
+    );
+    run_matrix(
+        &[
+            InitState::RecTrack,
+            InitState::Overdub,
+            InitState::PlayingOne,
+            InitState::Stopped,
+            InitState::UndoneTrack,
+        ],
+        &[Timing::Long],
+        24_000,
+        EXTRA_AFTER,
+        "loop=0.50s",
+    );
 }

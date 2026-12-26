@@ -191,6 +191,11 @@ pub enum Undo {
     LooperShort {
         token: u64,
     },
+    /// 短押しの「ルーパーを抜ける」を取り消すためのモードと録音終了トークン
+    LooperExit {
+        prev_mode: bool,
+        token: Option<u64>,
+    },
     /// 変更前のチューナー開閉状態
     Tuner(bool),
 }
@@ -295,13 +300,14 @@ impl GraphStore {
                 if on && !g.patch().has_looper() {
                     bail!("このパッチにはルーパーがありません");
                 }
-                g.looper_mode = on;
                 if !on
                     && g.looper_connected
                     && let Some((_, handle)) = g.looper.as_mut()
+                    && !handle.send(LooperCmd::Action(LooperAction::FinishRec))
                 {
-                    let _ = handle.send(LooperCmd::Action(LooperAction::FinishRec));
+                    bail!("ルーパーの処理が混み合っているため操作を反映できません");
                 }
+                g.looper_mode = on;
                 return Ok(());
             }
             LiveOp::LooperAction { action } => {
@@ -728,30 +734,45 @@ impl GraphStore {
         at: Instant,
         is_short: bool,
     ) -> Result<Option<Undo>> {
-        // 短押しのルーパー操作を別のルーパー操作（2 回踏み・長押し）へ置き換えるときは
+        // 短押しのルーパー操作（ルーパーを抜けるを含む）を別のルーパー操作へ置き換えるときは
         // 1 つの命令として送り、最初の録音の確定位置や Overdub への継ぎ目なし切替を音声スレッドで扱う
-        if let Some(Undo::LooperShort { token }) = &undo {
+        let short_exit_mode = match &undo {
+            Some(Undo::LooperExit { prev_mode, .. }) => Some(*prev_mode),
+            _ => None,
+        };
+        let short_token = match &undo {
+            Some(Undo::LooperShort { token }) => Some(*token),
+            Some(Undo::LooperExit {
+                token: Some(token), ..
+            }) => Some(*token),
+            _ => None,
+        };
+        if let Some(token) = short_token {
             if let Some(la) = foot_to_looper_action(action) {
-                self.send_looper(LooperCmd::ReplaceShort {
-                    token: *token,
-                    action: la,
-                })?;
+                self.send_looper(LooperCmd::ReplaceShort { token, action: la })?;
+                if let Some(prev_mode) = short_exit_mode {
+                    self.inner().looper_mode = prev_mode;
+                }
                 self.mark_dirty();
                 return Ok(None);
             }
             if *action == FootAction::LooperExit {
                 let mut g = self.inner();
-                let prev = g.looper_mode;
-                g.looper_mode = false;
+                let prev = short_exit_mode.unwrap_or(g.looper_mode);
                 if g.looper_connected
                     && let Some((_, handle)) = g.looper.as_mut()
-                {
-                    let _ = handle.send(LooperCmd::ReplaceShort {
-                        token: *token,
+                    && !handle.send(LooperCmd::ReplaceShort {
+                        token,
                         action: LooperAction::FinishRec,
-                    });
+                    })
+                {
+                    bail!("ルーパーの処理が混み合っているため操作を反映できません");
                 }
-                return Ok(Some(Undo::LooperMode(prev)));
+                g.looper_mode = false;
+                return Ok(Some(Undo::LooperExit {
+                    prev_mode: prev,
+                    token: None,
+                }));
             }
         }
 
@@ -840,13 +861,33 @@ impl GraphStore {
             FootAction::LooperExit => {
                 let mut g = self.inner();
                 let prev = g.looper_mode;
+                let token = if g.looper_connected && g.looper.is_some() {
+                    if is_short {
+                        g.next_short_token += 1;
+                        let tok = g.next_short_token;
+                        let (_, handle) = g.looper.as_mut().expect("確認済み");
+                        if !handle.send(LooperCmd::BeginShort {
+                            token: tok,
+                            action: LooperAction::FinishRec,
+                        }) {
+                            bail!("ルーパーの処理が混み合っているため操作を反映できません");
+                        }
+                        Some(tok)
+                    } else {
+                        let (_, handle) = g.looper.as_mut().expect("確認済み");
+                        if !handle.send(LooperCmd::Action(LooperAction::FinishRec)) {
+                            bail!("ルーパーの処理が混み合っているため操作を反映できません");
+                        }
+                        None
+                    }
+                } else {
+                    None
+                };
                 g.looper_mode = false;
-                if g.looper_connected
-                    && let Some((_, handle)) = g.looper.as_mut()
-                {
-                    let _ = handle.send(LooperCmd::Action(LooperAction::FinishRec));
-                }
-                done = Some(Undo::LooperMode(prev));
+                done = Some(Undo::LooperExit {
+                    prev_mode: prev,
+                    token,
+                });
             }
             _ => {}
         }
@@ -916,6 +957,15 @@ impl GraphStore {
             Undo::LooperShort { token } => {
                 if let Some((_, handle)) = g.looper.as_mut() {
                     handle.send(LooperCmd::RevertShort { token });
+                }
+                false
+            }
+            Undo::LooperExit { prev_mode, token } => {
+                g.looper_mode = prev_mode;
+                if let Some(tok) = token
+                    && let Some((_, handle)) = g.looper.as_mut()
+                {
+                    handle.send(LooperCmd::RevertShort { token: tok });
                 }
                 false
             }
