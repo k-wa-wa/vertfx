@@ -196,25 +196,6 @@ impl FootAction {
             _ => return None,
         })
     }
-
-    /// ルーパー本体を必要とする操作か
-    pub fn needs_looper(&self) -> bool {
-        matches!(
-            self,
-            Self::Looper
-                | Self::LooperRec
-                | Self::LooperOverdub
-                | Self::LooperTrackRec { .. }
-                | Self::LooperPlayStop
-                | Self::LooperMute
-                | Self::LooperTrackMute { .. }
-                | Self::LooperNextTrack
-                | Self::LooperPrevTrack
-                | Self::LooperUndo
-                | Self::LooperClearTrack
-                | Self::LooperClearAll
-        )
-    }
 }
 
 impl From<Action> for FootAction {
@@ -413,7 +394,7 @@ pub struct Switch {
     /// 通常時の長押しに新しい操作を入れたときの欄（省略可。前の版は無視する）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub long_ext: Option<FootAction>,
-    /// ルーパー中の 3 つの踏み方（省略可。None のスロットは `default_looper_action` を使う）
+    /// ルーパー中の 3 つの踏み方（省略可。None のスロットは `default_looper_action_for_index` を使う）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub looper: Option<LooperAssign>,
 }

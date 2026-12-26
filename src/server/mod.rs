@@ -810,9 +810,16 @@ async fn status_loop(app: Arc<App>) {
             let _ = sh.graph.maintain_looper();
             continue;
         }
-        if sh.graph.maintain_looper() {
+        let (mem_full, max_len) = sh.graph.maintain_looper();
+        if mem_full {
             let _ = app.events_tx.send(
                 json!({"t": "error", "message": "ルーパーのメモリ枠を使い切りました。鳴っているループはそのまま再生されます"})
+                    .to_string(),
+            );
+        }
+        if max_len {
+            let _ = app.events_tx.send(
+                json!({"t": "error", "message": "ループの最長（5 分）に達したため録音を終えて再生へ移りました"})
                     .to_string(),
             );
         }

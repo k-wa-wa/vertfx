@@ -12,16 +12,18 @@ import {
   Undo2,
   VolumeX,
 } from "lucide-react";
-import type { LiveOp, LooperMeter, SwitchAction } from "./api";
-import { useT } from "./i18n/t";
+import type { LiveOp, LooperMeter, LooperTrack, SwitchAction } from "./api";
+import { useT, type NoArgMessageId } from "./i18n/t";
+import { formatSec } from "./live";
 import "./looper.css";
 
-function formatSec(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
-  const m = Math.floor(s / 60);
-  const rem = s % 60;
-  return `${m}:${String(rem).padStart(2, "0")}`;
-}
+const TRACK_STATE_LABEL_IDS = {
+  playing: "looper.node.playingText",
+  stopped: "looper.node.stoppedText",
+  muted: "looper.bar.mutedStateText",
+  recording: "looper.node.recordingText",
+  overdubbing: "looper.node.overdubbingText",
+} as const satisfies Record<LooperTrack["state"], NoArgMessageId>;
 
 /** ルーパーモード中に画面下のシーンバーを置き換える操作バー */
 export function LooperBar({
@@ -43,11 +45,18 @@ export function LooperBar({
   const pct = loopLen > 0 ? Math.min(100, (pos / loopLen) * 100) : 0;
   const fillCls = isRec ? "is-rec" : isOverdub ? "is-overdub" : isPlaying ? "is-play" : "";
   const tracks = meter?.tracks ?? [];
+  const hasUndoRedo = Boolean(meter?.can_undo || meter?.can_redo);
   const act = (action: SwitchAction) => onOp({ op: "looper_action", action });
 
   return (
     <div className={`looper-bar ${locked ? "is-locked" : ""}`} role="region" aria-label={t("looper.bar.ariaLabel")}>
-      {meter?.memory_full && <Alert tone="warn">{t("looper.bar.memoryFullNote")}</Alert>}
+      {/* 10Hz の計測値で要素を出し入れしないよう、常に置いたままクラスで切り替える */}
+      <div
+        className={`looper-bar-alert ${meter?.memory_full ? "is-visible" : ""}`}
+        aria-hidden={!meter?.memory_full}
+      >
+        <Alert tone="warn">{t("looper.bar.memoryFullNote")}</Alert>
+      </div>
 
       <div className="looper-bar-top">
         <div className="looper-bar-progress-wrap">
@@ -63,18 +72,32 @@ export function LooperBar({
           {tracks.length === 0 ? (
             <span className="looper-track-empty">{t("looper.bar.noTracksText")}</span>
           ) : (
-            tracks.map((tr) => (
-              <button
-                key={tr.id}
-                type="button"
-                disabled={locked}
-                className={`looper-track-chip nui-pressable is-${tr.state} ${tr.selected ? "is-selected" : ""} ${tr.muted ? "is-muted" : ""}`}
-                onClick={() => act({ do: "looper_track_mute", track: tr.number })}
-              >
-                <span className="looper-track-dot" aria-hidden="true" />
-                <span>{t("looper.bar.trackChipLabel", { number: String(tr.number) })}</span>
-              </button>
-            ))
+            tracks.map((tr) => {
+              const stateText = t(TRACK_STATE_LABEL_IDS[tr.state]);
+              const ariaLabel = tr.selected
+                ? t("looper.bar.trackChipSelectedAriaLabel", {
+                    number: String(tr.number),
+                    state: stateText,
+                  })
+                : t("looper.bar.trackChipAriaLabel", {
+                    number: String(tr.number),
+                    state: stateText,
+                  });
+              return (
+                <button
+                  key={tr.id}
+                  type="button"
+                  disabled={locked}
+                  aria-label={ariaLabel}
+                  aria-pressed={tr.muted}
+                  className={`looper-track-chip nui-pressable is-${tr.state} ${tr.selected ? "is-selected" : ""} ${tr.muted ? "is-muted" : ""}`}
+                  onClick={() => act({ do: "looper_track_mute", track: tr.number })}
+                >
+                  <span className="looper-track-dot" aria-hidden="true" />
+                  <span>{t("looper.bar.trackChipLabel", { number: String(tr.number) })}</span>
+                </button>
+              );
+            })
           )}
         </div>
 
@@ -141,7 +164,7 @@ export function LooperBar({
         />
         <Button
           size="sm"
-          disabled={locked}
+          disabled={locked || !hasUndoRedo}
           variant="secondary"
           icon={meter?.can_redo ? <Redo2 size={15} aria-hidden="true" /> : <Undo2 size={15} aria-hidden="true" />}
           onClick={() => act({ do: "looper_undo" })}

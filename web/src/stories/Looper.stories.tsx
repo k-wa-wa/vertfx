@@ -229,6 +229,28 @@ export const PanelNoExitWarning: Story = {
   },
 };
 
+export const PanelNoExitNonReleasing: Story = {
+  name: "面板（離さない機器の長押しにしか抜けるが無い）",
+  args: {
+    initialLive: {
+      ...MOCK_LIVE,
+      switches: MOCK_LIVE.switches.map((sw, i) => ({
+        ...sw,
+        releases: i === 0 ? false : sw.releases,
+        looper: {
+          short: { do: "looper_rec" },
+          double: { do: "none" },
+          long: i === 0 ? { do: "looper_exit" } : { do: "none" },
+        },
+      })),
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const panel = within(canvasElement);
+    await expect(panel.getByText(/ルーパーを抜ける.*割り当てられていません/)).toBeVisible();
+  },
+};
+
 export const ModeBarPlaying: Story = {
   name: "ルーパーモードのバー（再生中）",
   args: {
@@ -242,9 +264,9 @@ export const ModeBarPlaying: Story = {
   play: async ({ canvasElement, args }) => {
     const bar = within(canvasElement);
     await expect(bar.getByRole("button", { name: "抜ける" })).toBeVisible();
-    await expect(bar.getByRole("button", { name: "T1" })).toBeVisible();
-    await expect(bar.getByRole("button", { name: "T2" })).toBeVisible();
-    await expect(bar.getByRole("button", { name: "T3" })).toBeVisible();
+    await expect(bar.getByRole("button", { name: /トラック 1/ })).toBeVisible();
+    await expect(bar.getByRole("button", { name: /トラック 2.*選択中/ })).toBeVisible();
+    await expect(bar.getByRole("button", { name: /トラック 3.*ミュート中/ })).toBeVisible();
     await userEvent.click(bar.getByRole("button", { name: "録音" }));
     await expect(args.onOpSpy).toHaveBeenCalledWith({
       op: "looper_action",
@@ -252,6 +274,22 @@ export const ModeBarPlaying: Story = {
     });
     await userEvent.click(bar.getByRole("button", { name: "抜ける" }));
     await expect(args.onOpSpy).toHaveBeenCalledWith({ op: "looper_mode", on: false });
+  },
+};
+
+export const ModeBarEmptyUndoDisabled: Story = {
+  name: "ルーパーモードのバー（取り消し不可時は無効）",
+  render: () => (
+    <div style={{ width: "100%", maxWidth: 960 }}>
+      <LooperBar
+        meter={{ ...METER_PLAYING, can_undo: false, can_redo: false }}
+        onOp={fn()}
+      />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const bar = within(canvasElement);
+    await expect(bar.getByRole("button", { name: "取り消し" })).toBeDisabled();
   },
 };
 
@@ -277,4 +315,8 @@ export const ModeBarMemoryFull: Story = {
       <LooperBar meter={METER_MEMORY_FULL} onOp={fn()} />
     </div>
   ),
+  play: async ({ canvasElement }) => {
+    const bar = within(canvasElement);
+    await expect(bar.getByText(/メモリ枠を使い切りました/)).toBeVisible();
+  },
 };

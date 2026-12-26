@@ -261,6 +261,14 @@
   background: var(--bg);
 }
 
+.looper-bar-alert {
+  display: none;
+}
+
+.looper-bar-alert.is-visible {
+  display: block;
+}
+
 .looper-bar-top {
   display: flex;
   align-items: center;

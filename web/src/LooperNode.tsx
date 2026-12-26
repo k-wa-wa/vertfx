@@ -2,16 +2,10 @@ import { memo, useContext } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import type { GraphNode, LooperMeter, Product } from "./api";
 import { useT } from "./i18n/t";
+import { formatSec } from "./live";
 import { ConnectGuideContext, NodeLiveContext, type PedalFlowNode, type PedalNodeData } from "./PedalNode";
 import { useLongPress } from "./useLongPress";
 import "./looper.css";
-
-function formatSec(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
-  const m = Math.floor(s / 60);
-  const rem = s % 60;
-  return `${m}:${String(rem).padStart(2, "0")}`;
-}
 
 interface LooperBoxProps {
   node: GraphNode;

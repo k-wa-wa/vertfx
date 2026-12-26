@@ -1,5 +1,5 @@
 import { Alert, Button, Segmented, SelectField } from "@nuage/ui";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Catalog, Live, LiveOp, Press, SwitchAction } from "./api";
 import { useT, type NoArgMessageId } from "./i18n/t";
 import {
@@ -26,6 +26,59 @@ function ActionOptions({ actions }: { actions: { action: SwitchAction; label: st
       {label}
     </option>
   ));
+}
+
+/** 編集中にすぐ 1 へ戻さないよう、確定時（blur / Enter）だけ保存を送るトラック番号欄 */
+function TrackNumberInput({
+  value,
+  label,
+  ariaLabel,
+  onCommit,
+}: {
+  value: number;
+  label: string;
+  ariaLabel: string;
+  onCommit: (next: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+
+  const commit = () => {
+    const parsed = Number.parseInt(draft, 10);
+    if (!Number.isFinite(parsed) || parsed < 1) {
+      setDraft(String(value));
+      return;
+    }
+    setDraft(String(parsed));
+    if (parsed !== value) onCommit(parsed);
+  };
+
+  return (
+    <label className="looper-track-number-row">
+      <span>{label}</span>
+      <input
+        type="number"
+        min={1}
+        step={1}
+        className="looper-track-number-input"
+        aria-label={ariaLabel}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.currentTarget.blur();
+          } else if (e.key === "Escape") {
+            setDraft(String(value));
+            e.currentTarget.blur();
+          }
+        }}
+      />
+    </label>
+  );
 }
 
 /** ルーパー面板の「足元の操作」セクション。全ボタンの短押し・2 回踏み・長押しをその場で編集する */
@@ -200,28 +253,21 @@ export function LooperAssignSection({
                       )}
                     </SelectField>
                     {isTrackAction && (
-                      <label className="looper-track-number-row">
-                        <span>{t("looper.assign.trackNumberLabel")}</span>
-                        <input
-                          type="number"
-                          min={1}
-                          step={1}
-                          className="looper-track-number-input"
-                          aria-label={t("looper.assign.trackNumberAriaLabel")}
-                          value={value.track}
-                          onChange={(e) => {
-                            const n = Math.max(1, Math.floor(Number(e.target.value) || 1));
-                            onOp({
-                              op: "switch_assign",
-                              id: sw.id,
-                              press,
-                              patch: patch?.id,
-                              looper: true,
-                              action: { do: value.do, track: n },
-                            });
-                          }}
-                        />
-                      </label>
+                      <TrackNumberInput
+                        value={value.track}
+                        label={t("looper.assign.trackNumberLabel")}
+                        ariaLabel={t("looper.assign.trackNumberAriaLabel")}
+                        onCommit={(n) =>
+                          onOp({
+                            op: "switch_assign",
+                            id: sw.id,
+                            press,
+                            patch: patch?.id,
+                            looper: true,
+                            action: { do: value.do, track: n },
+                          })
+                        }
+                      />
                     )}
                   </div>
                 );

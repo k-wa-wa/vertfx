@@ -77,7 +77,12 @@ fn message(app: &App, board: &mut Switchboard<Pending>, source: u64, msg: Msg, a
                 let short = graph.resolve(&switch, Press::Short);
                 let double = graph.resolve(&switch, Press::Double);
                 let long = graph.resolve(&switch, Press::Long);
-                let undo = act_short(app, &short, at);
+                // 2 回踏みも長押しも未割り当てなら取り消し不要（全消去で領域を即解放できる）
+                let undo = if double == FootAction::None && long == FootAction::None {
+                    act(app, &short, None, at)
+                } else {
+                    act_short(app, &short, at)
+                };
                 board.set_undo(source, msg.trigger, Some(Pending { undo, double, long }));
             }
             Out::Double { undo, .. } => {
@@ -380,5 +385,22 @@ mod tests {
         });
         assert_eq!(app.shared.graph.live_view()["boost"], json!(false));
         assert_eq!(app.shared.graph.live_view()["looper_mode"], json!(false));
+    }
+
+    #[test]
+    fn relearning_after_deleting_switch_one_restores_record_defaults() {
+        let app = app();
+        op(&app, json!({"op": "switch_remove", "id": "w1"}));
+        op(&app, json!({"op": "learn", "on": true}));
+        let t0 = Instant::now().checked_sub(Duration::from_secs(5)).unwrap();
+        play(&app, |tx| {
+            tx.send(cc(40, 127, t0)).unwrap();
+            tx.send(cc(40, 0, t0 + Duration::from_millis(80))).unwrap();
+        });
+        let live = app.shared.graph.live_view();
+        let added = live["switches"].as_array().unwrap().last().unwrap();
+        assert_eq!(added["looper"]["short"], json!({"do": "looper_rec"}));
+        assert_eq!(added["looper"]["double"], json!({"do": "looper_overdub"}));
+        assert_eq!(added["looper"]["long"], json!({"do": "looper_undo"}));
     }
 }

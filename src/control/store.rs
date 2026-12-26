@@ -849,12 +849,12 @@ impl GraphStore {
         out
     }
 
-    /// ルーパーのチャンク補充・回収を進め、メモリ枠を使い切った瞬間の通知を 1 回だけ返す
-    pub fn maintain_looper(&self) -> bool {
+    /// ルーパーのチャンク補充・回収を進め、メモリ満杯・最長 5 分到達の通知を 1 回ずつ返す
+    pub fn maintain_looper(&self) -> (bool, bool) {
         let mut g = self.inner.lock().unwrap();
-        g.looper
-            .as_mut()
-            .is_some_and(|(_, h)| h.take_memory_full_alert())
+        g.looper.as_mut().map_or((false, false), |(_, h)| {
+            (h.take_memory_full_alert(), h.take_max_length_alert())
+        })
     }
 
     /// つまみの変更がたまっていればファイルに書く

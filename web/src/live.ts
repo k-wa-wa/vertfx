@@ -1,7 +1,6 @@
 import type {
   Catalog,
   FootSwitch,
-  Graph,
   Live,
   PatchInfo,
   Press,
@@ -40,8 +39,13 @@ export const setlistOf = (live: Live): Setlist | undefined =>
 export const currentScene = (live: Live): Scene | undefined =>
   patchOf(live)?.scenes.find((s) => s.id === live.position.scene);
 
-export const hasLooper = (graph: Graph): boolean =>
-  graph.nodes.some((n) => n.kind === "looper");
+/** 秒数を M:SS 形式に整形する */
+export function formatSec(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, "0")}`;
+}
 
 /** セットリストで次に弾くパッチ（開いていない・最後なら無し） */
 /** 長押しで次に進むパッチ。セットリストを開いていればその順、開いていなければパッチの一覧の順（サーバーの step_patch と同じ） */
@@ -180,10 +184,11 @@ export function resolveAction(
   return assign?.[press] ?? sw[press] ?? { do: "none" };
 }
 
-/** ルーパー中の割り当てに「抜ける」がどこか 1 つでもあるか */
+/** ルーパー中の割り当てに「抜ける」がどこか 1 つでもあるか（離さない機器の長押しは除く） */
 export function hasLooperExit(live: Live, patch?: PatchInfo): boolean {
   return live.switches.some((sw) =>
     PRESSES.some((press) => {
+      if (press === "long" && !sw.releases) return false;
       const action = patch
         ? (patch.assigns[sw.id]?.looper?.[press] ?? sw.looper?.[press])
         : sw.looper?.[press];

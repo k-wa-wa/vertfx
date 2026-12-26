@@ -186,6 +186,10 @@ export function FlowWorkspace({
   /** 全体が入るように合わせたパッチ */
   const fittedPatchRef = useRef<string | null>(null);
   const dragStartPosRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+  /** 直前の move_node の応答待ち（古い座標の通知でドラッグ後の箱が戻らないようにする） */
+  const pendingNodeMovesRef = useRef<Map<string, { x: number; y: number; until: number }>>(
+    new Map(),
+  );
   const lastServerGraphRef = useRef<Graph | null>(null);
   const reconnectingRef = useRef<{ edgeId: string; succeeded: boolean } | null>(null);
   const dragCableSamplesRef = useRef<CableSample[] | null>(null);
@@ -309,14 +313,31 @@ export function FlowWorkspace({
   useEffect(() => {
     const graphStructureOrServerChanged = lastServerGraphRef.current !== graph;
     lastServerGraphRef.current = graph;
+    if (fittedPatchRef.current !== patchId) {
+      pendingNodeMovesRef.current.clear();
+    }
+    const now = performance.now();
 
     setRfNodes((prev) => {
       const prevMap = new Map(prev.map((n) => [n.id, n]));
       return graph.nodes.map((gNode) => {
         const existing = prevMap.get(gNode.id);
+        const pending = pendingNodeMovesRef.current.get(gNode.id);
+        let waitForMoveEcho = false;
+        if (pending) {
+          if (Math.round(gNode.x) === pending.x && Math.round(gNode.y) === pending.y) {
+            pendingNodeMovesRef.current.delete(gNode.id);
+          } else if (now < pending.until) {
+            waitForMoveEcho = true;
+          } else {
+            pendingNodeMovesRef.current.delete(gNode.id);
+          }
+        }
         const keepHandPos =
           existing &&
-          (draggingNodeIdsRef.current.has(gNode.id) || !graphStructureOrServerChanged);
+          (draggingNodeIdsRef.current.has(gNode.id) ||
+            waitForMoveEcho ||
+            !graphStructureOrServerChanged);
         return {
           id: gNode.id,
           type: "pedal",
@@ -601,17 +622,22 @@ export function FlowWorkspace({
       setInsertState(null);
 
       if (isInTrash(e)) {
+        pendingNodeMovesRef.current.delete(node.id);
         onSend({ t: "remove_node", id: node.id });
         return;
       }
 
+      const mx = Math.round(node.position.x);
+      const my = Math.round(node.position.y);
+
       if (insertEdgeId) {
         const targetCable = graph.cables.find((c) => c.id === insertEdgeId);
+        pendingNodeMovesRef.current.set(node.id, { x: mx, y: my, until: performance.now() + 2000 });
         onSend({
           t: "move_node",
           id: node.id,
-          x: Math.round(node.position.x),
-          y: Math.round(node.position.y),
+          x: mx,
+          y: my,
         });
         if (targetCable) {
           onSend({
@@ -643,11 +669,12 @@ export function FlowWorkspace({
       ) {
         return;
       }
+      pendingNodeMovesRef.current.set(node.id, { x: mx, y: my, until: performance.now() + 2000 });
       onSend({
         t: "move_node",
         id: node.id,
-        x: Math.round(node.position.x),
-        y: Math.round(node.position.y),
+        x: mx,
+        y: my,
       });
     },
     [draggingNodeIdsRef, graph.cables, isInTrash, onSend],

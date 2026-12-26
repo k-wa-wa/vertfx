@@ -138,6 +138,7 @@ export type MessageArgs = {
 	'looper.bar.exitLabel': {}
 	'looper.bar.memoryFullNote': {}
 	'looper.bar.muteLabel': {}
+	'looper.bar.mutedStateText': {}
 	'looper.bar.nextTrackAriaLabel': {}
 	'looper.bar.noTracksText': {}
 	'looper.bar.overdubLabel': {}
@@ -146,7 +147,9 @@ export type MessageArgs = {
 	'looper.bar.recLabel': {}
 	'looper.bar.redoLabel': {}
 	'looper.bar.stopLabel': {}
+	'looper.bar.trackChipAriaLabel': { number: string; state: string }
 	'looper.bar.trackChipLabel': { number: string }
+	'looper.bar.trackChipSelectedAriaLabel': { number: string; state: string }
 	'looper.bar.undoLabel': {}
 	'looper.group.clearLabel': {}
 	'looper.group.modeLabel': {}

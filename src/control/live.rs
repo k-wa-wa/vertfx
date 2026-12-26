@@ -17,7 +17,7 @@ use super::demo;
 use super::foot::Registered;
 use super::library::{
     Action, COLORS, FootAction, Nav, Patch, Position, Press, Scene, Setlist, Switch, Trigger,
-    default_looper_assign, has_scene_power,
+    default_looper_action_for_index, default_looper_assign, has_scene_power,
 };
 use super::model::{BROWSER, INPUT, LOOPER, NodeDesc, OUTPUT, SWITCHER, WAV};
 use super::store::{GraphStore, Inner, Live, make_shared, send};
@@ -974,16 +974,10 @@ impl GraphStore {
 
     pub fn registered(&self, trigger: Trigger) -> Option<Registered> {
         let g = self.inner();
-        let (index, w) = g
-            .lib
-            .switches
-            .iter()
-            .enumerate()
-            .find(|(_, w)| w.trigger == trigger)?;
+        let w = g.lib.switches.iter().find(|w| w.trigger == trigger)?;
         let double = g
             .lib
             .resolve(&g.nav.pos.patch, &w.id, Press::Double, g.looper_mode);
-        let _ = index;
         Some(Registered {
             id: w.id.clone(),
             releases: w.releases,
@@ -1010,7 +1004,17 @@ impl GraphStore {
                 return Learned::Known(format!("{trigger} はスイッチ {} に登録済みです", i + 1));
             }
             let id = g.lib.new_id("w");
-            let idx = g.lib.switches.len();
+            // 既存のスイッチがまだ持っていない初期値スロット（0..4）を優先して埋める
+            let idx = (0..4)
+                .find(|&slot| {
+                    let want_short = default_looper_action_for_index(slot, Press::Short);
+                    !g.lib
+                        .switches
+                        .iter()
+                        .enumerate()
+                        .any(|(j, s)| s.get_looper(j, Press::Short) == want_short)
+                })
+                .unwrap_or(g.lib.switches.len());
             g.lib.switches.push(Switch {
                 id,
                 trigger,
@@ -1021,7 +1025,7 @@ impl GraphStore {
                 double: None,
                 short_ext: None,
                 long_ext: None,
-                // 登録し直したスイッチにも並び順の初期値を入れる
+                // 登録し直したスイッチにも空いている番号の初期値を入れる
                 looper: Some(default_looper_assign(idx)),
             });
         }
