@@ -576,9 +576,10 @@ button.scene-tile.is-current:focus-visible {
   border-top: 0;
 }
 
-.scene-list-row > .nui-icon-button {
+.scene-list-row > .nui-icon-button,
+.scene-list .nui-sort-handle {
   width: 44px;
-  height: 44px;
+  min-height: 44px;
   flex-shrink: 0;
 }
 
@@ -749,11 +750,7 @@ button.scene-tile.is-current:focus-visible {
   flex-shrink: 0;
 }
 
-.library-scroll .nui-list-item-actions {
-  gap: 0;
-}
-
-.library-scroll .nui-list-item-actions .nui-icon-button {
+.library-patches .nui-list-item-actions .nui-icon-button {
   width: 44px;
   height: 44px;
 }
@@ -788,7 +785,7 @@ button.scene-tile.is-current:focus-visible {
 }
 
 @media (max-width: 480px) {
-  .library-scroll .nui-list-item {
+  .library-patches .nui-list-item {
     padding-right: var(--space-1);
   }
 }
@@ -908,7 +905,8 @@ button.scene-tile.is-current:focus-visible {
   width: 100%;
 }
 
-.library-actions .nui-icon-button {
+.library-actions .nui-icon-button,
+.library-heading .nui-icon-button {
   width: 44px;
   height: 44px;
 }

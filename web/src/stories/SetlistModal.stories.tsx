@@ -170,6 +170,58 @@ export const RenameOtherPatch: Story = {
   },
 };
 
+/** 空欄では変更できず、Enter で確定する（前後の空白は除く） */
+export const RenamePatchEnterAndTrim: Story = {
+  name: "パッチ / 空欄では変更できず、Enter と前後空白除去で確定する",
+  play: async ({ args }) => {
+    const body = within(document.body);
+    await userEvent.click(await body.findByRole("button", { name: "歪み（直列） の名前を変更" }));
+    const dialog = await body.findByRole("dialog", { name: "パッチ名を変更" });
+    const input = within(dialog).getByRole("textbox", { name: "パッチ名" });
+    await waitFor(() => expect(input).toBeVisible());
+    await userEvent.clear(input);
+    const submit = within(dialog).getByRole("button", { name: "変更" });
+    await expect(submit).toBeDisabled();
+    await userEvent.type(input, "   ");
+    await expect(submit).toBeDisabled();
+    await userEvent.clear(input);
+    await userEvent.type(input, "  ソロ用  {Enter}");
+    await expect(args.onOp).toHaveBeenCalledWith({ op: "patch_rename", id: "p1", name: "ソロ用" });
+    await expect(args.onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(body.getByText("ソロ用")).toBeVisible());
+  },
+};
+
+/** キャンセル・Esc では名前を変えず、一覧は開いたままにする */
+export const RenamePatchCancel: Story = {
+  name: "パッチ / キャンセルと Esc で名前変更を取り消す",
+  play: async ({ args }) => {
+    const body = within(document.body);
+    await userEvent.click(await body.findByRole("button", { name: "歪み（直列） の名前を変更" }));
+    let dialog = await body.findByRole("dialog", { name: "パッチ名を変更" });
+    let input = within(dialog).getByRole("textbox", { name: "パッチ名" });
+    await waitFor(() => expect(input).toBeVisible());
+    await userEvent.clear(input);
+    await userEvent.type(input, "取り消す名前");
+    await userEvent.click(within(dialog).getByRole("button", { name: "キャンセル" }));
+    await waitFor(() => expect(body.queryByRole("dialog", { name: "パッチ名を変更" })).toBeNull());
+    await expect(args.onOp).not.toHaveBeenCalled();
+    await expect(args.onClose).not.toHaveBeenCalled();
+
+    await userEvent.click(await body.findByRole("button", { name: "歪み（直列） の名前を変更" }));
+    dialog = await body.findByRole("dialog", { name: "パッチ名を変更" });
+    input = within(dialog).getByRole("textbox", { name: "パッチ名" });
+    await waitFor(() => expect(input).toBeVisible());
+    await userEvent.clear(input);
+    await userEvent.type(input, "Esc で閉じる");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(body.queryByRole("dialog", { name: "パッチ名を変更" })).toBeNull());
+    await expect(args.onOp).not.toHaveBeenCalled();
+    await expect(args.onClose).not.toHaveBeenCalled();
+    await expect(body.getByText("歪み（直列）")).toBeVisible();
+  },
+};
+
 export const ReorderByKeyboard: Story = {
   name: "曲順 / ≡ で並べ替える（キーボードでは上下の矢印）",
   args: {

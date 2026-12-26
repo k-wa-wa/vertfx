@@ -324,68 +324,70 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
 
   // 名前変更・複製・削除は行の右に並べ、鳴っていないパッチにも音を変えずに効く
   const patches = (
-    <ListSection>
-      {live.patches.map((p) => {
-        const used = usedIn(live, p.id);
-        return (
-          <ListActionItem
-            key={p.id}
-            selected={p.id === live.position.patch}
-            title={p.name}
-            subtitle={
-              <span className="library-patch-sub">
-                <PatchGear patch={p} catalog={catalog} />
-                {used.length > 0 && <span className="library-used">{used.join(" · ")}</span>}
-              </span>
-            }
-            onClick={() => openPatch(p.id)}
-            actions={
-              <>
-                <IconButton
-                  label={t("setlist.patch.renameAriaLabel", { name: p.name })}
-                  icon={<Pencil size={18} aria-hidden="true" />}
-                  onClick={() => setRenamingPatch(p)}
-                />
-                <IconButton
-                  label={t("setlist.patch.copyAriaLabel", { name: p.name })}
-                  icon={<Copy size={18} aria-hidden="true" />}
-                  onClick={() =>
-                    onOp({
-                      op: "patch_add",
-                      name: t("setlist.patch.copyNameText", { name: p.name }),
-                      from: p.id,
-                    })
-                  }
-                />
-                <IconButton
-                  label={t("setlist.patch.removeAriaLabel", { name: p.name })}
-                  icon={<Trash2 size={18} aria-hidden="true" />}
-                  variant="danger"
-                  disabled={live.patches.length === 1}
-                  onClick={() =>
-                    setConfirm({
-                      title: t("setlist.patch.remove.title"),
-                      text: t("setlist.remove.nameText", { name: p.name }),
-                      note:
-                        used.length > 0
-                          ? t("setlist.patch.remove.usedText", { setlists: used.join("、") })
-                          : undefined,
-                      action: t("setlist.patch.remove.submitLabel"),
-                      op: { op: "patch_remove", id: p.id, with_setlists: used.length > 0 },
-                    })
-                  }
-                />
-              </>
-            }
-          />
-        );
-      })}
-      <ListItem
-        start={<FilePlus size={18} aria-hidden="true" />}
-        title={t("setlist.addPatchLabel")}
-        onClick={() => onOp({ op: "patch_add", name: newPatchName() })}
-      />
-    </ListSection>
+    <div className="library-patches">
+      <ListSection>
+        {live.patches.map((p) => {
+          const used = usedIn(live, p.id);
+          return (
+            <ListActionItem
+              key={p.id}
+              selected={p.id === live.position.patch}
+              title={p.name}
+              subtitle={
+                <span className="library-patch-sub">
+                  <PatchGear patch={p} catalog={catalog} />
+                  {used.length > 0 && <span className="library-used">{used.join(" · ")}</span>}
+                </span>
+              }
+              onClick={() => openPatch(p.id)}
+              actions={
+                <>
+                  <IconButton
+                    label={t("setlist.patch.renameAriaLabel", { name: p.name })}
+                    icon={<Pencil size={18} aria-hidden="true" />}
+                    onClick={() => setRenamingPatch(p)}
+                  />
+                  <IconButton
+                    label={t("setlist.patch.copyAriaLabel", { name: p.name })}
+                    icon={<Copy size={18} aria-hidden="true" />}
+                    onClick={() =>
+                      onOp({
+                        op: "patch_add",
+                        name: t("setlist.patch.copyNameText", { name: p.name }),
+                        from: p.id,
+                      })
+                    }
+                  />
+                  <IconButton
+                    label={t("setlist.patch.removeAriaLabel", { name: p.name })}
+                    icon={<Trash2 size={18} aria-hidden="true" />}
+                    variant="danger"
+                    disabled={live.patches.length === 1}
+                    onClick={() =>
+                      setConfirm({
+                        title: t("setlist.patch.remove.title"),
+                        text: t("setlist.remove.nameText", { name: p.name }),
+                        note:
+                          used.length > 0
+                            ? t("setlist.patch.remove.usedText", { setlists: used.join("、") })
+                            : undefined,
+                        action: t("setlist.patch.remove.submitLabel"),
+                        op: { op: "patch_remove", id: p.id, with_setlists: used.length > 0 },
+                      })
+                    }
+                  />
+                </>
+              }
+            />
+          );
+        })}
+        <ListItem
+          start={<FilePlus size={18} aria-hidden="true" />}
+          title={t("setlist.addPatchLabel")}
+          onClick={() => onOp({ op: "patch_add", name: newPatchName() })}
+        />
+      </ListSection>
+    </div>
   );
 
   return (

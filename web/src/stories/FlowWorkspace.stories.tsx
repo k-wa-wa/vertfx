@@ -1221,6 +1221,30 @@ export const LockedManyScenes: Story = {
   },
 };
 
+/** 演奏画面のタイル内の文字が縦に途切れていないことを確かめる */
+function expectStageTilesNotClipped(canvasElement: HTMLElement) {
+  const tiles = [...canvasElement.querySelectorAll(".stage-tile")] as HTMLElement[];
+  expect(tiles.length).toBeGreaterThan(0);
+  for (const tile of tiles) {
+    const label = tile.querySelector(".scene-tile-name") as HTMLElement;
+    const style = getComputedStyle(label);
+    const lineHeight = parseFloat(style.lineHeight);
+    const fontSize = parseFloat(style.fontSize);
+    const padBottom = parseFloat(style.paddingBottom) || 0;
+    const clamp = Number.parseInt(style.webkitLineClamp || "0", 10);
+    const tileRect = tile.getBoundingClientRect();
+    const labelRect = label.getBoundingClientRect();
+    expect(labelRect.top).toBeGreaterThanOrEqual(tileRect.top - 1);
+    expect(labelRect.bottom).toBeLessThanOrEqual(tileRect.bottom + 1);
+    // 大きな文字のディセンダー等のわずかな overflow（数 px）は許し、1 行分のはみ出しは落とす
+    const slack = Math.max(4, Math.ceil(fontSize * 0.1));
+    expect(label.scrollHeight).toBeLessThanOrEqual(label.clientHeight + slack);
+    if (Number.isFinite(lineHeight) && clamp > 0) {
+      expect(label.clientHeight).toBeLessThanOrEqual(lineHeight * clamp + padBottom + 2);
+    }
+  }
+}
+
 export const LockedLongNames: Story = {
   name: "演奏中 / 4 個で長い日本語・英字の名前でも切れない",
   args: {
@@ -1248,6 +1272,7 @@ export const LockedLongNames: Story = {
     await expect(canvasElement.querySelector(".stage-grid")).toHaveAttribute("data-layout", "4");
     await expect(canvas.getByText("Verse Clean Arpeggio")).toBeVisible();
     await expect(canvas.getByText("間奏（ファズ＆ディレイ）")).toBeVisible();
+    expectStageTilesNotClipped(canvasElement);
   },
 };
 
@@ -1276,6 +1301,7 @@ export const LockedEightScenes: Story = {
     await userEvent.click(await canvas.findByRole("button", { name: "画面を固定" }));
     await expect(canvasElement.querySelector(".stage-grid")).toHaveAttribute("data-layout", "many");
     await expect(canvas.getByText("Verse Clean Arpeggio")).toBeVisible();
+    expectStageTilesNotClipped(canvasElement);
   },
 };
 
