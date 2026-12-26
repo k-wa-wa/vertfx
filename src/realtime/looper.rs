@@ -622,6 +622,8 @@ pub struct LooperEngine {
     layer_gain: f64,
     /// 録音中の重ね録り層の再生倍率（Undo 取り消しからの再開時に 0 からフェードインする）
     active_layer_gain: f64,
+    /// ミュート中のトラックへ `short=Rec → Overdub` 切替した際、既に鳴っていた録音を 5ms で絞る倍率
+    active_layer_fade_out: f64,
 
     /// 分割マージ待ちのオーバーダブレイヤー（事前確保）
     pending_merges: Vec<MergeJob>,
@@ -629,6 +631,8 @@ pub struct LooperEngine {
     fading_frees: Vec<FadingFree>,
     /// 最初の録音の終了を取り消した際に、鳴っていた再生音をフェードアウトする（slot, pos, len, gain）
     first_fade_out: Option<(u16, usize, usize, f64)>,
+    /// `first_fade_out` 完了後に継ぎ目を加工前へ戻す予約（フェード中の波形飛び防止）
+    pending_first_seam_restore: Option<(u16, u64, usize)>,
     /// 最初の録音直後のポストロール捕捉
     first_tail_capture: Option<FirstTailCapture>,
     /// 常に直近 `fade_len` サンプルの入力を覚えておくリングバッファ（プリロール用）
@@ -726,9 +730,11 @@ pub fn new_looper(cfg: LooperConfig) -> (LooperEngine, LooperHandle) {
         undo: UndoSlot::None,
         layer_gain: 1.0,
         active_layer_gain: 1.0,
+        active_layer_fade_out: 0.0,
         pending_merges: Vec::with_capacity(max_chunks),
         fading_frees: Vec::with_capacity(max_chunks),
         first_fade_out: None,
+        pending_first_seam_restore: None,
         first_tail_capture: None,
         pre_roll: vec![0.0f32; fade_len].into_boxed_slice(),
         pre_roll_head: 0,
@@ -1161,6 +1167,11 @@ impl LooperEngine {
             && fs == slot
         {
             self.first_fade_out = None;
+        }
+        if let Some((rs, _, _)) = self.pending_first_seam_restore
+            && rs == slot
+        {
+            self.pending_first_seam_restore = None;
         }
         if let Some(cap) = self.first_tail_capture.as_ref()
             && cap.slot == slot
@@ -1795,6 +1806,12 @@ impl LooperEngine {
             let next_gain = step_toward(gain, 0.0, fade_step);
             if next_gain <= 0.0 || len == 0 || !self.tracks[slot as usize].in_use {
                 self.first_fade_out = None;
+                if let Some((rs, rid, rlen)) = self.pending_first_seam_restore
+                    && rs == slot
+                {
+                    self.pending_first_seam_restore = None;
+                    self.restore_first_seam(rs, rid, rlen);
+                }
             } else {
                 fading_sum += self.read_sample(slot, pos) as f64 * next_gain;
                 let next_pos = if pos + 1 >= len { 0 } else { pos + 1 };
@@ -1844,12 +1861,14 @@ impl LooperEngine {
                 t.last_written = self.play_pos + 1;
                 self.play_pos += 1;
                 if self.play_pos >= self.cfg.max_loop_samples {
+                    self.commit_pending_short();
                     let _ = self.event_tx.push(LooperEvent::MaxLengthReached);
                     self.finish_recording_now();
                 }
             } else {
                 self.notify_memory_full();
                 if self.play_pos > 0 {
+                    self.commit_pending_short();
                     self.finish_recording_now();
                 } else {
                     self.abort_empty_first_rec(slot);
@@ -1950,6 +1969,20 @@ impl LooperEngine {
                 t.vis_gain = step_toward(t.vis_gain, 1.0, fade_step);
                 let g = t.mute_gain * t.vis_gain;
                 let tid = t.id;
+                if tid == active_layer_target
+                    && active_layer_slot != NONE
+                    && self.active_layer_gain > 0.0
+                    && self.active_layer_fade_out > 0.0
+                {
+                    let g_bypass = (1.0 - g).max(0.0) * self.active_layer_fade_out;
+                    if g_bypass > 0.0 {
+                        sum += self.read_sample_at(active_layer_slot, cno, off) as f64
+                            * self.active_layer_gain
+                            * g_bypass;
+                    }
+                    self.active_layer_fade_out =
+                        step_toward(self.active_layer_fade_out, 0.0, fade_step);
+                }
                 if g <= 0.0 {
                     continue;
                 }
@@ -2007,6 +2040,7 @@ impl LooperEngine {
                     t.rec_written += 1;
                     t.last_written = pos + 1;
                 } else {
+                    self.commit_pending_short();
                     self.notify_memory_full();
                     self.finish_recording_now();
                 }
@@ -2021,6 +2055,7 @@ impl LooperEngine {
                     t.rec_written += 1;
                     t.last_written = pos + 1;
                 } else {
+                    self.commit_pending_short();
                     self.notify_memory_full();
                     self.finish_recording_now();
                 }
@@ -2083,6 +2118,9 @@ impl LooperEngine {
                 }
                 let f = self.fade_len.min(len / 4);
                 let id = self.tracks[slot as usize].id;
+                if let Some((rs, rid, rlen)) = self.pending_first_seam_restore.take() {
+                    self.restore_first_seam(rs, rid, rlen);
+                }
                 self.saved_first_head_len = 0;
                 self.saved_first_tail_len = 0;
                 self.saved_first_slot = NONE;
@@ -2150,6 +2188,7 @@ impl LooperEngine {
                 res.2 = f;
                 // Undo 取り消し直後の active_layer_gain（0.0 やフェードイン途中）を引き継ぎ、急に 1.0 で鳴らさない
                 self.layer_gain = self.active_layer_gain.clamp(0.0, 1.0);
+                self.active_layer_fade_out = 0.0;
                 self.undo = UndoSlot::Overdub {
                     target_slot,
                     target_id,
@@ -2448,13 +2487,19 @@ impl LooperEngine {
                 self.first_tail_capture = None;
                 let t = &self.tracks[slot as usize];
                 let eff_gain = self.play_gain * t.mute_gain * t.vis_gain;
-                if eff_gain > 0.0 && self.loop_len > 0 && t.in_use {
+                let fading = eff_gain > 0.0 && self.loop_len > 0 && t.in_use;
+                if fading {
                     // すでに再生が始まっていれば、その音を 5ms で絞って消す
                     self.first_fade_out = Some((slot, self.play_pos, self.loop_len, eff_gain));
                 }
                 if has_first_seam_capture {
                     let id = self.tracks[slot as usize].id;
-                    self.restore_first_seam(slot, id, self.loop_len);
+                    if fading {
+                        // フェード中に継ぎ目を加工前へ戻すと段差が出るため、絞り切ってから戻す
+                        self.pending_first_seam_restore = Some((slot, id, self.loop_len));
+                    } else {
+                        self.restore_first_seam(slot, id, self.loop_len);
+                    }
                 }
                 self.loop_len = prev_loop_len;
                 self.play_pos = prev_play_pos;
@@ -2732,6 +2777,7 @@ impl LooperEngine {
             self.layer_gain = 1.0;
         }
         self.active_layer_gain = 1.0;
+        self.active_layer_fade_out = 0.0;
         self.rec = ActiveRec::Overdub {
             target_slot,
             target_id,
@@ -2850,6 +2896,7 @@ impl LooperEngine {
                 let wraps = self.loop_len > 0
                     && self.tracks[layer_slot as usize].rec_written + self.fade_len > self.loop_len;
                 self.rec = ActiveRec::None;
+                self.active_layer_fade_out = 0.0;
                 if wraps && t_gain > 0.0 && self.playing && self.play_gain > 0.0 {
                     self.schedule_fade_free_at(
                         layer_slot,
@@ -3035,6 +3082,17 @@ impl LooperEngine {
                     self.tracks[slot as usize].number = 0;
                     self.selected_id = prev_selected_id;
                     self.active_layer_gain = 1.0;
+                    let prev_t = &self.tracks[prev_selected_slot as usize];
+                    let target_gain = prev_t.mute_gain.min(1.0) * prev_t.vis_gain.min(1.0);
+                    let src_t = &self.tracks[slot as usize];
+                    let wraps =
+                        self.loop_len > 0 && src_t.rec_written + self.fade_len > self.loop_len;
+                    self.active_layer_fade_out =
+                        if wraps && self.playing && self.play_gain > 0.0 && target_gain < 1.0 {
+                            src_t.vis_gain.min(1.0) * src_t.mute_gain.min(1.0)
+                        } else {
+                            0.0
+                        };
                     self.rec = ActiveRec::Overdub {
                         target_slot: prev_selected_slot,
                         target_id: prev_selected_id,
@@ -5210,6 +5268,76 @@ mod tests {
             step < 0.02,
             "自動終了後の次の操作で古いトラックが鳴った step={step}"
         );
+    }
+
+    #[test]
+    fn short_overdub_twice_memory_full_keeps_first_layer_without_step() {
+        for undo_first in [false, true] {
+            let len = 70_000;
+            let cfg = LooperConfig {
+                sample_rate: 48_000,
+                max_chunks: 5,
+                reserve_chunks: 3,
+                max_loop_samples: 48_000 * 300,
+            };
+            let (mut eng, mut h) = new_looper(cfg);
+            // 1 本目（無音 2 チャンク）
+            send_act(&mut h, LooperAction::Rec);
+            run(&mut eng, &vec![0.0; len]);
+            send_act(&mut h, LooperAction::Rec);
+            run(&mut eng, &vec![0.0; 500]);
+            // 1 回目の重ね録り（97.3Hz 正弦波 2 チャンク）
+            send_act(&mut h, LooperAction::Overdub);
+            run(&mut eng, &test_sine_wave(97.3, 0, len + 1_000));
+            send_act(&mut h, LooperAction::Overdub);
+            run(&mut eng, &vec![0.0; 500]);
+            if undo_first {
+                send_act(&mut h, LooperAction::Undo);
+                run(&mut eng, &vec![0.0; 500]);
+            }
+            // 2 回目の短押し重ね録りを開始し、2 チャンク目要求でメモリ満杯自動終了を起こす
+            h.send(LooperCmd::BeginShort {
+                token: 1,
+                action: LooperAction::Overdub,
+            });
+            let mut out = run(&mut eng, &vec![0.0; len + 500]);
+            assert!(
+                eng.memory_full,
+                "undo_first={undo_first}: メモリ満杯になっていない"
+            );
+            assert!(matches!(eng.rec, ActiveRec::None));
+            // 続く操作でも取り消し済み層が一瞬鳴ったり、鳴っていた層が消えたりしない
+            send_act(&mut h, LooperAction::PlayStop);
+            out.extend(run(&mut eng, &vec![0.0; 2_000]));
+            let step = max_step(&out);
+            assert!(
+                step < 0.02,
+                "undo_first={undo_first}: 2 回目の短押し重ね録り満杯で段差 step={step}"
+            );
+        }
+    }
+
+    #[test]
+    fn first_rec_finish_reverted_near_seam_does_not_step() {
+        for elapsed in [10, 100, 200, 12_000, 24_000] {
+            let len = 20_160;
+            let (mut eng, mut h) = new_looper(test_cfg(16));
+            send_act(&mut h, LooperAction::Rec);
+            run(&mut eng, &test_sine_wave(97.3, 0, len));
+            // 短押しで最初の録音を終え、継ぎ目加工の途中または前後 5ms で取り消す
+            h.send(LooperCmd::BeginShort {
+                token: 1,
+                action: LooperAction::Rec,
+            });
+            let mut out = run(&mut eng, &test_sine_wave(97.3, len, elapsed));
+            h.send(LooperCmd::RevertShort { token: 1 });
+            out.extend(run(&mut eng, &test_sine_wave(97.3, len + elapsed, 2_000)));
+            let step = max_step(&out);
+            assert!(
+                step < 0.03,
+                "elapsed={elapsed}: 最初の録音終了取り消し（継ぎ目付近）で段差 step={step}"
+            );
+        }
     }
 }
 

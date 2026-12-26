@@ -39,11 +39,13 @@ enum InitState {
     UndoneOnlyTrack,
     UndoneOverdub,
     AutoFinishedAfterUndoOnly,
+    MemoryFullAfterShortOverdub,
+    MemoryFullAfterShortOverdubUndone,
     Merging,
     Fading,
 }
 
-const ALL_STATES: [InitState; 17] = [
+const ALL_STATES: [InitState; 19] = [
     InitState::Empty,
     InitState::RecFirst,
     InitState::RecTrack,
@@ -59,6 +61,8 @@ const ALL_STATES: [InitState; 17] = [
     InitState::UndoneOnlyTrack,
     InitState::UndoneOverdub,
     InitState::AutoFinishedAfterUndoOnly,
+    InitState::MemoryFullAfterShortOverdub,
+    InitState::MemoryFullAfterShortOverdubUndone,
     InitState::Merging,
     InitState::Fading,
 ];
@@ -157,10 +161,17 @@ impl Timing {
 }
 
 fn cfg_for(state: InitState, loop_len: usize) -> LooperConfig {
+    let (max_chunks, reserve_chunks) = match state {
+        InitState::MemoryFullAfterShortOverdub | InitState::MemoryFullAfterShortOverdubUndone => {
+            // 1 本目（2 チャンク）+ 1 回目の重ね録り（2 チャンク）+ 2 回目の重ね録り先頭（1 チャンク）= 5 チャンク
+            (5, 3)
+        }
+        _ => (16, 8),
+    };
     LooperConfig {
         sample_rate: SAMPLE_RATE,
-        max_chunks: 16,
-        reserve_chunks: 8,
+        max_chunks,
+        reserve_chunks,
         // 5 分の自動終了を 1 周の長さで再現する
         max_loop_samples: if state == InitState::AutoFinishedAfterUndoOnly {
             loop_len
@@ -359,7 +370,32 @@ fn setup_state(
             assert_eq!(eng.loop_len, loop_len);
             assert_eq!(eng.order.len(), 1);
             assert!(matches!(eng.rec, ActiveRec::None));
-            assert!(eng.pending_short.is_some());
+            assert!(eng.pending_short.is_none());
+        }
+        InitState::MemoryFullAfterShortOverdub | InitState::MemoryFullAfterShortOverdubUndone => {
+            // 1 周を 65,536 超（70,000）にすると、各層が 2 チャンク目を要求して満杯になる
+            let len = loop_len.max(70_000);
+            send_act(&mut h, LooperAction::Rec);
+            osc.process_skip(&mut eng, len);
+            send_act(&mut h, LooperAction::Rec);
+            osc.process_skip(&mut eng, 500);
+            // 1 回目の重ね録り（2 チャンク使用）
+            send_act(&mut h, LooperAction::Overdub);
+            osc.process_skip(&mut eng, len + 1_000);
+            send_act(&mut h, LooperAction::Overdub);
+            osc.process_skip(&mut eng, 500);
+            if state == InitState::MemoryFullAfterShortOverdubUndone {
+                send_act(&mut h, LooperAction::Undo);
+                osc.process_skip(&mut eng, 500);
+            }
+            // 2 回目の短押し重ね録りを開始し、2 チャンク目を踏ませてメモリ満杯で自動終了させる
+            assert!(h.send(LooperCmd::BeginShort {
+                token: 99,
+                action: LooperAction::Overdub,
+            }));
+            osc.process_skip(&mut eng, len + 500);
+            assert!(eng.memory_full, "メモリ満杯状態を作れなかった");
+            assert!(matches!(eng.rec, ActiveRec::None));
         }
         InitState::Merging => {
             send_act(&mut h, LooperAction::Rec);
@@ -709,7 +745,14 @@ fn run_matrix(
 
                     // 2. 状態比較
                     let got = capture_view(&eng, &mut h);
-                    let is_retarget = follow == Op::Overdub
+                    // メモリ満杯直後（MidFade）は空きチャンクが戻っていないため Rec→Overdub 切替ではなく基準（Playing 維持）と比べる
+                    let mem_full_now = matches!(
+                        state,
+                        InitState::MemoryFullAfterShortOverdub
+                            | InitState::MemoryFullAfterShortOverdubUndone
+                    ) && timing == Timing::MidFade;
+                    let is_retarget = !mem_full_now
+                        && follow == Op::Overdub
                         && ((short == Op::Rec
                             && !matches!(state, InitState::Overdub | InitState::WrappedOverdub))
                             || (matches!(state, InitState::Empty | InitState::UndoneOnlyTrack)
@@ -841,13 +884,15 @@ fn looper_exhaustive_state_short_follow_matrix() {
 
 #[test]
 fn looper_short_loop_long_press_matrix() {
-    // 0.42 秒・0.50 秒の短いループでは長押し（0.50 秒）の隙間書き戻しが再生位置付近へ掛かる
+    // 0.42 秒・0.50 秒の短いループでは長押し（0.50 秒）の隙間書き戻しや 1 周超え置換が起きる
     run_matrix(
         &[
             InitState::RecTrack,
             InitState::Overdub,
             InitState::PlayingOne,
             InitState::Stopped,
+            InitState::Muted,
+            InitState::MutedOnlyTrack,
             InitState::UndoneTrack,
         ],
         &[Timing::Long],
@@ -861,6 +906,8 @@ fn looper_short_loop_long_press_matrix() {
             InitState::Overdub,
             InitState::PlayingOne,
             InitState::Stopped,
+            InitState::Muted,
+            InitState::MutedOnlyTrack,
             InitState::UndoneTrack,
         ],
         &[Timing::Long],

@@ -1,4 +1,4 @@
-import { Alert, Button, IconButton } from "@nuage/ui";
+import { Alert, Button, IconButton, usePrefersReducedMotion } from "@nuage/ui";
 import {
   ChevronLeft,
   ChevronRight,
@@ -12,6 +12,7 @@ import {
   Undo2,
   VolumeX,
 } from "lucide-react";
+import { useEffect, useRef } from "react";
 import type { LiveOp, LooperMeter, LooperTrack, SwitchAction } from "./api";
 import { useT, type NoArgMessageId } from "./i18n/t";
 import { formatSec } from "./live";
@@ -48,6 +49,29 @@ export function LooperBar({
   const tracks = meter?.tracks ?? [];
   const hasUndoRedo = Boolean(meter?.can_undo || meter?.can_redo);
   const act = (action: SwitchAction) => onOp({ op: "looper_action", action });
+  const trackRowRef = useRef<HTMLDivElement | null>(null);
+  const reducedMotion = usePrefersReducedMotion();
+  const selectedTrackId = tracks.find((tr) => tr.selected)?.id ?? meter?.selected ?? 0;
+
+  // トラック数が多くても（固定中の inert 含む）、選択中・録音中のトラックを見える位置へ寄せる
+  useEffect(() => {
+    const row = trackRowRef.current;
+    const cur = row?.querySelector<HTMLElement>('[data-selected="true"]');
+    if (!row || !cur) return;
+    const reveal = (behavior: ScrollBehavior) => {
+      const targetLeft = cur.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2;
+      row.scrollTo({ left: Math.max(0, targetLeft), behavior });
+    };
+    reveal(reducedMotion ? "auto" : "smooth");
+    let width = row.clientWidth;
+    const resize = new ResizeObserver(() => {
+      if (width === row.clientWidth) return;
+      width = row.clientWidth;
+      reveal("auto");
+    });
+    resize.observe(row);
+    return () => resize.disconnect();
+  }, [selectedTrackId, tracks.length, reducedMotion]);
 
   return (
     <div className={`looper-bar ${locked ? "is-locked" : ""}`} role="region" aria-label={t("looper.bar.ariaLabel")}>
@@ -69,7 +93,7 @@ export function LooperBar({
           </span>
         </div>
 
-        <div className="looper-track-row" inert={locked}>
+        <div className="looper-track-row" ref={trackRowRef} inert={locked}>
           {tracks.length === 0 ? (
             <span className="looper-track-empty">{t("looper.bar.noTracksText")}</span>
           ) : (
@@ -89,6 +113,7 @@ export function LooperBar({
                   key={tr.id}
                   type="button"
                   disabled={locked}
+                  data-selected={tr.selected}
                   aria-label={ariaLabel}
                   aria-pressed={tr.muted}
                   className={`looper-track-chip nui-pressable is-${tr.state} ${tr.selected ? "is-selected" : ""} ${tr.muted ? "is-muted" : ""}`}

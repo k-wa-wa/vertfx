@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ReactFlowProvider } from "@xyflow/react";
 import { useRef, useState } from "react";
-import { expect, fn, userEvent, within } from "storybook/test";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import type { Live, LiveOp, LooperMeter, SwitchAction } from "../api";
 import { FlowWorkspace } from "../App";
 import { InspectorPanel } from "../InspectorPanel";
@@ -456,5 +456,36 @@ export const WorkspaceLocked: Story = {
     await expect(demoRect.top).toBeGreaterThanOrEqual(barRect.bottom - 1);
     const exitRect = bar.getByRole("button", { name: "抜ける" }).getBoundingClientRect();
     await expect(exitRect.right).toBeLessThanOrEqual(barRect.right + 1);
+  },
+};
+
+const MANY_TRACKS_METER: LooperMeter = {
+  ...METER_PLAYING,
+  selected: 20,
+  tracks: Array.from({ length: 20 }, (_, i) => ({
+    id: i + 1,
+    number: i + 1,
+    muted: i % 5 === 2,
+    selected: i === 19,
+    state: i === 19 ? ("recording" as const) : i % 5 === 2 ? ("muted" as const) : ("playing" as const),
+  })),
+};
+
+export const ModeBarManyTracks: Story = {
+  name: "ルーパーモードのバー（多数トラック・選択中へ自動寄せ）",
+  render: () => (
+    <div style={{ width: "100%", maxWidth: 960 }}>
+      <LooperBar meter={MANY_TRACKS_METER} locked onOp={fn()} />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const row = canvasElement.querySelector(".looper-track-row") as HTMLElement;
+    const selected = canvasElement.querySelector('[data-selected="true"]') as HTMLElement;
+    await waitFor(() => {
+      const rowRect = row.getBoundingClientRect();
+      const selRect = selected.getBoundingClientRect();
+      expect(selRect.left).toBeGreaterThanOrEqual(rowRect.left - 1);
+      expect(selRect.right).toBeLessThanOrEqual(rowRect.right + 1);
+    });
   },
 };
