@@ -70,6 +70,7 @@ export const COMMON_ACTIONS: { action: SwitchAction; label: string }[] = [
   { action: { do: "next_patch" }, label: t("live.action.nextPatchLabel") },
   { action: { do: "boost" }, label: t("live.action.boostLabel") },
   { action: { do: "tap" }, label: t("live.action.tapLabel") },
+  { action: { do: "tuner" }, label: t("live.action.tunerLabel") },
 ];
 
 export function gearName(catalog: Catalog, kind: string): string {

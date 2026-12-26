@@ -7,3 +7,4 @@ pub mod core;
 pub mod nam;
 pub mod solver;
 pub mod spring;
+pub mod tuner;
