@@ -138,16 +138,16 @@ export const Disconnected: Story = {
   },
 };
 
-/** セットリストの中では、セットリスト名と 2 桁の番号、パッチ名を表示する。押すと一覧が開く */
+/** セットリストの中では、セットリスト名と番号、パッチ名を表示する。押すと一覧が開く */
 export const InSetlist: Story = {
-  name: "セットリストの中（名前と 2 桁番号）",
+  name: "セットリストの中（名前と番号）",
   args: {
     live: liveInSetlist("l1", 1),
   },
   play: async ({ canvasElement, args }) => {
     const patch = canvasElement.querySelector(".topbar-patch") as HTMLButtonElement;
     await expect(within(patch).getByText("1/12 下北沢")).toBeVisible();
-    await expect(patch.querySelector(".patch-number")).toHaveTextContent(/^02$/);
+    await expect(patch.querySelector(".patch-number")).toHaveTextContent(/^2$/);
     await expect(patch.querySelector(".topbar-patch-title")).toHaveTextContent("広がり（並列）");
     await expect(patch).not.toHaveTextContent("2/2");
     await expect(within(canvasElement).queryByRole("button", { name: "足元スイッチ（試用）" })).toBeNull();
@@ -156,15 +156,15 @@ export const InSetlist: Story = {
   },
 };
 
-/** セットリストの外でも、パッチ一覧の順番を 2 桁番号で表示する */
+/** セットリストの外でも、パッチ一覧の順番を番号で表示する */
 export const OutsideSetlist: Story = {
-  name: "セットリストの外（一覧の 2 桁番号）",
+  name: "セットリストの外（一覧の番号）",
   args: {
     live: { ...MOCK_LIVE, position: { ...MOCK_LIVE.position, patch: "p2" } },
   },
   play: async ({ canvasElement }) => {
     const patch = canvasElement.querySelector(".topbar-patch") as HTMLButtonElement;
-    await expect(patch.querySelector(".patch-number")).toHaveTextContent(/^02$/);
+    await expect(patch.querySelector(".patch-number")).toHaveTextContent(/^2$/);
     await expect(patch.querySelector(".topbar-patch-title")).toHaveTextContent("広がり（並列）");
     await expect(patch.querySelector(".topbar-patch-where")).toBeNull();
   },

@@ -68,7 +68,7 @@ export const Default: Story = {
   name: "一覧（番号と色のタイルで示す）",
   play: async () => {
     const body = within(document.body);
-    const current = await body.findByRole("button", { name: /01.*クリーン/ });
+    const current = await body.findByRole("button", { name: /1.*クリーン/ });
     await expect(current).toHaveAttribute("aria-current", "step");
     await expect(current).toHaveClass("scene-tile", "is-current");
   },
@@ -140,7 +140,7 @@ export const AddScene: Story = {
     const dialog = await body.findByRole("dialog", { name: "歪み（直列） のシーン" });
     await userEvent.click(within(dialog).getByText("シーンを追加"));
     await expect(args.onOp).toHaveBeenCalledWith({ op: "scene_add", patch: "p1" });
-    const added = await within(dialog).findByRole("button", { name: /05.*シーン 5/ });
+    const added = await within(dialog).findByRole("button", { name: /5.*シーン 5/ });
     await expect(added).toHaveAttribute("aria-pressed", "true");
   },
 };

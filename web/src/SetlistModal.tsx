@@ -22,6 +22,19 @@ import "./live.css";
 /** 右列に表示する場所: すべてのパッチか、セットリスト 1 つ */
 type Page = { kind: "all" } | { kind: "setlist"; id: string };
 
+/** 切り替え先の位置（サーバーの返事が来る前に別の行を押し直す判定に使う） */
+type Dest = { kind: "patch"; patch: string } | { kind: "setlist"; setlist: string; at: number };
+
+const sameDest = (a: Dest, b: Dest): boolean =>
+  a.kind === "patch"
+    ? b.kind === "patch" && a.patch === b.patch
+    : b.kind === "setlist" && a.setlist === b.setlist && a.at === b.at;
+
+const destOfLive = (live: Live): Dest =>
+  live.position.setlist
+    ? { kind: "setlist", setlist: live.position.setlist, at: live.position.at }
+    : { kind: "patch", patch: live.position.patch };
+
 interface Props {
   live: Live;
   catalog: Catalog;
@@ -163,6 +176,22 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [renamingPatch, setRenamingPatch] = useState<PatchInfo | null>(null);
 
+  // 切り替え要求を送ってからサーバーの返事が来るまでの行き先を控える
+  const pendingDestRef = useRef<Dest | null>(null);
+  useEffect(() => {
+    const pending = pendingDestRef.current;
+    if (!pending) return;
+    if (sameDest(pending, destOfLive(live))) {
+      pendingDestRef.current = null;
+      return;
+    }
+    const missing =
+      pending.kind === "patch"
+        ? !live.patches.some((p) => p.id === pending.patch)
+        : !live.setlists.find((l) => l.id === pending.setlist)?.patches[pending.at];
+    if (missing) pendingDestRef.current = null;
+  }, [live.patches, live.setlists, live.position.patch, live.position.setlist, live.position.at]);
+
   // 作ったセットリストの id はサーバーが決めるので、一覧に増えたらそれを開く
   const waiting = useRef<string[] | null>(null);
   useEffect(() => {
@@ -197,7 +226,7 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
   const currentSetlist = setlistOf(live);
 
   // 表示中の列と操作バーの番号を揃える。別のセットリストを開いているときは元のセットリスト名を添える
-  let actionBarNumber = "01";
+  let actionBarNumber = "1";
   let actionBarSetlist: string | undefined;
   if (selectedPatch) {
     if (activePage.kind === "all") {
@@ -290,9 +319,12 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
                     {used.length > 0 && <span className="library-used">{used.join(" · ")}</span>}
                   </span>
                 }
-                // セットリスト外で既に鳴っているパッチの再タップだけ抑える（セットリスト中なら抜ける）
+                // 最後の行き先と同じ再タップだけ抑える（セットリスト中から抜ける場合や切り替え中の押し直しは通す）
                 onClick={() => {
-                  if (live.position.setlist || live.position.patch !== p.id) {
+                  const next: Dest = { kind: "patch", patch: p.id };
+                  const current = pendingDestRef.current ?? destOfLive(live);
+                  if (!sameDest(current, next)) {
+                    pendingDestRef.current = next;
                     onOp({ op: "goto_patch", patch: p.id });
                   }
                 }}
@@ -344,7 +376,15 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
             handleLabel={(id) =>
               t("sort.handleAriaLabel", { name: patchOf(live, id)?.name ?? id })
             }
-            onMove={(from, to) => onOp({ op: "setlist_move", id: setlist.id, from, to })}
+            onMove={(from, to) => {
+              if (
+                pendingDestRef.current?.kind === "setlist" &&
+                pendingDestRef.current.setlist === setlist.id
+              ) {
+                pendingDestRef.current = null;
+              }
+              onOp({ op: "setlist_move", id: setlist.id, from, to });
+            }}
           >
             {(id, i, sortable) => {
               const p = patchOf(live, id);
@@ -370,15 +410,28 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
                       </span>
                     ) : undefined
                   }
-                  // 既に鳴っている位置の再タップで先頭シーンへ戻さない
+                  // 最後の行き先と同じ再タップで先頭シーンへ戻さない（切り替え中の押し直しは通す）
                   onClick={() => {
-                    if (!playing) onOp({ op: "goto_setlist", setlist: setlist.id, at: i });
+                    const next: Dest = { kind: "setlist", setlist: setlist.id, at: i };
+                    const current = pendingDestRef.current ?? destOfLive(live);
+                    if (!sameDest(current, next)) {
+                      pendingDestRef.current = next;
+                      onOp({ op: "goto_setlist", setlist: setlist.id, at: i });
+                    }
                   }}
                   actions={
                     <IconButton
                       label={t("setlist.detail.dropAriaLabel", { name })}
                       icon={<X size={16} aria-hidden="true" />}
-                      onClick={() => onOp({ op: "setlist_drop", id: setlist.id, at: i })}
+                      onClick={() => {
+                        if (
+                          pendingDestRef.current?.kind === "setlist" &&
+                          pendingDestRef.current.setlist === setlist.id
+                        ) {
+                          pendingDestRef.current = null;
+                        }
+                        onOp({ op: "setlist_drop", id: setlist.id, at: i });
+                      }}
                     />
                   }
                 />
@@ -395,7 +448,7 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
           <EmptyState>{t("setlist.detail.emptyText")}</EmptyState>
         )}
         {adding && (
-          <div>
+          <div className="library-add-panel">
             <div className="section-caption">{t("setlist.detail.addPatchTitle")}</div>
             <div className="inspector-chips">
               <Button
@@ -537,6 +590,12 @@ export function SetlistModal({ live, catalog, onOp, onClose }: Props) {
               variant="danger"
               onClick={() => {
                 if (!confirm) return;
+                if (
+                  confirm.op.op === "patch_remove" ||
+                  confirm.op.op === "setlist_remove"
+                ) {
+                  pendingDestRef.current = null;
+                }
                 onOp(confirm.op);
                 // 消したセットリストからはすべてのパッチへ戻す（狭い画面は一覧へ戻る）
                 if (confirm.op.op === "setlist_remove") {

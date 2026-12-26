@@ -1109,10 +1109,10 @@ export const DraftDroppedOnLeave: Story = {
     await expect(headerPatch).toHaveAttribute("data-draft", "true");
     await userEvent.click(headerPatch);
     const library = await body.findByRole("dialog", { name: "パッチとセットリスト" });
-    await userEvent.click(await within(library).findByRole("button", { name: /02.*広がり（並列）/ }));
+    await userEvent.click(await within(library).findByRole("button", { name: /2.*広がり（並列）/ }));
     await expect(args.onSend).toHaveBeenCalledWith({ t: "live", op: { op: "goto_patch", patch: "p2" } });
     // 行を押しても一覧は開いたまま
-    await expect(library).toBeVisible();
+    await waitFor(() => expect(library).toBeVisible());
     await waitFor(() => expect(canvas.getByRole("button", { name: "保存" })).toBeDisabled());
     await userEvent.click(await within(library).findByText("歪み（直列）"));
     await userEvent.click(within(library).getByRole("button", { name: "閉じる" }));
@@ -1151,12 +1151,12 @@ export const Locked: Story = {
     await expect(canvasElement.querySelector(".wire-view")).toHaveAttribute("inert");
     await expect(canvasElement.querySelector(".stage-grid")).toBeVisible();
     await expect(canvasElement.querySelector(".stage-sr-only")).toHaveAttribute("aria-live", "polite");
-    // セットリスト名と 2 桁番号・パッチ名・次のパッチ
+    // セットリスト名と番号・パッチ名・次のパッチ
     const song = canvasElement.querySelector(".stage-song") as HTMLElement;
     await expect(within(song).getByText("1/12 下北沢")).toBeVisible();
-    await expect(song.querySelector(".stage-patch-heading")).toHaveTextContent(/^01歪み（直列）$/);
+    await expect(song.querySelector(".stage-patch-heading")).toHaveTextContent(/^1歪み（直列）$/);
     const next = canvasElement.querySelector(".stage-next") as HTMLElement;
-    await expect(next).toHaveTextContent("02");
+    await expect(next).toHaveTextContent("2");
     await expect(next).toHaveTextContent("広がり（並列）");
     // 各シーン名は画面に 1 回だけ出る
     await expect(canvas.getAllByText("クリーン")).toHaveLength(1);
@@ -1165,32 +1165,30 @@ export const Locked: Story = {
   },
 };
 
+const MANY_SCENE_BASE = [
+  "イントロ（クリーン）",
+  "Aメロ（アルペジオ）",
+  "Bメロ（クランチ）",
+  "サビ（ドライブリズム）",
+  "間奏（ファズ＆ディレイ）",
+  "落ちサビ（深いリバーブ）",
+  "ギターソロ（ブースト）",
+  "アウトロ（余韻フェード）",
+];
+
+// 3 サイズ（1280×800 の 4 列含む）すべてでグリッドがあふれる個数にする
+const MANY_SCENES = Array.from({ length: 32 }, (_, i) => ({
+  id: `s${i + 1}`,
+  name: i < MANY_SCENE_BASE.length ? MANY_SCENE_BASE[i] : `${MANY_SCENE_BASE[i % MANY_SCENE_BASE.length]} ${i + 1}`,
+  color: (["blue", "green", "orange", "red", "gray"] as const)[i % 5],
+}));
+
 export const LockedManyScenes: Story = {
-  name: "演奏中 / シーンが多い（8 個・長い名前・足元で動かすと見える）",
+  name: "演奏中 / シーンが多い（32 個・長い名前・足元で動かすと見える）",
   args: {
     initialLive: {
       ...liveInSetlist("l1", 0),
-      patches: MOCK_LIVE.patches.map((p) =>
-        p.id === "p1"
-          ? {
-              ...p,
-              scenes: [
-                "イントロ（クリーン）",
-                "Aメロ（アルペジオ）",
-                "Bメロ（クランチ）",
-                "サビ（ドライブリズム）",
-                "間奏（ファズ＆ディレイ）",
-                "落ちサビ（深いリバーブ）",
-                "ギターソロ（ブースト）",
-                "アウトロ（余韻フェード）",
-              ].map((name, i) => ({
-                id: `s${i + 1}`,
-                name,
-                color: (["blue", "green", "orange", "red", "gray"] as const)[i % 5],
-              })),
-            }
-          : p,
-      ),
+      patches: MOCK_LIVE.patches.map((p) => (p.id === "p1" ? { ...p, scenes: MANY_SCENES } : p)),
     },
     initialSystem: { ...SYSTEM_LATEST, developer: { ...SYSTEM_LATEST.developer, foot_demo: true } },
     onSend: fn(),
@@ -1200,25 +1198,26 @@ export const LockedManyScenes: Story = {
     await userEvent.click(await canvas.findByRole("button", { name: "画面を固定" }));
     const grid = canvasElement.querySelector(".stage-grid") as HTMLElement;
     await expect(grid).toHaveAttribute("data-layout", "many");
+    // どの画面サイズでもグリッドがあふれることを確認し、スクロールの空振りを防ぐ
+    await waitFor(() => expect(grid.scrollHeight).toBeGreaterThan(grid.clientHeight));
     const pedals = await canvas.findByRole("group", { name: "足元スイッチ（試用）" });
     const nextSw = within(pedals).getByRole("button", { name: "スイッチ 2" });
-    // 足元で最後のシーン（08）まで進めても、選択中のタイルが枠内に見える
-    for (let i = 0; i < 7; i++) {
+    // 足元で最後のシーン（32）まで進めても、選択中のタイルが枠内に見える
+    const last = MANY_SCENES[MANY_SCENES.length - 1];
+    for (let i = 0; i < MANY_SCENES.length - 1; i++) {
       await userEvent.click(nextSw);
     }
     await waitFor(() => {
       const cur = grid.querySelector('[data-current="true"]') as HTMLElement;
-      expect(cur).toHaveTextContent("アウトロ（余韻フェード）");
+      expect(cur).toHaveTextContent(last.name);
       const curRect = cur.getBoundingClientRect();
       const boxRect = grid.getBoundingClientRect();
       expect(curRect.top).toBeGreaterThanOrEqual(boxRect.top - 2);
       expect(curRect.bottom).toBeLessThanOrEqual(boxRect.bottom + 2);
     });
     await expect(canvas.getAllByText("イントロ（クリーン）")).toHaveLength(1);
-    await expect(canvas.getAllByText("アウトロ（余韻フェード）")).toHaveLength(1);
-    await expect(canvasElement.querySelector(".stage-sr-only")).toHaveTextContent(
-      "アウトロ（余韻フェード）",
-    );
+    await expect(canvas.getAllByText(last.name)).toHaveLength(1);
+    await expect(canvasElement.querySelector(".stage-sr-only")).toHaveTextContent(last.name);
   },
 };
 
@@ -1280,7 +1279,7 @@ export const ManyScenesBar: Story = {
       await userEvent.click(nextSw);
     }
     const scenes = await canvas.findByRole("group", { name: "シーン" });
-    const curBtn = within(scenes).getByRole("button", { name: /07.*ギターソロ/ });
+    const curBtn = within(scenes).getByRole("button", { name: "ギターソロ" });
     await waitFor(() => {
       expect(curBtn).toHaveAttribute("aria-current", "step");
       const curRect = curBtn.getBoundingClientRect();
@@ -1299,7 +1298,7 @@ export const LongPressSceneBarToEdit: Story = {
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
     const body = within(document.body);
-    const target = await canvas.findByRole("button", { name: /03.*サビ/ });
+    const target = await canvas.findByRole("button", { name: "サビ" });
     const user = userEvent.setup({ delay: null });
     await user.pointer({ keys: "[MouseLeft>]", target });
     const editor = await body.findByRole("dialog", { name: "シーンを編集" });

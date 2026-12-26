@@ -50,10 +50,10 @@ export const AllPatches: Story = {
   play: async () => {
     const body = within(document.body);
     await body.findByRole("dialog", { name: "パッチとセットリスト" });
-    const row = (await body.findByRole("button", { name: /02.*広がり（並列）/ })).closest(".nui-list-row") as HTMLElement;
+    const row = (await body.findByRole("button", { name: /2.*広がり（並列）/ })).closest(".nui-list-row") as HTMLElement;
     await waitFor(() => expect(row).toBeVisible());
-    // 番号は 2 桁
-    await expect(row.querySelector(".library-number")).toHaveTextContent(/^02$/);
+    // 番号はゼロ埋めなしの 1 始まり
+    await expect(row.querySelector(".library-number")).toHaveTextContent(/^2$/);
     // 行には複製・削除ボタンを並べない
     await expect(within(row).queryByRole("button", { name: /を複製/ })).toBeNull();
     await expect(within(row).queryByRole("button", { name: /を削除/ })).toBeNull();
@@ -69,7 +69,7 @@ export const AllPatches: Story = {
 export const LeaveSetlistViaAllPatches: Story = {
   name: "すべてのパッチ / セットリスト中に同じパッチを押すと抜ける",
   args: {
-    initialLive: liveInSetlist("l2", 0), // l2 の 01 は p2（すべてのパッチでは 02）
+    initialLive: liveInSetlist("l2", 0), // l2 の 1 は p2（すべてのパッチでは 2）
   },
   play: async ({ args }) => {
     const body = within(document.body);
@@ -79,7 +79,7 @@ export const LeaveSetlistViaAllPatches: Story = {
       await userEvent.click(back);
     }
     await userEvent.click(await within(sidebar).findByRole("button", { name: /すべてのパッチ/ }));
-    const row = await body.findByRole("button", { name: /02.*広がり（並列）/ });
+    const row = await body.findByRole("button", { name: /2.*広がり（並列）/ });
     await userEvent.click(row);
     await expect(args.onOp).toHaveBeenCalledWith({ op: "goto_patch", patch: "p2" });
     await expect(args.onOp).toHaveBeenCalledTimes(1);
@@ -100,7 +100,7 @@ export const RetapCurrentPatchKeepsScene: Story = {
   },
   play: async ({ args }) => {
     const body = within(document.body);
-    const current = await body.findByRole("button", { name: /01.*歪み（直列）/ });
+    const current = await body.findByRole("button", { name: /1.*歪み（直列）/ });
     await userEvent.click(current);
     await expect(args.onOp).not.toHaveBeenCalled();
   },
@@ -117,7 +117,7 @@ export const RetapCurrentSetlistRowKeepsScene: Story = {
   },
   play: async ({ args }) => {
     const body = within(document.body);
-    const current = await body.findByRole("button", { name: /02.*広がり（並列）/ });
+    const current = await body.findByRole("button", { name: /2.*広がり（並列）/ });
     await userEvent.click(current);
     await expect(args.onOp).not.toHaveBeenCalled();
   },
@@ -127,7 +127,7 @@ export const RetapCurrentSetlistRowKeepsScene: Story = {
 export const ActionBarNumberMatchesAllPatches: Story = {
   name: "操作バー / すべてのパッチ表示中は行と番号が一致する",
   args: {
-    initialLive: liveInSetlist("l2", 0), // l2 の 01 は p2（すべてのパッチでは 02）
+    initialLive: liveInSetlist("l2", 0), // l2 の 1 は p2（すべてのパッチでは 2）
   },
   play: async () => {
     const sidebar = document.querySelector(".library-col-left") as HTMLElement;
@@ -137,7 +137,7 @@ export const ActionBarNumberMatchesAllPatches: Story = {
     }
     await userEvent.click(await within(sidebar).findByRole("button", { name: /すべてのパッチ/ }));
     const bar = document.querySelector(".library-action-bar") as HTMLElement;
-    await waitFor(() => expect(bar.querySelector(".patch-number")).toHaveTextContent(/^02$/));
+    await waitFor(() => expect(bar.querySelector(".patch-number")).toHaveTextContent(/^2$/));
     await expect(within(bar).getByText("広がり（並列）")).toBeVisible();
   },
 };
@@ -168,14 +168,42 @@ export const OpenPatchFromAll: Story = {
   name: "すべてのパッチ / 行を押すと切り替わり一覧は開いたまま",
   play: async ({ args }) => {
     const body = within(document.body);
-    const row = await body.findByRole("button", { name: /02.*広がり（並列）/ });
+    const row = await body.findByRole("button", { name: /2.*広がり（並列）/ });
     await userEvent.click(row);
     await expect(args.onOp).toHaveBeenCalledWith({ op: "goto_patch", patch: "p2" });
     // モーダルは開いたまま、選択中と下の操作バーが切り替わる
-    await expect(body.getByRole("dialog", { name: "パッチとセットリスト" })).toBeVisible();
+    await waitFor(() =>
+      expect(body.getByRole("dialog", { name: "パッチとセットリスト" })).toBeVisible(),
+    );
     const bar = document.querySelector(".library-action-bar") as HTMLElement;
     await waitFor(() => expect(within(bar).getByText("広がり（並列）")).toBeVisible());
-    await expect(bar.querySelector(".patch-number")).toHaveTextContent(/^02$/);
+    await expect(bar.querySelector(".patch-number")).toHaveTextContent(/^2$/);
+  },
+};
+
+/** サーバーの返事が来る前に元の行を押し直しても、切り替え操作が捨てられない */
+export const SwitchBackWhilePending: Story = {
+  name: "すべてのパッチ / 切り替え中に元の行を押し直しても送られる",
+  render: ({ initialLive, onOp }) => (
+    <>
+      <PedalDefs />
+      <SetlistModal live={initialLive} catalog={BUNDLED_CATALOG} onOp={onOp} onClose={() => {}} />
+    </>
+  ),
+  play: async ({ args }) => {
+    const body = within(document.body);
+    const row1 = await body.findByRole("button", { name: /1.*歪み（直列）/ });
+    const row2 = await body.findByRole("button", { name: /2.*広がり（並列）/ });
+    // まだ p1 が鳴っている状態で p2 を押す（返事待ちなので live.position は p1 のまま）
+    await userEvent.click(row2);
+    await expect(args.onOp).toHaveBeenNthCalledWith(1, { op: "goto_patch", patch: "p2" });
+    // 返事待ちのまま p2 を再タップしても二重に送らない
+    await userEvent.click(row2);
+    await expect(args.onOp).toHaveBeenCalledTimes(1);
+    // 返事待ちのまま元の p1 を押し直すと、捨てられずに goto_patch p1 が送られる
+    await userEvent.click(row1);
+    await expect(args.onOp).toHaveBeenCalledTimes(2);
+    await expect(args.onOp).toHaveBeenNthCalledWith(2, { op: "goto_patch", patch: "p1" });
   },
 };
 
@@ -326,10 +354,13 @@ export const OpenFromSetlist: Story = {
   args: { initialLive: liveInSetlist("l2", 0) },
   play: async ({ args }) => {
     const body = within(document.body);
-    const second = (await body.findByText("02")).closest("button") as HTMLElement;
+    const rightCol = document.querySelector(".library-col-right") as HTMLElement;
+    const second = (await within(rightCol).findByText("2")).closest("button") as HTMLElement;
     await userEvent.click(second);
     await expect(args.onOp).toHaveBeenCalledWith({ op: "goto_setlist", setlist: "l2", at: 1 });
-    await expect(body.getByRole("dialog", { name: "パッチとセットリスト" })).toBeVisible();
+    await waitFor(() =>
+      expect(body.getByRole("dialog", { name: "パッチとセットリスト" })).toBeVisible(),
+    );
   },
 };
 

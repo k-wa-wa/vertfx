@@ -1,14 +1,25 @@
 /* シーンのバー・演奏画面・足元スイッチ・パッチとセットリストの一覧 */
 
-.scene-color-blue { --scene-color: var(--accent); }
-.scene-color-green { --scene-color: var(--success); }
-.scene-color-orange { --scene-color: var(--blocked); }
-.scene-color-red { --scene-color: var(--warn); }
-.scene-color-gray { --scene-color: var(--muted); }
+/* シーンの 5 色は UI の状態色（--accent / --warn 等）を流用せず、LED 調の専用トークンとしてここでだけ定義する */
+:root {
+  --scene-blue: #4da6ff;
+  --scene-green: #2fd96d;
+  --scene-orange: #ff9f1a;
+  --scene-red: #ff4f5e;
+  --scene-gray: #a6acb3;
+  --scene-dim-ratio: 34%;
+  --scene-hover-ratio: 46%;
+}
 
-/* ---------------------------------------------------------------- 共通のハードウェアタイル */
-/* Helix の Performance view のように角の小さいタイルを全面シーン色で塗る。
-   非選択は同系色の暗色＋明文字、選択中は明るいシーン色＋白枠＋暗文字でコントラストを保つ */
+.scene-color-blue { --scene-color: var(--scene-blue); }
+.scene-color-green { --scene-color: var(--scene-green); }
+.scene-color-orange { --scene-color: var(--scene-orange); }
+.scene-color-red { --scene-color: var(--scene-red); }
+.scene-color-gray { --scene-color: var(--scene-gray); }
+
+/* ---------------------------------------------------------------- 共通の平らなタイル */
+/* 選択中はシーンの色そのもの＋暗い文字、非選択は同じ色を暗くした 1 色＋明るい文字。
+   グラデーション・影・光・枠線を使わず、角は --radius-sm、隙間は 4px（--space-1）に揃える */
 .scene-tile {
   display: flex;
   flex-direction: column;
@@ -16,56 +27,44 @@
   justify-content: center;
   gap: 2px;
   min-width: 0;
-  border: 2px solid color-mix(in srgb, var(--scene-color) 52%, #0e1217);
-  border-radius: 5px;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--scene-color) 32%, #0e1217),
-    color-mix(in srgb, var(--scene-color) 21%, #0e1217)
-  );
-  color: #f0f4f8;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--scene-color) var(--scene-dim-ratio), var(--bg));
+  color: var(--fg);
   text-align: center;
   font-variant-numeric: tabular-nums;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: none;
   touch-action: manipulation;
 }
 
 button.scene-tile:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -4px;
+  outline: 2px solid var(--fg);
+  outline-offset: -3px;
+}
+
+button.scene-tile.is-current:focus-visible {
+  outline: 2px solid var(--bg);
+  outline-offset: -3px;
 }
 
 @media (hover: hover) {
   button.scene-tile:not(.is-current):hover {
-    border-color: color-mix(in srgb, var(--scene-color) 76%, #ffffff);
-    background: linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--scene-color) 42%, #0e1217),
-      color-mix(in srgb, var(--scene-color) 30%, #0e1217)
-    );
+    background: color-mix(in srgb, var(--scene-color) var(--scene-hover-ratio), var(--bg));
   }
 }
 
 .scene-tile.is-current {
-  border-color: #ffffff;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--scene-color) 90%, #ffffff),
-    var(--scene-color)
-  );
-  color: #0b0e12;
-  box-shadow:
-    inset 0 0 0 1px rgba(0, 0, 0, 0.22),
-    0 0 12px color-mix(in srgb, var(--scene-color) 38%, transparent);
+  background: var(--scene-color);
+  color: var(--bg);
 }
 
 .scene-tile-number {
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-family: inherit;
   font-weight: 700;
   line-height: 1.1;
-  letter-spacing: 0.06em;
-  opacity: 0.85;
+  letter-spacing: 0;
+  color: inherit;
+  opacity: 1;
 }
 
 .scene-tile-name {
@@ -74,7 +73,7 @@ button.scene-tile:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 15px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.2;
 }
 
@@ -93,8 +92,8 @@ button.scene-tile:focus-visible {
   max-width: min(26rem, 100%);
   min-height: 44px;
   padding: 2px var(--space-3);
-  border: 1px solid transparent;
-  border-radius: 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--fg);
   text-align: left;
@@ -104,7 +103,6 @@ button.scene-tile:focus-visible {
 
 @media (hover: hover) {
   .topbar-patch:hover {
-    border-color: var(--line);
     background: var(--muted-subtle);
   }
 }
@@ -134,8 +132,8 @@ button.scene-tile:focus-visible {
   min-width: 0;
   max-width: 100%;
   font-size: clamp(17px, 2.4vw, 22px);
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-weight: 400;
+  letter-spacing: 0;
 }
 
 .topbar-patch-title {
@@ -148,15 +146,16 @@ button.scene-tile:focus-visible {
   font-style: italic;
 }
 
-/* パッチ名の頭に付ける 2 桁番号（上のバー・演奏画面・操作バー） */
+/* パッチ名の頭に付ける番号（上のバー・演奏画面・次のパッチ・操作バー）。太い番号と標準の太さの名前を同じ大きさで並べる */
 .patch-number {
   flex-shrink: 0;
   margin-inline-end: 0.45em;
-  color: var(--muted);
-  font-family: var(--font-mono);
+  color: inherit;
+  font-family: inherit;
   font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-weight: 700;
+  letter-spacing: 0;
+  opacity: 1;
 }
 
 /* 保存。パッチ名が長くても縮めない */
@@ -176,7 +175,7 @@ button.scene-tile:focus-visible {
 .topbar-boost {
   visibility: hidden;
   padding: 2px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--blocked-emphasis);
   color: var(--blocked);
   font-size: 12px;
@@ -239,22 +238,20 @@ button.scene-tile:focus-visible {
   z-index: 10;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: clamp(10px, 2.2vmin, 22px);
-  padding: clamp(12px, 2.8vmin, 28px) max(clamp(12px, 3vw, 32px), var(--safe-right))
-    max(clamp(12px, 2.8vmin, 28px), var(--safe-bottom))
-    max(clamp(12px, 3vw, 32px), var(--safe-left));
-  background: radial-gradient(
-    ellipse at 50% 45%,
-    color-mix(in srgb, var(--scene-color) 12%, var(--bg)),
-    var(--bg) 78%
-  );
+  gap: var(--space-2);
+  padding: var(--space-2) max(var(--space-2), var(--safe-right))
+    max(var(--space-3), var(--safe-bottom))
+    max(var(--space-2), var(--safe-left));
+  background: var(--bg);
   color: var(--muted);
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
 
-.stage-song {
+.stage-song,
+.stage-next {
   min-width: 0;
+  padding-inline: var(--space-2);
 }
 
 .stage-setlist {
@@ -274,8 +271,8 @@ button.scene-tile:focus-visible {
   min-width: 0;
   color: var(--fg);
   font-size: clamp(22px, 4.6vmin, 42px);
-  font-weight: 700;
-  letter-spacing: -0.015em;
+  font-weight: 400;
+  letter-spacing: 0;
 }
 
 .stage-patch-name {
@@ -302,13 +299,12 @@ button.scene-tile:focus-visible {
 
 .stage-grid {
   display: grid;
-  gap: clamp(8px, 1.6vmin, 16px);
+  gap: var(--space-1);
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   align-content: stretch;
   grid-auto-rows: minmax(76px, 1fr);
-  padding: 2px;
   pointer-events: none;
 }
 
@@ -351,40 +347,38 @@ button.scene-tile:focus-visible {
 }
 
 .stage-tile {
-  padding: clamp(8px, 2vmin, 24px);
-  border-radius: 6px;
-  gap: clamp(4px, 1vmin, 10px);
+  container-type: size;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
 }
 
-.stage-tile .scene-tile-number {
-  font-size: clamp(13px, 2.2vmin, 22px);
-}
-
+/* タイル自身の幅と高さに合わせてシーン名を大きくし、長い名前や多数のシーンでもはみ出させない */
 .stage-tile .scene-tile-name {
   white-space: normal;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  overflow: hidden;
   overflow-wrap: anywhere;
-  font-size: clamp(18px, 4.4vmin, 42px);
-  line-height: 1.15;
+  font-size: clamp(22px, min(18cqw, 38cqh), 96px);
+  font-weight: 600;
+  line-height: 1.1;
 }
 
 .stage-grid[data-layout="1"] .stage-tile .scene-tile-name {
-  font-size: clamp(30px, 8vmin, 68px);
+  font-size: clamp(32px, min(20cqw, 46cqh), 120px);
 }
 
 .stage-grid[data-layout="many"] .stage-tile .scene-tile-name {
-  font-size: clamp(14px, 2.6vmin, 25px);
+  font-size: clamp(14px, min(14cqw, 28cqh), 52px);
 }
 
 .stage-next {
   display: flex;
   align-items: baseline;
-  gap: 12px;
-  min-width: 0;
-  border-top: 1px solid var(--line);
-  padding-top: clamp(8px, 1.6vmin, 14px);
+  gap: var(--space-3);
+  border: 0;
+  padding-top: var(--space-1);
 }
 
 .stage-next-label {
@@ -402,7 +396,8 @@ button.scene-tile:focus-visible {
   white-space: nowrap;
   color: var(--fg);
   font-size: clamp(16px, 3.2vmin, 28px);
-  font-weight: 700;
+  font-weight: 400;
+  letter-spacing: 0;
 }
 
 .stage-next-name > span:last-child {
@@ -413,8 +408,8 @@ button.scene-tile:focus-visible {
 
 @media (max-height: 520px) {
   .stage {
-    gap: 8px;
-    padding-block: 8px max(8px, var(--safe-bottom));
+    gap: var(--space-1);
+    padding-block: var(--space-2) max(var(--space-2), var(--safe-bottom));
   }
 
   .stage-patch-heading {
@@ -423,10 +418,6 @@ button.scene-tile:focus-visible {
 
   .stage-grid {
     grid-auto-rows: minmax(60px, 1fr);
-  }
-
-  .stage-next {
-    padding-top: 6px;
   }
 
   .stage-next-name {
@@ -450,9 +441,8 @@ button.scene-tile:focus-visible {
   position: relative;
   display: flex;
   flex: 1;
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 0;
-  padding: 2px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
@@ -472,7 +462,7 @@ button.scene-tile:focus-visible {
 .scene-button {
   flex: 1;
   min-height: 52px;
-  padding: 5px 10px;
+  padding: var(--space-1) var(--space-2);
 }
 
 .scene-bar-tools {
@@ -504,11 +494,11 @@ button.scene-tile:focus-visible {
 @media (max-width: 799px) {
   .scene-bar {
     flex-direction: column;
-    gap: 6px;
+    gap: var(--space-2);
   }
 
   .scene-bar:has(+ .demo-pedals) {
-    padding-bottom: 6px;
+    padding-bottom: var(--space-1);
   }
 
   .scene-row {
@@ -516,12 +506,12 @@ button.scene-tile:focus-visible {
   }
 
   .scene-slot {
-    flex-basis: 80px;
+    flex-basis: 84px;
   }
 
   .scene-button {
     min-height: 48px;
-    padding: 4px 6px;
+    padding: var(--space-1);
   }
 
   .scene-tile-name {
@@ -535,23 +525,31 @@ button.scene-tile:focus-visible {
 }
 
 /* ---------------------------------------------------------------- シーンの一覧と編集 */
+.scene-list-scroll {
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+
 .scene-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .scene-list-rows {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .scene-list-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   background: transparent;
+}
+
+.scene-list-rows > .scene-list-row + .scene-list-row {
+  border-top: 0;
 }
 
 .scene-list-row > .nui-icon-button {
@@ -564,30 +562,34 @@ button.scene-tile:focus-visible {
   flex: 1;
   flex-direction: row;
   justify-content: flex-start;
-  gap: 10px;
+  gap: var(--space-2);
   min-height: 52px;
-  padding: 6px 14px;
+  padding: var(--space-1) var(--space-3);
   text-align: left;
 }
 
+.scene-list-tile .scene-tile-number,
+.scene-list-tile .scene-tile-name {
+  font-size: 16px;
+}
+
 .scene-list-tile .scene-tile-number {
-  font-size: 13px;
   flex-shrink: 0;
 }
 
 .scene-list-tile .scene-tile-name {
-  font-size: 16px;
+  font-weight: 400;
 }
 
 .scene-list-add {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-height: 48px;
-  padding: 6px 12px;
+  padding: var(--space-1) var(--space-3);
   border: 1px dashed var(--line);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--fg);
   font-size: 15px;
@@ -597,30 +599,37 @@ button.scene-tile:focus-visible {
 
 @media (hover: hover) {
   .scene-list-add:hover {
-    border-color: var(--accent);
-    background: var(--accent-subtle);
+    border-color: var(--muted);
+    background: var(--muted-subtle);
   }
 }
 
 .scene-editor-preview {
+  flex-direction: row;
+  gap: var(--space-2);
   min-height: 64px;
-  padding: 10px 16px;
-  border-radius: 6px;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-sm);
+}
+
+.scene-editor-preview .scene-tile-number,
+.scene-editor-preview .scene-tile-name {
+  font-size: 18px;
 }
 
 .scene-editor-preview .scene-tile-name {
-  font-size: 18px;
+  font-weight: 400;
 }
 
 .scene-colors {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
+  gap: var(--space-1);
 }
 
 .scene-color {
   min-height: 48px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
 }
 
 /* 面板の、変更が入るシーンの案内 */
@@ -628,7 +637,7 @@ button.scene-tile:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .inspector-scene .note {
@@ -642,6 +651,7 @@ button.scene-tile:focus-visible {
 /* ---------------------------------------------------------------- セットリストとパッチの一覧 */
 .nui-modal:has(.library-body) {
   height: min(88dvh, 760px);
+  overflow: hidden;
 }
 
 @media (max-width: 679px) {
@@ -681,17 +691,17 @@ button.scene-tile:focus-visible {
   min-width: 0;
   min-height: 0;
   border-right: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg) 55%, var(--card));
+  background: var(--bg);
 }
 
 .library-sidebar {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 0;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px;
+  padding: 0;
 }
 
 .library-col-right {
@@ -708,9 +718,9 @@ button.scene-tile:focus-visible {
 .library-heading {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-shrink: 0;
-  padding: 10px 16px;
+  padding: var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--line);
 }
 
@@ -744,15 +754,93 @@ button.scene-tile:focus-visible {
 .library-scroll {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 0;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px 16px 16px;
+  padding: 0;
 }
 
 .library-scroll > * {
   flex-shrink: 0;
+}
+
+.library-add-panel {
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+/* 一覧は角丸の箱に入れ子にせず、列の端から端までの平らな行と細い区切り線にする */
+.library-body .nui-list-section {
+  margin: 0;
+}
+
+.library-body .nui-list-header {
+  margin: 0;
+  padding: var(--space-3) var(--space-3) var(--space-1);
+}
+
+.library-body .nui-list {
+  border: 0;
+  margin: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.library-body .nui-list-row,
+.library-body .nui-list-row[data-split="true"] {
+  background: transparent;
+}
+
+.library-body .nui-list-item-title {
+  font-weight: 400;
+}
+
+.library-body .nui-list-item:focus-visible,
+.library-body .nui-sort-handle:focus-visible,
+.library-body .nui-icon-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+
+/* 選択中の行は明るい地に暗い文字の反転にし、中の番号・補足・つまみ・ボタン・フォーカスも読める色にする */
+.library-body .nui-list-item[data-selected="true"],
+.library-body .nui-list-row[data-split="true"]:has(> .nui-list-item[data-selected="true"]) {
+  background: var(--fg);
+  color: var(--bg);
+}
+
+@media (hover: hover) {
+  .library-body .nui-list-item[data-selected="true"].nui-pressable:hover,
+  .library-body
+    .nui-list-row[data-split="true"]:has(> .nui-list-item[data-selected="true"].nui-pressable:hover) {
+    background: var(--fg);
+  }
+}
+
+.library-body .nui-list-item[data-selected="true"].nui-pressable:active,
+.library-body
+  .nui-list-row[data-split="true"]:has(> .nui-list-item[data-selected="true"].nui-pressable:active) {
+  background: var(--fg);
+}
+
+.library-body .nui-list-row[data-split="true"] > .nui-list-item[data-selected="true"] {
+  background: transparent;
+}
+
+.library-body
+  [data-selected="true"]
+  :is(.library-number, .library-used, .nui-list-item-subtitle, .nui-list-item-start, .nui-list-item-end, .nui-list-item-chevron),
+.library-body
+  .nui-list-row:has([data-selected="true"])
+  :is(.nui-sort-handle, .nui-icon-button) {
+  color: var(--bg);
+}
+
+.library-body .nui-list-item[data-selected="true"]:focus-visible,
+.library-body .nui-list-row:has([data-selected="true"]) :is(.nui-sort-handle, .nui-icon-button):focus-visible {
+  outline: 2px solid var(--bg);
+  outline-offset: -3px;
 }
 
 .library-scroll .nui-list-item-actions .nui-icon-button {
@@ -760,14 +848,22 @@ button.scene-tile:focus-visible {
   height: 44px;
 }
 
+/* 2 列で並ぶ幅では、左の列に「>」を出さない */
+@media (min-width: 680px) {
+  .library-sidebar .nui-list-item-chevron {
+    display: none;
+  }
+}
+
 .library-number {
-  min-width: 2em;
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 14px;
+  min-width: 1.5em;
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--text-md);
   font-weight: 700;
   text-align: center;
   font-variant-numeric: tabular-nums;
+  opacity: 1;
 }
 
 .library-patch-draft {
@@ -794,7 +890,7 @@ button.scene-tile:focus-visible {
   display: flex;
   gap: 2px;
   overflow: hidden;
-  padding-top: 4px;
+  padding-top: var(--space-1);
 }
 
 .library-gear-item {
@@ -817,11 +913,11 @@ button.scene-tile:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
+  gap: var(--space-2) var(--space-3);
   flex-shrink: 0;
-  padding: 10px 16px max(10px, var(--safe-bottom));
+  padding: var(--space-2) var(--space-4) max(var(--space-2), var(--safe-bottom));
   border-top: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg) 70%, var(--card));
+  background: var(--bg);
 }
 
 .library-selected {
@@ -830,7 +926,7 @@ button.scene-tile:focus-visible {
   align-items: flex-start;
   min-width: 0;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 400;
   line-height: 1.2;
 }
 
@@ -860,12 +956,26 @@ button.scene-tile:focus-visible {
 .library-action-buttons {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   flex-shrink: 0;
 }
 
 .library-action-buttons .nui-button {
   min-height: 44px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-weight: 500;
+}
+
+@media (hover: hover) {
+  .library-action-buttons .nui-button:hover:not(:disabled) {
+    background: var(--muted-subtle);
+  }
+
+  .library-action-buttons .nui-button[data-variant="danger"]:hover:not(:disabled) {
+    background: var(--warn-subtle);
+  }
 }
 
 /* 狭い画面（スマホ）では左の列から右の列へ 1 段ずつ進む */
@@ -898,17 +1008,13 @@ button.scene-tile:focus-visible {
   }
 
   .library-heading {
-    padding: 8px 12px;
-  }
-
-  .library-scroll {
-    padding: 10px 12px 16px;
+    padding: var(--space-2) var(--space-3);
   }
 
   .library-action-bar {
     flex-direction: column;
     align-items: stretch;
-    padding: 8px 12px max(10px, var(--safe-bottom));
+    padding: var(--space-2) var(--space-3) max(var(--space-2), var(--safe-bottom));
   }
 
   .library-action-buttons {
@@ -917,26 +1023,27 @@ button.scene-tile:focus-visible {
   }
 
   .library-action-buttons .nui-button {
-    padding-inline: 8px;
+    padding-inline: var(--space-2);
   }
 }
 
-/* 高さ 480px の kiosk 向けに、基本規則より後で余白を詰める */
+/* 高さ 480px の kiosk 向けに、モーダルの上限と余白を詰める */
 @media (max-height: 520px) {
+  .nui-modal-backdrop:has(.library-body) {
+    padding-block: var(--space-2);
+  }
+
   .nui-modal:has(.library-body) {
-    height: calc(100dvh - 16px);
+    height: calc(100dvh - var(--space-4));
+    max-height: calc(100dvh - var(--space-4));
   }
 
   .library-heading {
-    padding: 6px 12px;
-  }
-
-  .library-scroll {
-    padding: 8px 12px 12px;
+    padding: var(--space-1) var(--space-3);
   }
 
   .library-action-bar {
-    padding: 6px 12px;
+    padding: var(--space-1) var(--space-3);
   }
 }
 
@@ -971,20 +1078,21 @@ button.scene-tile:focus-visible {
 .demo-pedals {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+  gap: var(--space-1);
   flex-shrink: 0;
-  padding: 6px calc(12px + var(--safe-right)) calc(6px + var(--safe-bottom, 0px))
-    calc(12px + var(--safe-left));
-  border-top: 1px solid var(--line);
-  background: #14171c;
+  padding: var(--space-1) calc(var(--space-3) + var(--safe-right))
+    calc(var(--space-1) + var(--safe-bottom, 0px)) calc(var(--space-3) + var(--safe-left));
+  border-top: 0;
+  background: var(--bg);
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
 
 .demo-pedal {
+  --scene-color: var(--scene-gray);
   min-height: 58px;
-  padding: 5px 8px;
+  padding: var(--space-1) var(--space-2);
   gap: 2px;
   /* 長押しを取るので、nui-pressable の manipulation より強く止める */
   touch-action: none;
@@ -1006,7 +1114,7 @@ button.scene-tile:focus-visible {
 
 .demo-pedal-short {
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.2;
 }
 
@@ -1023,7 +1131,7 @@ button.scene-tile:focus-visible {
 
   .demo-pedal {
     min-height: 52px;
-    padding: 4px 6px;
+    padding: var(--space-1) var(--space-2);
   }
 
   .demo-pedal-short {
@@ -1039,7 +1147,7 @@ button.scene-tile:focus-visible {
 @media (max-height: 480px) {
   .demo-pedals {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    padding-block: 4px max(4px, var(--safe-bottom));
+    padding-block: var(--space-1) max(var(--space-1), var(--safe-bottom));
   }
 
   .demo-pedal {

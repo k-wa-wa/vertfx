@@ -1,23 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import type { Catalog, Command, Live, SwitchAction } from "./api";
+import type { Catalog, Command, Live } from "./api";
 import { useT } from "./i18n/t";
-import { actionLabel, formatNumber, patchOf, resolveAction, sceneColorClass } from "./live";
+import { actionLabel, patchOf, resolveAction } from "./live";
 import "./live.css";
 
 /** 擬似の機器が送る番号（最初のスイッチと同じ CC 20〜23） */
 const FIRST_CC = 20;
 const PADS = [0, 1, 2, 3];
-
-/** 割り当ての種類からタイルの色を決める */
-function pedalColorClass(action: SwitchAction | undefined, live: Live): string {
-  if (!action) return sceneColorClass("gray");
-  if (action.do === "scene") {
-    const color = patchOf(live)?.scenes.find((s) => s.id === action.scene)?.color;
-    return sceneColorClass(color);
-  }
-  if (action.do === "boost") return sceneColorClass("orange");
-  return sceneColorClass("gray");
-}
 
 /**
  * 実際のスイッチャーの代わりに踏む 4 つの足元スイッチ（開発者設定の foot_demo がオンの間に出す）。
@@ -73,7 +62,7 @@ export function DemoPedals({
           <button
             key={i}
             type="button"
-            className={`demo-pedal scene-tile nui-pressable ${pedalColorClass(shortAction, live)} ${pressed ? "is-down is-current" : ""}`}
+            className={`demo-pedal scene-tile nui-pressable ${pressed ? "is-down is-current" : ""}`}
             aria-label={t("demoPedals.switchAriaLabel", { number: String(i + 1) })}
             onPointerDown={(e) => {
               if (e.button !== 0) return;
@@ -96,7 +85,6 @@ export function DemoPedals({
             onKeyUp={() => press(i, false)}
             onBlur={() => press(i, false)}
           >
-            <span className="scene-tile-number">{formatNumber(i)}</span>
             <span className="demo-pedal-short">{shortLabel}</span>
             <span className="demo-pedal-long">
               {t("demoPedals.longText", { action: longLabel })}

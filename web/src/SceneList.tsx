@@ -96,7 +96,7 @@ export function SceneListModal({
   if (!patch) return null;
   return (
     <Modal open size="sm" title={t("sceneList.modalTitle", { name: patch.name })} onClose={onClose}>
-      <div className="library-scroll nui-scroll">
+      <div className="scene-list-scroll nui-scroll">
         <SceneList
           live={live}
           patch={patch}

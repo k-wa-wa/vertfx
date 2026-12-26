@@ -8,14 +8,12 @@ import { useLongPress } from "./useLongPress";
 import "./live.css";
 
 function SceneButton({
-  index,
   name,
   color,
   current,
   onSelect,
   onEdit,
 }: {
-  index: number;
   name: string;
   color: string;
   current: boolean;
@@ -31,7 +29,6 @@ function SceneButton({
         aria-current={current ? "step" : undefined}
         onClick={onSelect}
       >
-        <span className="scene-tile-number">{formatNumber(index)}</span>
         <span className="scene-tile-name">{name}</span>
       </button>
     </div>
@@ -98,7 +95,6 @@ export function SceneBar({
         {scenes.map((s, i) => (
           <SceneButton
             key={s.id}
-            index={i}
             name={s.name}
             color={sceneColorClass(s.color)}
             current={i === at}
@@ -199,7 +195,6 @@ export function Stage({ live }: { live: Live }) {
             data-current={i === index}
             aria-current={i === index ? "step" : undefined}
           >
-            <span className="scene-tile-number">{formatNumber(i)}</span>
             <span className="scene-tile-name">{s.name}</span>
           </div>
         ))}

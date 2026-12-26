@@ -37,8 +37,8 @@ export const setlistOf = (live: Live): Setlist | undefined =>
 export const currentScene = (live: Live): Scene | undefined =>
   patchOf(live)?.scenes.find((s) => s.id === live.position.scene);
 
-/** 2 桁に揃えた番号（100 以上はそのまま） */
-export const formatNumber = (index: number): string => String(index + 1).padStart(2, "0");
+/** 1 始まりの番号 */
+export const formatNumber = (index: number): string => String(index + 1);
 
 /** 今のパッチの番号（セットリストを開いていればその中の位置、開いていなければパッチ一覧の順） */
 export function patchPositionOf(live: Live): {
