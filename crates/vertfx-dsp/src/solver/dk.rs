@@ -234,6 +234,10 @@ const MAX_HALVINGS: usize = 12;
 const THETA: f64 = 0.55;
 /// 直流解析でコイルを短絡とみなすときのコンダクタンス
 const DC_SHORT: f64 = 1e4;
+/// 連続して収束しなかったときに直流の動作点へ復帰するまでの時間（秒）
+const RECOVERY_SECS: f64 = 0.001;
+/// 直流の動作点へ復帰するときに直前の出力から滑らかにつなぐ時間（秒）
+const RECOVERY_FADE_SECS: f64 = 0.005;
 
 /// 離散化した回路
 pub struct Dk<D: Devices> {
@@ -286,6 +290,15 @@ pub struct Dk<D: Devices> {
     /// 立て直しで最後に解けた点
     v_good: Vec<f64>,
     p_prev2: Vec<f64>,
+    /// 直前に整合した（収束した）ポート電圧・電流。失敗したサンプルで状態を壊さないために保つ
+    v_last: Vec<f64>,
+    i_last: Vec<f64>,
+    /// 起動時に求めた直流の動作点（自動復帰でヒープを確保せずに戻すために控える）
+    x_dc: Vec<f64>,
+    v_dc: Vec<f64>,
+    i_dc: Vec<f64>,
+    p_dc: Vec<f64>,
+    y_dc: Vec<f64>,
     v: Vec<f64>,
     i: Vec<f64>,
     ji: Vec<f64>,
@@ -304,8 +317,18 @@ pub struct Dk<D: Devices> {
     ji_t: Vec<f64>,
     fv_t: Vec<f64>,
     y: Vec<f64>,
+    y_raw: Vec<f64>,
+    /// 復帰時のフェードで直前の出力を覚える領域と残りサンプル数
+    fade_from: Vec<f64>,
+    fade_len: usize,
+    fade_left: usize,
+    /// 連続して失敗したときに自動復帰する回数
+    recovery_threshold: u64,
+    consecutive_failures: u64,
     /// 最後のサンプルでニュートン法が収束しなかった回数の累計
     pub newton_failures: u64,
+    /// 直流の動作点へ自動復帰した回数の累計
+    pub recoveries: u64,
     /// ニュートン法の反復回数の累計
     pub newton_iters: u64,
     /// ヤコビアンを分解した回数の累計
@@ -387,6 +410,13 @@ impl<D: Devices> Dk<D> {
             p_target: vec![0.0; nn],
             v_good: vec![0.0; nn],
             p_prev2: vec![0.0; nn],
+            v_last: vec![0.0; nn],
+            i_last: vec![0.0; nn],
+            x_dc: vec![0.0; ns],
+            v_dc: vec![0.0; nn],
+            i_dc: vec![0.0; nn],
+            p_dc: vec![0.0; nn],
+            y_dc: vec![0.0; ny],
             v: vec![0.0; nn],
             i: vec![0.0; nn],
             ji: vec![0.0; nn * nn],
@@ -402,7 +432,14 @@ impl<D: Devices> Dk<D> {
             ji_t: vec![0.0; nn * nn],
             fv_t: vec![0.0; nn],
             y: vec![0.0; ny],
+            y_raw: vec![0.0; ny],
+            fade_from: vec![0.0; ny],
+            fade_len: (RECOVERY_FADE_SECS * fs).round().max(1.0) as usize,
+            fade_left: 0,
+            recovery_threshold: (RECOVERY_SECS * fs).round().max(1.0) as u64,
+            consecutive_failures: 0,
             newton_failures: 0,
+            recoveries: 0,
             newton_iters: 0,
             newton_factors: 0,
             continuations: 0,
@@ -448,7 +485,9 @@ impl<D: Devices> Dk<D> {
         debug_assert!(!self.circuit.reactive[k].3, "CapId はコンデンサだけを指す");
         let farads = farads.max(1e-15);
         let g_new = farads * self.fs / THETA;
-        self.x[k] *= g_new / self.g[k];
+        let ratio = g_new / self.g[k];
+        self.x[k] *= ratio;
+        self.x_dc[k] *= ratio;
         self.g[k] = g_new;
         self.circuit.reactive[k].2 = farads;
     }
@@ -956,14 +995,8 @@ impl<D: Devices> Dk<D> {
             }
         }
         if !ok {
-            // 解けたところまで（lam）で止める。p もそこに合わせ、状態の更新が式と食い違わないようにする
-            for q in 0..nn {
-                self.p[q] = self.p_last[q] + lam * (self.p_target[q] - self.p_last[q]);
-            }
-            self.v.copy_from_slice(&self.v_good);
-            let k = std::mem::take(&mut self.k);
-            self.eval_at(&k, false);
-            self.k = k;
+            // 途中で失敗した解（lam < 1）をそのまま状態更新へ渡すとコンデンサが暴走するため、
+            // step 側で直前の整合した状態へ戻せるよう分解フラグだけ立てる
             self.need_factor = true;
         }
         ok
@@ -1020,9 +1053,58 @@ impl<D: Devices> Dk<D> {
             };
         }
         self.rebuild();
-        // 直流の状態で過渡の式の p を求めておく（最初のサンプルの立て直しに使う）
+        // 直流の状態で過渡の式の p と出力を求めておく（最初のサンプルの立て直しと自動復帰に使う）
         for q in 0..nn {
             self.p_last[q] = self.ec[q] + dot(&self.d[q * ns..(q + 1) * ns], &self.x);
+        }
+        for o in 0..self.ny {
+            self.y_dc[o] = self.eyc[o]
+                + dot(&self.dy[o * ns..(o + 1) * ns], &self.x)
+                + dot(&self.fy[o * nn..(o + 1) * nn], &self.i);
+        }
+        self.y.copy_from_slice(&self.y_dc);
+        self.x_dc.copy_from_slice(&self.x);
+        self.v_dc.copy_from_slice(&self.v);
+        self.i_dc.copy_from_slice(&self.i);
+        self.p_dc.copy_from_slice(&self.p_last);
+        self.v_last.copy_from_slice(&self.v);
+        self.i_last.copy_from_slice(&self.i);
+        self.consecutive_failures = 0;
+        self.fade_left = 0;
+    }
+
+    /// 状態・ポート電圧・電流を直流の動作点へ戻す。ヒープを確保しない
+    fn recover_to_dc(&mut self) {
+        for o in 0..self.ny {
+            self.fade_from[o] = if self.y[o].is_finite() {
+                self.y[o]
+            } else {
+                self.y_dc[o]
+            };
+        }
+        self.fade_left = self.fade_len;
+        self.x.copy_from_slice(&self.x_dc);
+        self.v.copy_from_slice(&self.v_dc);
+        self.i.copy_from_slice(&self.i_dc);
+        self.v_last.copy_from_slice(&self.v_dc);
+        self.i_last.copy_from_slice(&self.i_dc);
+        self.p_last.copy_from_slice(&self.p_dc);
+        self.p_prev.copy_from_slice(&self.v_dc);
+        self.p_prev2.copy_from_slice(&self.v_dc);
+        self.need_factor = true;
+        self.consecutive_failures = 0;
+        self.recoveries += 1;
+    }
+
+    /// 復帰後のフェード中であれば、直流の動作点の出力へ向けて滑らかに減衰させる
+    #[inline]
+    fn finish_fade_from_dc(&mut self) {
+        if self.fade_left > 0 {
+            let alpha = self.fade_left as f64 / self.fade_len as f64;
+            for o in 0..self.ny {
+                self.y[o] = self.y_dc[o] + alpha * (self.fade_from[o] - self.y_dc[o]);
+            }
+            self.fade_left -= 1;
         }
     }
 
@@ -1030,21 +1112,55 @@ impl<D: Devices> Dk<D> {
     #[inline]
     pub fn step(&mut self, u: f64) {
         let (ns, nn, ny) = (self.ns, self.nn, self.ny);
+        if !u.is_finite() {
+            self.newton_failures += 1;
+            self.consecutive_failures += 1;
+            if self.consecutive_failures >= self.recovery_threshold
+                || !self.y.iter().all(|v| v.is_finite())
+            {
+                self.recover_to_dc();
+            }
+            self.finish_fade_from_dc();
+            return;
+        }
         for q in 0..nn {
             let s = self.e[q] * u + self.ec[q] + dot(&self.d[q * ns..(q + 1) * ns], &self.x);
             self.p[q] = s;
             // 初期値: 直前 3 サンプルの解から 2 次式で外挿する
             let (v1, v2, v3) = (self.v[q], self.p_prev[q], self.p_prev2[q]);
-            self.v[q] = 3.0 * (v1 - v2) + v3;
+            let pred = 3.0 * (v1 - v2) + v3;
+            self.v[q] = if pred.is_finite() {
+                pred
+            } else {
+                self.v_last[q]
+            };
             self.p_prev2[q] = v2;
             self.p_prev[q] = v1;
         }
-        if !self.newton(false, &[]) && !self.continuation() {
+        let solved = self.newton(false, &[]) || self.continuation();
+        if !solved {
             self.newton_failures += 1;
+            self.consecutive_failures += 1;
+            let all_finite = self.v.iter().all(|v| v.is_finite())
+                && self.i.iter().all(|v| v.is_finite())
+                && self.x.iter().all(|v| v.is_finite())
+                && self.y.iter().all(|v| v.is_finite());
+            if !all_finite || self.consecutive_failures >= self.recovery_threshold {
+                self.recover_to_dc();
+            } else {
+                // 食い違った (u, i) で状態 x を進めるとコンデンサが暴走するため、
+                // 失敗したサンプルは直前の整合した状態を保つ
+                self.v.copy_from_slice(&self.v_last);
+                self.i.copy_from_slice(&self.i_last);
+                self.p_prev.copy_from_slice(&self.v_last);
+                self.p_prev2.copy_from_slice(&self.v_last);
+                self.need_factor = true;
+            }
+            self.finish_fade_from_dc();
+            return;
         }
-        self.p_last.copy_from_slice(&self.p);
         for o in 0..ny {
-            self.y[o] = self.ey[o] * u
+            self.y_raw[o] = self.ey[o] * u
                 + self.eyc[o]
                 + dot(&self.dy[o * ns..(o + 1) * ns], &self.x)
                 + dot(&self.fy[o * nn..(o + 1) * nn], &self.i);
@@ -1055,7 +1171,30 @@ impl<D: Devices> Dk<D> {
                 + dot(&self.a[k * ns..(k + 1) * ns], &self.x)
                 + dot(&self.c[k * nn..(k + 1) * nn], &self.i);
         }
+        let all_finite = self.y_raw.iter().all(|v| v.is_finite())
+            && self.x_next.iter().all(|v| v.is_finite())
+            && self.v.iter().all(|v| v.is_finite())
+            && self.i.iter().all(|v| v.is_finite());
+        if !all_finite {
+            self.newton_failures += 1;
+            self.recover_to_dc();
+            self.finish_fade_from_dc();
+            return;
+        }
+        self.consecutive_failures = 0;
+        self.p_last.copy_from_slice(&self.p);
+        self.v_last.copy_from_slice(&self.v);
+        self.i_last.copy_from_slice(&self.i);
         std::mem::swap(&mut self.x, &mut self.x_next);
+        if self.fade_left > 0 {
+            let alpha = self.fade_left as f64 / self.fade_len as f64;
+            for o in 0..ny {
+                self.y[o] = self.y_raw[o] + alpha * (self.fade_from[o] - self.y_raw[o]);
+            }
+            self.fade_left -= 1;
+        } else {
+            self.y.copy_from_slice(&self.y_raw);
+        }
     }
 
     /// 直前の step で計算した出力
@@ -1248,5 +1387,96 @@ mod tests {
         }
         assert_eq!(dk.newton_failures, 0);
         assert!(peak > 0.5 && peak < 1.2, "peak={peak}");
+    }
+
+    #[test]
+    fn recovers_to_dc_after_nan_device_and_consecutive_failures() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        struct FaultyDiodes {
+            broken: AtomicBool,
+        }
+        impl Devices for FaultyDiodes {
+            fn eval(&self, v: &[f64], i: &mut [f64], jac: &mut [f64]) {
+                if self.broken.load(Ordering::Relaxed) {
+                    i[0] = f64::NAN;
+                    jac[0] = f64::NAN;
+                    return;
+                }
+                let (is, vt) = (1e-9, 0.02585 * 1.75);
+                let (a, b) = ((v[0] / vt).exp(), (-v[0] / vt).exp());
+                i[0] = is * (a - b);
+                jac[0] = is * (a + b) / vt;
+            }
+            fn step_limit(&self, _port: usize) -> f64 {
+                0.1
+            }
+        }
+        let mut c = Circuit::new();
+        let i = c.node("in");
+        let o = c.node("out");
+        c.vsource(i, GND, Source::Input);
+        c.resistor(i, o, 2.2e3);
+        c.capacitor(o, GND, 10e-9);
+        c.port(o, GND);
+        c.output(o, GND);
+        let mut dk = Dk::new(
+            c,
+            FaultyDiodes {
+                broken: AtomicBool::new(false),
+            },
+            48000.0,
+        );
+        dk.step(0.5);
+        let before = dk.output(0);
+        assert!(before.is_finite() && before > 0.0);
+
+        // 非有限が返る失敗は隠さず数えつつ即座に直流へ戻し、段差なく減衰させる
+        dk.devices.broken.store(true, Ordering::Relaxed);
+        dk.step(0.5);
+        assert_eq!(dk.newton_failures, 1);
+        assert_eq!(dk.recoveries, 1);
+        assert!((dk.output(0) - before).abs() < 1e-12);
+
+        dk.devices.broken.store(false, Ordering::Relaxed);
+        let mut prev = dk.output(0);
+        let mut max_step = 0.0f64;
+        for _ in 0..1000 {
+            dk.step(0.0);
+            let y = dk.output(0);
+            assert!(y.is_finite());
+            max_step = max_step.max((y - prev).abs());
+            prev = y;
+        }
+        assert_eq!(dk.newton_failures, 1, "正常復帰後は失敗が増えない");
+        assert!(
+            dk.output(0).abs() < 1e-9,
+            "無音で 0 へ戻る: {}",
+            dk.output(0)
+        );
+        assert!(max_step < 0.05, "復帰時の段差が小さい: {max_step}");
+    }
+
+    #[test]
+    fn recovers_after_consecutive_finite_failures_and_bad_input() {
+        let mut c = Circuit::new();
+        let i = c.node("in");
+        let o = c.node("out");
+        c.vsource(i, GND, Source::Input);
+        c.resistor(i, o, 2.2e3);
+        c.capacitor(o, GND, 10e-9);
+        c.port(o, GND);
+        c.output(o, GND);
+        let mut dk = Dk::new(c, Diodes, 48000.0);
+        for _ in 0..60 {
+            dk.step(f64::NAN);
+            assert!(dk.output(0).is_finite());
+        }
+        assert!(dk.newton_failures == 60);
+        assert!(dk.recoveries >= 1);
+        for _ in 0..500 {
+            dk.step(0.0);
+        }
+        assert_eq!(dk.newton_failures, 60);
+        assert!(dk.output(0).abs() < 1e-9);
     }
 }
