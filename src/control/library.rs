@@ -108,6 +108,7 @@ pub enum Action {
     },
     Boost,
     Tap,
+    Tuner,
 }
 
 impl Action {
@@ -229,7 +230,7 @@ pub fn default_switches() -> Vec<Switch> {
         (Action::PrevScene, Action::PrevPatch),
         (Action::NextScene, Action::NextPatch),
         (Action::None, Action::None),
-        (Action::None, Action::None),
+        (Action::None, Action::Tuner),
     ];
     actions
         .into_iter()
