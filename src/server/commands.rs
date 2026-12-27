@@ -65,23 +65,32 @@ fn apply(app: &App, cmd: Command) -> Result<()> {
             r?;
         }
         Command::NodeParam { id, param, v } => {
-            // 書いてから配るまでの間に、シーンの切り替えの知らせを割り込ませない
-            let _order = app.publishing.lock().unwrap();
-            match sh.graph.set_param(&id, &param, v) {
-                Ok(v) => {
-                    let _ = app.events_tx.send(
-                        json!({"t": "node_param", "id": id, "param": param, "v": v}).to_string(),
-                    );
-                }
-                Err(e) => {
-                    if param == "variant" {
+            if param == "variant" {
+                // モデル読み込みは重くなりうるため publishing ロックの外で行う
+                let result = sh.graph.set_param(&id, &param, v);
+                let _order = app.publishing.lock().unwrap();
+                match result {
+                    Ok(v) => {
+                        let _ = app.events_tx.send(
+                            json!({"t": "node_param", "id": id, "param": param, "v": v})
+                                .to_string(),
+                        );
+                    }
+                    Err(e) => {
                         // 画面の先行更新を実際の選択状態へ戻す
                         let _ = app.events_tx.send(
                             json!({"t": "graph", "graph": app.shared.graph.view()}).to_string(),
                         );
+                        return Err(e);
                     }
-                    return Err(e);
                 }
+            } else {
+                // 書いてから配るまでの間に、シーンの切り替えの知らせを割り込ませない
+                let _order = app.publishing.lock().unwrap();
+                let v = sh.graph.set_param(&id, &param, v)?;
+                let _ = app
+                    .events_tx
+                    .send(json!({"t": "node_param", "id": id, "param": param, "v": v}).to_string());
             }
         }
         Command::NodeBypass { id, on } => {

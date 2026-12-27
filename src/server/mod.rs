@@ -306,11 +306,31 @@ struct UploadNamPackQuery {
     filename: Option<String>,
 }
 
+fn is_zip_content_type(headers: &HeaderMap) -> bool {
+    let Some(raw) = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    let mime = raw.split(';').next().unwrap_or("").trim();
+    mime.eq_ignore_ascii_case("application/zip")
+        || mime.eq_ignore_ascii_case("application/x-zip-compressed")
+}
+
 async fn api_upload_nam_pack(
     State(app): State<Arc<App>>,
+    headers: HeaderMap,
     Query(query): Query<UploadNamPackQuery>,
     body: bytes::Bytes,
 ) -> Response {
+    // 単純リクエスト（text/plain 等）によるクロスオリジン書き込みを防ぐ
+    if !is_zip_content_type(&headers) {
+        return wifi_error_response(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Content-Type に application/zip を指定してください",
+        );
+    }
     let _upload_guard = app.nam_upload_lock.lock().await;
     let existing_ids = app
         .shared
@@ -333,18 +353,19 @@ async fn api_upload_nam_pack(
     })
     .await;
     match res {
-        Ok(Ok(pack)) => {
+        Ok(Ok(imported)) => {
             let summary = json!({
-                "id": pack.id,
-                "kind": pack.kind(),
-                "name": pack.name,
-                "variant_count": pack.variants.len(),
+                "id": imported.pack.id,
+                "kind": imported.pack.kind(),
+                "name": imported.pack.name,
+                "variant_count": imported.pack.variants.len(),
             });
-            app.shared.graph.add_nam_pack(pack);
+            let skipped = imported.skipped;
+            app.shared.graph.add_nam_pack(imported.pack);
             publish(&app, || state_json(&app));
             (
                 StatusCode::CREATED,
-                Json(json!({ "ok": true, "pack": summary })),
+                Json(json!({ "ok": true, "pack": summary, "skipped": skipped })),
             )
                 .into_response()
         }
@@ -2084,7 +2105,9 @@ mod tests {
         use std::io::{Cursor, Write};
         use zip::write::SimpleFileOptions;
 
-        use super::{Query, State, StatusCode, UploadNamPackQuery, api_upload_nam_pack};
+        use super::{
+            HeaderMap, Query, State, StatusCode, UploadNamPackQuery, api_upload_nam_pack, header,
+        };
 
         let dir =
             std::env::temp_dir().join(format!("vertfx-api-nampack-test-{}", std::process::id()));
@@ -2096,9 +2119,38 @@ mod tests {
         let app = Arc::new(app);
         let mut rx = app.events_tx.subscribe();
 
+        let mut zip_headers = HeaderMap::new();
+        zip_headers.insert(header::CONTENT_TYPE, "application/zip".parse().unwrap());
+
+        // Content-Type が無い・text/plain は 415 で拒否する
+        let no_ct = api_upload_nam_pack(
+            State(app.clone()),
+            HeaderMap::new(),
+            Query(UploadNamPackQuery {
+                filename: Some("a.zip".into()),
+            }),
+            bytes::Bytes::new(),
+        )
+        .await;
+        assert_eq!(no_ct.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+        let mut plain_headers = HeaderMap::new();
+        plain_headers.insert(header::CONTENT_TYPE, "text/plain".parse().unwrap());
+        let plain_ct = api_upload_nam_pack(
+            State(app.clone()),
+            plain_headers,
+            Query(UploadNamPackQuery {
+                filename: Some("a.zip".into()),
+            }),
+            bytes::Bytes::new(),
+        )
+        .await;
+        assert_eq!(plain_ct.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
         // 空ボディは 400
         let bad = api_upload_nam_pack(
             State(app.clone()),
+            zip_headers.clone(),
             Query(UploadNamPackQuery {
                 filename: Some("empty.zip".into()),
             }),
@@ -2128,6 +2180,7 @@ mod tests {
         }
         let ok = api_upload_nam_pack(
             State(app.clone()),
+            zip_headers,
             Query(UploadNamPackQuery {
                 filename: Some("Tone3000 Amp.zip".into()),
             }),
@@ -2148,6 +2201,120 @@ mod tests {
             pack["variants"],
             serde_json::json!(["clean.nam", "lead.nam"])
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn api_upload_nam_pack_rejects_oversized_body_with_413() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let mut app = test_app();
+        let dir =
+            std::env::temp_dir().join(format!("vertfx-api-nampack-413-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        app.nams_dir = dir.clone();
+        let router = super::build_router(Arc::new(app));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let over_limit = super::nampack::MAX_ZIP_BYTES + 1;
+        let req = format!(
+            "POST /api/nam-packs?filename=big.zip HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/zip\r\nContent-Length: {over_limit}\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(req.as_bytes()).await.unwrap();
+        let (mut rd, mut wr) = stream.into_split();
+        let writer = tokio::spawn(async move {
+            let chunk = vec![0u8; 64 * 1024];
+            let mut left = over_limit;
+            while left > 0 {
+                let n = left.min(chunk.len());
+                if wr.write_all(&chunk[..n]).await.is_err() {
+                    break;
+                }
+                left -= n;
+            }
+        });
+        let mut resp = Vec::new();
+        let _ = rd.read_to_end(&mut resp).await;
+        writer.abort();
+        let head = String::from_utf8_lossy(&resp);
+        assert!(head.starts_with("HTTP/1.1 413"), "got: {head}");
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn command_node_param_variant_failure_broadcasts_graph_rollback() {
+        use super::commands::apply_command;
+        use super::protocol::Command;
+        use std::collections::HashSet;
+        use std::io::{Cursor, Write};
+        use zip::write::SimpleFileOptions;
+
+        let dir =
+            std::env::temp_dir().join(format!("vertfx-cmd-variant-err-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let lstm = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/nam/lstm.nam"),
+        )
+        .unwrap();
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut buf);
+            let opts = SimpleFileOptions::default();
+            zw.start_file("01.nam", opts).unwrap();
+            zw.write_all(&lstm).unwrap();
+            zw.start_file("02.nam", opts).unwrap();
+            zw.write_all(&lstm).unwrap();
+            zw.finish().unwrap();
+        }
+        let imported = super::nampack::import_nam_pack_zip(
+            &dir,
+            Some("Rollback.zip"),
+            &buf.into_inner(),
+            MAX_BLOCK,
+            &HashSet::new(),
+        )
+        .unwrap();
+        let pack_dir = imported.pack.dir.clone();
+        let kind = imported.pack.kind();
+        let app = test_app();
+        app.shared.graph.add_nam_pack(imported.pack);
+        let node_id = app.shared.graph.add_node(&kind, 0.0, 0.0).unwrap();
+        // 2 番目の実体ファイルを壊して切替を失敗させる
+        std::fs::write(pack_dir.join("0001.nam"), "{broken").unwrap();
+
+        let mut rx = app.events_tx.subscribe();
+        let err = apply_command(
+            &app,
+            Command::NodeParam {
+                id: node_id.clone(),
+                param: "variant".into(),
+                v: 1.0,
+            },
+        )
+        .unwrap_err();
+        assert!(!err.to_string().is_empty());
+
+        let msg: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(msg["t"], "graph");
+        let n = msg["graph"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == node_id)
+            .unwrap();
+        assert_eq!(n["params"]["variant"], 0.0);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

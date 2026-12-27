@@ -2027,8 +2027,10 @@ button.amp-channel:active {
   cursor: pointer;
 }
 
-.nam-variant-item:hover {
-  background: var(--surface-2, var(--surface));
+@media (hover: hover) {
+  .nam-variant-item:hover {
+    background: var(--surface-2, var(--surface));
+  }
 }
 
 .nam-variant-item.selected {

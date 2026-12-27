@@ -500,3 +500,96 @@ fn stella_recovery_does_not_allocate() {
         "自動復帰時に Stella::process がヒープを確保・解放した"
     );
 }
+
+static NAMPACK_SWAP: AtomicBool = AtomicBool::new(false);
+
+#[test]
+fn swapping_nampack_variant_does_not_allocate() {
+    for dual in [false, true] {
+        swap_nampack_variant(dual);
+    }
+}
+
+fn swap_nampack_variant(dual: bool) {
+    use std::collections::HashSet;
+    use std::io::{Cursor, Write};
+    use zip::write::SimpleFileOptions;
+
+    let gate = &NAMPACK_SWAP;
+    let dir = std::env::temp_dir().join(format!(
+        "vertfx-no-alloc-nampack-{}-{dual}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let lstm = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/nam/lstm.nam"),
+    )
+    .unwrap();
+    let wn = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/nam/wavenet.nam"),
+    )
+    .unwrap();
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let mut zw = zip::ZipWriter::new(&mut buf);
+        let opts = SimpleFileOptions::default();
+        zw.start_file("01_clean.nam", opts).unwrap();
+        zw.write_all(&lstm).unwrap();
+        zw.start_file("02_lead.nam", opts).unwrap();
+        zw.write_all(&wn).unwrap();
+        zw.finish().unwrap();
+    }
+    let pack = vertfx::assets::nampack::import_nam_pack_zip(
+        &dir,
+        Some("SwapPack.zip"),
+        &buf.into_inner(),
+        MAX_BLOCK,
+        &HashSet::new(),
+    )
+    .unwrap()
+    .pack;
+    let kind = pack.kind();
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: vec![Arc::new(pack)],
+    });
+    let samples = Arc::new(vec![Arc::new(sample("a", 48000))]);
+    let graph = GraphStore::load(None, res, samples, MAX_BLOCK).unwrap();
+    let node_id = graph.add_node(&kind, 0.0, 0.0).unwrap();
+    graph.connect("n1", &node_id).unwrap();
+    graph.connect(&node_id, "n2").unwrap();
+    graph.set_bypass("n1", false).unwrap();
+
+    let shared = Arc::new(Shared::new(graph));
+    let mut engine = Engine::new(shared.clone(), None);
+    if dual {
+        count_helper(&mut engine, gate);
+    }
+    let g = &shared.graph;
+
+    for i in 0..12 {
+        let next = (i % 2) as f64;
+        g.set_param(&node_id, "variant", next).unwrap();
+        for _ in 0..4 {
+            COUNTING.with(|c| c.set(true));
+            engine.render(480, None);
+            COUNTING.with(|c| c.set(false));
+        }
+        for t in g.taps().iter_mut() {
+            let n = t.ring.slots();
+            t.ring.read_chunk(n).unwrap().commit_all();
+        }
+    }
+    if dual {
+        finish_helper(&mut engine, &shared, gate);
+    }
+    assert_eq!(
+        ALLOCS.load(Ordering::Relaxed),
+        0,
+        "NAM パックの variant 差し替え時にヒープを確保・解放した (dual={dual})"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

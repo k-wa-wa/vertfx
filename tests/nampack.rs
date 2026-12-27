@@ -149,11 +149,17 @@ fn packs_with_varying_counts_select_switch_audio_save_and_restore() {
     ]);
 
     let mut existing = HashSet::new();
-    let p1 = import_nam_pack_zip(&extra, Some("One.zip"), &zip1, MAX_BLOCK, &existing).unwrap();
+    let p1 = import_nam_pack_zip(&extra, Some("One.zip"), &zip1, MAX_BLOCK, &existing)
+        .unwrap()
+        .pack;
     existing.insert(p1.id.clone());
-    let p3 = import_nam_pack_zip(&extra, Some("Three.zip"), &zip3, MAX_BLOCK, &existing).unwrap();
+    let p3 = import_nam_pack_zip(&extra, Some("Three.zip"), &zip3, MAX_BLOCK, &existing)
+        .unwrap()
+        .pack;
     existing.insert(p3.id.clone());
-    let p5 = import_nam_pack_zip(&extra, Some("Five.zip"), &zip5, MAX_BLOCK, &existing).unwrap();
+    let p5 = import_nam_pack_zip(&extra, Some("Five.zip"), &zip5, MAX_BLOCK, &existing)
+        .unwrap()
+        .pack;
     assert_eq!(p1.variants.len(), 1);
     assert_eq!(p3.variants.len(), 3);
     assert_eq!(p5.variants.len(), 5);
@@ -289,4 +295,90 @@ fn packs_with_varying_counts_select_switch_audio_save_and_restore() {
         .find(|n| n["id"] == pack_node)
         .unwrap();
     assert_eq!(node_v["params"]["variant"], 0.0);
+}
+
+#[test]
+fn scene_switch_failure_keeps_previous_variant_and_allows_retry() {
+    let dir = TempDir::new("scene-fail");
+    let extra = dir.path().join("extra");
+    std::fs::create_dir_all(&extra).unwrap();
+    let lstm = fixture_bytes("lstm.nam");
+    let wn = fixture_bytes("wavenet.nam");
+    let zip = make_zip(&[("01.nam", &lstm), ("02.nam", &wn)]);
+    let pack = import_nam_pack_zip(
+        &extra,
+        Some("RetryAmp.zip"),
+        &zip,
+        MAX_BLOCK,
+        &HashSet::new(),
+    )
+    .unwrap()
+    .pack;
+    let pack_dir = pack.dir.clone();
+    let kind = pack.kind();
+
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: vec![Arc::new(pack)],
+    });
+    let graph_path = dir.path().join("graph.json");
+    let store = GraphStore::load(Some(&graph_path), res, sine_samples(), MAX_BLOCK).unwrap();
+    let node_id = store.add_node(&kind, 100.0, 100.0).unwrap();
+    store
+        .live_op(LiveOp::SceneAdd {
+            patch: "p1".to_string(),
+        })
+        .unwrap();
+    let scene2_id = store.live_view()["position"]["scene"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    store.set_param(&node_id, "variant", 1.0).unwrap();
+    store
+        .live_op(LiveOp::PatchSave {
+            patch: "p1".to_string(),
+        })
+        .unwrap();
+
+    // シーン 1（variant 0）に戻してから保存し、0001.nam を壊して再起動相当の読み込みにする
+    store
+        .live_op(LiveOp::GotoScene {
+            scene: "s1".to_string(),
+        })
+        .unwrap();
+    store
+        .live_op(LiveOp::PatchSave {
+            patch: "p1".to_string(),
+        })
+        .unwrap();
+    drop(store);
+
+    std::fs::write(pack_dir.join("0001.nam"), "{broken").unwrap();
+    let reloaded_res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: load_nam_packs(&extra),
+    });
+    let store =
+        GraphStore::load(Some(&graph_path), reloaded_res, sine_samples(), MAX_BLOCK).unwrap();
+
+    // シーン 2（variant 1）へ切り替えると失敗し、variant は 0 のまま表示と音が一致する
+    assert!(
+        store
+            .live_op(LiveOp::GotoScene { scene: scene2_id })
+            .is_err()
+    );
+    let v = store.view();
+    let n = v["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == node_id)
+        .unwrap();
+    assert_eq!(n["params"]["variant"], 0.0);
+
+    // ファイルを戻して同じバリアント 1 を再選択すると成功する
+    std::fs::write(pack_dir.join("0001.nam"), &wn).unwrap();
+    assert_eq!(store.set_param(&node_id, "variant", 1.0).unwrap(), 1.0);
 }

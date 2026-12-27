@@ -60,6 +60,7 @@
   "gearBrowser.searchPlaceholder": "名前や種類で検索…",
   "gearBrowser.title": "機材を追加",
   "gearBrowser.upload.buttonLabel": "ZIP を追加",
+  "gearBrowser.upload.skippedWarningText": "非対応または壊れていた {count} 件をスキップしました: {files}",
   "gearBrowser.upload.successToast": "「{name}」を追加しました（{count} ファイル）",
   "gearBrowser.upload.tooLargeErrorText": "ZIP ファイルが大きすぎます（上限 64 MB）",
   "gearBrowser.upload.uploadingLabel": "追加中…",

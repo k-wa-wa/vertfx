@@ -1,6 +1,7 @@
 //! パッチ・シーン・セットリスト・スイッチの操作（制御スレッドで動く）。
 //!
-//! 同じパッチの中のシーンの切り替えは、つまみと ON / OFF の原子変数を書き換えるだけで行う。
+//! 同じパッチの中のシーンの切り替えは、つまみと ON / OFF の原子変数を書き換える（NAM パックの
+//! モデルが変わるときはキャッシュ済みのバリアントを `Cmd::SwapDsp` で差し替える）ことで行う。
 //! パッチの切り替えは、新しい部品を先に作ってから、配線の変更と同じ短い絞りで差し替える。
 
 use std::collections::{BTreeMap, HashMap};
@@ -19,7 +20,9 @@ use super::library::{
     Action, COLORS, Nav, Patch, Position, Press, Scene, Setlist, Switch, Trigger, has_scene_power,
 };
 use super::model::{BROWSER, INPUT, NodeDesc, OUTPUT, SWITCHER, WAV};
-use super::store::{GraphStore, Inner, Live, make_shared, send};
+use super::store::{
+    GraphStore, Inner, Live, collect_patch_variants, make_shared, preload_nam_variants, send,
+};
 use crate::realtime::rig::{Cmd, Slot};
 
 /// 音量ブーストの量
@@ -334,8 +337,9 @@ impl GraphStore {
                                 .unwrap_or(0.0)
                                 .round()
                                 .max(0.0) as usize;
-                            let cur_v = g.live[&n.id].shared.get(2).round().max(0.0) as usize;
-                            if target_v != cur_v {
+                            let live = &g.live[&n.id];
+                            let cur_v = live.shared.get(2).round().max(0.0) as usize;
+                            if target_v != cur_v || live.failed_dsp {
                                 wants.push((n.id.clone(), pack_id.to_string(), target_v));
                             }
                         }
@@ -347,19 +351,24 @@ impl GraphStore {
             }
         };
         let mut prepared_swaps = Vec::new();
+        let mut failed_nodes = Vec::new();
+        let mut swap_errors = Vec::new();
         if let Some(wants) = same_pending_swaps {
             for (node_id, pack_id, variant) in wants {
                 match res.create_nam_pack(&pack_id, variant, self.max_block) {
                     Ok(dsp) => prepared_swaps.push((node_id, dsp)),
                     Err(e) => {
-                        tracing::warn!(
-                            "シーン切替で NAM パック {pack_id} のバリアント {variant} を開けない: {e:#}"
+                        let msg = format!(
+                            "シーン切替で NAM パック {pack_id} のモデルを読み込めませんでした: {e:#}"
                         );
+                        tracing::warn!("{msg}");
+                        failed_nodes.push(node_id);
+                        swap_errors.push(msg);
                     }
                 }
             }
             let mut g = self.inner();
-            self.apply_scene(&mut g, &res, &nav.pos.scene, prepared_swaps);
+            self.apply_scene(&mut g, &res, &nav.pos.scene, prepared_swaps, &failed_nodes);
             g.nav = nav;
         } else {
             let how = match restore {
@@ -369,21 +378,41 @@ impl GraphStore {
             self.switch_patch(nav, how)?;
         }
         self.mark_dirty();
+        if !swap_errors.is_empty() {
+            bail!("{}", swap_errors.join(" / "));
+        }
         Ok(())
     }
 
-    /// シーンの値を、機材の一覧と走っている音に写す
+    /// シーンの値を、機材の一覧と走っている音に写す。
+    /// 読み込みに失敗した NAM パックは `variant` を書き換えず、表示と音を一致させたままにする
     fn apply_scene(
         &self,
         g: &mut Inner,
         res: &crate::nodes::Resources,
         scene: &str,
         swaps: Vec<(String, Box<dyn crate::nodes::NodeDsp>)>,
+        failed_nodes: &[String],
     ) {
+        let prev_variants: HashMap<String, f64> = failed_nodes
+            .iter()
+            .filter_map(|id| {
+                let n = g.patch().nodes.iter().find(|n| n.id == *id)?;
+                Some((id.clone(), *n.params.get("variant")?))
+            })
+            .collect();
         g.patch_mut().load_scene(scene);
+        for (id, prev_v) in &prev_variants {
+            if let Some(n) = g.patch_mut().nodes.iter_mut().find(|n| n.id == *id) {
+                n.params.insert("variant".to_string(), *prev_v);
+            }
+        }
         for n in &g.patch().nodes {
             let shared = &g.live[&n.id].shared;
             for (i, spec) in res.params_of(&n.kind).unwrap_or(&[]).iter().enumerate() {
+                if spec.id == "variant" && prev_variants.contains_key(&n.id) {
+                    continue;
+                }
                 shared.set(i, n.params[spec.id]);
             }
             if has_scene_power(&n.kind) {
@@ -391,8 +420,9 @@ impl GraphStore {
             }
         }
         for (node_id, dsp) in swaps {
-            if let Some(live) = g.live.get(&node_id) {
+            if let Some(live) = g.live.get_mut(&node_id) {
                 let slot = live.slot;
+                live.failed_dsp = false;
                 if let Err(e) = send(g, Cmd::SwapDsp(slot, dsp)) {
                     tracing::warn!("シーン切替での DSP 差し替えに失敗: {e:#}");
                 }
@@ -444,14 +474,25 @@ impl GraphStore {
         let mut parts: Vec<(String, Live, Box<Slot>)> = Vec::new();
         let mut taps = Vec::new();
         let res = self.resources();
+        // パッチ切替時に全シーンが使う NAM パックのバリアントを先読みしておく
+        let preload_targets = collect_patch_variants(&target);
+        preload_nam_variants(&res, &preload_targets, self.max_block);
         for (n, wav_pos) in nodes {
             let shared = Arc::new(make_shared(&res, &self.samples, &n));
             if let Some(pos) = wav_pos {
                 shared.wav.seek.store(pos as i64, Ordering::Relaxed);
                 shared.wav.position.store(pos, Ordering::Relaxed);
             }
-            let (slot, tap) = self.make_slot(&n.kind, &n.id, shared.clone(), epoch);
-            parts.push((n.id, Live { slot: 0, shared }, slot));
+            let (slot, tap, failed_dsp) = self.make_slot(&n.kind, &n.id, shared.clone(), epoch);
+            parts.push((
+                n.id,
+                Live {
+                    slot: 0,
+                    shared,
+                    failed_dsp,
+                },
+                slot,
+            ));
             taps.extend(tap);
         }
 

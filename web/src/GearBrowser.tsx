@@ -7,6 +7,7 @@ import {
   uploadNamPack,
   type Catalog,
   type Product,
+  type UploadNamPackResult,
 } from "./api";
 import { getCabSkin, getGearDisplayName, getGearShelfSubtitle } from "./gearLooks";
 import { useT } from "./i18n/t";
@@ -19,6 +20,8 @@ interface Props {
   linkDirection?: "from_source" | "from_target";
   onSelect: (kind: string) => void;
   onClose: () => void;
+  /** Storybook やテストでアップロード処理を差し替えるための口 */
+  onUploadPack?: (file: File) => Promise<UploadNamPackResult>;
 }
 
 const GENRE_RANK: Record<string, number> = {
@@ -98,12 +101,19 @@ function ProductTile({
   );
 }
 
-export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props) {
+export function GearBrowser({
+  catalog,
+  linkDirection,
+  onSelect,
+  onClose,
+  onUploadPack = uploadNamPack,
+}: Props) {
   const t = useT();
   const toast = useToast();
   const [query, setQuery] = useState("");
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadSkipped, setUploadSkipped] = useState<string[]>([]);
   const searchRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -112,14 +122,19 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
     e.target.value = "";
     if (!file || uploading) return;
     setUploadError(null);
+    setUploadSkipped([]);
     if (file.size > MAX_NAM_PACK_ZIP_BYTES) {
       setUploadError(t("gearBrowser.upload.tooLargeErrorText"));
       return;
     }
     setUploading(true);
     try {
-      const res = await uploadNamPack(file);
+      const res = await onUploadPack(file);
       setQuery("");
+      const skipped = res.skipped ?? [];
+      if (skipped.length > 0) {
+        setUploadSkipped(skipped.map((s) => s.label));
+      }
       toast(
         t("gearBrowser.upload.successToast", {
           name: res.pack.name,
@@ -227,6 +242,17 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
         {uploadError && (
           <div className="gear-browser-upload-error">
             <Alert tone="warn">{uploadError}</Alert>
+          </div>
+        )}
+
+        {uploadSkipped.length > 0 && (
+          <div className="gear-browser-upload-error">
+            <Alert tone="warn">
+              {t("gearBrowser.upload.skippedWarningText", {
+                count: String(uploadSkipped.length),
+                files: uploadSkipped.join("、"),
+              })}
+            </Alert>
           </div>
         )}
 

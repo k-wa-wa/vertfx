@@ -35,7 +35,7 @@ pub const MAX_SINGLE_NAM_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_TOTAL_NAM_BYTES: u64 = 128 * 1024 * 1024;
 
 /// パックごとにメモリへ保持する直近モデルの最大数（制御スレッド専用）
-const MAX_CACHE_MODELS: usize = 8;
+const MAX_CACHE_MODELS: usize = 16;
 const MAX_DISPLAY_NAME_CHARS: usize = 80;
 const MAX_PACK_ID_CHARS: usize = 48;
 
@@ -53,6 +53,20 @@ pub struct NamPackManifest {
     pub id: String,
     pub name: String,
     pub variants: Vec<NamPackVariant>,
+}
+
+/// ZIP 取り込み時にスキップした `.nam` ファイルと理由
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SkippedNam {
+    pub label: String,
+    pub reason: String,
+}
+
+/// ZIP 取り込みの結果
+#[derive(Debug)]
+pub struct ImportResult {
+    pub pack: NamPack,
+    pub skipped: Vec<SkippedNam>,
 }
 
 /// 読み込み済みの NAM パック（実体の `.nam` は必要時に遅延読み込みする）
@@ -189,7 +203,11 @@ pub fn display_name_from_filename(filename: Option<&str>) -> String {
     let raw = filename.unwrap_or("").trim();
     // Windows / POSIX どちらの区切りが来ても末尾のファイル名だけを取る
     let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
-    let without_ext = if base.len() >= 4 && base[base.len() - 4..].eq_ignore_ascii_case(".zip") {
+    let without_ext = if base
+        .as_bytes()
+        .last_chunk::<4>()
+        .is_some_and(|c| c.eq_ignore_ascii_case(b".zip"))
+    {
         &base[..base.len() - 4]
     } else {
         base
@@ -353,15 +371,16 @@ fn strip_common_prefix(entries: &mut [(Vec<String>, String)]) {
 
 /// ZIP バイト列を検証・展開して新しい NAM パックとして保存する。
 ///
-/// 不正な ZIP・暗号化・パストラバーサル・上限超過・`.nam` 0 件・壊れた/非 48kHz モデルは
-/// 何も残さずにエラーを返す。
+/// 不正な ZIP・暗号化・パストラバーサル・上限超過・使える `.nam` が 0 件の場合は
+/// 何も残さずにエラーを返す。一部の `.nam` だけが非対応・破損している場合は
+/// そのファイルをスキップし、`ImportResult::skipped` に記録して返す。
 pub fn import_nam_pack_zip(
     extra_nams_dir: &Path,
     zip_filename: Option<&str>,
     zip_bytes: &[u8],
     max_block: usize,
     existing_ids: &HashSet<String>,
-) -> Result<NamPack> {
+) -> Result<ImportResult> {
     if zip_bytes.is_empty() {
         bail!("ZIP ファイルが空です");
     }
@@ -468,18 +487,36 @@ pub fn import_nam_pack_zip(
         .collect();
     labeled.sort_by(|a, b| natural_cmp(&a.0, &b.0));
 
-    // 全ファイルを検証し、先頭のモデルだけはそのままキャッシュに入れて即座に使えるようにする
+    // 各ファイルを検証し、使える分だけ取り込む（非対応・破損・非 48kHz はスキップして理由を返す）
+    let mut valid: Vec<(String, String)> = Vec::new();
+    let mut skipped: Vec<SkippedNam> = Vec::new();
     let mut first_model: Option<NamModel> = None;
-    for (idx, (label, text)) in labeled.iter().enumerate() {
-        let model =
-            NamModel::from_json_at_rate(label, text, max_block, BASE_RATE as f64).map_err(|e| {
-                anyhow::anyhow!(
-                    "モデル「{label}」を使えませんでした（48kHz の対応モデルのみ使えます）: {e:#}"
-                )
-            })?;
-        if idx == 0 {
-            first_model = Some(model);
+    for (label, text) in labeled {
+        match NamModel::from_json_at_rate(&label, &text, max_block, BASE_RATE as f64) {
+            Ok(model) => {
+                if first_model.is_none() {
+                    first_model = Some(model);
+                }
+                valid.push((label, text));
+            }
+            Err(e) => {
+                let reason = format!("{e:#}");
+                tracing::warn!("NAM パックの「{label}」をスキップ: {reason}");
+                skipped.push(SkippedNam { label, reason });
+            }
         }
+    }
+
+    if valid.is_empty() {
+        let detail = skipped
+            .iter()
+            .take(3)
+            .map(|s| format!("「{}」: {}", s.label, s.reason))
+            .collect::<Vec<_>>()
+            .join(" / ");
+        bail!(
+            "ZIP 内に使える .nam ファイルがありませんでした（48kHz の対応モデルのみ使えます。{detail}）"
+        );
     }
 
     let name = display_name_from_filename(zip_filename);
@@ -493,8 +530,8 @@ pub fn import_nam_pack_zip(
     }
 
     let staging = StagingDir::create(&packs_dir)?;
-    let mut variants = Vec::with_capacity(labeled.len());
-    for (idx, (label, text)) in labeled.into_iter().enumerate() {
+    let mut variants = Vec::with_capacity(valid.len());
+    for (idx, (label, text)) in valid.into_iter().enumerate() {
         let file = format!("{idx:04}.nam");
         write_synced(&staging.path().join(&file), text.as_bytes())?;
         variants.push(NamPackVariant { file, label });
@@ -520,8 +557,9 @@ pub fn import_nam_pack_zip(
     sync_dir(&packs_dir);
 
     tracing::info!(
-        "NAM パックを追加: {id}（「{name}」、{} ファイル）",
-        variants.len()
+        "NAM パックを追加: {id}（「{name}」、{} ファイル、スキップ {} 件）",
+        variants.len(),
+        skipped.len()
     );
 
     let pack = NamPack {
@@ -531,10 +569,11 @@ pub fn import_nam_pack_zip(
         variants,
         cache: Mutex::new(Vec::new()),
     };
-    Ok(match first_model {
+    let pack = match first_model {
         Some(m) => pack.with_seed(0, m),
         None => pack,
-    })
+    };
+    Ok(ImportResult { pack, skipped })
 }
 
 fn load_single_pack(dir: &Path) -> Result<NamPack> {
@@ -599,10 +638,21 @@ pub fn load_nam_packs(extra_nams_dir: &Path) -> Vec<Arc<NamPack>> {
     for entry in entries {
         let Ok(entry) = entry else { continue };
         let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
+        if name.starts_with(".staging-") && path.is_dir() {
+            match std::fs::remove_dir_all(&path) {
+                Ok(()) => {
+                    tracing::info!("残っていた一時ディレクトリを削除した: {}", path.display());
+                }
+                Err(e) => {
+                    tracing::warn!("一時ディレクトリを削除できない（{}）: {e}", path.display());
+                }
+            }
+            continue;
+        }
         if name.starts_with('.') {
             continue;
         }
-        let path = entry.path();
         if path.is_dir() {
             dirs.push(path);
         }
@@ -701,7 +751,7 @@ mod tests {
             ("Tone3000-Twin/._hidden.nam", b"junk"),
         ]);
 
-        let pack = import_nam_pack_zip(
+        let res = import_nam_pack_zip(
             dir.path(),
             Some("Fender Twin Reverb.zip"),
             &zip,
@@ -709,6 +759,8 @@ mod tests {
             &HashSet::new(),
         )
         .unwrap();
+        let pack = res.pack;
+        assert!(res.skipped.is_empty());
 
         assert_eq!(pack.id, "fender-twin-reverb");
         assert_eq!(pack.name, "Fender Twin Reverb");
@@ -734,11 +786,13 @@ mod tests {
         let zip = make_zip(&[("solo.nam", &lstm)]);
 
         let mut existing = HashSet::new();
-        let p1 =
-            import_nam_pack_zip(dir.path(), Some("MyAmp.zip"), &zip, MAX_BLOCK, &existing).unwrap();
+        let p1 = import_nam_pack_zip(dir.path(), Some("MyAmp.zip"), &zip, MAX_BLOCK, &existing)
+            .unwrap()
+            .pack;
         existing.insert(p1.id.clone());
-        let p2 =
-            import_nam_pack_zip(dir.path(), Some("MyAmp.zip"), &zip, MAX_BLOCK, &existing).unwrap();
+        let p2 = import_nam_pack_zip(dir.path(), Some("MyAmp.zip"), &zip, MAX_BLOCK, &existing)
+            .unwrap()
+            .pack;
 
         assert_eq!(p1.id, "myamp");
         assert_eq!(p2.id, "myamp-2");
@@ -760,7 +814,8 @@ mod tests {
             MAX_BLOCK,
             &HashSet::new(),
         )
-        .unwrap();
+        .unwrap()
+        .pack;
         assert_eq!(
             pack.variant_labels(),
             vec!["Clean/gain5.nam", "Lead/gain5.nam"]
@@ -768,7 +823,34 @@ mod tests {
     }
 
     #[test]
-    fn rejects_path_traversal_empty_broken_and_wrong_sr_without_leftovers() {
+    fn skips_invalid_and_wrong_sr_entries_when_valid_entry_exists() {
+        let dir = TempDir::new("partial-skip");
+        let lstm = fixture_bytes("lstm.nam");
+        let mut v: serde_json::Value = serde_json::from_slice(&lstm).unwrap();
+        v["sample_rate"] = serde_json::json!(44100.0);
+        let sr44 = serde_json::to_vec(&v).unwrap();
+
+        let mixed = make_zip(&[
+            ("ok.nam", &lstm),
+            ("bad.nam", b"{broken json"),
+            ("sr44100.nam", &sr44),
+        ]);
+        let res = import_nam_pack_zip(
+            dir.path(),
+            Some("Mixed.zip"),
+            &mixed,
+            MAX_BLOCK,
+            &HashSet::new(),
+        )
+        .unwrap();
+        assert_eq!(res.pack.variant_labels(), vec!["ok.nam"]);
+        assert_eq!(res.skipped.len(), 2);
+        let skipped_labels: Vec<&str> = res.skipped.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(skipped_labels, vec!["bad.nam", "sr44100.nam"]);
+    }
+
+    #[test]
+    fn rejects_path_traversal_empty_all_invalid_and_wrong_sr_without_leftovers() {
         let dir = TempDir::new("reject");
         let lstm = fixture_bytes("lstm.nam");
 
@@ -796,11 +878,11 @@ mod tests {
             .is_err()
         );
 
-        let broken = make_zip(&[("ok.nam", &lstm), ("bad.nam", b"{broken json")]);
+        let all_bad = make_zip(&[("bad.nam", b"{broken json")]);
         let err = import_nam_pack_zip(
             dir.path(),
             Some("broken.zip"),
-            &broken,
+            &all_bad,
             MAX_BLOCK,
             &HashSet::new(),
         )
@@ -830,7 +912,111 @@ mod tests {
     }
 
     #[test]
-    fn skips_corrupted_pack_on_startup_without_failing() {
+    fn display_name_handles_multibyte_filenames_without_panicking() {
+        assert_eq!(display_name_from_filename(Some("アンプ")), "アンプ");
+        assert_eq!(display_name_from_filename(Some("アンプ.zip")), "アンプ");
+        assert_eq!(display_name_from_filename(Some("あ.ZIP")), "あ");
+        assert_eq!(display_name_from_filename(Some("dir/日本語.zip")), "日本語");
+        assert_eq!(display_name_from_filename(Some(".zip")), "NAM パック");
+        assert_eq!(display_name_from_filename(Some("")), "NAM パック");
+        assert_eq!(display_name_from_filename(None), "NAM パック");
+    }
+
+    #[test]
+    fn enforces_archive_entry_nam_entry_and_single_size_limits() {
+        let dir = TempDir::new("limits");
+        let lstm = fixture_bytes("lstm.nam");
+
+        // エントリ総数上限超過
+        let many_names: Vec<String> = (0..=MAX_ARCHIVE_ENTRIES)
+            .map(|i| format!("note-{i}.txt"))
+            .collect();
+        let many_entries: Vec<(&str, &[u8])> = many_names
+            .iter()
+            .map(|s| (s.as_str(), b"x".as_slice()))
+            .collect();
+        let too_many_archive = make_zip(&many_entries);
+        let err = import_nam_pack_zip(
+            dir.path(),
+            Some("many.zip"),
+            &too_many_archive,
+            MAX_BLOCK,
+            &HashSet::new(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("多すぎ"), "got: {err}");
+
+        // .nam 件数上限超過
+        let nam_names: Vec<String> = (0..=MAX_NAM_ENTRIES)
+            .map(|i| format!("m-{i}.nam"))
+            .collect();
+        let nam_entries: Vec<(&str, &[u8])> = nam_names
+            .iter()
+            .map(|s| (s.as_str(), lstm.as_slice()))
+            .collect();
+        let too_many_nams = make_zip(&nam_entries);
+        let err = import_nam_pack_zip(
+            dir.path(),
+            Some("many-nams.zip"),
+            &too_many_nams,
+            MAX_BLOCK,
+            &HashSet::new(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains(".nam"), "got: {err}");
+
+        // 単一 .nam 展開後サイズ上限超過（deflate 圧縮された空白列で高速に再現）
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut buf);
+            let opts =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            zw.start_file("bomb.nam", opts).unwrap();
+            let chunk = vec![b' '; 64 * 1024];
+            let target = (MAX_SINGLE_NAM_BYTES as usize) + 1;
+            let mut written = 0;
+            while written < target {
+                let n = (target - written).min(chunk.len());
+                zw.write_all(&chunk[..n]).unwrap();
+                written += n;
+            }
+            zw.finish().unwrap();
+        }
+        let err = import_nam_pack_zip(
+            dir.path(),
+            Some("bomb.zip"),
+            &buf.into_inner(),
+            MAX_BLOCK,
+            &HashSet::new(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("大きすぎ"), "got: {err}");
+    }
+
+    #[test]
+    fn rejects_encrypted_zip_entry() {
+        let dir = TempDir::new("encrypted");
+        let lstm = fixture_bytes("lstm.nam");
+        // 有効な ZIP のローカルヘッダ・セントラルディレクトリの暗号化ビット（flag bit 0）を立てる
+        let mut raw = make_zip(&[("secret.nam", &lstm)]);
+        assert!(raw.len() > 8);
+        raw[6] |= 0x01; // local file header general purpose bit flag
+        if let Some(pos) = raw.windows(4).position(|w| w == b"PK\x01\x02") {
+            raw[pos + 8] |= 0x01; // central directory general purpose bit flag
+        }
+        let err = import_nam_pack_zip(
+            dir.path(),
+            Some("secret.zip"),
+            &raw,
+            MAX_BLOCK,
+            &HashSet::new(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("暗号化"), "got: {err}");
+    }
+
+    #[test]
+    fn skips_corrupted_pack_and_removes_leftover_staging_on_startup() {
         let dir = TempDir::new("corrupt");
         let bad = dir.path().join(PACKS_SUBDIR).join("broken-pack");
         std::fs::create_dir_all(&bad).unwrap();
@@ -838,7 +1024,16 @@ mod tests {
 
         let staging = dir.path().join(PACKS_SUBDIR).join(".staging-leftover");
         std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(staging.join("0000.nam"), "partial").unwrap();
 
         assert!(load_nam_packs(dir.path()).is_empty());
+        assert!(
+            !staging.exists(),
+            "残った .staging-* ディレクトリを削除すべき"
+        );
+        assert!(
+            bad.exists(),
+            "通常の壊れたパックディレクトリは勝手に消さない"
+        );
     }
 }

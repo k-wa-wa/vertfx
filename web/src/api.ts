@@ -511,6 +511,11 @@ export function formatApiError(e: unknown): string {
 
 export const MAX_NAM_PACK_ZIP_BYTES = 64 * 1024 * 1024;
 
+export interface SkippedNam {
+  label: string;
+  reason: string;
+}
+
 export interface UploadNamPackResult {
   ok: boolean;
   pack: {
@@ -519,6 +524,7 @@ export interface UploadNamPackResult {
     name: string;
     variant_count: number;
   };
+  skipped?: SkippedNam[];
 }
 
 async function readJsonOrThrow<T>(res: Response): Promise<T> {
