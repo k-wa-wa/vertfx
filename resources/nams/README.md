@@ -35,6 +35,7 @@ TONE3000 のサイト（https://www.tone3000.com/）から落としたモデル�
 ## 読み込みのルール
 
 - サーバー（および `render` / `bench`）は起動時に `resources/nams/bundled/`（`--bundled-nams` / `VERTFX_BUNDLED_NAMS`）と `resources/nams/`（`--nams` / `VERTFX_NAMS`）の 2 か所から `.nam` を読み込む（同梱の名前順 → 追加用の名前順）。置いたら起動し直す。
+- 複数の `.nam` を含む TONE3000 等の ZIP は、Web UI の「機材を追加」→「ZIP を追加」（`POST /api/nam-packs`）から再起動せずに追加できる。展開先は追加用ディレクトリ配下の `packs/<id>/` である（`docs/graph.md`）。
 - 同梱用の置き場が無い、`.nam` が 1 本も無い、または読めない・48kHz でないモデルがある場合は起動エラーにする。
 - 追加用の置き場が無い、または読めない・48kHz でないモデルがある場合は、警告を出して一覧から外す。
 - 同じ名前のモデルが両方にある場合は同梱を使い、追加側は警告して外す。

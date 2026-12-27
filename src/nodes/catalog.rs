@@ -285,7 +285,7 @@ impl Resources {
             .find(|p| p.id == pack_id)
             .ok_or_else(|| anyhow::anyhow!("NAM パックが見つかりません: {pack_id}"))?;
         let model = pack.load_variant(variant, max_block)?;
-        Ok(Box::new(NamNode::new(model, max_block)))
+        Ok(Box::new(NamNode::new_pack(model, max_block)))
     }
 
     /// 部品を作る（重いものもあるので制御スレッドで呼ぶ）。知らない製品なら None

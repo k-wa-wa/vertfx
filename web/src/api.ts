@@ -62,6 +62,7 @@ export interface GraphNode {
   port: string;
   sample: string;
   missing?: boolean;
+  dsp_error?: string;
 }
 
 export interface Cable {
@@ -527,9 +528,13 @@ export interface UploadNamPackResult {
   skipped?: SkippedNam[];
 }
 
-async function readJsonOrThrow<T>(res: Response): Promise<T> {
-  if (res.status === 413) {
-    throw new ApiError(t("gearBrowser.upload.tooLargeErrorText"), res.status);
+async function readJsonOrThrow<T>(
+  res: Response,
+  statusMessages?: Partial<Record<number, string>>,
+): Promise<T> {
+  const override = statusMessages?.[res.status];
+  if (override) {
+    throw new ApiError(override, res.status);
   }
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -550,6 +555,7 @@ export async function uploadNamPack(file: File): Promise<UploadNamPackResult> {
       headers: { "Content-Type": "application/zip" },
       body: file,
     }),
+    { 413: t("gearBrowser.upload.tooLargeErrorText") },
   );
 }
 

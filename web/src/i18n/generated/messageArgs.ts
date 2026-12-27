@@ -62,7 +62,9 @@ export type MessageArgs = {
 	'gearBrowser.searchPlaceholder': {}
 	'gearBrowser.title': {}
 	'gearBrowser.upload.buttonLabel': {}
-	'gearBrowser.upload.skippedWarningText': { count: string; files: string }
+	'gearBrowser.upload.skippedDetailsLabel': {}
+	'gearBrowser.upload.skippedSuccessToast': { count: string; name: string; skipped: string }
+	'gearBrowser.upload.skippedWarningText': { count: string }
 	'gearBrowser.upload.successToast': { count: string; name: string }
 	'gearBrowser.upload.tooLargeErrorText': {}
 	'gearBrowser.upload.uploadingLabel': {}

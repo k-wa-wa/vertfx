@@ -363,12 +363,15 @@ fn scene_switch_failure_keeps_previous_variant_and_allows_retry() {
     let store =
         GraphStore::load(Some(&graph_path), reloaded_res, sine_samples(), MAX_BLOCK).unwrap();
 
-    // シーン 2（variant 1）へ切り替えると失敗し、variant は 0 のまま表示と音が一致する
+    // シーン 2（variant 1）へ切り替えると失敗し、位置も variant もシーン 1 のまま守られる
     assert!(
         store
-            .live_op(LiveOp::GotoScene { scene: scene2_id })
+            .live_op(LiveOp::GotoScene {
+                scene: scene2_id.clone()
+            })
             .is_err()
     );
+    assert_eq!(store.live_view()["position"]["scene"], "s1");
     let v = store.view();
     let n = v["nodes"]
         .as_array()
@@ -378,7 +381,224 @@ fn scene_switch_failure_keeps_previous_variant_and_allows_retry() {
         .unwrap();
     assert_eq!(n["params"]["variant"], 0.0);
 
-    // ファイルを戻して同じバリアント 1 を再選択すると成功する
+    // 失敗後に同じ機材の input_db を変えても、シーン 2 に保存済みの variant=1 は上書きされない
+    store.set_param(&node_id, "input_db", 3.0).unwrap();
+    store
+        .live_op(LiveOp::PatchSave {
+            patch: "p1".to_string(),
+        })
+        .unwrap();
+
+    // ファイルを戻すとシーン 2 の保存済み variant=1 がそのまま開き、音も切り替わる
     std::fs::write(pack_dir.join("0001.nam"), &wn).unwrap();
-    assert_eq!(store.set_param(&node_id, "variant", 1.0).unwrap(), 1.0);
+    store
+        .live_op(LiveOp::GotoScene { scene: scene2_id })
+        .unwrap();
+    let v = store.view();
+    let n = v["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == node_id)
+        .unwrap();
+    assert_eq!(n["params"]["variant"], 1.0);
+}
+
+#[test]
+fn failed_dsp_surfaces_error_and_allows_reloading_same_variant_index() {
+    let dir = TempDir::new("failed-dsp-same");
+    let extra = dir.path().join("extra");
+    std::fs::create_dir_all(&extra).unwrap();
+    let lstm = fixture_bytes("lstm.nam");
+    let wn = fixture_bytes("wavenet.nam");
+    let zip = make_zip(&[("01.nam", &lstm), ("02.nam", &wn)]);
+    let pack = import_nam_pack_zip(
+        &extra,
+        Some("SameRetry.zip"),
+        &zip,
+        MAX_BLOCK,
+        &HashSet::new(),
+    )
+    .unwrap()
+    .pack;
+    let pack_dir = pack.dir.clone();
+    let kind = pack.kind();
+
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: vec![Arc::new(pack)],
+    });
+    let graph_path = dir.path().join("graph.json");
+    let store = GraphStore::load(Some(&graph_path), res, sine_samples(), MAX_BLOCK).unwrap();
+    let node_id = store.add_node(&kind, 100.0, 100.0).unwrap();
+    store.connect("n1", &node_id).unwrap();
+    store.connect(&node_id, "n2").unwrap();
+    store.set_bypass("n1", false).unwrap();
+    store.set_param(&node_id, "variant", 1.0).unwrap();
+    store
+        .live_op(LiveOp::PatchSave {
+            patch: "p1".to_string(),
+        })
+        .unwrap();
+    drop(store);
+
+    // 選択中の 0001.nam を壊して起動（build_rig）する
+    std::fs::write(pack_dir.join("0001.nam"), "{broken").unwrap();
+    let reloaded_res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: load_nam_packs(&extra),
+    });
+    let store =
+        GraphStore::load(Some(&graph_path), reloaded_res, sine_samples(), MAX_BLOCK).unwrap();
+    let shared = Arc::new(Shared::new(store));
+    let mut engine = Engine::new(shared.clone(), None);
+    let g = &shared.graph;
+
+    // 画面へ送る view() に dsp_error が乗り、音は Missing で無音になる
+    let v = g.view();
+    let n = v["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == node_id)
+        .unwrap();
+    assert_eq!(n["params"]["variant"], 1.0);
+    assert!(
+        n["dsp_error"].as_str().is_some_and(|s| !s.is_empty()),
+        "読み込み失敗時は view() に dsp_error を載せるべき"
+    );
+    let silent = render_rms(&mut engine, g, 8);
+    assert!(rms(&silent) < 1e-6, "壊れたモデルでは無音になるべき");
+
+    // ファイルを直してから同じバリアント番号（1 -> 1）を選び直すと読み直しが走り、エラーが消えて音が出る
+    std::fs::write(pack_dir.join("0001.nam"), &wn).unwrap();
+    assert_eq!(g.set_param(&node_id, "variant", 1.0).unwrap(), 1.0);
+    let v_after = g.view();
+    let n_after = v_after["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == node_id)
+        .unwrap();
+    assert!(n_after.get("dsp_error").is_none());
+    let _ = render_rms(&mut engine, g, 8);
+    let recovered = render_rms(&mut engine, g, 12);
+    assert!(
+        rms(&recovered) > 1e-4,
+        "同じ番号の再選択で読み直されて音が出るべき"
+    );
+}
+
+#[test]
+fn add_node_rejects_pack_when_initial_variant_is_broken() {
+    let dir = TempDir::new("add-broken");
+    let extra = dir.path().join("extra");
+    std::fs::create_dir_all(&extra).unwrap();
+    let lstm = fixture_bytes("lstm.nam");
+    let zip = make_zip(&[("01.nam", &lstm)]);
+    let pack = import_nam_pack_zip(
+        &extra,
+        Some("BrokenFirst.zip"),
+        &zip,
+        MAX_BLOCK,
+        &HashSet::new(),
+    )
+    .unwrap()
+    .pack;
+    let pack_dir = pack.dir.clone();
+    let kind = pack.kind();
+    std::fs::write(pack_dir.join("0000.nam"), "{broken").unwrap();
+
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: load_nam_packs(&extra),
+    });
+    let store = GraphStore::load(None, res, sine_samples(), MAX_BLOCK).unwrap();
+    let err = store.add_node(&kind, 100.0, 100.0).unwrap_err();
+    assert!(
+        err.to_string().contains("読み込めませんでした"),
+        "got: {err}"
+    );
+    let v = store.view();
+    assert!(
+        !v["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["kind"] == kind),
+        "追加に失敗した機材が配線に残ってはいけない"
+    );
+}
+
+#[test]
+fn background_preload_warms_other_scene_variant_after_build_rig() {
+    let dir = TempDir::new("preload");
+    let extra = dir.path().join("extra");
+    std::fs::create_dir_all(&extra).unwrap();
+    let lstm = fixture_bytes("lstm.nam");
+    let wn = fixture_bytes("wavenet.nam");
+    let zip = make_zip(&[("01.nam", &lstm), ("02.nam", &wn)]);
+    let pack = import_nam_pack_zip(
+        &extra,
+        Some("PreloadAmp.zip"),
+        &zip,
+        MAX_BLOCK,
+        &HashSet::new(),
+    )
+    .unwrap()
+    .pack;
+    let kind = pack.kind();
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: vec![Arc::new(pack)],
+    });
+    let graph_path = dir.path().join("graph.json");
+    let store = GraphStore::load(Some(&graph_path), res, sine_samples(), MAX_BLOCK).unwrap();
+    let node_id = store.add_node(&kind, 100.0, 100.0).unwrap();
+    store
+        .live_op(LiveOp::SceneAdd {
+            patch: "p1".to_string(),
+        })
+        .unwrap();
+    store.set_param(&node_id, "variant", 1.0).unwrap();
+    store
+        .live_op(LiveOp::GotoScene {
+            scene: "s1".to_string(),
+        })
+        .unwrap();
+    store
+        .live_op(LiveOp::PatchSave {
+            patch: "p1".to_string(),
+        })
+        .unwrap();
+    drop(store);
+
+    // 新規ロード直後はまだ 0 も 1 も未キャッシュ
+    let reloaded_packs = load_nam_packs(&extra);
+    let pack_arc = reloaded_packs[0].clone();
+    assert!(!pack_arc.is_cached(0));
+    assert!(!pack_arc.is_cached(1));
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: reloaded_packs,
+    });
+    let store = GraphStore::load(Some(&graph_path), res, sine_samples(), MAX_BLOCK).unwrap();
+    let shared = Arc::new(Shared::new(store));
+    let _engine = Engine::new(shared, None);
+
+    // 現在のシーン（variant 0）は同期で済み、他シーン（variant 1）は裏で先読みされる
+    assert!(pack_arc.is_cached(0));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !pack_arc.is_cached(1) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(
+        pack_arc.is_cached(1),
+        "他シーンのバリアントが先読みされるべき"
+    );
 }

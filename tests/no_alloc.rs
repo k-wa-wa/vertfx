@@ -574,26 +574,47 @@ fn swap_nampack_variant(dual: bool) {
     }
     let g = &shared.graph;
 
+    let mut last_energy = Vec::new();
     for i in 0..12 {
         let next = (i % 2) as f64;
         g.set_param(&node_id, "variant", next).unwrap();
+        let mut out_samples = Vec::new();
         for _ in 0..4 {
             COUNTING.with(|c| c.set(true));
             engine.render(480, None);
             COUNTING.with(|c| c.set(false));
         }
         for t in g.taps().iter_mut() {
-            let n = t.ring.slots();
-            t.ring.read_chunk(n).unwrap().commit_all();
+            while let Ok(v) = t.ring.pop() {
+                out_samples.push(v);
+            }
         }
+        let rms = (out_samples
+            .iter()
+            .map(|&x| (x as f64) * (x as f64))
+            .sum::<f64>()
+            / out_samples.len().max(1) as f64)
+            .sqrt();
+        last_energy.push(rms);
     }
     if dual {
         finish_helper(&mut engine, &shared, gate);
     }
+    assert!(
+        last_energy.iter().any(|&e| e > 1e-4),
+        "差し替え後の出力が無音でないことを確認すべき (dual={dual})"
+    );
     assert_eq!(
         ALLOCS.load(Ordering::Relaxed),
         0,
         "NAM パックの variant 差し替え時にヒープを確保・解放した (dual={dual})"
+    );
+    // 偶数・奇数で異なるモデル（LSTM / WaveNet）が実際に差し替わっていることを確かめる
+    let even_avg: f64 = last_energy[2..].iter().step_by(2).sum::<f64>() / 5.0;
+    let odd_avg: f64 = last_energy[3..].iter().step_by(2).sum::<f64>() / 5.0;
+    assert!(
+        (even_avg - odd_avg).abs() > 1e-5,
+        "SwapDsp が実際に反映され出力が変わるべき (dual={dual}, even={even_avg}, odd={odd_avg})"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

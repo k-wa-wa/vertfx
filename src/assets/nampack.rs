@@ -35,7 +35,7 @@ pub const MAX_SINGLE_NAM_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_TOTAL_NAM_BYTES: u64 = 128 * 1024 * 1024;
 
 /// パックごとにメモリへ保持する直近モデルの最大数（制御スレッド専用）
-const MAX_CACHE_MODELS: usize = 16;
+pub const MAX_CACHE_MODELS: usize = 16;
 const MAX_DISPLAY_NAME_CHARS: usize = 80;
 const MAX_PACK_ID_CHARS: usize = 48;
 
@@ -131,6 +131,11 @@ impl NamPack {
             }
         }
         Ok(model)
+    }
+
+    /// 読み込み済みのキャッシュに指定インデックスが含まれるか（テスト・先読み確認用）
+    pub fn is_cached(&self, index: usize) -> bool {
+        self.cache.lock().unwrap().iter().any(|(i, _)| *i == index)
     }
 
     fn with_seed(self, index: usize, model: NamModel) -> Self {
@@ -352,7 +357,42 @@ fn is_safe_flat_filename(name: &str) -> bool {
     matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none()
 }
 
-fn strip_common_prefix(entries: &mut [(Vec<String>, String)]) {
+fn is_encryption_error_msg(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("encrypt") || lower.contains("password")
+}
+
+/// 内部向けのモデル検証エラーを、画面表示用の丁寧な日本語（です・ます調）へ整える
+fn friendly_nam_skip_reason(err: &anyhow::Error) -> String {
+    let raw = format!("{err:#}");
+    if raw.contains("Hz のモデル") {
+        if let Some((hz, _)) = raw.split_once("Hz のモデル") {
+            return format!("サンプリング周波数が 48kHz ではありません（{hz}Hz）。");
+        }
+        return "サンプリング周波数が 48kHz ではないため使えません。".to_string();
+    }
+    if raw.contains("JSON として読めない") {
+        return "ファイルの内容を読み取れませんでした（形式が壊れている可能性があります）。"
+            .to_string();
+    }
+    if raw.contains("未対応の形式") {
+        return "対応していないモデル形式です（WaveNet・SlimmableContainer・LSTM に対応しています）。"
+            .to_string();
+    }
+    if raw.contains("未対応の活性化関数")
+        || raw.contains("未対応の設定")
+        || raw.contains("FiLM は未対応")
+        || raw.contains("未対応の")
+    {
+        return "対応していない拡張設定が含まれています。".to_string();
+    }
+    if raw.contains("architecture が無い") || raw.contains("weights") {
+        return "必要なモデル情報が足りないか壊れています。".to_string();
+    }
+    "モデルを読み込めませんでした（非対応または壊れている可能性があります）。".to_string()
+}
+
+fn strip_common_prefix<T>(entries: &mut [(Vec<String>, T)]) {
     while entries.len() >= 2 || entries.first().is_some_and(|(p, _)| p.len() >= 2) {
         let first = entries[0].0.first().cloned();
         let Some(first) = first else { break };
@@ -400,64 +440,93 @@ pub fn import_nam_pack_zip(
         bail!("ZIP 内のファイル数が多すぎます（上限 {MAX_ARCHIVE_ENTRIES} 件）");
     }
 
-    let mut raw_entries: Vec<(Vec<String>, String)> = Vec::new();
+    let mut raw_entries: Vec<(Vec<String>, Result<String, String>)> = Vec::new();
     let mut total_bytes: u64 = 0;
+    let mut nam_count: usize = 0;
 
     for i in 0..archive.len() {
-        let entry = match archive.by_index(i) {
-            Ok(e) => e,
-            Err(ZipError::UnsupportedArchive(msg)) => {
-                if msg.to_ascii_lowercase().contains("encrypt")
-                    || msg.to_ascii_lowercase().contains("password")
-                {
+        // 先にヘッダだけ検査し、非 .nam ファイルの非対応圧縮方式などで ZIP 全体を弾かないようにする
+        let (is_nam, parts, display_hint) = {
+            let raw = match archive.by_index_raw(i) {
+                Ok(e) => e,
+                Err(ZipError::UnsupportedArchive(msg)) if is_encryption_error_msg(msg) => {
                     bail!("暗号化された ZIP ファイルには対応していません");
                 }
-                bail!("対応していない ZIP エントリが含まれています: {msg}");
+                Err(ZipError::UnsupportedArchive(msg)) => {
+                    bail!("対応していない ZIP エントリが含まれています: {msg}");
+                }
+                Err(e) => bail!("ZIP 内のファイルを読み取れませんでした: {e}"),
+            };
+            if raw.encrypted() {
+                bail!("暗号化された ZIP ファイルには対応していません");
             }
-            Err(e) => bail!("ZIP 内のファイルを読み取れませんでした: {e}"),
+            if raw.is_dir() || raw.is_symlink() {
+                continue;
+            }
+            let Some(enclosed) = raw.enclosed_name() else {
+                bail!("ZIP 内に不正なパスが含まれています");
+            };
+            let parts: Vec<String> = enclosed
+                .components()
+                .filter_map(|c| match c {
+                    Component::Normal(os) => Some(os.to_string_lossy().into_owned()),
+                    _ => None,
+                })
+                .collect();
+            if parts.is_empty() || is_ignored_path(&parts) {
+                continue;
+            }
+            let is_nam = Path::new(parts.last().expect("非空"))
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("nam"));
+            if !is_nam {
+                continue;
+            }
+            let display_hint = parts.join("/");
+            (is_nam, parts, display_hint)
         };
+        debug_assert!(is_nam);
 
-        if entry.encrypted() {
-            bail!("暗号化された ZIP ファイルには対応していません");
-        }
-        if entry.is_dir() {
-            continue;
-        }
-        if entry.is_symlink() {
-            continue;
-        }
-
-        let Some(enclosed) = entry.enclosed_name() else {
-            bail!("ZIP 内に不正なパスが含まれています");
-        };
-        let parts: Vec<String> = enclosed
-            .components()
-            .filter_map(|c| match c {
-                Component::Normal(os) => Some(os.to_string_lossy().into_owned()),
-                _ => None,
-            })
-            .collect();
-        if parts.is_empty() || is_ignored_path(&parts) {
-            continue;
-        }
-
-        let is_nam = Path::new(parts.last().expect("非空"))
-            .extension()
-            .is_some_and(|x| x.eq_ignore_ascii_case("nam"));
-        if !is_nam {
-            continue;
-        }
-
-        if raw_entries.len() >= MAX_NAM_ENTRIES {
+        if nam_count >= MAX_NAM_ENTRIES {
             bail!("ZIP 内の .nam ファイルが多すぎます（上限 {MAX_NAM_ENTRIES} 件）");
         }
+        nam_count += 1;
 
-        let display_hint = parts.join("/");
+        let entry = match archive.by_index(i) {
+            Ok(e) => e,
+            Err(ZipError::UnsupportedArchive(msg)) if is_encryption_error_msg(msg) => {
+                bail!("暗号化された ZIP ファイルには対応していません");
+            }
+            Err(ZipError::UnsupportedArchive(msg)) => {
+                tracing::warn!("NAM パックの「{display_hint}」をスキップ: 非対応圧縮 ({msg})");
+                raw_entries.push((
+                    parts,
+                    Err("対応していない圧縮方式のため展開できませんでした。".to_string()),
+                ));
+                continue;
+            }
+            Err(e) => {
+                tracing::warn!("NAM パックの「{display_hint}」をスキップ: 展開エラー ({e})");
+                raw_entries.push((
+                    parts,
+                    Err(
+                        "ファイルを展開できませんでした（壊れている可能性があります）。"
+                            .to_string(),
+                    ),
+                ));
+                continue;
+            }
+        };
+
         let mut buf = Vec::new();
-        entry
-            .take(MAX_SINGLE_NAM_BYTES + 1)
-            .read_to_end(&mut buf)
-            .with_context(|| format!("ZIP 内の「{display_hint}」を展開できませんでした"))?;
+        if let Err(e) = entry.take(MAX_SINGLE_NAM_BYTES + 1).read_to_end(&mut buf) {
+            tracing::warn!("NAM パックの「{display_hint}」をスキップ: 読み取り失敗 ({e})");
+            raw_entries.push((
+                parts,
+                Err("ファイルを展開できませんでした（壊れている可能性があります）。".to_string()),
+            ));
+            continue;
+        }
         if buf.len() as u64 > MAX_SINGLE_NAM_BYTES {
             bail!(
                 "「{display_hint}」のサイズが大きすぎます（上限 {} MB）",
@@ -471,9 +540,16 @@ pub fn import_nam_pack_zip(
                 MAX_TOTAL_NAM_BYTES / (1024 * 1024)
             );
         }
-        let text = String::from_utf8(buf)
-            .with_context(|| format!("「{display_hint}」が UTF-8 テキストではありません"))?;
-        raw_entries.push((parts, text));
+        match String::from_utf8(buf) {
+            Ok(text) => raw_entries.push((parts, Ok(text))),
+            Err(e) => {
+                tracing::warn!("NAM パックの「{display_hint}」をスキップ: 非 UTF-8 ({e})");
+                raw_entries.push((
+                    parts,
+                    Err("文字コードが UTF-8 ではないため読み込めませんでした。".to_string()),
+                ));
+            }
+        }
     }
 
     if raw_entries.is_empty() {
@@ -481,7 +557,7 @@ pub fn import_nam_pack_zip(
     }
 
     strip_common_prefix(&mut raw_entries);
-    let mut labeled: Vec<(String, String)> = raw_entries
+    let mut labeled: Vec<(String, Result<String, String>)> = raw_entries
         .into_iter()
         .map(|(parts, text)| (parts.join("/"), text))
         .collect();
@@ -491,7 +567,14 @@ pub fn import_nam_pack_zip(
     let mut valid: Vec<(String, String)> = Vec::new();
     let mut skipped: Vec<SkippedNam> = Vec::new();
     let mut first_model: Option<NamModel> = None;
-    for (label, text) in labeled {
+    for (label, item) in labeled {
+        let text = match item {
+            Ok(t) => t,
+            Err(reason) => {
+                skipped.push(SkippedNam { label, reason });
+                continue;
+            }
+        };
         match NamModel::from_json_at_rate(&label, &text, max_block, BASE_RATE as f64) {
             Ok(model) => {
                 if first_model.is_none() {
@@ -500,9 +583,12 @@ pub fn import_nam_pack_zip(
                 valid.push((label, text));
             }
             Err(e) => {
-                let reason = format!("{e:#}");
-                tracing::warn!("NAM パックの「{label}」をスキップ: {reason}");
-                skipped.push(SkippedNam { label, reason });
+                let raw = format!("{e:#}");
+                tracing::warn!("NAM パックの「{label}」をスキップ: {raw}");
+                skipped.push(SkippedNam {
+                    label,
+                    reason: friendly_nam_skip_reason(&e),
+                });
             }
         }
     }
@@ -515,7 +601,7 @@ pub fn import_nam_pack_zip(
             .collect::<Vec<_>>()
             .join(" / ");
         bail!(
-            "ZIP 内に使える .nam ファイルがありませんでした（48kHz の対応モデルのみ使えます。{detail}）"
+            "ZIP 内に使える .nam ファイルがありませんでした（48kHz の対応モデルのみ使えます）。{detail}"
         );
     }
 
@@ -1013,6 +1099,85 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("暗号化"), "got: {err}");
+    }
+
+    #[test]
+    fn skips_non_utf8_crc_bad_nam_and_ignores_unsupported_non_nam_entries() {
+        let dir = TempDir::new("partial-binary-skip");
+        let lstm = fixture_bytes("lstm.nam");
+
+        // 正常な .nam + 非 UTF-8 の .nam + CRC 不一致の .nam + 非対応圧縮方式の README.txt
+        let mut raw = make_zip(&[
+            ("Amp/ok.nam", &lstm),
+            ("Amp/binary.nam", &[0xff, 0xfe, 0xfd, 0x80]),
+            ("Amp/crc_bad.nam", &lstm),
+            ("Amp/README.txt", b"ignored non-nam file"),
+        ]);
+
+        // crc_bad.nam のローカルヘッダとセントラルディレクトリの CRC を壊す
+        let target_name = b"Amp/crc_bad.nam";
+        let mut patched = 0;
+        for pos in 0..raw.len().saturating_sub(46) {
+            if &raw[pos..pos + 4] == b"PK\x03\x04" {
+                let name_len = u16::from_le_bytes([raw[pos + 26], raw[pos + 27]]) as usize;
+                let extra_len = u16::from_le_bytes([raw[pos + 28], raw[pos + 29]]) as usize;
+                let start = pos + 30;
+                if start + name_len <= raw.len() && &raw[start..start + name_len] == target_name {
+                    raw[pos + 14] ^= 0xff;
+                    patched += 1;
+                }
+                let _ = extra_len;
+            } else if &raw[pos..pos + 4] == b"PK\x01\x02" {
+                let name_len = u16::from_le_bytes([raw[pos + 28], raw[pos + 29]]) as usize;
+                let start = pos + 46;
+                if start + name_len <= raw.len() && &raw[start..start + name_len] == target_name {
+                    raw[pos + 16] ^= 0xff;
+                    patched += 1;
+                }
+            }
+        }
+        assert_eq!(patched, 2, "crc_bad.nam の両ヘッダの CRC を壊すはず");
+
+        // README.txt の圧縮方式を未対応の 99 に書き換える
+        let readme_name = b"Amp/README.txt";
+        let mut readme_patched = 0;
+        for pos in 0..raw.len().saturating_sub(46) {
+            if &raw[pos..pos + 4] == b"PK\x03\x04" {
+                let name_len = u16::from_le_bytes([raw[pos + 26], raw[pos + 27]]) as usize;
+                let start = pos + 30;
+                if start + name_len <= raw.len() && &raw[start..start + name_len] == readme_name {
+                    raw[pos + 8] = 99;
+                    raw[pos + 9] = 0;
+                    readme_patched += 1;
+                }
+            } else if &raw[pos..pos + 4] == b"PK\x01\x02" {
+                let name_len = u16::from_le_bytes([raw[pos + 28], raw[pos + 29]]) as usize;
+                let start = pos + 46;
+                if start + name_len <= raw.len() && &raw[start..start + name_len] == readme_name {
+                    raw[pos + 10] = 99;
+                    raw[pos + 11] = 0;
+                    readme_patched += 1;
+                }
+            }
+        }
+        assert_eq!(
+            readme_patched, 2,
+            "README.txt の両ヘッダの圧縮方式を書き換えるはず"
+        );
+
+        let res = import_nam_pack_zip(
+            dir.path(),
+            Some("MixedBin.zip"),
+            &raw,
+            MAX_BLOCK,
+            &HashSet::new(),
+        )
+        .unwrap();
+        assert_eq!(res.pack.variant_labels(), vec!["ok.nam"]);
+        let skipped_labels: Vec<&str> = res.skipped.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(skipped_labels, vec!["binary.nam", "crc_bad.nam"]);
+        assert!(res.skipped[0].reason.contains("UTF-8"));
+        assert!(res.skipped[1].reason.contains("展開できませんでした"));
     }
 
     #[test]

@@ -66,15 +66,22 @@ fn apply(app: &App, cmd: Command) -> Result<()> {
         }
         Command::NodeParam { id, param, v } => {
             if param == "variant" {
-                // モデル読み込みは重くなりうるため publishing ロックの外で行う
+                // モデル読み込みは重くなりうるため publishing ロックの外で行う。
+                // 配信はロック取得後に最新値を読み直し、途中で割り込んだシーン切替を古い値で上書きしない
                 let result = sh.graph.set_param(&id, &param, v);
                 let _order = app.publishing.lock().unwrap();
                 match result {
-                    Ok(v) => {
-                        let _ = app.events_tx.send(
-                            json!({"t": "node_param", "id": id, "param": param, "v": v})
-                                .to_string(),
-                        );
+                    Ok(_) => {
+                        if let Some(cur_v) = sh.graph.param_value(&id, &param) {
+                            let _ = app.events_tx.send(
+                                json!({"t": "node_param", "id": id, "param": param, "v": cur_v})
+                                    .to_string(),
+                            );
+                        } else {
+                            let _ = app.events_tx.send(
+                                json!({"t": "graph", "graph": app.shared.graph.view()}).to_string(),
+                            );
+                        }
                     }
                     Err(e) => {
                         // 画面の先行更新を実際の選択状態へ戻す

@@ -433,6 +433,10 @@ export function InspectorPanel({
           <>
             {!node.missing && (
               <>
+                {node.dsp_error && (
+                  <Alert tone="warn">{node.dsp_error}</Alert>
+                )}
+
                 {variants.length > 0 && (
                   <section className="inspector-section">
                     <div className="section-caption">

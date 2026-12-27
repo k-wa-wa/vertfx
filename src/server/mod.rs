@@ -127,7 +127,7 @@ fn build_router(app: Arc<App>) -> Router {
         .route(
             "/api/nam-packs",
             post(api_upload_nam_pack)
-                .layer(DefaultBodyLimit::max(nampack::MAX_ZIP_BYTES))
+                .layer(DefaultBodyLimit::disable())
                 .layer(axum::middleware::from_fn(check_nam_pack_content_length)),
         )
         .route("/api/samples/{id}/original", get(api_sample_original))
@@ -344,15 +344,24 @@ async fn api_upload_nam_pack(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Query(query): Query<UploadNamPackQuery>,
-    body: bytes::Bytes,
+    body: axum::body::Body,
 ) -> Response {
-    // 単純リクエスト（text/plain 等）によるクロスオリジン書き込みを防ぐ
+    // 単純リクエスト（text/plain 等）によるクロスオリジン書き込みを防ぐ（本文を読む前に検査する）
     if !is_zip_content_type(&headers) {
         return wifi_error_response(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "Content-Type に application/zip を指定してください",
         );
     }
+    let Ok(body) = axum::body::to_bytes(body, nampack::MAX_ZIP_BYTES).await else {
+        return wifi_error_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "ZIP ファイルが大きすぎます（上限 {} MB）",
+                nampack::MAX_ZIP_BYTES / (1024 * 1024)
+            ),
+        );
+    };
     let _upload_guard = app.nam_upload_lock.lock().await;
     let existing_ids = app
         .shared
@@ -2151,7 +2160,7 @@ mod tests {
             Query(UploadNamPackQuery {
                 filename: Some("a.zip".into()),
             }),
-            bytes::Bytes::new(),
+            axum::body::Body::empty(),
         )
         .await;
         assert_eq!(no_ct.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
@@ -2164,7 +2173,7 @@ mod tests {
             Query(UploadNamPackQuery {
                 filename: Some("a.zip".into()),
             }),
-            bytes::Bytes::new(),
+            axum::body::Body::empty(),
         )
         .await;
         assert_eq!(plain_ct.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
@@ -2176,7 +2185,7 @@ mod tests {
             Query(UploadNamPackQuery {
                 filename: Some("empty.zip".into()),
             }),
-            bytes::Bytes::new(),
+            axum::body::Body::empty(),
         )
         .await;
         assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
@@ -2206,7 +2215,7 @@ mod tests {
             Query(UploadNamPackQuery {
                 filename: Some("Tone3000 Amp.zip".into()),
             }),
-            bytes::Bytes::from(buf.into_inner()),
+            axum::body::Body::from(buf.into_inner()),
         )
         .await;
         assert_eq!(ok.status(), StatusCode::CREATED);
@@ -2245,34 +2254,56 @@ mod tests {
             let _ = axum::serve(listener, router).await;
         });
 
+        // 本文を送らずに Content-Length 超過のヘッダだけを送る（大量書き込み中の TCP RST 競合を避けつつ即時拒否を検証する）
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
         let over_limit = super::nampack::MAX_ZIP_BYTES + 1;
         let req = format!(
             "POST /api/nam-packs?filename=big.zip HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/zip\r\nContent-Length: {over_limit}\r\nConnection: close\r\n\r\n"
         );
         stream.write_all(req.as_bytes()).await.unwrap();
-        let (mut rd, mut wr) = stream.into_split();
-        let writer = tokio::spawn(async move {
-            let chunk = vec![0u8; 64 * 1024];
-            let mut left = over_limit;
-            while left > 0 {
-                let n = left.min(chunk.len());
-                match wr.write_all(&chunk[..n]).await {
-                    Ok(()) => left -= n,
-                    Err(e) => return (over_limit - left, Some(e.kind())),
-                }
-            }
-            (over_limit, None)
-        });
         let mut resp = Vec::new();
-        let read_res = rd.read_to_end(&mut resp).await;
-        let written = writer.await.ok();
+        stream.read_to_end(&mut resp).await.unwrap();
         let head = String::from_utf8_lossy(&resp);
+        assert!(head.starts_with("HTTP/1.1 413"), "got: {head}");
+        let body = head.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
+        let json: serde_json::Value = serde_json::from_str(body)
+            .unwrap_or_else(|e| panic!("413 応答が JSON でない: {e}: {head}"));
         assert!(
-            head.starts_with("HTTP/1.1 413"),
-            "read_res={read_res:?} written={written:?} got: {head}"
+            json["error"]
+                .as_str()
+                .is_some_and(|s| s.contains("ZIP ファイルが大きすぎます")),
+            "got: {head}"
         );
-        assert!(head.contains("ZIP ファイルが大きすぎます"), "got: {head}");
+
+        // Content-Length 無しで上限を超える本文も 413 JSON を返す
+        use super::{UploadNamPackQuery, api_upload_nam_pack};
+        use axum::extract::{Query, State};
+        use axum::http::{HeaderMap, StatusCode, header};
+        let mut zip_headers = HeaderMap::new();
+        zip_headers.insert(
+            header::CONTENT_TYPE,
+            header::HeaderValue::from_static("application/zip"),
+        );
+        let oversized = vec![0u8; over_limit];
+        let chunked_res = api_upload_nam_pack(
+            State(Arc::new(test_app())),
+            zip_headers,
+            Query(UploadNamPackQuery {
+                filename: Some("big.zip".into()),
+            }),
+            axum::body::Body::from(oversized),
+        )
+        .await;
+        assert_eq!(chunked_res.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let chunked_bytes = axum::body::to_bytes(chunked_res.into_body(), 4096)
+            .await
+            .unwrap();
+        let chunked_json: serde_json::Value = serde_json::from_slice(&chunked_bytes).unwrap();
+        assert!(
+            chunked_json["error"]
+                .as_str()
+                .is_some_and(|s| s.contains("ZIP ファイルが大きすぎます"))
+        );
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);

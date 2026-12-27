@@ -1,12 +1,13 @@
 import { Alert, Button, Card, EmptyState, Grid, Modal, SearchField, useToast } from "@nuage/ui";
 import { Upload } from "lucide-react";
-import { memo, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
   formatApiError,
   MAX_NAM_PACK_ZIP_BYTES,
   uploadNamPack,
   type Catalog,
   type Product,
+  type SkippedNam,
   type UploadNamPackResult,
 } from "./api";
 import { getCabSkin, getGearDisplayName, getGearShelfSubtitle } from "./gearLooks";
@@ -113,9 +114,17 @@ export function GearBrowser({
   const [query, setQuery] = useState("");
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [uploadSkipped, setUploadSkipped] = useState<string[]>([]);
+  const [uploadSkipped, setUploadSkipped] = useState<SkippedNam[]>([]);
+  const mountedRef = useRef(true);
   const searchRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const handleUploadChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -130,22 +139,42 @@ export function GearBrowser({
     setUploading(true);
     try {
       const res = await onUploadPack(file);
-      setQuery("");
       const skipped = res.skipped ?? [];
-      if (skipped.length > 0) {
-        setUploadSkipped(skipped.map((s) => s.label));
+      if (mountedRef.current) {
+        setQuery("");
+        if (skipped.length > 0) {
+          setUploadSkipped(skipped);
+        }
       }
-      toast(
-        t("gearBrowser.upload.successToast", {
-          name: res.pack.name,
-          count: String(res.pack.variant_count),
-        }),
-        "success",
-      );
+      if (skipped.length > 0) {
+        toast(
+          t("gearBrowser.upload.skippedSuccessToast", {
+            name: res.pack.name,
+            count: String(res.pack.variant_count),
+            skipped: String(skipped.length),
+          }),
+          "warn",
+        );
+      } else {
+        toast(
+          t("gearBrowser.upload.successToast", {
+            name: res.pack.name,
+            count: String(res.pack.variant_count),
+          }),
+          "success",
+        );
+      }
     } catch (err) {
-      setUploadError(formatApiError(err));
+      const msg = formatApiError(err);
+      if (mountedRef.current) {
+        setUploadError(msg);
+      } else {
+        toast(msg, "warn");
+      }
     } finally {
-      setUploading(false);
+      if (mountedRef.current) {
+        setUploading(false);
+      }
     }
   };
 
@@ -248,10 +277,21 @@ export function GearBrowser({
         {uploadSkipped.length > 0 && (
           <div className="gear-browser-upload-error">
             <Alert tone="warn">
-              {t("gearBrowser.upload.skippedWarningText", {
-                count: String(uploadSkipped.length),
-                files: uploadSkipped.join("、"),
-              })}
+              <div>
+                {t("gearBrowser.upload.skippedWarningText", {
+                  count: String(uploadSkipped.length),
+                })}
+              </div>
+              <details className="gear-browser-skipped-details">
+                <summary>{t("gearBrowser.upload.skippedDetailsLabel")}</summary>
+                <ul className="gear-browser-skipped-list nui-scroll">
+                  {uploadSkipped.map((s, idx) => (
+                    <li key={`${idx}:${s.label}`}>
+                      <strong>{s.label}</strong>: {s.reason}
+                    </li>
+                  ))}
+                </ul>
+              </details>
             </Alert>
           </div>
         )}

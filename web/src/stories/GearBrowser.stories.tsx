@@ -114,7 +114,7 @@ export const UploadWithSkipped: Story = {
         name: "Mixed Amp",
         variant_count: 2,
       },
-      skipped: [{ label: "old_44100.nam", reason: "44100Hz のモデル" }],
+      skipped: [{ label: "old_44100.nam", reason: "サンプリング周波数が 48kHz ではありません（44100Hz）。" }],
     }),
   },
   play: async () => {
@@ -122,7 +122,10 @@ export const UploadWithSkipped: Story = {
     const input = document.body.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File(["zip"], "mixed.zip", { type: "application/zip" });
     await userEvent.upload(input, file);
-    await body.findByText("非対応または壊れていた 1 件をスキップしました: old_44100.nam");
+    await body.findByText("非対応または壊れていた 1 件をスキップしました。");
+    await userEvent.click(await body.findByText("スキップしたファイルを見る"));
+    await body.findByText(/old_44100\.nam/);
+    await body.findByText(/サンプリング周波数が 48kHz ではありません/);
   },
 };
 
