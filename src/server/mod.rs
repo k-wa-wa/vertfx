@@ -1751,4 +1751,55 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[tokio::test]
+    async fn hostname_api_broadcasts_error_state_on_500() {
+        use super::{HostnameRequest, Json, State, StatusCode, api_system_hostname};
+        use crate::system::write_hostname_status;
+
+        let dir = std::env::temp_dir().join(format!("vertfx-srv-host-500-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut app = test_app();
+        app.system = SystemManager::for_hostname_test(&dir);
+        // 保存先をディレクトリにして 500 失敗させ、配信される状態にエラーが入ることを確かめる
+        std::fs::create_dir_all(app.system.config.hostname_path()).unwrap();
+        write_hostname_status(
+            &app.system.config,
+            "vertfx-err",
+            "vertfx",
+            Some(
+                "mDNS（avahi-daemon）を再起動できませんでした。もう一度「変更」を押してください。直らなければ本体を再起動してください",
+            ),
+            true,
+        )
+        .unwrap();
+
+        let app = Arc::new(app);
+        let mut rx = app.events_tx.subscribe();
+
+        let res = api_system_hostname(
+            State(app.clone()),
+            Json(HostnameRequest {
+                hostname: "vertfx-err".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        let expected_active = crate::system::read_kernel_hostname();
+        let msg: serde_json::Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+        assert_eq!(msg["t"], "system");
+        assert_eq!(msg["system"]["hostname"]["configured"], "vertfx-err");
+        assert_eq!(msg["system"]["hostname"]["active"], expected_active);
+        assert!(
+            msg["system"]["hostname"]["error"]
+                .as_str()
+                .is_some_and(|s| s.contains("avahi-daemon")),
+            "{msg}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

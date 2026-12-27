@@ -39,6 +39,7 @@ function SettingsHarness({
   failWifiNetwork = false,
   failRollbackDismiss = false,
   failHostnameInvalid = false,
+  failHostnameApply = false,
 }: {
   bufferSize?: number;
   initialSystem: SystemState | null;
@@ -51,17 +52,23 @@ function SettingsHarness({
   failWifiNetwork?: boolean;
   failRollbackDismiss?: boolean;
   failHostnameInvalid?: boolean;
+  failHostnameApply?: boolean;
 }) {
   const [live, setLive] = useState(initialLive);
   const [size, setSize] = useState(bufferSize);
   const [system, setSystem] = useState<SystemState | null>(initialSystem);
   const needsFetchMock =
-    failWifiFetch || failWifiNetwork || failRollbackDismiss || failHostnameInvalid;
+    failWifiFetch ||
+    failWifiNetwork ||
+    failRollbackDismiss ||
+    failHostnameInvalid ||
+    failHostnameApply;
   const [fetchReady, setFetchReady] = useState(!needsFetchMock);
 
   useEffect(() => {
     if (!needsFetchMock) return;
     const origFetch = window.fetch.bind(window);
+    let currentSystem = initialSystem;
     window.fetch = (input, init) => {
       const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
       if ((failWifiFetch || failWifiNetwork) && url.includes("/api/wifi")) {
@@ -84,13 +91,40 @@ function SettingsHarness({
           ),
         );
       }
+      if (failHostnameApply && url.includes("/api/system/hostname")) {
+        currentSystem = SYSTEM_HOSTNAME_ERROR;
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              error: `ホスト名「vertfx-3」を適用できませんでした: ${SYSTEM_HOSTNAME_ERROR.hostname.error}`,
+            }),
+            { status: 500, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      if (failHostnameApply && url.endsWith("/api/system") && currentSystem) {
+        return Promise.resolve(
+          new Response(JSON.stringify(currentSystem), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
       return origFetch(input, init);
     };
     setFetchReady(true);
     return () => {
       window.fetch = origFetch;
     };
-  }, [needsFetchMock, failWifiFetch, failWifiNetwork, failRollbackDismiss, failHostnameInvalid]);
+  }, [
+    needsFetchMock,
+    failWifiFetch,
+    failWifiNetwork,
+    failRollbackDismiss,
+    failHostnameInvalid,
+    failHostnameApply,
+    initialSystem,
+  ]);
 
   if (!fetchReady) return null;
 
@@ -914,6 +948,38 @@ export const HostnameInvalidError: Story = {
     await waitFor(() =>
       expect(body.getByText(/ドット（\.）は付けず/)).toBeVisible(),
     );
+  },
+};
+
+export const HostnameApplyServerError: Story = {
+  name: "ホスト名 / 適用失敗（500）で再取得して表示",
+  args: {
+    initialCategory: "hostname",
+    initialSystem: SYSTEM_LATEST,
+    failHostnameApply: true,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_CLIENT }),
+    },
+  },
+  play: async () => {
+    const body = within(document.body);
+    const input = await body.findByLabelText("ホスト名（.local は不要）");
+    await waitFor(() => expect(input).toBeVisible());
+    await userEvent.click(input);
+    await waitFor(() => expect(input).toHaveFocus());
+    await userEvent.clear(input);
+    await expect(input).toHaveValue("");
+    await userEvent.type(input, "vertfx-3");
+    await userEvent.click(body.getByRole("button", { name: "変更" }));
+    await waitFor(() =>
+      expect(body.getByText(/ホスト名「vertfx-3」を適用できませんでした/)).toBeVisible(),
+    );
+    await waitFor(() => {
+      expect(body.getByText("ホスト名を反映できませんでした")).toBeVisible();
+      expect(body.getByText("設定値: vertfx-3 / 現在有効: vertfx")).toBeVisible();
+    });
   },
 };
 

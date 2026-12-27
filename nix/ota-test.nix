@@ -440,9 +440,33 @@ pkgs.testers.runNixOSTest {
       assert sys_fail["hostname"]["error"] is not None, sys_fail
       assert pi.succeed("cat /proc/sys/kernel/hostname").strip() == "vertfx-err"
 
-      # avahi を復旧し、vertfx-1 へ戻して正常化を確認する
+      # avahi を復旧すると、もう一度「変更」を押さなくてもエラー表示が消えること
       pi.succeed("rm -rf /run/systemd/system/avahi-daemon.service.d && systemctl daemon-reload")
       pi.succeed("systemctl reset-failed avahi-daemon.service || true")
+      pi.succeed("systemctl start avahi-daemon.service")
+      pi.wait_until_succeeds(
+          "curl -fsS http://127.0.0.1:8787/api/system | jq -e '.hostname.error == null'",
+          timeout=20,
+      )
+
+      # 2d. 短時間に 6 回以上続けて名前を変えても start-limit で反映が止まらないこと
+      for i in range(1, 8):
+          target = f"vertfx-r{i}"
+          res = json.loads(
+              pi.succeed(
+                  "curl -fsS -X POST -H 'Content-Type: application/json' "
+                  f"-d '{{\"hostname\":\"{target}\"}}' http://127.0.0.1:8787/api/system/hostname"
+              )
+          )
+          assert res["ok"] is True, (i, res)
+          assert res["system"]["hostname"]["configured"] == target, (i, res)
+          assert res["system"]["hostname"]["active"] == target, (i, res)
+          assert res["system"]["hostname"]["error"] is None, (i, res)
+      pi.succeed("systemctl is-active --quiet vertfx-hostname-sync.path")
+      pi.succeed("systemctl is-active --quiet avahi-daemon.service")
+      pi.wait_until_succeeds("avahi-resolve -n vertfx-r7.local", timeout=20)
+
+      # 後続の更新・再起動テストのため vertfx-1 へ戻して正常化を確認する
       host_recover = json.loads(
           pi.succeed(
               "curl -fsS -X POST -H 'Content-Type: application/json' "

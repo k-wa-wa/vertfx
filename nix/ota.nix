@@ -82,6 +82,8 @@ in
       "d /var/lib/vertfx/ota 0755 vertfx vertfx -"
       "d /var/lib/vertfx/ssh-state 0755 vertfx vertfx -"
       "d /var/lib/vertfx/hostname-state 0755 vertfx vertfx -"
+      "d /var/lib/vertfx/hostname-request 0755 vertfx vertfx -"
+      "r! /var/lib/vertfx/hostname-request/request - - - - -"
       "d /var/lib/vertfx/update-request 0755 vertfx vertfx -"
       "d /var/lib/vertfx/poweroff-request 0755 vertfx vertfx -"
       "r! /var/lib/vertfx/poweroff-request/request.json - - - - -"
@@ -172,12 +174,13 @@ in
       wants = [ "vertfx-hostname-init.service" ];
     };
 
-    # UI からのホスト名変更を検知してカーネルホスト名と avahi-daemon に反映する
+    # UI からのホスト名変更要求を検知してカーネルホスト名と avahi-daemon に反映する。
+    # 処理中に届いた次の変更を落とさないよう、root 側が最初に消す要求ファイルを PathExists で監視する。
     systemd.paths.vertfx-hostname-sync = {
-      description = "Watch vertfx hostname setting";
+      description = "Watch vertfx hostname sync request";
       wantedBy = [ "multi-user.target" ];
       pathConfig = {
-        PathChanged = "/var/lib/vertfx/hostname-state";
+        PathExists = "/var/lib/vertfx/hostname-request/request";
         Unit = "vertfx-hostname-sync.service";
       };
     };
@@ -188,6 +191,10 @@ in
         "local-fs.target"
         "systemd-tmpfiles-setup.service"
       ];
+      unitConfig = {
+        # 短時間に続けて名前を変更しても start-limit で反映が止まらないようにする
+        StartLimitIntervalSec = 0;
+      };
       path = [
         pkgs.systemd
         pkgs.coreutils

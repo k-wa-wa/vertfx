@@ -36,6 +36,8 @@ const SSH_STATE_DIR: &str = "ssh-state";
 const SSH_ENABLED_FILE: &str = "enabled";
 const HOSTNAME_STATE_DIR: &str = "hostname-state";
 const HOSTNAME_FILE: &str = "hostname";
+const HOSTNAME_REQUEST_DIR: &str = "hostname-request";
+const HOSTNAME_REQUEST_FILE: &str = "request";
 const UPDATE_REQUEST_DIR: &str = "update-request";
 const UPDATE_REQUEST_FILE: &str = "request.json";
 const POWEROFF_REQUEST_DIR: &str = "poweroff-request";
@@ -127,6 +129,12 @@ impl SystemConfig {
 
     pub fn hostname_path(&self) -> PathBuf {
         self.state_dir.join(HOSTNAME_STATE_DIR).join(HOSTNAME_FILE)
+    }
+
+    pub fn hostname_request_path(&self) -> PathBuf {
+        self.state_dir
+            .join(HOSTNAME_REQUEST_DIR)
+            .join(HOSTNAME_REQUEST_FILE)
     }
 
     pub fn hostname_status_path(&self) -> PathBuf {
@@ -823,6 +831,8 @@ impl SystemManager {
         let prev_status = read_hostname_status_file(&self.config);
         write_hostname_desired_state(&self.config, &validated)
             .map_err(|e| (500, format!("ホスト名の設定を保存できませんでした: {e:#}")))?;
+        write_hostname_sync_request(&self.config)
+            .map_err(|e| (500, format!("ホスト名の反映を要求できませんでした: {e:#}")))?;
 
         wait_for_hostname_sync(&self.config, &validated, prev_status.as_ref(), timeout)
             .map_err(|e| (500, format!("{e:#}")))?;
@@ -947,6 +957,16 @@ fn write_hostname_desired_state(config: &SystemConfig, hostname: &str) -> Result
     )
 }
 
+fn write_hostname_sync_request(config: &SystemConfig) -> Result<()> {
+    let body = format!("{}\n", unix_now());
+    write_atomic_bytes(
+        &config.state_dir,
+        &config.hostname_request_path(),
+        body.as_bytes(),
+        0o644,
+    )
+}
+
 fn write_update_request(config: &SystemConfig, req: &ApplyUpdateRequest) -> Result<()> {
     let body = serde_json::to_vec_pretty(&serde_json::json!({
         "channel": req.channel,
@@ -1008,6 +1028,8 @@ pub(crate) struct HostnameStatusFile {
     pub configured: String,
     pub active: String,
     pub error: Option<String>,
+    #[serde(default)]
+    pub avahi_failed: bool,
     pub updated_at: u64,
 }
 
@@ -1016,11 +1038,13 @@ pub(crate) fn write_hostname_status(
     configured: &str,
     active: &str,
     error: Option<&str>,
+    avahi_failed: bool,
 ) -> Result<()> {
     let body = serde_json::to_vec_pretty(&HostnameStatusFile {
         configured: configured.to_string(),
         active: active.to_string(),
         error: error.map(str::to_string),
+        avahi_failed,
         updated_at: unix_now(),
     })?;
     write_atomic_bytes(
@@ -1058,16 +1082,25 @@ fn read_configured_hostname_raw(config: &SystemConfig) -> Option<String> {
     }
 }
 
-fn read_hostname_state(config: &SystemConfig) -> HostnameState {
-    read_hostname_state_with(config, read_kernel_hostname)
+pub(crate) fn is_avahi_active() -> bool {
+    Command::new("systemctl")
+        .args(["is-active", "--quiet", "avahi-daemon.service"])
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
-pub(crate) fn read_hostname_state_with<G>(
+fn read_hostname_state(config: &SystemConfig) -> HostnameState {
+    read_hostname_state_with(config, read_kernel_hostname, is_avahi_active)
+}
+
+pub(crate) fn read_hostname_state_with<G, A>(
     config: &SystemConfig,
     get_kernel_hostname: G,
+    is_avahi_up: A,
 ) -> HostnameState
 where
     G: FnOnce() -> String,
+    A: FnOnce() -> bool,
 {
     let configured_file = read_configured_hostname_raw(config);
     let status = read_hostname_status_file(config);
@@ -1095,22 +1128,34 @@ where
     let kernel_active = get_kernel_hostname();
 
     let error = if let Some(st) = status {
-        st.error.or_else(|| {
-            if st.configured != configured {
-                Some(format!(
-                    "設定されたホスト名「{configured}」がまだ反映されていません（現在: {kernel_active}）"
-                ))
-            } else if kernel_active != configured {
-                Some(format!(
-                    "設定されたホスト名「{configured}」が現在のホスト名「{kernel_active}」と一致していません"
-                ))
-            } else {
+        match st.error {
+            // avahi-daemon の再起動失敗後にサービスが復旧していればエラー表示を解除する
+            Some(_)
+                if st.avahi_failed
+                    && st.configured == configured
+                    && kernel_active == configured
+                    && is_avahi_up() =>
+            {
                 None
             }
-        })
+            Some(err) => Some(err),
+            None => {
+                if st.configured != configured {
+                    Some(format!(
+                        "設定されたホスト名「{configured}」がまだ反映されていません（現在: {kernel_active}）。もう一度「変更」を押してください。直らなければ本体を再起動してください"
+                    ))
+                } else if kernel_active != configured {
+                    Some(format!(
+                        "設定されたホスト名「{configured}」が現在のホスト名「{kernel_active}」と一致していません。もう一度「変更」を押してください。直らなければ本体を再起動してください"
+                    ))
+                } else {
+                    None
+                }
+            }
+        }
     } else if configured != kernel_active {
         Some(format!(
-            "設定されたホスト名「{configured}」がまだ反映されていません（現在: {kernel_active}）"
+            "設定されたホスト名「{configured}」がまだ反映されていません（現在: {kernel_active}）。もう一度「変更」を押してください。直らなければ本体を再起動してください"
         ))
     } else {
         None
@@ -1156,7 +1201,7 @@ fn wait_for_hostname_sync(
                 }
             }
             bail!(
-                "{} 秒以内にホスト名「{want}」の反映を確認できませんでした",
+                "{} 秒以内にホスト名「{want}」の反映を確認できませんでした。少し待ってからもう一度「変更」を押してください。直らなければ本体を再起動してください",
                 timeout.as_secs()
             );
         }
@@ -2251,6 +2296,7 @@ mod tests {
             "vertfx-3",
             "vertfx",
             Some("avahi-daemon の再起動に失敗しました"),
+            true,
         )
         .unwrap();
         let (code, msg) = mgr
@@ -2258,12 +2304,45 @@ mod tests {
             .unwrap_err();
         assert_eq!(code, 500);
         assert!(msg.contains("avahi-daemon"));
+        assert!(mgr.config.hostname_request_path().is_file());
         let snap = mgr.snapshot();
         assert_eq!(snap.hostname.configured, "vertfx-3");
         assert_eq!(
             snap.hostname.error.as_deref(),
             Some("avahi-daemon の再起動に失敗しました")
         );
+
+        // avahi 失敗後、カーネル名が一致していても avahi が停止中ならエラーを残す
+        write_hostname_status(
+            &mgr.config,
+            "vertfx-3",
+            "vertfx-3",
+            Some("mDNS（avahi-daemon）を再起動できませんでした"),
+            true,
+        )
+        .unwrap();
+        let still_down = read_hostname_state_with(&mgr.config, || "vertfx-3".to_string(), || false);
+        assert!(still_down.error.is_some());
+        // avahi が復旧しカーネル名も一致すればエラー表示を自動で解除する
+        let recovered = read_hostname_state_with(&mgr.config, || "vertfx-3".to_string(), || true);
+        assert_eq!(recovered.configured, "vertfx-3");
+        assert_eq!(recovered.active, "vertfx-3");
+        assert!(recovered.error.is_none());
+        // avahi が稼働中でもカーネル名が一致していなければ解除しない
+        let kernel_mismatch =
+            read_hostname_state_with(&mgr.config, || "vertfx".to_string(), || true);
+        assert!(kernel_mismatch.error.is_some());
+        // avahi 由来でないエラーは avahi が稼働中でも消さない
+        write_hostname_status(
+            &mgr.config,
+            "vertfx-3",
+            "vertfx-3",
+            Some("カーネルのホスト名を変更できませんでした"),
+            false,
+        )
+        .unwrap();
+        let non_avahi = read_hostname_state_with(&mgr.config, || "vertfx-3".to_string(), || true);
+        assert!(non_avahi.error.is_some());
 
         // 状態ファイルが成功（vertfx-1）でも、実カーネル名が vertfx に戻っていれば食い違いを報告する
         write_atomic_bytes(
@@ -2273,15 +2352,15 @@ mod tests {
             0o644,
         )
         .unwrap();
-        write_hostname_status(&mgr.config, "vertfx-1", "vertfx-1", None).unwrap();
-        let mismatch = read_hostname_state_with(&mgr.config, || "vertfx".to_string());
+        write_hostname_status(&mgr.config, "vertfx-1", "vertfx-1", None, false).unwrap();
+        let mismatch = read_hostname_state_with(&mgr.config, || "vertfx".to_string(), || true);
         assert_eq!(mismatch.configured, "vertfx-1");
         assert_eq!(mismatch.active, "vertfx");
         assert!(
             mismatch
                 .error
                 .as_deref()
-                .is_some_and(|e| e.contains("一致していません")),
+                .is_some_and(|e| e.contains("一致していません") && e.contains("変更")),
             "{mismatch:?}"
         );
 

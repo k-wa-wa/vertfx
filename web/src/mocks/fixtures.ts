@@ -486,7 +486,7 @@ export const SYSTEM_HOSTNAME_ERROR: SystemState = {
     unavailable_reason: null,
     configured: "vertfx-3",
     active: "vertfx",
-    error: "mDNS（avahi-daemon）へのホスト名反映に失敗しました",
+    error: "mDNS（avahi-daemon）を再起動できませんでした。もう一度「変更」を押してください。直らなければ本体を再起動してください",
   },
 };
 
