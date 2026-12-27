@@ -58,6 +58,9 @@ enum Cmd {
         /// 音声以外のスレッドを固定する CPU コア（例: 0-1）
         #[arg(long, env = "VERTFX_OTHER_CPUS")]
         other_cpus: Option<String>,
+        /// 後半の音声処理を任せる補助コア（例: 3、未指定なら 1 コアで処理する）
+        #[arg(long, env = "VERTFX_HELPER_CPU")]
+        helper_cpu: Option<String>,
     },
     /// WAV をオフラインで処理する（48kHz・モノラル・32bit float で書き出す）
     Render {
@@ -126,6 +129,13 @@ enum Cmd {
     /// 開発者モードの SSH 設定を sshd.service へ反映する（systemd 用）
     #[command(hide = true)]
     SystemSshSync,
+    /// ホスト名設定をカーネルと avahi-daemon へ反映する（systemd 用）
+    #[command(hide = true)]
+    SystemHostnameSync {
+        /// 起動時に avahi-daemon より前に実行する場合に再起動を省く
+        #[arg(long)]
+        no_restart_avahi: bool,
+    },
     /// 終了要求を処理し、状態を書き出してから電源を切る（systemd 用）
     #[command(hide = true)]
     SystemPoweroff,
@@ -157,10 +167,12 @@ fn main() -> Result<()> {
             buffer_size,
             audio_cpus,
             other_cpus,
+            helper_cpu,
         } => {
             let rt_config = AudioRtConfig::new(
                 audio_cpus.as_deref().map(CpuSet::parse).transpose()?,
                 other_cpus.as_deref().map(CpuSet::parse).transpose()?,
+                helper_cpu,
             )?;
             app::serve(
                 listen,
@@ -229,6 +241,9 @@ fn main() -> Result<()> {
             gw_probe_interval: Duration::from_secs(gw_probe_secs.max(1)),
         }),
         Cmd::SystemSshSync => ops::run_ssh_sync(&SystemConfig::from_env(None)),
+        Cmd::SystemHostnameSync { no_restart_avahi } => {
+            ops::run_hostname_sync(&SystemConfig::from_env(None), !no_restart_avahi)
+        }
         Cmd::SystemPoweroff => ops::run_poweroff(&SystemConfig::from_env(None)),
         Cmd::OtaApply => ops::run_ota_apply(&SystemConfig::from_env(None)),
         Cmd::OtaBootGuard => ops::run_ota_boot_guard(&SystemConfig::from_env(None)),

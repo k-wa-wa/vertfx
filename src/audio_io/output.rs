@@ -18,12 +18,12 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 use vertfx_dsp::core::BASE_RATE;
 
-use super::FailureTx;
 use super::buffer::resolve_buffer_size;
 use super::clock::{AudioTx, clock_loop, distribute};
 use super::devices::{DEVICE_PREFIX, device_id, direct_id, openable};
 use super::fake;
 use super::input::{self, CaptureStream};
+use super::{FailureTx, StreamSide, report_stream_error};
 use crate::control::NO_INTERFACE;
 use crate::control::engine::{Engine, Shared};
 use crate::realtime::rig::{Capture, MAX_CHANNELS};
@@ -118,6 +118,11 @@ impl AudioManager {
     }
 
     #[cfg(test)]
+    pub(crate) fn stop_for_test(&self) {
+        self.state.lock().unwrap().running.take().unwrap().stop();
+    }
+
+    #[cfg(test)]
     pub(crate) fn set_open_device_for_test(&self, id: &str) {
         let mut st = self.state.lock().unwrap();
         st.id = id.to_string();
@@ -165,11 +170,29 @@ impl AudioManager {
         if let Some(r) = st.running.take() {
             r.stop();
         }
+        self.shared.disable_stalled_helper();
         st.epoch += 1;
         let epoch = st.epoch;
         let buffer_size = st.buffer_size;
         *st = self.clock_state(epoch, buffer_size, Some(msg.to_string()));
         true
+    }
+
+    /// 停止したエンジンを制御側から作り直す。「なし」の時計でも同じ経路を通す。
+    pub(crate) fn recover_helper(&self) -> Result<()> {
+        let mut st = self.state.lock().unwrap();
+        // デバイスの開き直しで復旧済みなら、もう一度止めない。
+        if !self.shared.meters.helper_stalled.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let id = st.id.clone();
+        let size = st.buffer_size;
+        let last_error = st.last_error.clone();
+        self.apply_selection(&mut st, &id, size)?;
+        if id == NO_INTERFACE {
+            st.last_error = last_error;
+        }
+        Ok(())
     }
 
     /// バッファサイズを変える。インターフェースを使用中なら開き直す（一瞬途切れる）
@@ -191,6 +214,7 @@ impl AudioManager {
         if let Some(r) = st.running.take() {
             r.stop();
         }
+        self.shared.disable_stalled_helper();
         st.epoch += 1;
         let epoch = st.epoch;
         let r = if id == NO_INTERFACE {
@@ -382,7 +406,11 @@ fn open_output(
         sample_rate: BASE_RATE,
         buffer_size: resolved_buf,
     };
-    let engine = Engine::new(shared.clone(), capture);
+    let block = match resolved_buf {
+        cpal::BufferSize::Fixed(n) => n as usize,
+        cpal::BufferSize::Default => 0,
+    };
+    let engine = Engine::with_block(shared.clone(), capture, block);
     let stream = match default.sample_format() {
         cpal::SampleFormat::F32 => {
             build::<f32>(&device, config, channels, engine, shared, epoch, fail_tx)?
@@ -405,6 +433,14 @@ fn open_output(
     Ok((stream, channels))
 }
 
+pub(crate) fn error_callback(
+    shared: Arc<Shared>,
+    epoch: u64,
+    fail_tx: FailureTx,
+) -> impl Fn(cpal::Error) {
+    move |e| report_stream_error(&e, StreamSide::Output, &shared.meters, epoch, &fail_tx)
+}
+
 fn build<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
@@ -420,7 +456,7 @@ where
     // コールバックの中で確保しないよう、先に取っておく（長いコールバックは分けて回す）
     let mut buf = vec![0f32; MAX_BLOCK * 8 * channels];
     let mut rt_initialized = false;
-    let err_fn = move |e: cpal::Error| super::report_stream_error(&e, "出力", epoch, &fail_tx);
+    let err_fn = error_callback(shared.clone(), epoch, fail_tx);
     Ok(device.build_output_stream(
         config,
         move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
@@ -518,6 +554,68 @@ mod tests {
         audio.select("none").unwrap();
         assert_eq!(audio.current(), "none");
         assert!(audio.last_error().is_none());
+    }
+
+    #[test]
+    fn helper_failure_reopens_clock_once_and_keeps_processing_commands() {
+        use std::sync::atomic::Ordering;
+        use std::time::{Duration, Instant};
+        let graph = GraphStore::load(
+            None,
+            Arc::new(Resources {
+                nams: vec![],
+                irs: vec![],
+            }),
+            Arc::new(vec![Arc::new(Sample {
+                name: "s".into(),
+                path: "s".into(),
+                frames: vec![0.1; 48000],
+                source_rate: 48000,
+                source_channels: 1,
+            })]),
+            MAX_BLOCK,
+        )
+        .unwrap();
+        let config =
+            crate::realtime::AudioRtConfig::new(None, None, Some("invalid".into())).unwrap();
+        let shared = Arc::new(Shared::with_rt(graph, config));
+        let (tx, _) = broadcast::channel(4);
+        let (audio, _) = AudioManager::new(shared.clone(), tx, 128);
+        audio.select("none").unwrap();
+        let wait = |ready: &dyn Fn() -> bool| {
+            let start = Instant::now();
+            while !ready() {
+                assert!(start.elapsed() < Duration::from_secs(5));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        wait(&|| shared.audio_rt.generation() > 0);
+        let before = shared.audio_rt.generation();
+        shared.meters.helper_stalled.store(true, Ordering::Release);
+        audio.recover_helper().unwrap();
+        wait(&|| shared.audio_rt.generation() > before);
+        assert!(
+            shared
+                .helper_error
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .contains("応答")
+        );
+        let epoch = audio.state.lock().unwrap().epoch;
+        audio.recover_helper().unwrap();
+        assert_eq!(audio.state.lock().unwrap().epoch, epoch);
+        assert_eq!(audio.buffer_size(), 128);
+        shared.graph.connect("n1", "n2").unwrap();
+        shared.graph.set_bypass("n1", false).unwrap();
+        wait(&|| {
+            shared.graph.take_meters()["n2"]["peak_db"]
+                .as_f64()
+                .unwrap()
+                > -60.
+        });
+        audio.stop_for_test();
     }
 
     #[test]

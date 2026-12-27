@@ -12,9 +12,9 @@ use cpal::{FromSample, SizedSample};
 
 use vertfx_dsp::core::BASE_RATE;
 
-use super::FailureTx;
 use super::buffer::resolve_buffer_size;
 use super::devices::{device_id, direct_id, openable};
+use super::{FailureTx, StreamSide, report_stream_error};
 use crate::control::engine::Shared;
 use crate::realtime::rig::{Capture, MAX_CHANNELS};
 use crate::realtime::{AUDIO_INPUT_RT_PRIORITY, RtThreadKind, apply_audio_thread_rt_with_priority};
@@ -155,6 +155,14 @@ fn open_stream(
     ))
 }
 
+pub(crate) fn error_callback(
+    shared: Arc<Shared>,
+    epoch: u64,
+    fail_tx: FailureTx,
+) -> impl Fn(cpal::Error) {
+    move |e| report_stream_error(&e, StreamSide::Input, &shared.meters, epoch, &fail_tx)
+}
+
 /// 全チャンネルをそのままリングバッファに書く。いっぱいなら、フレームの途中で切らずに捨てる（読む側が止まっているとき）
 fn build<T>(
     device: &cpal::Device,
@@ -170,7 +178,7 @@ where
     f32: FromSample<T>,
 {
     let mut rt_initialized = false;
-    let err_fn = move |e: cpal::Error| super::report_stream_error(&e, "入力", epoch, &fail_tx);
+    let err_fn = error_callback(shared.clone(), epoch, fail_tx);
     Ok(device.build_input_stream(
         config,
         move |data: &[T], _: &cpal::InputCallbackInfo| {

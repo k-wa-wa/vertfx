@@ -63,6 +63,8 @@ export function TopBar({
   const dkKinds = new Set(state.catalog.products.filter((p) => p.dk_solver).map((p) => p.id));
   const showAmpFailures = graph.nodes.some((n) => dkKinds.has(n.kind));
   const underruns = status?.input_underruns ?? 0;
+  const outputXruns = status?.output_xruns_total ?? 0;
+  const inputXruns = status?.input_xruns_total ?? 0;
   const ampFailures = status?.amp_failures ?? 0;
 
   const describeRt = (rt: AudioRtStatus | undefined) => {
@@ -96,6 +98,12 @@ export function TopBar({
   };
 
   const dspPct = status ? Math.round(status.dsp_load * 100) : 0;
+  const pipeline = status?.pipeline;
+  const helperWarning = pipeline?.stalled
+    ? t("topBar.metrics.helperStalledText")
+    : pipeline?.error
+      ? t("topBar.metrics.helperFailedText", { reason: pipeline.error })
+      : null;
   const limiting = limiterMin !== undefined && limiterMin < -0.1;
   const outRt = describeRt(status?.audio_rt);
   const inRt = describeRt(status?.audio_input_rt);
@@ -177,6 +185,11 @@ export function TopBar({
           )}
         </div>
       </header>
+      {!debug && helperWarning && (
+        <div className="audio-warning" role="alert">
+          {helperWarning}
+        </div>
+      )}
       {debug && (
         <div className="debug-bar" aria-label={t("topBar.metrics.ariaLabel")}>
           <Chip tone={limiting ? "blocked" : "neutral"} className="debug-chip">
@@ -185,6 +198,38 @@ export function TopBar({
           <Chip tone={dspPct >= 80 ? "warn" : "neutral"} className="debug-chip">
             {t("topBar.metrics.dspText", { pct: String(dspPct) })}
           </Chip>
+          {showUnderruns && (
+            <>
+              <Chip tone={outputXruns > 0 ? "warn" : "neutral"} className="debug-chip">
+                {t("topBar.metrics.outputXrunsText", { count: String(outputXruns) })}
+              </Chip>
+              <Chip tone={inputXruns > 0 ? "warn" : "neutral"} className="debug-chip">
+                {t("topBar.metrics.inputXrunsText", { count: String(inputXruns) })}
+              </Chip>
+            </>
+          )}
+          {pipeline && (
+            <>
+              <Chip tone={pipeline.main_load >= 0.8 ? "warn" : "neutral"} className="debug-chip">
+                {t("topBar.metrics.mainLoadText", {
+                  cpu: status?.audio_rt?.cpus ?? "–",
+                  pct: String(Math.round(pipeline.main_load * 100)),
+                })}
+              </Chip>
+              <Chip
+                tone={helperWarning || pipeline.helper_load >= 0.8 ? "warn" : "neutral"}
+                className="debug-chip"
+              >
+                {helperWarning ?? t("topBar.metrics.helperLoadText", {
+                  cpu: pipeline.cpu,
+                  pct: String(Math.round(pipeline.helper_load * 100)),
+                })}
+              </Chip>
+              <Chip tone={pipeline.wait_misses > 0 ? "warn" : "neutral"} className="debug-chip">
+                {t("topBar.metrics.waitMissesText", { count: String(pipeline.wait_misses) })}
+              </Chip>
+            </>
+          )}
           <span title={outRt.title}>
             <Chip tone={outRt.tone} className="debug-chip">
               {outRt.label}

@@ -1,6 +1,5 @@
 {
   lib,
-  options,
   pkgs,
   vertfx,
   ...
@@ -31,7 +30,7 @@ let
   };
 in
 {
-  networking.hostName = "vertfx";
+  imports = [ ./hostname.nix ];
 
   # NetworkManager で Wi-Fi（クライアント / AP）と有線 LAN（eth0 DHCP）をまとめて管理する
   networking.useDHCP = false;
@@ -45,31 +44,6 @@ in
   };
   # USB モデムは使わないため modemmanager（libqmi 等）を外す
   networking.modemmanager.enable = false;
-
-  # mDNS で vertfx.local を公開する
-  services.avahi = {
-    enable = true;
-    nssmdns4 = true;
-    openFirewall = true;
-  }
-  // (
-    if options.services.avahi ? settings then
-      {
-        settings.publish = {
-          disable-publishing = false;
-          publish-addresses = true;
-          publish-domain = true;
-        };
-      }
-    else
-      {
-        publish = {
-          enable = true;
-          addresses = true;
-          domain = true;
-        };
-      }
-  );
 
   # AP モード（ipv4.method = shared）で起動する dnsmasq だけに適用する。
   # 通常の Wi-Fi クライアント接続や有線 LAN の名前解決には一切触れない

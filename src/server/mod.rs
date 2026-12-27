@@ -128,6 +128,7 @@ fn build_router(app: Arc<App>) -> Router {
         .route("/api/wifi/error/dismiss", post(api_wifi_dismiss_error))
         .route("/api/system", get(api_system_state))
         .route("/api/system/settings", post(api_system_settings))
+        .route("/api/system/hostname", post(api_system_hostname))
         .route("/api/system/update/check", post(api_system_update_check))
         .route("/api/system/update/apply", post(api_system_update_apply))
         .route(
@@ -176,7 +177,13 @@ fn split_host_port(host: &str) -> (&str, u16) {
     (trimmed, 80)
 }
 
-fn is_captive_redirect(ap_active: bool, listen_port: u16, host: Option<&str>, path: &str) -> bool {
+fn is_captive_redirect(
+    ap_active: bool,
+    listen_port: u16,
+    host: Option<&str>,
+    path: &str,
+    active_hostname: impl FnOnce() -> String,
+) -> bool {
     if CAPTIVE_PROBE_PATHS.contains(&path) {
         return true;
     }
@@ -190,10 +197,15 @@ fn is_captive_redirect(ap_active: bool, listen_port: u16, host: Option<&str>, pa
     if port != listen_port {
         return true;
     }
-    !matches!(
-        hostname.to_ascii_lowercase().as_str(),
-        "192.168.4.1" | "vertfx.local" | "vertfx" | "localhost" | "127.0.0.1"
-    )
+    let lower = hostname.to_ascii_lowercase();
+    let active_lower = active_hostname().to_ascii_lowercase();
+    let active_local = format!("{active_lower}.local");
+    !(lower == active_lower
+        || lower == active_local
+        || matches!(
+            lower.as_str(),
+            "192.168.4.1" | "vertfx.local" | "vertfx" | "localhost" | "127.0.0.1"
+        ))
 }
 
 fn captive_redirect_response(listen_port: u16) -> Response {
@@ -215,7 +227,13 @@ fn captive_redirect_response(listen_port: u16) -> Response {
 async fn static_handler(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri) -> Response {
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
     let listen_port = app.listen_port();
-    if is_captive_redirect(wifi::is_ap_active(&app.wifi), listen_port, host, uri.path()) {
+    if is_captive_redirect(
+        wifi::is_ap_active(&app.wifi),
+        listen_port,
+        host,
+        uri.path(),
+        || app.system.active_hostname(),
+    ) {
         return captive_redirect_response(listen_port);
     }
 
@@ -490,6 +508,33 @@ async fn api_system_rollback_dismiss(State(app): State<Arc<App>>) -> Response {
             Json(json!({ "ok": true, "system": state })).into_response()
         }
         Ok(Err(e)) => wifi_error_response(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+        Err(e) => task_error_response(&e),
+    }
+}
+
+#[derive(Deserialize)]
+struct HostnameRequest {
+    hostname: String,
+}
+
+async fn api_system_hostname(
+    State(app): State<Arc<App>>,
+    Json(req): Json<HostnameRequest>,
+) -> Response {
+    let sys = app.system.clone();
+    let res = tokio::task::spawn_blocking(move || sys.set_hostname(&req.hostname)).await;
+    match res {
+        Ok(Ok(state)) => {
+            broadcast_system(&app, &state);
+            Json(json!({ "ok": true, "system": state })).into_response()
+        }
+        Ok(Err((code, msg))) => {
+            let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            if status == StatusCode::INTERNAL_SERVER_ERROR {
+                broadcast_system(&app, &app.system.snapshot());
+            }
+            wifi_error_response(status, msg)
+        }
         Err(e) => task_error_response(&e),
     }
 }
@@ -784,11 +829,26 @@ fn log_audio_rt_change(snap: &AudioRtSnapshot) {
     }
 }
 
+/// 前回の計測からの増分と累計は同じ読み取り値から求める。
+fn sample_xruns(side: &str, counter: &AtomicU64, previous: &mut u64) -> (u64, u64) {
+    let total = counter.load(Ordering::Relaxed);
+    let count = total.wrapping_sub(*previous);
+    *previous = total;
+    if count > 0 {
+        tracing::warn!(
+            "{side}ストリームのアンダーラン/オーバーラン: {count} 回（累計 {total} 回）"
+        );
+    }
+    (count, total)
+}
+
 /// 計測値を 10Hz で全クライアントに配る
 async fn status_loop(app: Arc<App>) {
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut last_amp_failures = 0u64;
     let mut last_underruns = 0u64;
+    let mut last_input_xruns = 0;
+    let mut last_output_xruns = 0;
     let mut last_rt_gen = 0u64;
     let mut last_input_rt_gen = 0u64;
     let mut tick_count = 0u64;
@@ -811,11 +871,17 @@ async fn status_loop(app: Arc<App>) {
             last_input_rt_gen = input_rt_gen;
             log_audio_rt_change(&sh.audio_input_rt.snapshot(audio_cpus));
         }
-        if app.events_tx.receiver_count() == 0 {
-            let _ = sh.graph.maintain_looper();
+        let m = &sh.meters;
+        // 計測画面を開いていないときもストリームの警告を残す。
+        let (input_xruns, input_xruns_total) =
+            sample_xruns("入力", &m.input_xruns, &mut last_input_xruns);
+        let (output_xruns, output_xruns_total) =
+            sample_xruns("出力", &m.output_xruns, &mut last_output_xruns);
+        let (mem_full, max_len) = sh.graph.maintain_looper();
+        let stalled = m.helper_stalled.load(Ordering::Acquire);
+        if !stalled && app.events_tx.receiver_count() == 0 {
             continue;
         }
-        let (mem_full, max_len) = sh.graph.maintain_looper();
         if mem_full {
             let _ = app.events_tx.send(
                 json!({"t": "error", "message": "ルーパーのメモリ枠を使い切りました。鳴っているループはそのまま再生されます"})
@@ -828,7 +894,6 @@ async fn status_loop(app: Arc<App>) {
                     .to_string(),
             );
         }
-        let m = &sh.meters;
         // 前回の配信からの増分（エンジンが作り直されて累計が減ったときは今の値）
         let fails = m.amp_failures.load(Ordering::Relaxed);
         let amp_failures = fails.checked_sub(last_amp_failures).unwrap_or(fails);
@@ -843,8 +908,20 @@ async fn status_loop(app: Arc<App>) {
         let msg = json!({
             "t": "status",
             "dsp_load": m.dsp_load.take(0.0),
+            "pipeline": sh.rt_config.helper_cpu().map(|cpu| json!({
+                "cpu": cpu,
+                "main_load": m.main_load.take(0.0),
+                "helper_load": m.helper_load.take(0.0),
+                "wait_misses": m.wait_misses.load(Ordering::Relaxed),
+                "error": sh.helper_error.lock().unwrap().clone(),
+                "stalled": stalled,
+            })),
             "amp_failures": amp_failures,
             "input_underruns": input_underruns,
+            "input_xruns": input_xruns,
+            "input_xruns_total": input_xruns_total,
+            "output_xruns": output_xruns,
+            "output_xruns_total": output_xruns_total,
             "node_loads": node_loads,
             "node_meters": node_meters,
             "clients": app.audio_tx.receiver_count(),
@@ -852,6 +929,17 @@ async fn status_loop(app: Arc<App>) {
             "audio_input_rt": audio_input_rt,
         });
         let _ = app.events_tx.send(msg.to_string());
+        // 作り直しに時間がかかる場合も、先に停止理由を表示する。
+        if stalled {
+            tracing::error!("補助が応答しないため、同じ入出力で音声エンジンを作り直す");
+            if let Err(e) = tokio::task::block_in_place(|| app.audio.recover_helper()) {
+                tracing::error!("音声の再開に失敗した: {e:#}");
+                let _ = app
+                    .events_tx
+                    .send(json!({"t":"error","message":e.to_string()}).to_string());
+            }
+            publish(&app, || state_json(&app));
+        }
     }
 }
 
@@ -1030,7 +1118,7 @@ mod tests {
     use crate::system::SystemManager;
     use crate::wifi::WifiConfig;
 
-    fn test_app() -> App {
+    fn test_graph() -> GraphStore {
         let res = Arc::new(Resources {
             nams: vec![],
             irs: vec![],
@@ -1042,12 +1130,19 @@ mod tests {
             source_rate: 48000,
             source_channels: 1,
         })]);
-        test_app_with(GraphStore::load(None, res, samples, MAX_BLOCK).unwrap())
+        GraphStore::load(None, res, samples, MAX_BLOCK).unwrap()
+    }
+
+    fn test_app() -> App {
+        test_app_with(test_graph())
     }
 
     /// 配線を渡して作る（保存はしない）
     pub(super) fn test_app_with(graph: GraphStore) -> App {
-        let shared = Arc::new(Shared::new(graph));
+        test_app_with_shared(Arc::new(Shared::new(graph)))
+    }
+
+    fn test_app_with_shared(shared: Arc<Shared>) -> App {
         let (audio_tx, _) = broadcast::channel(4);
         let (events_tx, _) = broadcast::channel(4);
         let (audio, _fail_rx) = AudioManager::new(shared.clone(), audio_tx.clone(), 128);
@@ -1065,6 +1160,130 @@ mod tests {
             foot_tx: std::sync::mpsc::channel().0,
             publishing: std::sync::Mutex::new(()),
         }
+    }
+
+    fn capture_warnings() -> (
+        tracing::subscriber::DefaultGuard,
+        tokio::sync::mpsc::UnboundedReceiver<String>,
+    ) {
+        use tokio::sync::mpsc;
+
+        struct Log(mpsc::UnboundedSender<String>);
+        impl std::io::Write for Log {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0
+                    .send(String::from_utf8_lossy(buf).into_owned())
+                    .unwrap();
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let (tx, logs) = mpsc::unbounded_channel();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(move || Log(tx.clone()))
+            .finish();
+        (tracing::subscriber::set_default(subscriber), logs)
+    }
+
+    #[tokio::test]
+    async fn status_counts_stream_xruns_separately_and_keeps_totals() {
+        use crate::audio_io::{input, output};
+        use cpal::ErrorKind;
+        use std::time::Duration;
+        use tokio::time::timeout;
+
+        let app = Arc::new(test_app());
+        let (_guard, mut logs) = capture_warnings();
+        assert_eq!(app.events_tx.receiver_count(), 0);
+        let (fail_tx, mut failures) = tokio::sync::mpsc::channel(4);
+        let record = input::error_callback(app.shared.clone(), 1, fail_tx.clone());
+        let play = output::error_callback(app.shared.clone(), 1, fail_tx);
+        record(ErrorKind::Xrun.into());
+        play(ErrorKind::Xrun.into());
+        play(ErrorKind::DeviceChanged.into());
+        play(ErrorKind::Xrun.into());
+        assert!(matches!(
+            failures.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        ));
+
+        assert_eq!(app.shared.meters.input_xruns.load(Ordering::Relaxed), 1);
+        assert_eq!(app.shared.meters.output_xruns.load(Ordering::Relaxed), 2);
+
+        // 画面を閉じている間も入出力の警告を記録する。両方の出力を待ってから購読する。
+        let task = tokio::spawn(super::status_loop(app.clone()));
+        let limit = Duration::from_secs(2);
+        let first = timeout(limit, logs.recv()).await.unwrap().unwrap();
+        let second = timeout(limit, logs.recv()).await.unwrap().unwrap();
+        let warnings = first + &second;
+        assert!(warnings.contains("入力ストリームのアンダーラン/オーバーラン: 1 回"));
+        assert!(warnings.contains("出力ストリームのアンダーラン/オーバーラン: 2 回"));
+
+        // 購読前の通知は累計だけに残り、購読後の通知は次の配信で一度だけ増分に現れる。
+        let mut events = app.events_tx.subscribe();
+        let mut check_status =
+            async |input: u64, output: u64, input_total: u64, output_total: u64| {
+                let msg = timeout(limit, events.recv()).await.unwrap().unwrap();
+                let status: serde_json::Value = serde_json::from_str(&msg).unwrap();
+                assert_eq!(status["t"], "status");
+                assert_eq!(status["input_xruns"], input);
+                assert_eq!(status["output_xruns"], output);
+                assert_eq!(status["input_xruns_total"], input_total);
+                assert_eq!(status["output_xruns_total"], output_total);
+                assert_eq!(status["input_underruns"], 0);
+            };
+        check_status(0, 0, 1, 2).await;
+        record(ErrorKind::Xrun.into());
+        play(ErrorKind::Xrun.into());
+        play(ErrorKind::Xrun.into());
+        check_status(1, 2, 2, 4).await;
+        check_status(0, 0, 2, 4).await;
+        task.abort();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn helper_timeout_recovers_without_status_subscribers() {
+        use crate::control::Engine;
+        use crate::realtime::AudioRtConfig;
+        use std::time::Duration;
+
+        let config = AudioRtConfig::new(None, None, Some("3".into())).unwrap();
+        let shared = Arc::new(Shared::with_rt(test_graph(), config));
+        let app = Arc::new(test_app_with_shared(shared.clone()));
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let mut engine = Engine::with_helper_probe(shared.clone(), move || {
+            let _ = gate.recv();
+        });
+        assert!(engine.render_timed(32, None).stalled);
+        assert!(shared.meters.helper_stalled.load(Ordering::Acquire));
+        drop(release);
+        drop(engine);
+
+        assert_eq!(app.events_tx.receiver_count(), 0);
+        let task = tokio::spawn(super::status_loop(app.clone()));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while shared.audio_rt.generation() == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        task.abort();
+        let _ = task.await;
+        app.audio.stop_for_test();
+        assert!(!shared.meters.helper_stalled.load(Ordering::Acquire));
+        assert!(
+            shared
+                .helper_error
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .contains("応答")
+        );
     }
 
     #[tokio::test]
@@ -1492,27 +1711,86 @@ mod tests {
             false,
             8787,
             Some("captive.apple.com"),
-            "/hotspot-detect.html"
+            "/hotspot-detect.html",
+            || panic!("判定パスでは active_hostname を呼ばない")
         ));
         assert!(is_captive_redirect(
             true,
             8787,
             Some("connectivitycheck.gstatic.com"),
-            "/generate_204"
+            "/generate_204",
+            || panic!("判定パスでは active_hostname を呼ばない")
         ));
-        assert!(is_captive_redirect(true, 8787, Some("192.168.4.1"), "/"));
+        assert!(is_captive_redirect(
+            true,
+            8787,
+            Some("192.168.4.1"),
+            "/",
+            || "vertfx".to_string()
+        ));
         assert!(!is_captive_redirect(
             true,
             8787,
             Some("192.168.4.1:8787"),
-            "/"
+            "/",
+            || "vertfx".to_string()
+        ));
+        assert!(!is_captive_redirect(
+            true,
+            8787,
+            Some("vertfx-1.local:8787"),
+            "/",
+            || "vertfx-1".to_string()
+        ));
+        assert!(is_captive_redirect(
+            true,
+            8787,
+            Some("other.local:8787"),
+            "/",
+            || "vertfx-1".to_string()
         ));
         assert!(!is_captive_redirect(
             false,
             8787,
             Some("atelier.local:8787"),
-            "/"
+            "/",
+            || panic!("AP 停止中は active_hostname を呼ばない")
         ));
+    }
+
+    #[tokio::test]
+    async fn static_handler_redirects_captive_probes_even_when_ap_inactive() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let app = test_app();
+        assert!(!crate::wifi::is_ap_active(&app.wifi));
+        let router = super::build_router(Arc::new(app));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        for (host, path) in [
+            ("connectivitycheck.gstatic.com", "/generate_204"),
+            ("captive.apple.com", "/hotspot-detect.html"),
+        ] {
+            let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+            stream.write_all(req.as_bytes()).await.unwrap();
+            let mut buf = Vec::new();
+            stream.read_to_end(&mut buf).await.unwrap();
+            let resp = String::from_utf8_lossy(&buf);
+            assert!(resp.starts_with("HTTP/1.1 302"), "{path}: {resp}");
+            assert!(
+                resp.contains("location: http://192.168.4.1:8787/?wifi=1")
+                    || resp.contains("Location: http://192.168.4.1:8787/?wifi=1"),
+                "{path}: {resp}"
+            );
+        }
+
+        server.abort();
     }
 
     #[tokio::test]
@@ -1651,5 +1929,100 @@ mod tests {
         let err = json["error"].as_str().unwrap();
         assert!(err.starts_with("処理中に問題が発生しました:"), "{err}");
         assert!(err.contains("simulated panic"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn hostname_api_validates_updates_and_broadcasts_in_fake_mode() {
+        use super::{HostnameRequest, Json, State, StatusCode, api_system_hostname};
+        use axum::body::to_bytes;
+
+        let dir = std::env::temp_dir().join(format!("vertfx-srv-host-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut app = test_app();
+        app.system = SystemManager::for_fake_hostname_test(&dir);
+        let app = Arc::new(app);
+        let mut rx = app.events_tx.subscribe();
+
+        // 不正値は 400 で弾く
+        let bad = api_system_hostname(
+            State(app.clone()),
+            Json(HostnameRequest {
+                hostname: "Bad.Host".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        let bad_bytes = to_bytes(bad.into_body(), usize::MAX).await.unwrap();
+        let bad_json: serde_json::Value = serde_json::from_slice(&bad_bytes).unwrap();
+        assert!(bad_json["error"].as_str().is_some());
+
+        // 正常値は 200 で反映し WebSocket 配信する
+        let ok = api_system_hostname(
+            State(app.clone()),
+            Json(HostnameRequest {
+                hostname: "vertfx-7".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(ok.status(), StatusCode::OK);
+        let msg: serde_json::Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+        assert_eq!(msg["t"], "system");
+        assert_eq!(msg["system"]["hostname"]["configured"], "vertfx-7");
+        assert_eq!(msg["system"]["hostname"]["active"], "vertfx-7");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn hostname_api_broadcasts_error_state_on_500() {
+        use super::{HostnameRequest, Json, State, StatusCode, api_system_hostname};
+        use crate::system::write_hostname_status;
+
+        let dir = std::env::temp_dir().join(format!("vertfx-srv-host-500-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut app = test_app();
+        app.system = SystemManager::for_hostname_test(&dir);
+        // 保存先をディレクトリにして 500 失敗させ、配信される状態にエラーが入ることを確かめる
+        std::fs::create_dir_all(app.system.config.hostname_path()).unwrap();
+        write_hostname_status(
+            &app.system.config,
+            "vertfx-err",
+            "vertfx",
+            Some(
+                "mDNS（avahi-daemon）を再起動できませんでした。もう一度「変更」を押してください。直らなければ本体を再起動してください",
+            ),
+            true,
+        )
+        .unwrap();
+
+        let app = Arc::new(app);
+        let mut rx = app.events_tx.subscribe();
+
+        let res = api_system_hostname(
+            State(app.clone()),
+            Json(HostnameRequest {
+                hostname: "vertfx-err".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        let expected_active = crate::system::read_kernel_hostname();
+        let msg: serde_json::Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+        assert_eq!(msg["t"], "system");
+        assert_eq!(msg["system"]["hostname"]["configured"], "vertfx-err");
+        assert_eq!(msg["system"]["hostname"]["active"], expected_active);
+        assert!(
+            msg["system"]["hostname"]["error"]
+                .as_str()
+                .is_some_and(|s| s.contains("avahi-daemon")),
+            "{msg}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

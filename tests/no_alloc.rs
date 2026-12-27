@@ -4,7 +4,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use vertfx::assets::nam::load_nam;
 use vertfx::assets::wav::Sample;
@@ -17,30 +17,40 @@ use vertfx_dsp::core::convolver::Ir;
 
 struct CountingAlloc;
 
+static GRAPH: AtomicBool = AtomicBool::new(false);
+static SCENES: AtomicBool = AtomicBool::new(false);
 static ALLOCS: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
+    static HELPER: Cell<Option<&'static AtomicBool>> = const { Cell::new(None) };
     static COUNTING: Cell<bool> = const { Cell::new(false) };
+}
+
+fn counting() -> bool {
+    COUNTING.with(Cell::get)
+        || (HELPER
+            .with(Cell::get)
+            .is_some_and(|gate| gate.load(Ordering::Acquire)))
 }
 
 // SAFETY: 実際のメモリ管理はすべて標準の System アロケータへそのまま委譲するため、GlobalAlloc の契約を満たす
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if COUNTING.with(Cell::get) {
+        if counting() {
             ALLOCS.fetch_add(1, Ordering::Relaxed);
         }
         // SAFETY: 呼び出し元から渡された layout をそのまま System.alloc に渡している
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if COUNTING.with(Cell::get) {
+        if counting() {
             ALLOCS.fetch_add(1, Ordering::Relaxed);
         }
         // SAFETY: System.alloc で確保した ptr と対応する layout をそのまま System.dealloc に渡している
         unsafe { System.dealloc(ptr, layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if COUNTING.with(Cell::get) {
+        if counting() {
             ALLOCS.fetch_add(1, Ordering::Relaxed);
         }
         // SAFETY: System.alloc で確保した ptr と対応する layout・new_size をそのまま System.realloc に渡している
@@ -63,6 +73,33 @@ fn sample(name: &str, len: usize) -> Sample {
 
 #[test]
 fn render_does_not_allocate() {
+    for dual in [false, true] {
+        render_graph(dual);
+    }
+}
+
+// 切り替え直後は render の外でも補助が旧配線を処理する。起動から最後の回収まで計数する。
+fn count_helper(engine: &mut Engine, gate: &'static AtomicBool) {
+    engine
+        .enable_pipeline(128, move || {
+            HELPER.with(|c| c.set(Some(gate)));
+            Ok(())
+        })
+        .unwrap();
+    gate.store(true, Ordering::Release);
+}
+
+fn finish_helper(engine: &mut Engine, shared: &Shared, gate: &AtomicBool) {
+    COUNTING.with(|c| c.set(true));
+    engine.settle();
+    COUNTING.with(|c| c.set(false));
+    gate.store(false, Ordering::Release);
+    assert!(!shared.meters.helper_stalled.load(Ordering::Relaxed));
+    assert!(shared.meters.helper_load.load() > 0.);
+}
+
+fn render_graph(dual: bool) {
+    let gate = &GRAPH;
     let ir = |name: &str, d: usize| {
         let h: Vec<f64> = (0..600).map(|i| if i == d { 1.0 } else { 0.0 }).collect();
         Arc::new(Ir::from_samples(name, &h, 48000.0).unwrap())
@@ -155,7 +192,7 @@ fn render_does_not_allocate() {
 
     let (mut rec, cons) = rtrb::RingBuffer::new(48000 * 2);
     // 音声スレッドの RT 設定（失敗時の errno 記録を含む）がヒープを確保しないことも計数区間で確かめる
-    let rt_config = AudioRtConfig::new(Some(CpuSet::parse("1023").unwrap()), None).unwrap();
+    let rt_config = AudioRtConfig::new(Some(CpuSet::parse("1023").unwrap()), None, None).unwrap();
     let shared = Arc::new(Shared::with_rt(graph, rt_config));
     let mut engine = Engine::new(
         shared.clone(),
@@ -164,6 +201,9 @@ fn render_does_not_allocate() {
             channels: 2,
         }),
     );
+    if dual {
+        count_helper(&mut engine, gate);
+    }
     let mut buf = vec![0f32; 480 * 2];
     let g = &shared.graph;
     g.set_bypass(input, false).unwrap();
@@ -366,6 +406,9 @@ fn render_does_not_allocate() {
         browser_peak = browser_peak.max(m[out]["peak_db"].as_f64().unwrap());
     }
 
+    if dual {
+        finish_helper(&mut engine, &shared, gate);
+    }
     assert_eq!(
         ALLOCS.load(Ordering::Relaxed),
         0,
@@ -378,6 +421,13 @@ fn render_does_not_allocate() {
 
 #[test]
 fn switching_scenes_and_patches_does_not_allocate() {
+    for dual in [false, true] {
+        switch_scenes(dual);
+    }
+}
+
+fn switch_scenes(dual: bool) {
+    let gate = &SCENES;
     // 見本のパッチはキャビに IR を使う（無いと部品が作られず鳴らない）
     let h: Vec<f64> = (0..600).map(|i| if i == 0 { 1.0 } else { 0.0 }).collect();
     let ir = Ir::from_samples("04-greenback-e606", &h, 48000.0).unwrap();
@@ -390,6 +440,9 @@ fn switching_scenes_and_patches_does_not_allocate() {
     let graph = GraphStore::load_or(None, res, samples, MAX_BLOCK, demo::library()).unwrap();
     let shared = Arc::new(Shared::new(graph));
     let mut engine = Engine::new(shared.clone(), None);
+    if dual {
+        count_helper(&mut engine, gate);
+    }
     let g = &shared.graph;
     let open = |at: usize| {
         let setlist = "l40".to_string();
@@ -428,6 +481,9 @@ fn switching_scenes_and_patches_does_not_allocate() {
             c.commit_all();
         }
     }
+    if dual {
+        finish_helper(&mut engine, &shared, gate);
+    }
     assert_eq!(
         ALLOCS.load(Ordering::Relaxed),
         0,
@@ -436,5 +492,79 @@ fn switching_scenes_and_patches_does_not_allocate() {
     assert!(
         heard.iter().all(|p| *p > 0.01),
         "鳴らないパッチがある: {heard:?}"
+    );
+}
+
+#[test]
+fn stella_recovery_does_not_allocate() {
+    // 強い 4kHz 信号と NaN を含む音源を stella へ流し、失敗と自動復帰の経路でも
+    // 音声スレッド（Engine::render）がヒープを確保しないことを確かめる
+    let mut frames = Vec::with_capacity(48000);
+    for t in 0..4800 {
+        frames.push((2.0 * std::f32::consts::PI * 4000.0 * t as f32 / 48000.0).sin() * 2.0);
+    }
+    frames.extend(std::iter::repeat_n(f32::NAN, 128));
+    frames.extend(std::iter::repeat_n(0.0f32, 48000 - frames.len()));
+    let samples = Arc::new(vec![Arc::new(Sample {
+        name: "fault".into(),
+        path: PathBuf::from("fault"),
+        frames,
+        source_rate: 48000,
+        source_channels: 1,
+    })]);
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+    });
+    let graph = GraphStore::load(None, res, samples, MAX_BLOCK).unwrap();
+    let (input, out) = ("n1", "n2");
+    let stella = graph.add_node("stella", 0.0, 0.0).unwrap();
+    graph.connect(input, &stella).unwrap();
+    graph.connect(&stella, out).unwrap();
+    let shared = Arc::new(Shared::new(graph));
+    let mut engine = Engine::new(shared.clone(), None);
+    let g = &shared.graph;
+    g.set_bypass(input, false).unwrap();
+
+    for _ in 0..100 {
+        COUNTING.with(|c| c.set(true));
+        engine.render(256, None);
+        COUNTING.with(|c| c.set(false));
+        for t in g.taps().iter_mut() {
+            let n = t.ring.slots();
+            t.ring.read_chunk(n).unwrap().commit_all();
+        }
+    }
+    let failures = shared.meters.amp_failures.load(Ordering::Relaxed);
+    assert!(failures > 0, "失敗の経路が通っていない");
+    assert_eq!(
+        ALLOCS.load(Ordering::Relaxed),
+        0,
+        "失敗・復帰時に Engine::render がヒープを確保・解放した"
+    );
+
+    // 同じ信号で Stella 自体を回し、実際に自動復帰（recoveries > 0）を通りつつ
+    // ヒープを確保しないことも確かめる
+    let mut st = vertfx_dsp::circuits::stella::Stella::new(48000.0, 256);
+    st.jump_to_target();
+    let mut out = vec![0.0; 256];
+    for pos in (0..25600).step_by(256) {
+        let inp: Vec<f64> = g.samples()[0].frames[pos..pos + 256]
+            .iter()
+            .map(|&v| v as f64)
+            .collect();
+        COUNTING.with(|c| c.set(true));
+        st.process(&inp, &mut out);
+        COUNTING.with(|c| c.set(false));
+    }
+    assert!(
+        st.recoveries() > 0,
+        "自動復帰の経路が通っていない (failures={})",
+        st.newton_failures()
+    );
+    assert_eq!(
+        ALLOCS.load(Ordering::Relaxed),
+        0,
+        "自動復帰時に Stella::process がヒープを確保・解放した"
     );
 }

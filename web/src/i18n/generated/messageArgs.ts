@@ -1,6 +1,7 @@
 // このファイルは nuage-i18n-types で自動生成される。手編集しないこと。
 
 export type MessageArgs = {
+	'api.hostname.legacyUnavailableText': {}
 	'api.poweroff.legacyUnavailableText': {}
 	'app.audio.playErrorToast': { error: string }
 	'app.controls.addGearAriaLabel': {}
@@ -60,6 +61,21 @@ export type MessageArgs = {
 	'gearBrowser.searchEmpty': {}
 	'gearBrowser.searchPlaceholder': {}
 	'gearBrowser.title': {}
+	'hostname.applyErrorTitle': {}
+	'hostname.current.title': {}
+	'hostname.current.urlTitle': {}
+	'hostname.edit.label': {}
+	'hostname.edit.placeholder': {}
+	'hostname.edit.submitLabel': {}
+	'hostname.edit.title': {}
+	'hostname.savedText': {}
+	'hostname.unavailableText': {}
+	'hostname.validation.charsText': {}
+	'hostname.validation.dotText': {}
+	'hostname.validation.edgeHyphenText': {}
+	'hostname.validation.emptyText': {}
+	'hostname.validation.lengthText': {}
+	'hostname.validation.localhostText': {}
 	'inspector.closeAriaLabel': {}
 	'inspector.effect.presetsTitle': {}
 	'inspector.footer.removeEffectAriaLabel': {}
@@ -271,10 +287,14 @@ export type MessageArgs = {
 	'settings.audio.bufferSizeTitle': {}
 	'settings.categories.audioTitle': {}
 	'settings.categories.developerTitle': {}
+	'settings.categories.hostnameTitle': {}
 	'settings.categories.midiTitle': {}
 	'settings.categories.updateTitle': {}
 	'settings.categories.wifiTitle': {}
 	'settings.closeAriaLabel': {}
+	'settings.hostname.errorChipLabel': {}
+	'settings.hostname.summary.fetchFailedText': {}
+	'settings.hostname.summary.loadingText': {}
 	'settings.poweroff.confirm.submitLabel': {}
 	'settings.poweroff.confirm.text': {}
 	'settings.poweroff.confirm.title': {}
@@ -312,7 +332,13 @@ export type MessageArgs = {
 	'topBar.metrics.ampFailuresText': { count: string }
 	'topBar.metrics.ariaLabel': {}
 	'topBar.metrics.dspText': { pct: string }
+	'topBar.metrics.helperFailedText': { reason: string }
+	'topBar.metrics.helperLoadText': { cpu: string; pct: string }
+	'topBar.metrics.helperStalledText': {}
 	'topBar.metrics.inputRtText': { status: string }
+	'topBar.metrics.inputXrunsText': { count: string }
+	'topBar.metrics.mainLoadText': { cpu: string; pct: string }
+	'topBar.metrics.outputXrunsText': { count: string }
 	'topBar.metrics.rtActiveText': { priority: string }
 	'topBar.metrics.rtAffinityFailedText': { priority: string }
 	'topBar.metrics.rtFailedText': {}
@@ -322,6 +348,7 @@ export type MessageArgs = {
 	'topBar.metrics.rtUnknownText': {}
 	'topBar.metrics.rtUnsupportedText': {}
 	'topBar.metrics.underrunsText': { count: string }
+	'topBar.metrics.waitMissesText': { count: string }
 	'topBar.patch.ariaLabel': {}
 	'topBar.patch.draftLabel': {}
 	'topBar.playingLabel': {}
@@ -366,6 +393,7 @@ export type MessageArgs = {
 	'wifi.ap.qrAriaLabel': {}
 	'wifi.ap.startingText': {}
 	'wifi.ap.switchingText': { ssid: string; url: string }
+	'wifi.ap.switchingUnknownHostText': { ssid: string }
 	'wifi.ap.timeoutText': {}
 	'wifi.delete.confirm.activeText': { ssid: string }
 	'wifi.delete.confirm.submitLabel': {}
@@ -386,6 +414,7 @@ export type MessageArgs = {
 	'wifi.join.passwordOptionalLabel': {}
 	'wifi.join.passwordShowAriaLabel': {}
 	'wifi.join.remoteApWarningText': { url: string }
+	'wifi.join.remoteApWarningUnknownHostText': {}
 	'wifi.join.savedHintText': {}
 	'wifi.join.ssidLabel': {}
 	'wifi.join.submitLabel': {}

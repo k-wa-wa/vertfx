@@ -74,7 +74,7 @@ module shell() difference() {
   for (b = bosses) translate([b[0], b[1], 0]) cylinder(d = insert_d, h = wall + 7);
   // 画面の窓（外へ向かって広げる）
   vw = view_w + 2 * view_gap; vd = view_d + 2 * view_gap;
-  vx = disp_x + (disp_w - vw) / 2; vy = disp_y + (disp_d - vd) / 2;
+  vx = disp_x + (disp_w - vw) / 2 + view_off[0]; vy = disp_y + (disp_d - vd) / 2 + view_off[1];
   hull() {
     translate([vx, vy, case_h - wall - 0.1]) cube([vw, vd, 0.1]);
     translate([vx - 2.5, vy - 2.5, case_h]) cube([vw + 5, vd + 5, 0.1]);

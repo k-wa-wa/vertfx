@@ -274,6 +274,10 @@ export const STATUS_NORMAL: Status = {
   dsp_load: 0.32,
   amp_failures: 0,
   input_underruns: 0,
+  input_xruns: 0,
+  output_xruns: 0,
+  input_xruns_total: 0,
+  output_xruns_total: 0,
   clients: 1,
   audio_rt: {
     state: "active",
@@ -325,6 +329,10 @@ export const STATUS_WARN: Status = {
   dsp_load: 0.86,
   amp_failures: 12,
   input_underruns: 64,
+  input_xruns: 1,
+  output_xruns: 2,
+  input_xruns_total: 1,
+  output_xruns_total: 2,
   clients: 1,
   audio_rt: {
     state: "failed",
@@ -409,6 +417,13 @@ export const SYSTEM_LATEST: SystemState = {
     available: true,
     unavailable_reason: null,
     state: "idle",
+  },
+  hostname: {
+    available: true,
+    unavailable_reason: null,
+    configured: "vertfx",
+    active: "vertfx",
+    error: null,
   },
 };
 
@@ -507,6 +522,28 @@ export const SYSTEM_SHUTTING_DOWN: SystemState = {
     available: true,
     unavailable_reason: null,
     state: "shutting_down",
+  },
+};
+
+export const SYSTEM_HOSTNAME_UNAVAILABLE: SystemState = {
+  ...SYSTEM_LATEST,
+  hostname: {
+    available: false,
+    unavailable_reason: "Raspberry Pi 5 実機環境でのみホスト名を変更できます",
+    configured: "vertfx",
+    active: "vertfx",
+    error: null,
+  },
+};
+
+export const SYSTEM_HOSTNAME_ERROR: SystemState = {
+  ...SYSTEM_LATEST,
+  hostname: {
+    available: true,
+    unavailable_reason: null,
+    configured: "vertfx-3",
+    active: "vertfx",
+    error: "新しい名前で接続できるようにする処理に失敗しました。もう一度「変更」を押してください。直らなければ本体を再起動してください",
   },
 };
 

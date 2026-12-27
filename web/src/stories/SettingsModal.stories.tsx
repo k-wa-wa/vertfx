@@ -9,6 +9,8 @@ import { BUNDLED_CATALOG } from "../mocks/catalog";
 import { applyLiveOp } from "../mocks/live";
 import {
   MOCK_LIVE,
+  SYSTEM_HOSTNAME_ERROR,
+  SYSTEM_HOSTNAME_UNAVAILABLE,
   SYSTEM_LATEST,
   SYSTEM_POWEROFF_UNAVAILABLE,
   SYSTEM_REBOOTING,
@@ -36,6 +38,9 @@ function SettingsHarness({
   midiSignal = null,
   failWifiNetwork = false,
   failRollbackDismiss = false,
+  failHostnameInvalid = false,
+  failHostnameApply = false,
+  failHostnameNetwork = false,
 }: {
   bufferSize?: number;
   initialSystem: SystemState | null;
@@ -47,16 +52,26 @@ function SettingsHarness({
   midiSignal?: MidiSignal | null;
   failWifiNetwork?: boolean;
   failRollbackDismiss?: boolean;
+  failHostnameInvalid?: boolean;
+  failHostnameApply?: boolean;
+  failHostnameNetwork?: boolean;
 }) {
   const [live, setLive] = useState(initialLive);
   const [size, setSize] = useState(bufferSize);
   const [system, setSystem] = useState<SystemState | null>(initialSystem);
-  const needsFetchMock = failWifiFetch || failWifiNetwork || failRollbackDismiss;
+  const needsFetchMock =
+    failWifiFetch ||
+    failWifiNetwork ||
+    failRollbackDismiss ||
+    failHostnameInvalid ||
+    failHostnameApply ||
+    failHostnameNetwork;
   const [fetchReady, setFetchReady] = useState(!needsFetchMock);
 
   useEffect(() => {
     if (!needsFetchMock) return;
     const origFetch = window.fetch.bind(window);
+    let currentSystem = initialSystem;
     window.fetch = (input, init) => {
       const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
       if ((failWifiFetch || failWifiNetwork) && url.includes("/api/wifi")) {
@@ -71,13 +86,74 @@ function SettingsHarness({
           new Response("<html>502 Bad Gateway</html>", { status: 502 }),
         );
       }
+      if (failHostnameInvalid && url.includes("/api/system/hostname")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ error: "この名前は使用できません" }),
+            { status: 400, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      if (failHostnameApply && url.includes("/api/system/hostname")) {
+        currentSystem = SYSTEM_HOSTNAME_ERROR;
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              error:
+                "10 秒以内にホスト名「vertfx-3」の反映を確認できませんでした。少し待ってからもう一度「変更」を押してください。直らなければ本体を再起動してください",
+            }),
+            { status: 500, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      if (failHostnameApply && url.endsWith("/api/system") && currentSystem) {
+        return Promise.resolve(
+          new Response(JSON.stringify(currentSystem), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      if (
+        failHostnameNetwork &&
+        url.includes("/api/system/hostname")
+      ) {
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
+      if (
+        failHostnameNetwork &&
+        url.endsWith("/api/system") &&
+        currentSystem
+      ) {
+        // 初期読み込み後の再取得だけを通信断にするため、1 回目は成功させる
+        const res = currentSystem;
+        currentSystem = null;
+        return Promise.resolve(
+          new Response(JSON.stringify(res), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      if (failHostnameNetwork && url.endsWith("/api/system")) {
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
       return origFetch(input, init);
     };
     setFetchReady(true);
     return () => {
       window.fetch = origFetch;
     };
-  }, [needsFetchMock, failWifiFetch, failWifiNetwork, failRollbackDismiss]);
+  }, [
+    needsFetchMock,
+    failWifiFetch,
+    failWifiNetwork,
+    failRollbackDismiss,
+    failHostnameInvalid,
+    failHostnameApply,
+    failHostnameNetwork,
+    initialSystem,
+  ]);
 
   if (!fetchReady) return null;
 
@@ -832,5 +908,291 @@ export const PoweroffConfirmUnavailable: Story = {
       ).toBeVisible();
       expect(dialog.getByRole("button", { name: "電源を切る" })).toBeDisabled();
     });
+  },
+};
+
+export const HostnameDefault: Story = {
+  name: "ホスト名 / 初期表示",
+  args: {
+    initialCategory: "hostname",
+    initialSystem: SYSTEM_LATEST,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_CLIENT }),
+    },
+  },
+};
+
+export const HostnameChangeAndWifiUrl: Story = {
+  name: "ホスト名 / 変更して Wi-Fi 案内 URL に反映",
+  args: {
+    initialCategory: "hostname",
+    initialSystem: SYSTEM_LATEST,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_CLIENT }),
+    },
+  },
+  play: async () => {
+    const body = within(document.body);
+    const input = await body.findByLabelText("ホスト名");
+    await waitFor(() => expect(input).toBeVisible());
+    await expect(input).toHaveValue("vertfx");
+
+    // 制約の事前説明が出ないこと、固定の .local が入力欄の後ろにあること
+    await expect(body.queryByText(/英小文字（a-z）/)).toBeNull();
+    await expect(body.queryByText(/現在の名前/)).toBeNull();
+    await expect(body.getByText(".local", { selector: ".hostname-suffix" })).toBeVisible();
+
+    // .local 付きで入力しても .local が取り除かれる
+    const submitBtn = body.getByRole("button", { name: "変更" });
+    const inputGroup = input.closest(".hostname-input-group") as HTMLElement;
+    await expect(
+      Math.abs(inputGroup.getBoundingClientRect().height - submitBtn.getBoundingClientRect().height),
+    ).toBeLessThanOrEqual(1);
+    const inputTopBefore = inputGroup.getBoundingClientRect().top;
+
+    await userEvent.click(input);
+    await waitFor(() => expect(input).toHaveFocus());
+    await userEvent.clear(input);
+    await expect(input).toHaveValue("");
+    await userEvent.type(input, "vertfx-1.local");
+    await expect(input).toHaveValue("vertfx-1.local");
+    await userEvent.click(submitBtn);
+    await waitFor(() => {
+      expect(input).toHaveValue("vertfx-1");
+      expect(body.getByText("ホスト名を変更しました")).toBeVisible();
+      expect(body.getByRole("link", { name: "http://vertfx-1.local:8787" })).toBeVisible();
+    });
+    // 保存通知はトーストで出るため、入力欄が下へずれない
+    await expect(Math.abs(inputGroup.getBoundingClientRect().top - inputTopBefore)).toBeLessThanOrEqual(1);
+    // 短時間に続けて保存しても同じトーストが積み重ならない
+    await userEvent.clear(input);
+    await userEvent.type(input, "vertfx-2");
+    await userEvent.click(submitBtn);
+    await waitFor(() => {
+      expect(body.getByRole("link", { name: "http://vertfx-2.local:8787" })).toBeVisible();
+    });
+    await expect(body.getAllByText("ホスト名を変更しました")).toHaveLength(1);
+
+    // 狭い画面幅（mobile / kiosk）では詳細画面だけが出るため、先に一覧へ戻る
+    const back = body.queryByRole("button", { name: "戻る" });
+    if (back) {
+      await userEvent.click(back);
+    }
+
+    // Wi-Fi 画面の接続先 URL も新しいホスト名に変わる
+    await userEvent.click(await body.findByRole("button", { name: /Wi-Fi/ }));
+    await userEvent.click(await body.findByRole("button", { name: /HomeStudio-5G の詳細/ }));
+    await waitFor(() =>
+      expect(body.getByRole("link", { name: "http://vertfx-2.local:8787" })).toBeVisible(),
+    );
+  },
+};
+
+export const HostnameInvalidError: Story = {
+  name: "ホスト名 / 不正な名前のエラー",
+  args: {
+    initialCategory: "hostname",
+    initialSystem: SYSTEM_LATEST,
+    failHostnameInvalid: true,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_CLIENT }),
+    },
+  },
+  play: async () => {
+    const body = within(document.body);
+    const input = await body.findByLabelText("ホスト名");
+    await waitFor(() => expect(input).toBeVisible());
+
+    // 初期状態ではエラーも制約説明も出ない
+    await expect(body.queryByText(/英小文字（a-z）/)).toBeNull();
+    await expect(body.queryByRole("alert")).toBeNull();
+
+    // 不正な入力をすると「変更」を押す前に欄のエラーとして表示される（空欄では出さない）
+    await userEvent.click(input);
+    await waitFor(() => expect(input).toHaveFocus());
+    await userEvent.clear(input);
+    await expect(input).toHaveValue("");
+    await expect(body.queryByRole("alert")).toBeNull();
+    await userEvent.type(input, " ");
+    await waitFor(() => {
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(body.getByRole("alert")).toHaveTextContent("英小文字（a-z）・数字（0-9）・ハイフン（-）のみ使えます");
+    });
+    await userEvent.clear(input);
+    await expect(body.queryByRole("alert")).toBeNull();
+    await userEvent.type(input, "foo.localhost");
+    await waitFor(() => {
+      expect(input).toHaveValue("foo.localhost");
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(body.getByRole("alert")).toHaveTextContent("ドット（.）は使えません");
+    });
+
+    await userEvent.clear(input);
+    await expect(body.queryByRole("alert")).toBeNull();
+    await userEvent.type(input, "vertfx.example");
+    await waitFor(() => {
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(body.getByRole("alert")).toHaveTextContent("ドット（.）は使えません");
+    });
+
+    // サーバーからの 400 も欄のエラーとして表示される
+    await userEvent.clear(input);
+    await userEvent.type(input, "vertfx-bad");
+    await waitFor(() => expect(body.queryByRole("alert")).toBeNull());
+    await userEvent.click(body.getByRole("button", { name: "変更" }));
+    await waitFor(() => {
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(body.getByRole("alert")).toHaveTextContent("この名前は使用できません");
+    });
+  },
+};
+
+export const HostnameApplyServerError: Story = {
+  name: "ホスト名 / 適用失敗（500・別文言）で再取得して 1 つだけ表示",
+  args: {
+    initialCategory: "hostname",
+    initialSystem: SYSTEM_LATEST,
+    failHostnameApply: true,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_CLIENT }),
+    },
+  },
+  play: async () => {
+    const body = within(document.body);
+    const input = await body.findByLabelText("ホスト名");
+    await waitFor(() => expect(input).toBeVisible());
+    await userEvent.click(input);
+    await waitFor(() => expect(input).toHaveFocus());
+    await userEvent.clear(input);
+    await expect(input).toHaveValue("");
+    await userEvent.type(input, "vertfx-3");
+    await userEvent.click(body.getByRole("button", { name: "変更" }));
+    await waitFor(() => {
+      expect(body.getByText("ホスト名を反映できませんでした")).toBeVisible();
+      // 再取得した hostname.error と別文言の 500 でも、重複する警告を残さない
+      expect(body.queryByText(/10 秒以内/)).toBeNull();
+      // 同じ名前の繰り返し（設定値 / 現在有効）も出さない
+      expect(body.queryByText(/設定値:/)).toBeNull();
+      expect(document.querySelectorAll(".nui-alert")).toHaveLength(1);
+    });
+  },
+};
+
+export const HostnameNetworkError: Story = {
+  name: "ホスト名 / 通信断で警告 1 つだけ表示",
+  args: {
+    initialCategory: "hostname",
+    initialSystem: SYSTEM_LATEST,
+    failHostnameNetwork: true,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_CLIENT }),
+    },
+  },
+  play: async () => {
+    const body = within(document.body);
+    const input = await body.findByLabelText("ホスト名");
+    await waitFor(() => expect(input).toBeVisible());
+    await userEvent.click(input);
+    await waitFor(() => expect(input).toHaveFocus());
+    await userEvent.clear(input);
+    await expect(input).toHaveValue("");
+    await userEvent.type(input, "vertfx-4");
+    await userEvent.click(body.getByRole("button", { name: "変更" }));
+    await waitFor(() => {
+      const alerts = document.querySelectorAll(".nui-alert");
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]).toHaveTextContent(/システムの状態を取得できません/);
+      expect(alerts[0]).toHaveTextContent(/Failed to fetch/);
+    });
+  },
+};
+
+const LONG_HOSTNAME = `vertfx-${"a".repeat(56)}`;
+const SYSTEM_HOSTNAME_LONG: SystemState = {
+  ...SYSTEM_LATEST,
+  hostname: {
+    available: true,
+    unavailable_reason: null,
+    configured: LONG_HOSTNAME,
+    active: LONG_HOSTNAME,
+    error: null,
+  },
+};
+
+export const HostnameLong: Story = {
+  name: "ホスト名 / 63 文字の長い名前",
+  args: {
+    initialCategory: "hostname",
+    initialSystem: SYSTEM_HOSTNAME_LONG,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_HOSTNAME_LONG, wifi: WIFI_CLIENT }),
+    },
+  },
+  play: async () => {
+    const body = within(document.body);
+    const expectedUrl = `http://${LONG_HOSTNAME}.local:8787`;
+    const link = await body.findByRole("link", { name: expectedUrl });
+    await waitFor(() => expect(link).toBeVisible());
+    const urlLabel = body.getByText("URL");
+    const row = link.closest(".nui-list-item") as HTMLElement;
+    expect(urlLabel.getBoundingClientRect().width).toBeGreaterThan(20);
+    expect(link.getBoundingClientRect().right).toBeLessThanOrEqual(
+      row.getBoundingClientRect().right + 1,
+    );
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+
+    // 狭い画面幅では一覧へ戻り、Wi-Fi 詳細の URL 行でも見出しが消えず切れないことを確認する
+    const back = body.queryByRole("button", { name: "戻る" });
+    if (back) {
+      await userEvent.click(back);
+    }
+    await userEvent.click(await body.findByRole("button", { name: /Wi-Fi/ }));
+    await userEvent.click(await body.findByRole("button", { name: /HomeStudio-5G の詳細/ }));
+    const wifiLink = await body.findByRole("link", { name: expectedUrl });
+    await waitFor(() => expect(wifiLink).toBeVisible());
+    const wifiUrlRow = wifiLink.closest(".nui-list-item") as HTMLElement;
+    const wifiUrlLabel = within(wifiUrlRow).getByText("URL");
+    expect(wifiUrlLabel.getBoundingClientRect().width).toBeGreaterThan(20);
+    expect(wifiLink.getBoundingClientRect().right).toBeLessThanOrEqual(
+      wifiUrlRow.getBoundingClientRect().right + 1,
+    );
+  },
+};
+
+export const HostnameError: Story = {
+  name: "ホスト名 / 反映エラー",
+  args: {
+    initialCategory: "hostname",
+    initialSystem: SYSTEM_HOSTNAME_ERROR,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_HOSTNAME_ERROR, wifi: WIFI_CLIENT }),
+    },
+  },
+};
+
+export const HostnameUnavailable: Story = {
+  name: "ホスト名 / 非対応環境",
+  args: {
+    initialCategory: "hostname",
+    initialSystem: SYSTEM_HOSTNAME_UNAVAILABLE,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_HOSTNAME_UNAVAILABLE, wifi: WIFI_CLIENT }),
+    },
   },
 };

@@ -31,7 +31,7 @@ interface Props {
   listeningOutId: string | null;
   bufferMs: number;
   stats: PlayerStats | null;
-  /** 計測表示。真のときだけ再生バッファと入力の途切れを出す */
+  /** 計測表示。真のときだけ再生バッファと入力の不足を出す */
   debug: boolean;
   onClose: () => void;
   onChangeParam: (nodeId: string, paramId: string, v: number) => void;

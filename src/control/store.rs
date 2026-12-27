@@ -387,7 +387,7 @@ impl GraphStore {
                     .res
                     .create(kind, self.max_block)
                     .unwrap_or_else(|| Box::new(Missing));
-                (Slot::effect(dsp, shared, self.max_block), None, None)
+                (Slot::effect(dsp, shared, self.max_block, kind), None, None)
             }
         }
     }

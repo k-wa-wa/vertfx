@@ -324,10 +324,27 @@ export interface AudioRtStatus {
 export interface Status {
   t: "status";
   dsp_load: number;
+  /** 補助コアの指定があるときの処理時間と起動結果 */
+  pipeline?: {
+    cpu: string;
+    main_load: number;
+    helper_load: number;
+    /** 現在のエンジンで補助待ちにより締め切りを超えた累計 */
+    wait_misses: number;
+    error: string | null;
+    /** 補助が停止し、1 コアで再開するまでの間は真 */
+    stalled: boolean;
+  } | null;
   /** 前回の配信からの、アンプの回路の解が収束しなかった回数 */
   amp_failures: number;
   /** インターフェースの入力が足りなかったサンプル数（直近 100ms） */
   input_underruns?: number;
+  /** 前回の計測からの録音・再生ストリームの xrun 通知回数 */
+  input_xruns: number;
+  output_xruns: number;
+  /** サービス起動からの xrun 通知回数 */
+  input_xruns_total: number;
+  output_xruns_total: number;
   clients: number;
   /** 各ノードの処理時間の、実時間に対する比（直近 100ms の最大） */
   node_loads?: Record<string, number>;
@@ -458,6 +475,14 @@ export interface PoweroffState {
   state: PoweroffPhaseState;
 }
 
+export interface HostnameState {
+  available: boolean;
+  unavailable_reason?: string | null;
+  configured: string;
+  active: string;
+  error?: string | null;
+}
+
 export interface SystemState {
   current_commit: string;
   current_toplevel?: string | null;
@@ -465,6 +490,7 @@ export interface SystemState {
   ssh: SshState;
   update: UpdateState;
   poweroff: PoweroffState;
+  hostname: HostnameState;
 }
 
 export type WifiMode = "ap" | "client" | "disconnected" | "unavailable";
@@ -516,6 +542,16 @@ export interface WifiConnectResult {
   switching: boolean;
 }
 
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 /** 通信失敗や例外を画面表示向けの日本語メッセージに整える（原文の詳細は後ろに残す）。 */
 export function formatApiError(e: unknown): string {
   if (e instanceof TypeError) {
@@ -531,7 +567,7 @@ async function readJsonOrThrow<T>(res: Response): Promise<T> {
       typeof body?.error === "string"
         ? body.error
         : t("common.httpErrorText", { status: String(res.status) });
-    throw new Error(msg);
+    throw new ApiError(msg, res.status);
   }
   return body as T;
 }
@@ -595,10 +631,22 @@ const LEGACY_POWEROFF_UNAVAILABLE: PoweroffState = {
   state: "idle",
 };
 
-/** `poweroff` フィールドを持たない旧版サーバーの応答を安全な既定値で補う。 */
+const LEGACY_HOSTNAME_UNAVAILABLE: HostnameState = {
+  available: false,
+  unavailable_reason: t("api.hostname.legacyUnavailableText"),
+  configured: "vertfx",
+  active: "vertfx",
+  error: null,
+};
+
+/** `poweroff` / `hostname` フィールドを持たない旧版サーバーの応答を安全な既定値で補う。 */
 export function normalizeSystemState(raw: SystemState): SystemState {
-  if (raw.poweroff) return raw;
-  return { ...raw, poweroff: LEGACY_POWEROFF_UNAVAILABLE };
+  if (raw.poweroff && raw.hostname) return raw;
+  return {
+    ...raw,
+    poweroff: raw.poweroff ?? LEGACY_POWEROFF_UNAVAILABLE,
+    hostname: raw.hostname ?? LEGACY_HOSTNAME_UNAVAILABLE,
+  };
 }
 
 export async function fetchSystemState(options?: {
@@ -661,6 +709,19 @@ export async function requestPoweroff(): Promise<{ ok: boolean; system: SystemSt
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
+    }),
+  );
+  return { ...res, system: normalizeSystemState(res.system) };
+}
+
+export async function updateHostname(
+  hostname: string,
+): Promise<{ ok: boolean; system: SystemState }> {
+  const res = await readJsonOrThrow<{ ok: boolean; system: SystemState }>(
+    await fetch("/api/system/hostname", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hostname }),
     }),
   );
   return { ...res, system: normalizeSystemState(res.system) };

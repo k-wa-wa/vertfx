@@ -8,6 +8,19 @@ AP_CON="${VERTFX_AP_CON:-vertfx-ap}"
 AP_PASS="${VERTFX_AP_PASSPHRASE:-vertfx-setup}"
 AP_IP="${VERTFX_AP_IP:-192.168.4.1}"
 PORT="${VERTFX_PORT:-8787}"
+DEFAULT_HOSTNAME="${VERTFX_HOSTNAME:-vertfx}"
+
+# 現在有効なホスト名を返す。単発出力モードでは既定値（または VERTFX_HOSTNAME）を使う。
+read_active_hostname() {
+  local name=""
+  if [ -r /proc/sys/kernel/hostname ]; then
+    name=$(tr -d ' \t\r\n' < /proc/sys/kernel/hostname)
+  fi
+  if [ -z "$name" ]; then
+    name="$DEFAULT_HOSTNAME"
+  fi
+  printf '%s' "$name"
+}
 
 escape_wifi_qr() {
   local s="$1"
@@ -41,7 +54,8 @@ render_ap() {
 render_connected() {
   local ssid="$1"
   local ip="$2"
-  local url="http://vertfx.local:${PORT}"
+  local host="${3:-$DEFAULT_HOSTNAME}"
+  local url="http://${host}.local:${PORT}"
 
   printf 'vertfx - Wi-Fi Connected\n'
   printf '\n'
@@ -57,10 +71,11 @@ render_connected() {
 
 render_searching() {
   local wired_ip="${1:-}"
+  local host="${2:-$DEFAULT_HOSTNAME}"
   printf 'vertfx - Connecting to saved Wi-Fi...\n'
   printf '\n'
   if [ -n "$wired_ip" ]; then
-    local url="http://vertfx.local:${PORT}"
+    local url="http://${host}.local:${PORT}"
     draw_qr "$url"
     printf '\n'
     printf 'Wired LAN IP: %s\n' "$wired_ip"
@@ -105,11 +120,11 @@ case "${1:-}" in
     exit 0
     ;;
   --connected)
-    render_connected "${2:-MyHomeWifi}" "${3:-192.168.1.50}"
+    render_connected "${2:-MyHomeWifi}" "${3:-192.168.1.50}" "${4:-$DEFAULT_HOSTNAME}"
     exit 0
     ;;
   --searching)
-    render_searching "${2:-}"
+    render_searching "${2:-}" "${3:-$DEFAULT_HOSTNAME}"
     exit 0
     ;;
 esac
@@ -121,6 +136,7 @@ while true; do
   dev_state=$(printf '%s' "$dev_line" | cut -d: -f2)
   dev_con=$(printf '%s' "$dev_line" | cut -d: -f3-)
   wired_ip=$(get_iface_ip "eth0" || true)
+  active_host=$(read_active_hostname)
 
   if [ "$dev_state" = "connected" ] && [ "$dev_con" = "$AP_CON" ]; then
     ssid=$(get_con_ssid "$AP_CON")
@@ -135,17 +151,17 @@ while true; do
     ssid=$(get_con_ssid "$dev_con")
     [ -n "$ssid" ] || ssid="$dev_con"
     ip=$(get_iface_ip "$IFACE" || true)
-    key="client|${ssid}|${ip}"
+    key="client|${ssid}|${ip}|${active_host}"
     if [ "$key" != "$prev_key" ]; then
       printf '\033[2J\033[H\033[?25l'
-      render_connected "$ssid" "$ip"
+      render_connected "$ssid" "$ip" "$active_host"
       prev_key="$key"
     fi
   else
-    key="search|${wired_ip}"
+    key="search|${wired_ip}|${active_host}"
     if [ "$key" != "$prev_key" ]; then
       printf '\033[2J\033[H\033[?25l'
-      render_searching "$wired_ip"
+      render_searching "$wired_ip" "$active_host"
       prev_key="$key"
     fi
   fi

@@ -29,6 +29,7 @@ import {
   type WifiState,
 } from "./api";
 import { DeveloperSettings } from "./DeveloperSettings";
+import { HostnameSettings } from "./HostnameSettings";
 import { useT, type NoArgMessageId, type TFunction } from "./i18n/t";
 import {
   UpdateSettings,
@@ -48,12 +49,13 @@ const BUFFER_SIZES: { value: number; labelId: NoArgMessageId }[] = [
   { value: 0, labelId: "settings.audio.bufferDefaultLabel" },
 ];
 
-export type SettingsCategory = "audio" | "midi" | "wifi" | "update" | "developer";
+export type SettingsCategory = "audio" | "midi" | "wifi" | "hostname" | "update" | "developer";
 
 const CATEGORY_TITLE_IDS = {
   audio: "settings.categories.audioTitle",
   midi: "settings.categories.midiTitle",
   wifi: "settings.categories.wifiTitle",
+  hostname: "settings.categories.hostnameTitle",
   update: "settings.categories.updateTitle",
   developer: "settings.categories.developerTitle",
 } as const satisfies Record<SettingsCategory, NoArgMessageId>;
@@ -133,12 +135,13 @@ export function SettingsModal({
   const [poweroffBusy, setPoweroffBusy] = useState(false);
   const [poweroffError, setPoweroffError] = useState<string | null>(null);
 
-  const loadSystem = useCallback(() => {
+  const loadSystem = useCallback((): Promise<SystemState | null> => {
     setSystemError(null);
-    fetchSystemState()
+    return fetchSystemState()
       .then((s) => {
         setSystemError(null);
         onSystemChange(s);
+        return s;
       })
       .catch((e) => {
         setSystemError(
@@ -146,6 +149,7 @@ export function SettingsModal({
             detail: formatApiError(e),
           }),
         );
+        return null;
       });
   }, [onSystemChange, t]);
 
@@ -187,6 +191,15 @@ export function SettingsModal({
 
   const audioSummary = summarizeAudio(bufferSize, t);
   const wifiSummary = summarizeWifi(wifi, wifiLoading, wifiError, t);
+  const deviceHostname = system ? system.hostname.active : null;
+  const hostnameSummary = deviceHostname
+    ? `${deviceHostname}.local`
+    : systemError
+      ? t("settings.hostname.summary.fetchFailedText")
+      : t("settings.hostname.summary.loadingText");
+  const hostnameChip = system?.hostname.error ? (
+    <Chip tone="warn">{t("settings.hostname.errorChipLabel")}</Chip>
+  ) : undefined;
   const commitSummary = system ? formatCurrentVersion(system) : undefined;
   const poweroffAvailable = Boolean(system?.poweroff?.available);
   const poweroffSubtitle =
@@ -312,9 +325,19 @@ export function SettingsModal({
             loading={wifiLoading}
             wifiError={wifiError}
             hostname={wifiHostname}
+            deviceHostname={deviceHostname}
             isKiosk={isKiosk}
             onWifiChange={setWifi}
             onReload={reloadWifi}
+          />
+        );
+      case "hostname":
+        return (
+          <HostnameSettings
+            system={system}
+            systemError={systemError}
+            onRetrySystem={loadSystem}
+            onSystemChange={onSystemChange}
           />
         );
       case "update":
@@ -390,6 +413,20 @@ export function SettingsModal({
                     chevron
                     onClick={() => {
                       setCategory("wifi");
+                      setMobileShowDetail(true);
+                    }}
+                  />
+                  <ListItem
+                    className="settings-hostname-item"
+                    title={t("settings.categories.hostnameTitle")}
+                    end={
+                      hostnameChip ?? (
+                        <span className="settings-hostname-summary">{hostnameSummary}</span>
+                      )
+                    }
+                    chevron
+                    onClick={() => {
+                      setCategory("hostname");
                       setMobileShowDetail(true);
                     }}
                   />
@@ -478,6 +515,16 @@ export function SettingsModal({
                   selected={category === "wifi"}
                   onClick={() => {
                     setCategory("wifi");
+                    setMobileShowDetail(true);
+                  }}
+                />
+                <ListItem
+                  title={t("settings.categories.hostnameTitle")}
+                  subtitle={hostnameSummary}
+                  end={hostnameChip}
+                  selected={category === "hostname"}
+                  onClick={() => {
+                    setCategory("hostname");
                     setMobileShowDetail(true);
                   }}
                 />

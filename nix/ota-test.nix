@@ -42,11 +42,18 @@ let
     }:
     { lib, pkgs, ... }:
     {
-      imports = [ ./ota.nix ];
+      imports = [
+        ./hostname.nix
+        ./ota.nix
+      ];
 
       _module.args = {
         inherit vertfx;
       };
+
+      networking.hostName = lib.mkForce "vertfx";
+      # 実機（wifi.nix）と同様に NetworkManager を動かした状態でホスト名保持を確かめる
+      networking.networkmanager.enable = true;
 
       virtualisation = {
         useBootLoader = true;
@@ -133,6 +140,7 @@ let
         dosfstools
         jq
         openssh
+        qrencode
         util-linux
       ];
     };
@@ -372,7 +380,103 @@ pkgs.testers.runNixOSTest {
       assert sys0["current_commit"] == "${commitGen1}", sys0
       assert sys0["developer"]["ssh_enabled"] is False, sys0
       assert sys0["ssh"]["available"] is True and sys0["ssh"]["active"] is False, sys0
+      assert sys0["hostname"]["available"] is True, sys0
+      assert sys0["hostname"]["configured"] == "vertfx", sys0
+      assert sys0["hostname"]["active"] == "vertfx", sys0
       pi.fail("systemctl is-active --quiet sshd.service")
+
+      # 2b. ホスト名の初期 mDNS / DNS-SD と変更・バリデーションを確かめる
+      pi.wait_for_unit("NetworkManager.service")
+      pi.wait_for_unit("avahi-daemon.service")
+      pi.wait_for_unit("vertfx-hostname-sync.path")
+      pi.wait_until_succeeds("avahi-resolve -n vertfx.local", timeout=20)
+      pi.wait_until_succeeds(
+          "avahi-browse -rpt _http._tcp | grep -q 'app=vertfx'",
+          timeout=20,
+      )
+
+      bad_code = pi.succeed(
+          "curl -sS -o /tmp/bad-host.json -w '%{http_code}' -X POST "
+          "-H 'Content-Type: application/json' "
+          "-d '{\"hostname\":\"Bad.Host\"}' http://127.0.0.1:8787/api/system/hostname"
+      ).strip()
+      assert bad_code == "400", f"expected 400, got {bad_code}"
+      pi.fail("test -e /var/lib/vertfx/hostname-state/hostname")
+
+      host_res = json.loads(
+          pi.succeed(
+              "curl -fsS -X POST -H 'Content-Type: application/json' "
+              "-d '{\"hostname\":\"vertfx-1\"}' http://127.0.0.1:8787/api/system/hostname"
+          )
+      )
+      assert host_res["ok"] is True, host_res
+      assert host_res["system"]["hostname"]["configured"] == "vertfx-1", host_res
+      assert host_res["system"]["hostname"]["active"] == "vertfx-1", host_res
+      assert host_res["system"]["hostname"]["error"] is None, host_res
+      assert pi.succeed("cat /proc/sys/kernel/hostname").strip() == "vertfx-1"
+      pi.wait_until_succeeds("avahi-resolve -n vertfx-1.local", timeout=20)
+      pi.wait_until_succeeds(
+          "avahi-browse -rpt _http._tcp | grep -q ';vertfx-1;.*8787;.*app=vertfx'",
+          timeout=20,
+      )
+
+      # 2c. avahi-daemon の再起動に失敗したとき、API が成功を返さず 500 と実カーネル名を返すこと
+      pi.succeed("mkdir -p /run/systemd/system/avahi-daemon.service.d")
+      pi.succeed(
+          "printf '[Service]\\nExecStart=\\nExecStart=/bin/false\\n' "
+          "> /run/systemd/system/avahi-daemon.service.d/fail.conf && systemctl daemon-reload"
+      )
+      fail_code = pi.succeed(
+          "curl -sS -o /tmp/fail-host.json -w '%{http_code}' -X POST "
+          "-H 'Content-Type: application/json' "
+          "-d '{\"hostname\":\"vertfx-err\"}' http://127.0.0.1:8787/api/system/hostname"
+      ).strip()
+      assert fail_code == "500", f"expected 500, got {fail_code}: {pi.succeed('cat /tmp/fail-host.json')}"
+      fail_body = json.loads(pi.succeed("cat /tmp/fail-host.json"))
+      assert "Job for" not in fail_body["error"] and "journalctl" not in fail_body["error"], fail_body
+      sys_fail = json.loads(pi.succeed("curl -fsS http://127.0.0.1:8787/api/system"))
+      assert sys_fail["hostname"]["configured"] == "vertfx-err", sys_fail
+      assert sys_fail["hostname"]["active"] == "vertfx-err", sys_fail
+      assert sys_fail["hostname"]["error"] is not None, sys_fail
+      assert pi.succeed("cat /proc/sys/kernel/hostname").strip() == "vertfx-err"
+
+      # avahi を復旧すると、もう一度「変更」を押さなくてもエラー表示が消えること
+      pi.succeed("rm -rf /run/systemd/system/avahi-daemon.service.d && systemctl daemon-reload")
+      pi.succeed("systemctl reset-failed avahi-daemon.service || true")
+      pi.succeed("systemctl start avahi-daemon.service")
+      pi.wait_until_succeeds(
+          "curl -fsS http://127.0.0.1:8787/api/system | jq -e '.hostname.error == null'",
+          timeout=20,
+      )
+
+      # 2d. 短時間に 6 回以上続けて名前を変えても start-limit で反映が止まらないこと
+      for i in range(1, 8):
+          target = f"vertfx-r{i}"
+          res = json.loads(
+              pi.succeed(
+                  "curl -fsS -X POST -H 'Content-Type: application/json' "
+                  f"-d '{{\"hostname\":\"{target}\"}}' http://127.0.0.1:8787/api/system/hostname"
+              )
+          )
+          assert res["ok"] is True, (i, res)
+          assert res["system"]["hostname"]["configured"] == target, (i, res)
+          assert res["system"]["hostname"]["active"] == target, (i, res)
+          assert res["system"]["hostname"]["error"] is None, (i, res)
+      pi.succeed("systemctl is-active --quiet vertfx-hostname-sync.path")
+      pi.succeed("systemctl is-active --quiet avahi-daemon.service")
+      pi.wait_until_succeeds("avahi-resolve -n vertfx-r7.local", timeout=20)
+
+      # 後続の更新・再起動テストのため vertfx-1 へ戻して正常化を確認する
+      host_recover = json.loads(
+          pi.succeed(
+              "curl -fsS -X POST -H 'Content-Type: application/json' "
+              "-d '{\"hostname\":\"vertfx-1\"}' http://127.0.0.1:8787/api/system/hostname"
+          )
+      )
+      assert host_recover["ok"] is True, host_recover
+      assert host_recover["system"]["hostname"]["active"] == "vertfx-1", host_recover
+      assert host_recover["system"]["hostname"]["error"] is None, host_recover
+      pi.wait_until_succeeds("avahi-resolve -n vertfx-1.local", timeout=20)
 
       # 3. 開発者モード API で sshd の起動・停止と設定保存を確かめる
       pi.copy_from_host("${testSshKey}/id_ed25519", "/tmp/test_ssh_key")
@@ -451,13 +555,18 @@ pkgs.testers.runNixOSTest {
       pi.wait_for_unit("vertfx.service")
       pi.wait_for_open_port(8787)
 
-      # Gen2 へ切り替わり、起動確認が確定し、開発者モード設定（metrics / ssh_enabled）が残っていること
+      # Gen2 へ切り替わり、起動確認が確定し、開発者モード設定（metrics / ssh_enabled）とホスト名が残っていること
       assert pi.succeed("readlink -f /run/current-system").strip() == "${gen2Toplevel}"
       pi.wait_until_succeeds("test ! -e /var/lib/vertfx-ota/pending.json", timeout=30)
       sys2 = json.loads(pi.succeed("curl -fsS http://127.0.0.1:8787/api/system"))
       assert sys2["current_commit"] == "${commitGen2}", sys2
       assert sys2["developer"]["metrics"] is True, sys2
       assert sys2["developer"]["ssh_enabled"] is True, sys2
+      assert sys2["hostname"]["configured"] == "vertfx-1", sys2
+      assert sys2["hostname"]["active"] == "vertfx-1", sys2
+      assert sys2["hostname"]["error"] is None, sys2
+      assert pi.succeed("cat /proc/sys/kernel/hostname").strip() == "vertfx-1"
+      pi.wait_until_succeeds("avahi-resolve -n vertfx-1.local", timeout=20)
       pi.wait_for_unit("sshd.service")
       assert sys2["ssh"]["active"] is True, sys2
 
@@ -487,6 +596,10 @@ pkgs.testers.runNixOSTest {
       assert sys_rb["update"]["rollback"] is not None, sys_rb
       assert sys_rb["update"]["rollback"]["from_commit"] == "${commitGen3Broken}", sys_rb
       assert sys_rb["update"]["rollback"]["to_commit"] == "${commitGen2}", sys_rb
+      assert sys_rb["hostname"]["configured"] == "vertfx-1", sys_rb
+      assert sys_rb["hostname"]["active"] == "vertfx-1", sys_rb
+      assert pi.succeed("cat /proc/sys/kernel/hostname").strip() == "vertfx-1"
+      pi.wait_until_succeeds("avahi-resolve -n vertfx-1.local", timeout=20)
 
       # ロールバック通知を消去できること
       pi.succeed("curl -fsS -X POST http://127.0.0.1:8787/api/system/rollback/dismiss >/dev/null")
@@ -516,5 +629,17 @@ pkgs.testers.runNixOSTest {
       sys_booted = json.loads(pi.succeed("curl -fsS http://127.0.0.1:8787/api/system"))
       assert sys_booted["poweroff"]["available"] is True, sys_booted
       assert sys_booted["poweroff"]["state"] == "idle", sys_booted
+      assert sys_booted["hostname"]["configured"] == "vertfx-1", sys_booted
+      assert sys_booted["hostname"]["active"] == "vertfx-1", sys_booted
+      assert sys_booted["hostname"]["error"] is None, sys_booted
+      pi.wait_for_unit("NetworkManager.service")
+      assert pi.succeed("cat /proc/sys/kernel/hostname").strip() == "vertfx-1"
+      pi.wait_until_succeeds("avahi-resolve -n vertfx-1.local", timeout=20)
+      # NetworkManager 起動後もカーネル名が変わらず、tty2 QR 用の URL も vertfx-1.local を指すこと
+      pi.copy_from_host("${./vertfx-tty-display.sh}", "/tmp/vertfx-tty-display.sh")
+      qr_screen = pi.succeed(
+          "bash /tmp/vertfx-tty-display.sh --connected HomeWiFi 10.42.0.50 \"$(cat /proc/sys/kernel/hostname)\""
+      )
+      assert "http://vertfx-1.local:8787" in qr_screen, qr_screen
     '';
 }

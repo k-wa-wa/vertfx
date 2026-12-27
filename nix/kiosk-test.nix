@@ -567,12 +567,12 @@ pkgs.testers.runNixOSTest {
     tty_path = pi.succeed("systemctl show -p TTYPath --value vertfx-tty.service").strip()
     assert tty_path == "/dev/tty2", f"expected /dev/tty2, got {tty_path}"
 
-    # vertfx が vertfx.slice にいて cpuset が 0-2、それ以外が 0-1 であることを確かめる
+    # vertfx が vertfx.slice にいて cpuset が 0-3、それ以外が 0-1 であることを確かめる
     vertfx_slice = pi.succeed("systemctl show -p Slice --value vertfx.service").strip()
     assert vertfx_slice == "vertfx.slice", f"expected vertfx.slice, got {vertfx_slice}"
 
     vertfx_cpus = pi.succeed("cat /sys/fs/cgroup/vertfx.slice/cpuset.cpus.effective").strip()
-    assert vertfx_cpus == "0-2", f"expected vertfx.slice cpuset 0-2, got {vertfx_cpus}"
+    assert vertfx_cpus == "0-3", f"expected vertfx.slice cpuset 0-3, got {vertfx_cpus}"
 
     system_cpus = pi.succeed("cat /sys/fs/cgroup/system.slice/cpuset.cpus.effective").strip()
     assert system_cpus == "0-1", f"expected system.slice cpuset 0-1, got {system_cpus}"
@@ -609,6 +609,7 @@ pkgs.testers.runNixOSTest {
                 ["ps", "-eLo", "tid,cls,rtprio,psr,comm", "-p", pid, "--no-headers"], text=True
             )
             audio_threads = []
+            helpers = []
             other_threads = []
             for line in ps_out.splitlines():
                 parts = line.split(None, 4)
@@ -617,11 +618,16 @@ pkgs.testers.runNixOSTest {
                 tid, cls, rtprio, psr, comm = parts
                 allowed = read_allowed(tid)
                 entry = (tid, cls, rtprio, psr, comm, allowed)
-                if comm == "audio-clock":
+                if comm == "audio-helper":
+                    helpers.append(entry)
+                elif comm == "audio-clock":
                     audio_threads.append(entry)
                 else:
                     other_threads.append(entry)
             try:
+                assert len(helpers) == 1, f"expected 1 audio-helper: {helpers}"
+                htid, hcls, hprio, _, _, hcpu = helpers[0]
+                assert (hcls, hprio, hcpu) == ("FF", "70", "3"), f"unexpected audio-helper: {helpers}"
                 assert audio_threads, f"audio-clock thread not found:\\n{ps_out}"
                 for tid, cls, rtprio, psr, comm, allowed in audio_threads:
                     assert cls == "FF", f"audio-clock is not SCHED_FIFO: {cls} (tid={tid}, rtprio={rtprio})"
@@ -668,6 +674,7 @@ pkgs.testers.runNixOSTest {
             "--setenv=VERTFX_SAMPLES=/run/current-system/sw/share/vertfx/samples",
             "--setenv=VERTFX_IRS=/run/current-system/sw/share/vertfx/irs",
             "--setenv=VERTFX_AUDIO_CPUS=2",
+            "--setenv=VERTFX_HELPER_CPU=3",
             "--setenv=VERTFX_OTHER_CPUS=0-1",
             "--setenv=VERTFX_AUDIO_FAKE=hxstomp",
             "/run/current-system/sw/bin/vertfx",
@@ -680,13 +687,14 @@ pkgs.testers.runNixOSTest {
                     return line.split()[1]
             raise AssertionError(f"Cpus_allowed_list missing for tid={tid}")
 
-        def verify_fake_thread(pid: str, prev_tid=None) -> str:
+        def verify_fake_thread(pid: str, prev_tid=None) -> tuple:
             last_err = None
             for _ in range(30):
                 ps_out = subprocess.check_output(
                     ["ps", "-eLo", "tid,cls,rtprio,psr,comm", "-p", pid, "--no-headers"], text=True
                 )
                 audio_threads = []
+                helpers = []
                 other_threads = []
                 for line in ps_out.splitlines():
                     parts = line.split(None, 4)
@@ -695,22 +703,27 @@ pkgs.testers.runNixOSTest {
                     tid, cls, rtprio, psr, comm = parts
                     allowed = read_allowed(pid, tid)
                     entry = (tid, cls, rtprio, psr, comm, allowed)
-                    if comm == "audio-fake":
+                    if comm == "audio-helper":
+                        helpers.append(entry)
+                    elif comm == "audio-fake":
                         audio_threads.append(entry)
                     else:
                         other_threads.append(entry)
                 try:
+                    assert len(helpers) == 1, f"expected 1 audio-helper: {helpers}"
+                    htid, hcls, hprio, _, _, hcpu = helpers[0]
+                    assert (hcls, hprio, hcpu) == ("FF", "70", "3"), f"unexpected audio-helper: {helpers}"
                     assert len(audio_threads) == 1, f"expected 1 audio-fake thread:\\n{ps_out}"
                     tid, cls, rtprio, psr, comm, allowed = audio_threads[0]
                     if prev_tid is not None:
-                        assert tid != prev_tid, f"audio-fake thread was not recreated after reopen: tid={tid}"
+                        assert (tid != prev_tid[0] and htid != prev_tid[1]), f"audio-fake thread was not recreated after reopen: tid={tid}"
                     assert cls == "FF", f"audio-fake is not SCHED_FIFO: {cls} (tid={tid}, rtprio={rtprio})"
                     assert rtprio == "70", f"audio-fake rtprio != 70: {rtprio} (tid={tid})"
                     assert allowed == "2", f"audio-fake Cpus_allowed_list != 2: {allowed} (tid={tid}, psr={psr})"
                     for otid, ocls, _ortprio, _opsr, ocomm, oallowed in other_threads:
                         assert oallowed == "0-1", f"non-audio thread {ocomm} (tid={otid}) allowed={oallowed}, expected 0-1"
                         assert ocls != "FF", f"non-audio thread {ocomm} (tid={otid}) unexpectedly SCHED_FIFO"
-                    return tid
+                    return tid, htid
                 except AssertionError as e:
                     last_err = e
                     time.sleep(0.2)
@@ -806,7 +819,7 @@ pkgs.testers.runNixOSTest {
             init_state = wait_msg(lambda m: m.get("t") == "state")
             existing_ids = {n["id"] for n in init_state["graph"]["nodes"]}
             send_json({"t": "add_node", "kind": "input", "x": 100, "y": 100})
-            added_graph = wait_msg(lambda m: m.get("t") == "graph")
+            added_graph = wait_msg(lambda m: m.get("t") == "live" and any(n["id"] not in existing_ids for n in m["graph"]["nodes"]))
             new_ids = [n["id"] for n in added_graph["graph"]["nodes"] if n["id"] not in existing_ids]
             assert len(new_ids) == 1, f"expected 1 new node, got {new_ids}"
             in_id = new_ids[0]
@@ -826,6 +839,9 @@ pkgs.testers.runNixOSTest {
             wait_msg(lambda m: m.get("t") == "state" and m.get("buffer_size") == 256)
 
             verify_fake_thread(fake_pid, prev_tid=tid1)
+            status = wait_msg(lambda m: m.get("t") == "status" and (m.get("pipeline") or {}).get("helper_load", 0) > 0)
+            pipeline = status["pipeline"]
+            assert pipeline["cpu"] == "3" and not pipeline["error"] and not pipeline["stalled"], pipeline
         finally:
             if sock is not None:
                 sock.close()

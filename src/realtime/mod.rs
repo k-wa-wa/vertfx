@@ -29,18 +29,31 @@ pub const MAX_BUFFER_SIZE: u32 = MAX_BLOCK as u32 * 8;
 pub struct Meters {
     /// 実時間に対する DSP の処理時間の比（最大値）
     pub dsp_load: AtomicF32,
+    pub main_load: AtomicF32,
+    pub helper_load: AtomicF32,
+    pub wait_misses: AtomicU64,
+    pub helper_stalled: std::sync::atomic::AtomicBool,
     /// アンプの回路の解が収束しなかった回数（エンジンを作ってからの累計）
     pub amp_failures: AtomicU64,
     /// インターフェースの入力が足りなかったフレーム数（累計）
     pub input_underruns: AtomicU64,
+    /// 録音・再生ストリームの xrun 通知回数（サービス起動からの累計）
+    pub input_xruns: AtomicU64,
+    pub output_xruns: AtomicU64,
 }
 
 impl Default for Meters {
     fn default() -> Self {
         Self {
             dsp_load: AtomicF32::new(0.0),
+            main_load: AtomicF32::default(),
+            helper_load: AtomicF32::default(),
+            wait_misses: AtomicU64::default(),
+            helper_stalled: std::sync::atomic::AtomicBool::default(),
             amp_failures: AtomicU64::new(0),
             input_underruns: AtomicU64::new(0),
+            input_xruns: AtomicU64::new(0),
+            output_xruns: AtomicU64::new(0),
         }
     }
 }
