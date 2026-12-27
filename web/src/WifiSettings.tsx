@@ -565,10 +565,11 @@ export function WifiSettings({
                         end={wifi.ip ?? t("wifi.info.ipUnsetText")}
                       />
                       <ListItem
+                        className="hostname-url-item"
                         title={t("wifi.info.urlTitle")}
                         end={
                           urlLocal ? (
-                            <a className="wifi-url-link" href={urlLocal}>
+                            <a className="wifi-url-link hostname-url-link" href={urlLocal}>
                               {urlLocal}
                             </a>
                           ) : (

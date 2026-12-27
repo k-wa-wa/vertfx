@@ -945,17 +945,26 @@ export const HostnameChangeAndWifiUrl: Story = {
     await expect(body.getByText(".local", { selector: ".hostname-suffix" })).toBeVisible();
 
     // .local 付きで入力しても .local が取り除かれる
+    const submitBtn = body.getByRole("button", { name: "変更" });
+    const inputGroup = input.closest(".hostname-input-group") as HTMLElement;
+    await expect(
+      Math.abs(inputGroup.getBoundingClientRect().height - submitBtn.getBoundingClientRect().height),
+    ).toBeLessThanOrEqual(1);
+    const inputTopBefore = inputGroup.getBoundingClientRect().top;
+
     await userEvent.click(input);
     await waitFor(() => expect(input).toHaveFocus());
     await userEvent.clear(input);
     await expect(input).toHaveValue("");
     await userEvent.type(input, "vertfx-1.local");
     await expect(input).toHaveValue("vertfx-1");
-    await userEvent.click(body.getByRole("button", { name: "変更" }));
+    await userEvent.click(submitBtn);
     await waitFor(() => {
       expect(body.getByText("ホスト名を変更しました")).toBeVisible();
       expect(body.getByRole("link", { name: "http://vertfx-1.local:8787" })).toBeVisible();
     });
+    // 保存通知はトーストで出るため、入力欄が下へずれない
+    await expect(Math.abs(inputGroup.getBoundingClientRect().top - inputTopBefore)).toBeLessThanOrEqual(1);
 
     // 狭い画面幅（mobile / kiosk）では詳細画面だけが出るため、先に一覧へ戻る
     const back = body.queryByRole("button", { name: "戻る" });
@@ -1113,11 +1122,32 @@ export const HostnameLong: Story = {
   },
   play: async () => {
     const body = within(document.body);
-    const link = await body.findByRole("link", { name: `http://${LONG_HOSTNAME}.local:8787` });
+    const expectedUrl = `http://${LONG_HOSTNAME}.local:8787`;
+    const link = await body.findByRole("link", { name: expectedUrl });
     await waitFor(() => expect(link).toBeVisible());
     const urlLabel = body.getByText("URL");
+    const row = link.closest(".nui-list-item") as HTMLElement;
     expect(urlLabel.getBoundingClientRect().width).toBeGreaterThan(20);
+    expect(link.getBoundingClientRect().right).toBeLessThanOrEqual(
+      row.getBoundingClientRect().right + 1,
+    );
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+
+    // 狭い画面幅では一覧へ戻り、Wi-Fi 詳細の URL 行でも見出しが消えず切れないことを確認する
+    const back = body.queryByRole("button", { name: "戻る" });
+    if (back) {
+      await userEvent.click(back);
+    }
+    await userEvent.click(await body.findByRole("button", { name: /Wi-Fi/ }));
+    await userEvent.click(await body.findByRole("button", { name: /HomeStudio-5G の詳細/ }));
+    const wifiLink = await body.findByRole("link", { name: expectedUrl });
+    await waitFor(() => expect(wifiLink).toBeVisible());
+    const wifiUrlRow = wifiLink.closest(".nui-list-item") as HTMLElement;
+    const wifiUrlLabel = within(wifiUrlRow).getByText("URL");
+    expect(wifiUrlLabel.getBoundingClientRect().width).toBeGreaterThan(20);
+    expect(wifiLink.getBoundingClientRect().right).toBeLessThanOrEqual(
+      wifiUrlRow.getBoundingClientRect().right + 1,
+    );
   },
 };
 

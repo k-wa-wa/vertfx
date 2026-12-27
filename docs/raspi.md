@@ -224,10 +224,10 @@ UI にログインは無いため、どの端末からでも「開発者設定�
 
 同じ LAN に複数台を置くときの名前衝突を避けるため、設定画面の「ネットワーク」→「ホスト名」からホスト名を変更できる（既定は `vertfx`）。
 
-- **永続化と特権分離**: `vertfx` ユーザーは特権を持たず、`/var/lib/vertfx/hostname-state/hostname` を書き換えたうえで `/var/lib/vertfx/hostname-request/request` を作るだけである。起動時は `vertfx-hostname-init.service`（`avahi-daemon` 等より前、`--no-restart-avahi`、`RemainAfterExit = true`）、変更時は `vertfx-hostname-sync.path`（`PathExists` で要求ファイルを監視し、処理中に届いた次の変更を落とさないよう root 側が最初に削除）と `vertfx-hostname-sync.service`（root、`StartLimitIntervalSec = 0`）が名前を再検証したうえで `/proc/sys/kernel/hostname` と `avahi-daemon`（再起動前に `reset-failed`）を更新する。`nix/hostname.nix` で NetworkManager に `main.hostname-mode = "none"` を設定しており、再起動や再接続時に静的名（`/etc/hostname`）や DHCP 応答で上書きされない。
+- **永続化と特権分離**: `vertfx` ユーザーは特権を持たず、`/var/lib/vertfx/hostname-state/hostname` を書き換えたうえで `/var/lib/vertfx/hostname-request/request` を作るだけである。起動時は `vertfx-hostname-init.service`（`avahi-daemon` 等より前、`--no-restart-avahi`、`RemainAfterExit = true`）、変更時は `vertfx-hostname-sync.path`（`PathExists` で要求ファイルを監視し、処理中に届いた次の変更を落とさないよう root 側が最初に削除）と `vertfx-hostname-sync.service`（root、`StartLimitIntervalSec = 10`・`StartLimitBurst = 50`）が名前を再検証したうえで `/proc/sys/kernel/hostname` と `avahi-daemon`（再起動前に `reset-failed`）を更新する。`nix/hostname.nix` で NetworkManager に `main.hostname-mode = "none"` を設定しており、再起動や再接続時に静的名（`/etc/hostname`）や DHCP 応答で上書きされない。
 - **mDNS とサービス広告**: `services.avahi.hostName` を空にしてカーネルのホスト名へ追従させるため、名前を変えると `<ホスト名>.local` と標準の DNS-SD サービス（`_http._tcp`、ポート `8787`、TXT レコード `path=/`・`app=vertfx`、サービス名 `%h`）が自動で切り替わる。Wi-Fi 案内 URL と `tty2` の QR 表示も有効なホスト名に追従する。5353/udp の応答範囲は同じサブネット内だけに絞らない。
-- **制約（同名衝突）**: 同じ LAN に同じホスト名の台が 2 台あると、avahi が片方を自動で別名（例: `vertfx-2.local`）にする。設定画面は設定値・カーネルのホスト名を表示しており、avahi の衝突による自動別名は検知・表示しない。複数台を置くときは台ごとに固有の名前を設定する。
-- **保持と失敗時の扱い**: `/var/lib/vertfx` に保存されるため、再起動・OTA 更新・自動ロールバックの後も残る。不正な名前（英小文字・数字・ハイフン以外、64 文字以上、先頭・末尾のハイフン、`.` を含む名前、`localhost`）は保存せず理由を表示する。root 側の反映失敗時も黙って既定値へ戻さず、エラーと設定値・現在有効なホスト名を表示する。`systemctl` 等の詳細な英語ログは journald に残し、画面には短い日本語の理由と次の行動（再試行・再起動）を出す。`avahi-daemon` の再起動失敗後にサービスが復旧し、カーネル名が設定値と一致している場合はエラー表示を自動で解除する。
+- **制約（同名衝突）**: 同じ LAN に同じホスト名の台が 2 台あると、avahi が片方を自動で別名（例: `vertfx-2.local`）にする。設定画面は現在有効な URL のみを表示しており、avahi の衝突による自動別名は検知・表示しない。複数台を置くときは台ごとに固有の名前を設定する。
+- **保持と失敗時の扱い**: `/var/lib/vertfx` に保存されるため、再起動・OTA 更新・自動ロールバックの後も残る。不正な名前（英小文字・数字・ハイフン以外、64 文字以上、先頭・末尾のハイフン、`.` を含む名前、`localhost`）は保存せず理由を表示する。root 側の反映失敗時も黙って既定値へ戻さず、エラーと現在有効な URL を表示する。`systemctl` 等の詳細な英語ログは journald に残し、画面には短い日本語の理由と次の行動（再試行・再起動）を出す。`avahi-daemon` の再起動失敗後にサービスが復旧し、カーネル名が設定値と一致している場合はエラー表示を自動で解除する。
 - **変えないもの**: AP の SSID（`vertfx-XXXX`）と本体キオスクの接続先（`http://localhost:8787`）は変わらない。
 - **開発時の確認**: `./scripts/dev.sh --system-fake`（`VERTFX_SYSTEM_FAKE=1`）でメモリ上のホスト名変更を試せる。
 

@@ -2368,6 +2368,7 @@ button.amp-channel:active {
 
 .hostname-form-row > button {
   flex-shrink: 0;
+  height: auto;
 }
 
 .hostname-sr-only {

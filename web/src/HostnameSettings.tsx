@@ -1,4 +1,13 @@
-import { Alert, Button, IconButton, ListItem, ListSection, LoadingState, Stack } from "@nuage/ui";
+import {
+  Alert,
+  Button,
+  IconButton,
+  ListItem,
+  ListSection,
+  LoadingState,
+  Stack,
+  useToast,
+} from "@nuage/ui";
 import { X } from "lucide-react";
 import { useEffect, useId, useState, type ClipboardEvent, type FormEvent } from "react";
 import { ApiError, formatApiError, updateHostname, type SystemState } from "./api";
@@ -60,6 +69,7 @@ export function HostnameSettings({
   onSystemChange,
 }: Props) {
   const t = useT();
+  const toast = useToast();
   const inputId = useId();
   const errorId = useId();
   const configured = system?.hostname.configured ?? "vertfx";
@@ -67,7 +77,6 @@ export function HostnameSettings({
   const [busy, setBusy] = useState(false);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
 
   useEffect(() => {
     setValue(configured);
@@ -103,7 +112,6 @@ export function HostnameSettings({
   const applyInputValue = (nextRaw: string) => {
     const next = nextRaw.replace(/\.local$/i, "");
     setValue(next);
-    setSaved(false);
     setFieldError(validateHostnameInput(next, "live", t));
   };
 
@@ -125,18 +133,16 @@ export function HostnameSettings({
     const validationError = validateHostnameInput(value, "submit", t);
     if (validationError) {
       setFieldError(validationError);
-      setSaved(false);
       return;
     }
     setBusy(true);
     setFieldError(null);
     setError(null);
-    setSaved(false);
     try {
       const res = await updateHostname(normalized);
       onSystemChange(res.system);
       setValue(res.system.hostname.configured);
-      setSaved(true);
+      toast(t("hostname.savedText"), "accent");
     } catch (err) {
       if (err instanceof ApiError && err.status === 400) {
         setFieldError(formatApiError(err));
@@ -191,8 +197,6 @@ export function HostnameSettings({
           </div>
         </Alert>
       )}
-
-      {saved && <Alert tone="accent">{t("hostname.savedText")}</Alert>}
 
       <ListSection title={t("hostname.current.title")}>
         <ListItem
