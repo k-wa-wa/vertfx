@@ -850,6 +850,11 @@ pub struct LooperEngine {
     saved_first_head_len: usize,
     saved_first_tail: Box<[f32]>,
     saved_first_tail_len: usize,
+    /// `First` の終了直前の波形と仮ウィンドウ長（`RevertShort` で復元するため退避）
+    saved_first_wave: [u8; WAVE_BINS],
+    saved_first_wave_slot: u16,
+    saved_first_wave_id: u64,
+    saved_first_wave_win: usize,
     /// `RevertShort` で差し戻す直近フェードの係数記録
     last_delta_fade: Box<[(usize, f32)]>,
 
@@ -947,6 +952,10 @@ pub fn new_looper(cfg: LooperConfig) -> (LooperEngine, LooperHandle) {
         saved_first_head_len: 0,
         saved_first_tail: vec![0.0f32; fade_len].into_boxed_slice(),
         saved_first_tail_len: 0,
+        saved_first_wave: [0; WAVE_BINS],
+        saved_first_wave_slot: NONE,
+        saved_first_wave_id: 0,
+        saved_first_wave_win: 0,
         last_delta_fade: vec![(0usize, 0.0f32); fade_len].into_boxed_slice(),
         level_lin: 1.0,
         fade_step: 1.0 / fade_len as f64,
@@ -1960,6 +1969,36 @@ impl LooperEngine {
         self.dirty_events = true;
     }
 
+    /// 最初の録音終了時に、仮ウィンドウ基準の 96 点波形を実際のループ長 1 周へ即座に引き伸ばして送る
+    fn stretch_first_wave_to_loop(&mut self, slot: u16, old_win: usize, loop_len: usize) {
+        if old_win == 0 || loop_len == 0 || !self.tracks[slot as usize].in_use {
+            return;
+        }
+        let old = self.tracks[slot as usize].wave;
+        let mut next = [0u8; WAVE_BINS];
+        let bins = WAVE_BINS as u128;
+        let len_u = loop_len as u128;
+        let win_u = old_win as u128;
+        for (j, dst) in next.iter_mut().enumerate() {
+            let t0 = (j as u128 * len_u) / bins;
+            let t1 = ((j + 1) as u128 * len_u).saturating_sub(1) / bins;
+            let b0 = ((t0 * bins) / win_u).min(bins - 1) as usize;
+            let b1 = ((t1 * bins) / win_u).min(bins - 1) as usize;
+            let mut peak = 0u8;
+            for &v in &old[b0..=b1] {
+                if v > peak {
+                    peak = v;
+                }
+            }
+            *dst = peak;
+        }
+        let t = &mut self.tracks[slot as usize];
+        t.wave = next;
+        t.wave_dirty = true;
+        t.wave_force_emit = true;
+        self.dirty_events = true;
+    }
+
     /// トラックの粗い波形ピークを実音からブロック分割で再計算する予約を入れる
     fn schedule_wave_rebuild(&mut self, slot: u16) {
         if slot == NONE || !self.tracks[slot as usize].in_use || self.tracks[slot as usize].is_layer
@@ -2690,6 +2729,9 @@ impl LooperEngine {
         self.free_track_slot(slot);
         self.rec = ActiveRec::None;
         self.rec_first_win_samples = 0;
+        self.saved_first_wave_slot = NONE;
+        self.saved_first_wave_id = 0;
+        self.saved_first_wave_win = 0;
         self.selected_id = 0;
         self.play_pos = 0;
         self.playing = false;
@@ -2708,6 +2750,15 @@ impl LooperEngine {
         match rec {
             ActiveRec::None => {}
             ActiveRec::First { slot } => {
+                let prev_win = if self.rec_first_win_samples > 0 {
+                    self.rec_first_win_samples
+                } else {
+                    first_rec_window_for(
+                        self.play_pos,
+                        self.cfg.sample_rate,
+                        self.cfg.max_loop_samples,
+                    )
+                };
                 self.rec_first_win_samples = 0;
                 let len = self.play_pos;
                 if len == 0 {
@@ -2716,6 +2767,12 @@ impl LooperEngine {
                 }
                 let f = self.fade_len.min(len / 4);
                 let id = self.tracks[slot as usize].id;
+                // 短押し取り消しで仮ウィンドウ基準の波形を戻せるよう退避してから 1 周へ引き伸ばす
+                self.saved_first_wave = self.tracks[slot as usize].wave;
+                self.saved_first_wave_slot = slot;
+                self.saved_first_wave_id = id;
+                self.saved_first_wave_win = prev_win;
+                self.stretch_first_wave_to_loop(slot, prev_win, len);
                 if let Some((rs, rid, rlen)) = self.pending_first_seam_restore.take() {
                     self.restore_first_seam(rs, rid, rlen);
                 }
@@ -3233,11 +3290,36 @@ impl LooperEngine {
                 self.play_gain = 0.0;
                 self.rec_env = 0.0;
                 self.rec = prev_rec;
-                self.rec_first_win_samples = first_rec_window_for(
-                    self.play_pos,
-                    self.cfg.sample_rate,
-                    self.cfg.max_loop_samples,
-                );
+                let id = self.tracks[slot as usize].id;
+                // 終了後に走り始めた 1 周再計算を取り消し、退避していた仮ウィンドウ基準の波形を戻す
+                self.wave_rebuilds
+                    .retain(|j| !(j.slot == slot && j.id == id));
+                if self.saved_first_wave_slot == slot && self.saved_first_wave_id == id {
+                    let restored_win = if self.saved_first_wave_win > 0 {
+                        self.saved_first_wave_win
+                    } else {
+                        first_rec_window_for(
+                            self.play_pos,
+                            self.cfg.sample_rate,
+                            self.cfg.max_loop_samples,
+                        )
+                    };
+                    self.rec_first_win_samples = restored_win;
+                    let t = &mut self.tracks[slot as usize];
+                    t.wave = self.saved_first_wave;
+                    t.wave_dirty = true;
+                    t.wave_force_emit = true;
+                    self.dirty_events = true;
+                } else {
+                    self.rec_first_win_samples = first_rec_window_for(
+                        self.play_pos,
+                        self.cfg.sample_rate,
+                        self.cfg.max_loop_samples,
+                    );
+                }
+                self.saved_first_wave_slot = NONE;
+                self.saved_first_wave_id = 0;
+                self.saved_first_wave_win = 0;
                 self.undo = prev_undo;
                 // 隙間中の入力を書き戻し、途切れ・段差・長さずれを防ぐ
                 if overflow {
@@ -4219,6 +4301,9 @@ impl LooperEngine {
         }
         self.rec = ActiveRec::None;
         self.rec_first_win_samples = 0;
+        self.saved_first_wave_slot = NONE;
+        self.saved_first_wave_id = 0;
+        self.saved_first_wave_win = 0;
         let u = std::mem::replace(&mut self.undo, UndoSlot::None);
         if is_short {
             self.fade_out_undone_only_track(&u);
@@ -6957,6 +7042,84 @@ mod tests {
         assert!(
             next[82..].iter().all(|&v| v == 0),
             "300s 枠の末尾が空いていない"
+        );
+    }
+
+    #[test]
+    fn first_rec_finish_immediately_emits_full_loop_stretched_wave() {
+        let sr = 1_000;
+        let cfg = LooperConfig {
+            sample_rate: sr,
+            max_chunks: 4,
+            reserve_chunks: 2,
+            max_loop_samples: sr * MAX_LOOP_SEC,
+        };
+        let (mut eng, mut h) = new_looper(cfg);
+        send_act(&mut h, LooperAction::Rec);
+
+        // 0〜4s は振幅 0.8、4〜5s は振幅 0.2（合計 5s、仮ウィンドウ 8s → 62.5%）
+        run(&mut eng, &vec![0.8; sr * 4]);
+        run(&mut eng, &vec![0.2; sr]);
+        let tid = h.snapshot().tracks[0].id.to_string();
+
+        // 終了直後の 1 ブロック（再計算完了前）で、即座に 1 周へ引き伸ばされた波形が届くこと
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &[0.0; 1]);
+        let snap = h.snapshot();
+        assert_eq!(snap.phase, LooperPhase::Playing);
+        assert_eq!(snap.rec_first_window, 0.0);
+        let w = snap
+            .wave_updates
+            .get(&tid)
+            .expect("録音終了直後に引き伸ばし波形が届かない");
+        // 0〜4s (0.8) が 0..76 へ、4〜5s (0.2) が 76..95 へ引き伸ばされる
+        assert!(w.peaks[38] > 180, "前半ピークが低い: {}", w.peaks[38]);
+        assert!(
+            w.peaks[93] > 35 && w.peaks[93] < 80,
+            "末尾まで 1 周に引き伸ばされていない: {}",
+            w.peaks[93]
+        );
+    }
+
+    #[test]
+    fn reverting_short_first_rec_finish_restores_windowed_wave() {
+        let sr = 1_000;
+        let cfg = LooperConfig {
+            sample_rate: sr,
+            max_chunks: 4,
+            reserve_chunks: 2,
+            max_loop_samples: sr * MAX_LOOP_SEC,
+        };
+        let (mut eng, mut h) = new_looper(cfg);
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &vec![0.7; sr]); // 1s 録音（8s 枠の 12.5%）
+        let tid = h.snapshot().tracks[0].id.to_string();
+
+        // 短押しで終了 → 0.45s 経過（1 周再計算が十分完了する時間）
+        h.send(LooperCmd::BeginShort {
+            token: 1,
+            action: LooperAction::Rec,
+        });
+        run(&mut eng, &vec![0.3; 450]);
+
+        // 長押し等で短押しが取り消され、1 本目録音が継続する
+        h.send(LooperCmd::RevertShort { token: 1 });
+        run(&mut eng, &vec![0.6; sr]); // 合計 2.45s（8s 枠の 30.6% = bin 29 付近）
+        let snap = h.snapshot();
+        assert_eq!(snap.phase, LooperPhase::RecFirst);
+        assert_eq!(snap.rec_first_window, 8.0);
+        let w = snap
+            .wave_updates
+            .get(&tid)
+            .cloned()
+            .or_else(|| h.all_waves().remove(&tid))
+            .expect("取り消し後の波形が無い");
+        assert!(w.peaks[5] > 140, "前半の波形が失われた: {}", w.peaks[5]);
+        assert!(w.peaks[24] > 120, "再開後の波形が無い: {}", w.peaks[24]);
+        assert!(
+            w.peaks[40..].iter().all(|&v| v == 0),
+            "録っていない範囲（40..95）に 1 周分の波形が残っている: {:?}",
+            &w.peaks[40..50]
         );
     }
 }

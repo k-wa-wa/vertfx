@@ -283,11 +283,11 @@
   align-items: center;
   flex: 1;
   min-width: 0;
-  min-height: 78px;
+  min-height: 82px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
-  padding: 7px 6px;
+  padding: 10px 8px 8px;
 }
 
 .looper-track-row::-webkit-scrollbar {
@@ -322,7 +322,8 @@
 .looper-disc {
   --disc-color: var(--scene-gray);
   --disc-wave-color: var(--disc-color);
-  --disc-wave-dim: color-mix(in srgb, var(--disc-wave-color) 32%, var(--bg));
+  --disc-wave-dim: color-mix(in srgb, var(--disc-wave-color) 46%, var(--bg));
+  --disc-base-dim: color-mix(in srgb, var(--disc-wave-color) 38%, var(--bg));
   --disc-size: 64px;
   --disc-number-size: 19px;
   --disc-icon-size: 14px;
@@ -338,7 +339,7 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--disc-color) var(--scene-dim-ratio), var(--bg));
+  background: color-mix(in srgb, var(--disc-color) 14%, var(--bg));
   color: var(--fg);
   flex-shrink: 0;
   box-shadow: none;
@@ -368,9 +369,10 @@
 
 /* ミュート中も暗い配色の中で「鳴り終えた部分」と「これから」の明暗差が分かるようにする */
 .looper-disc.is-muted:not(.is-pending-play):not(.is-recording):not(.is-overdubbing) {
-  background: color-mix(in srgb, var(--scene-gray) 18%, var(--bg));
+  background: color-mix(in srgb, var(--scene-gray) 10%, var(--bg));
   --disc-wave-color: #b4bbc4;
-  --disc-wave-dim: color-mix(in srgb, var(--scene-gray) 28%, var(--bg));
+  --disc-wave-dim: color-mix(in srgb, var(--scene-gray) 44%, var(--bg));
+  --disc-base-dim: color-mix(in srgb, var(--scene-gray) 36%, var(--bg));
 }
 
 /* ミュート待ち: 今鳴っている緑の波形を残し、破線枠・ミュートアイコン・時計バッジで次の切替を示す */
@@ -381,10 +383,11 @@
 
 /* 再生待ち: 今止まっているグレーの波形を残し、緑の破線枠・再生アイコン・時計バッジで次の切替を示す */
 .looper-disc.is-pending-play {
-  background: color-mix(in srgb, var(--scene-gray) 18%, var(--bg));
+  background: color-mix(in srgb, var(--scene-gray) 10%, var(--bg));
   --disc-color: var(--scene-green);
   --disc-wave-color: #b4bbc4;
-  --disc-wave-dim: color-mix(in srgb, var(--scene-gray) 28%, var(--bg));
+  --disc-wave-dim: color-mix(in srgb, var(--scene-gray) 44%, var(--bg));
+  --disc-base-dim: color-mix(in srgb, var(--scene-gray) 36%, var(--bg));
 }
 
 /* 待ちの破線リングだけ点滅させ、番号・アイコン・時計バッジは点滅の瞬間によらず読みやすく保つ */
@@ -435,7 +438,7 @@
 }
 
 .looper-disc-base-dim {
-  stroke: var(--disc-wave-dim);
+  stroke: var(--disc-base-dim);
 }
 
 .looper-disc-base-lit {
@@ -555,11 +558,11 @@
   display: none;
 }
 
-/* 録音・重ね録り中に現在ミュート中であることを示す左下補助バッジ（隣と離すため内側へ寄せる） */
+/* 録音・重ね録り中に現在ミュート中であることを示す左下補助バッジ（右上の待ちバッジと対角で分離） */
 .looper-disc-mute-badge {
   position: absolute;
-  left: 0;
-  bottom: 0;
+  left: -4px;
+  bottom: -4px;
   z-index: 3;
   display: none;
   align-items: center;
@@ -583,11 +586,11 @@
   height: var(--disc-wait-icon-size);
 }
 
-/* 待ち状態バッジ（点滅の瞬間によらず「次の頭待ち」と待ち種別を示す。隣と離すため内側へ寄せる） */
+/* 待ち状態バッジ（頭 = 6 時直前の針を隠さないよう右上に配置する） */
 .looper-disc-wait-badge {
   position: absolute;
-  right: 0;
-  bottom: 0;
+  right: -5px;
+  top: -5px;
   z-index: 3;
   display: none;
   align-items: center;
@@ -694,19 +697,19 @@
   }
 
   .looper-disc-mute-badge {
-    left: 2px;
-    bottom: 2px;
+    left: -5px;
+    bottom: -5px;
   }
 
   .looper-disc-wait-badge {
-    right: 2px;
-    bottom: 2px;
+    right: -6px;
+    top: -6px;
     padding: 0 4px;
   }
 
   .looper-track-row {
-    min-height: 112px;
-    padding: 8px 10px;
+    min-height: 120px;
+    padding: 12px 12px 10px;
   }
 
   .looper-track-row-inner {
@@ -730,6 +733,6 @@
   }
 
   .looper-track-row {
-    min-height: 74px;
+    min-height: 78px;
   }
 }

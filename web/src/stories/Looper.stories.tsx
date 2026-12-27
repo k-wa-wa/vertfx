@@ -552,13 +552,14 @@ export const ModeBarTapDuring10HzUpdates: Story = {
 };
 
 export const ModeBarPositions: Story = {
-  name: "ルーパー円盤バー（位置 0 / 25 / 50 / 75%）",
+  name: "ルーパー円盤バー（位置 0 / 25 / 50 / 75 / 87.5%）",
   render: () => {
     const positions = [
       { label: "0%（6 時・頭）", frac: 0 },
       { label: "25%（9 時）", frac: 0.25 },
       { label: "50%（12 時）", frac: 0.5 },
       { label: "75%（3 時）", frac: 0.75 },
+      { label: "87.5%（頭直前・待ちバッジ非干渉）", frac: 0.875 },
     ];
     return (
       <div style={{ width: "100%", maxWidth: 960, display: "flex", flexDirection: "column", gap: 12 }}>
@@ -589,6 +590,7 @@ export const ModeBarPositions: Story = {
       { frac: 0.25, deg: "90.00", offset: "270.00" },
       { frac: 0.5, deg: "180.00", offset: "180.00" },
       { frac: 0.75, deg: "270.00", offset: "90.00" },
+      { frac: 0.875, deg: "315.00", offset: "45.00" },
     ];
     for (const c of checks) {
       const row = canvasElement.querySelector(`[data-position-row="${c.frac}"]`);
@@ -669,6 +671,33 @@ export const ModeBarFirstRec: Story = {
     await expect(Math.abs(degOf('[data-first-rec-row="12"]') - 270)).toBeLessThan(10);
     // 位置と無関係の 2 秒周期アークが消えていること
     await expect(canvasElement.querySelector(".looper-disc-rec-arc")).toBeNull();
+  },
+};
+
+export const ModeBarFirstRecNumbered: Story = {
+  name: "ルーパー円盤バー（空状態から番号 3 を指定して録音中）",
+  render: () => {
+    const meter: LooperMeter = {
+      ...METER_REC_FIRST,
+      rec_first_elapsed: 3.0,
+      rec_first_window: 8.0,
+      selected: 3,
+      tracks: [
+        { id: 1, number: 3, muted: false, pending_mute: false, selected: true, state: "recording", wave_rev: 1 },
+      ],
+    };
+    const waves: LooperWaveMap = {
+      "1": { rev: 1, peaks: Array.from({ length: 96 }, (_, i) => (i < 36 ? 160 : 0)) },
+    };
+    return (
+      <div style={{ width: "100%", maxWidth: 960 }}>
+        <LooperBar meter={meter} waves={waves} onOp={fn()} />
+      </div>
+    );
+  },
+  play: async ({ canvasElement }) => {
+    const num = canvasElement.querySelector(".looper-disc-number");
+    await expect(num?.textContent?.trim()).toBe("3");
   },
 };
 

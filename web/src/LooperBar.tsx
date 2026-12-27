@@ -5,6 +5,7 @@ import type { LiveOp, LooperMeter, LooperTrack, LooperWaveUpdate } from "./api";
 import { useT } from "./i18n/t";
 import {
   buildDiscWavePath,
+  expandStretchAt,
   firstRecWindowSec,
   loopFractionToNeedleDeg,
   type LooperWaveMap,
@@ -60,8 +61,6 @@ function DiscMuteBadge() {
 interface DiscSvgProps {
   wavePath: string;
   showHeadTick?: boolean;
-  initialDeg: number;
-  initialMaskOffset: number;
   registerMask: (el: SVGCircleElement | null) => void;
   registerWaveDim?: (el: SVGPathElement | null) => void;
   registerWaveLit?: (el: SVGPathElement | null) => void;
@@ -70,13 +69,12 @@ interface DiscSvgProps {
 
 /**
  * 固定した円盤・波形（暗層＋マスク付き明層）・6 時の頭目印・時計回りの針を描画する。
- * 針の角度とマスクの切り抜き位置は rAF から直接 DOM を更新し、React の再描画を避ける。
+ * 針の角度とマスクの切り抜き位置はマウント時の ref 登録と rAF から直接 DOM を更新し、
+ * React の再描画を 10Hz 更新中・毎フレームのどちらでも起こさない。
  */
 function DiscSvgAndNeedle({
   wavePath,
   showHeadTick = true,
-  initialDeg,
-  initialMaskOffset,
   registerMask,
   registerWaveDim,
   registerWaveLit,
@@ -87,7 +85,11 @@ function DiscSvgAndNeedle({
 
   return (
     <>
-      <svg className="looper-disc-svg" viewBox={`0 0 ${DISC_VIEWBOX} ${DISC_VIEWBOX}`} aria-hidden="true">
+      <svg
+        className="looper-disc-svg"
+        viewBox={`0 0 ${DISC_VIEWBOX} ${DISC_VIEWBOX}`}
+        aria-hidden="true"
+      >
         <defs>
           <mask
             id={maskId}
@@ -109,7 +111,7 @@ function DiscSvgAndNeedle({
               strokeLinecap="butt"
               pathLength={360}
               strokeDasharray="360 360"
-              strokeDashoffset={initialMaskOffset.toFixed(2)}
+              strokeDashoffset="360"
               transform={`rotate(90 ${DISC_CENTER} ${DISC_CENTER})`}
             />
           </mask>
@@ -158,12 +160,7 @@ function DiscSvgAndNeedle({
       </svg>
 
       {/* 時計回りに回る針（初期向き 6 時 = 0deg） */}
-      <div
-        className="looper-disc-needle-layer"
-        ref={registerNeedle}
-        style={{ transform: `rotate(${initialDeg.toFixed(2)}deg)` }}
-        aria-hidden="true"
-      >
+      <div className="looper-disc-needle-layer" ref={registerNeedle} aria-hidden="true">
         <span className="looper-disc-needle" />
       </div>
     </>
@@ -179,8 +176,6 @@ interface TrackDiscProps {
   state: LooperTrack["state"];
   wave?: LooperWaveUpdate;
   isStopped: boolean;
-  initialDeg: number;
-  initialMaskOffset: number;
   onToggleMute: (trackNumber: number) => void;
   registerNeedle: (key: string, el: HTMLDivElement | null) => void;
   registerMask: (key: string, el: SVGCircleElement | null) => void;
@@ -189,6 +184,7 @@ interface TrackDiscProps {
     dim: SVGPathElement | null,
     lit: SVGPathElement | null,
     latestPath: string,
+    rev: number,
   ) => void;
 }
 
@@ -201,8 +197,6 @@ const TrackDisc = memo(function TrackDisc({
   state,
   wave,
   isStopped,
-  initialDeg,
-  initialMaskOffset,
   onToggleMute,
   registerNeedle,
   registerMask,
@@ -214,10 +208,13 @@ const TrackDisc = memo(function TrackDisc({
     () => buildDiscWavePath(wave?.peaks, DISC_CENTER, DISC_CENTER, DISC_RING_R, DISC_WAVE_MAX),
     [wave],
   );
+  const waveRev = wave?.rev ?? 0;
   const dimPathRef = useRef<SVGPathElement | null>(null);
   const litPathRef = useRef<SVGPathElement | null>(null);
   const wavePathRef = useRef(wavePath);
+  const waveRevRef = useRef(waveRev);
   wavePathRef.current = wavePath;
+  waveRevRef.current = waveRev;
 
   const isRec = state === "recording";
   const isOverdub = state === "overdubbing";
@@ -284,7 +281,13 @@ const TrackDisc = memo(function TrackDisc({
     [registerMask, key],
   );
   const syncWavePaths = useCallback(() => {
-    registerWavePaths(key, dimPathRef.current, litPathRef.current, wavePathRef.current);
+    registerWavePaths(
+      key,
+      dimPathRef.current,
+      litPathRef.current,
+      wavePathRef.current,
+      waveRevRef.current,
+    );
   }, [registerWavePaths, key]);
   const handleWaveDimRef = useCallback(
     (el: SVGPathElement | null) => {
@@ -302,7 +305,7 @@ const TrackDisc = memo(function TrackDisc({
   );
   useEffect(() => {
     syncWavePaths();
-  }, [wavePath, syncWavePaths]);
+  }, [wavePath, waveRev, syncWavePaths]);
 
   return (
     <button
@@ -320,8 +323,6 @@ const TrackDisc = memo(function TrackDisc({
     >
       <DiscSvgAndNeedle
         wavePath={wavePath}
-        initialDeg={initialDeg}
-        initialMaskOffset={initialMaskOffset}
         registerMask={handleMaskRef}
         registerWaveDim={handleWaveDimRef}
         registerWaveLit={handleWaveLitRef}
@@ -391,7 +392,18 @@ export function LooperBar({
   const activeRecTrackId =
     tracks.find((tr) => tr.state === "recording" || tr.state === "overdubbing")?.id ?? 0;
 
-  const initialNeedle = computeNeedleState(
+  // 最新の針角・マスク位置を ref に保持し、マウント時登録と rAF のみで DOM を書き換える（memo を壊さない）
+  const latestNeedleRef = useRef(
+    computeNeedleState(
+      phase,
+      meter?.loop_len ?? 0,
+      meter?.position ?? 0,
+      meter?.rec_first_elapsed ?? 0,
+      meter?.rec_first_window ?? 0,
+      0,
+    ),
+  );
+  latestNeedleRef.current = computeNeedleState(
     phase,
     meter?.loop_len ?? 0,
     meter?.position ?? 0,
@@ -404,33 +416,81 @@ export function LooperBar({
   const needleElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const maskElsRef = useRef<Map<string, SVGCircleElement>>(new Map());
   const wavePathsRef = useRef<
-    Map<string, { dim: SVGPathElement | null; lit: SVGPathElement | null; latestPath: string }>
+    Map<
+      string,
+      {
+        dim: SVGPathElement | null;
+        lit: SVGPathElement | null;
+        latestPath: string;
+        rev: number;
+      }
+    >
   >(new Map());
+
   const registerNeedle = useCallback((key: string, el: HTMLDivElement | null) => {
-    if (el) needleElsRef.current.set(key, el);
-    else needleElsRef.current.delete(key);
+    if (el) {
+      el.style.transform = `rotate(${latestNeedleRef.current.deg.toFixed(2)}deg)`;
+      needleElsRef.current.set(key, el);
+    } else {
+      needleElsRef.current.delete(key);
+    }
   }, []);
   const registerMask = useCallback((key: string, el: SVGCircleElement | null) => {
-    if (el) maskElsRef.current.set(key, el);
-    else maskElsRef.current.delete(key);
+    if (el) {
+      el.style.strokeDashoffset = latestNeedleRef.current.maskOffset.toFixed(2);
+      maskElsRef.current.set(key, el);
+    } else {
+      maskElsRef.current.delete(key);
+    }
   }, []);
   const registerWavePaths = useCallback(
-    (key: string, dim: SVGPathElement | null, lit: SVGPathElement | null, latestPath: string) => {
-      if (dim || lit) wavePathsRef.current.set(key, { dim, lit, latestPath });
-      else wavePathsRef.current.delete(key);
+    (
+      key: string,
+      dim: SVGPathElement | null,
+      lit: SVGPathElement | null,
+      latestPath: string,
+      rev: number,
+    ) => {
+      if (dim || lit) {
+        wavePathsRef.current.set(key, { dim, lit, latestPath, rev });
+      } else {
+        wavePathsRef.current.delete(key);
+      }
     },
     [],
   );
 
-  // 1 本目の録音終了時に縮んでいた波形を 1 周ぴったりへ広げるための状態
-  const lastRecFirstRef = useRef<{ id: number; peaks: readonly number[]; frac: number } | null>(
-    null,
+  const handlePendingNeedleRef = useCallback(
+    (el: HTMLDivElement | null) => registerNeedle("__rec_pending__", el),
+    [registerNeedle],
   );
+  const handlePendingMaskRef = useCallback(
+    (el: SVGCircleElement | null) => registerMask("__rec_pending__", el),
+    [registerMask],
+  );
+  const handleFirstRecNeedleRef = useCallback(
+    (el: HTMLDivElement | null) => registerNeedle("__rec_first__", el),
+    [registerNeedle],
+  );
+  const handleFirstRecMaskRef = useCallback(
+    (el: SVGCircleElement | null) => registerMask("__rec_first__", el),
+    [registerMask],
+  );
+
+  // 1 本目の録音終了時に縮んでいた波形を 1 周ぴったりへ広げるための状態
+  const lastRecFirstRef = useRef<{
+    id: number;
+    rev: number;
+    peaks: readonly number[];
+    frac: number;
+  } | null>(null);
   const expandAnimRef = useRef<{
     key: string;
+    sourceRev: number;
     peaks: readonly number[];
     startFrac: number;
     startMs: number;
+    expandedPath: string;
   } | null>(null);
   const prevPhaseRef = useRef(phase);
 
@@ -443,17 +503,32 @@ export function LooperBar({
           : firstRecWindowSec(elapsed);
       const frac = Math.min(1, Math.max(0, elapsed / win));
       if (firstWave?.peaks && firstWave.peaks.length > 0) {
-        lastRecFirstRef.current = { id: firstTrack.id, peaks: firstWave.peaks, frac };
+        lastRecFirstRef.current = {
+          id: firstTrack.id,
+          rev: firstWave.rev,
+          peaks: firstWave.peaks,
+          frac,
+        };
       }
     } else if (prevPhaseRef.current === "rec_first" && phase !== "rec_first" && phase !== "empty") {
       const last = lastRecFirstRef.current;
       lastRecFirstRef.current = null;
       if (!reducedMotion && last && last.frac > 0.02 && last.frac < 0.99) {
+        const expandedPath = buildDiscWavePath(
+          last.peaks,
+          DISC_CENTER,
+          DISC_CENTER,
+          DISC_RING_R,
+          DISC_WAVE_MAX,
+          expandStretchAt(last.frac, 1),
+        );
         expandAnimRef.current = {
           key: String(last.id),
+          sourceRev: last.rev,
           peaks: last.peaks,
           startFrac: last.frac,
           startMs: performance.now(),
+          expandedPath,
         };
       }
     } else if (phase === "empty") {
@@ -461,7 +536,14 @@ export function LooperBar({
       expandAnimRef.current = null;
     }
     prevPhaseRef.current = phase;
-  }, [phase, firstTrack, firstWave, meter?.rec_first_elapsed, meter?.rec_first_window, reducedMotion]);
+  }, [
+    phase,
+    firstTrack,
+    firstWave,
+    meter?.rec_first_elapsed,
+    meter?.rec_first_window,
+    reducedMotion,
+  ]);
 
   const motionRef = useRef({
     phase,
@@ -498,17 +580,37 @@ export function LooperBar({
       const anim = expandAnimRef.current;
       if (!anim) return false;
       const entry = wavePathsRef.current.get(anim.key);
-      if (!entry?.dim || !entry?.lit) return true;
-      const rawT = (nowMs - anim.startMs) / REC_FIRST_EXPAND_MS;
-      if (rawT >= 1) {
+      if (!entry?.dim || !entry?.lit) {
+        if (nowMs - anim.startMs >= REC_FIRST_EXPAND_MS) {
+          expandAnimRef.current = null;
+          return false;
+        }
+        return true;
+      }
+      // サーバーから新しい波形（即時引き伸ばし・再計算）が届いたら即座に差し替えて終了する
+      if (entry.rev !== anim.sourceRev) {
         entry.dim.setAttribute("d", entry.latestPath);
         entry.lit.setAttribute("d", entry.latestPath);
         expandAnimRef.current = null;
         return false;
       }
+      const rawT = (nowMs - anim.startMs) / REC_FIRST_EXPAND_MS;
+      if (rawT >= 1) {
+        // 新しい rev が未到着なら広げた形を保ち、縮んだ旧波形へ戻さない
+        entry.dim.setAttribute("d", anim.expandedPath);
+        entry.lit.setAttribute("d", anim.expandedPath);
+        return false;
+      }
       const eased = 1 - (1 - Math.max(0, rawT)) ** 3;
-      const stretch = anim.startFrac + (1 - anim.startFrac) * eased;
-      const d = buildDiscWavePath(anim.peaks, DISC_CENTER, DISC_CENTER, DISC_RING_R, DISC_WAVE_MAX, stretch);
+      const stretch = expandStretchAt(anim.startFrac, eased);
+      const d = buildDiscWavePath(
+        anim.peaks,
+        DISC_CENTER,
+        DISC_CENTER,
+        DISC_RING_R,
+        DISC_WAVE_MAX,
+        stretch,
+      );
       entry.dim.setAttribute("d", d);
       entry.lit.setAttribute("d", d);
       return true;
@@ -548,7 +650,8 @@ export function LooperBar({
     const now = performance.now();
     applyFrame(now);
     const shouldAnimate =
-      !reducedMotion && ((phase !== "stopped" && phase !== "empty") || Boolean(expandAnimRef.current));
+      !reducedMotion &&
+      ((phase !== "stopped" && phase !== "empty") || Boolean(expandAnimRef.current));
     if (shouldAnimate) {
       rafId = requestAnimationFrame(tick);
     }
@@ -652,10 +755,8 @@ export function LooperBar({
     >
       <DiscSvgAndNeedle
         wavePath=""
-        initialDeg={initialNeedle.deg}
-        initialMaskOffset={initialNeedle.maskOffset}
-        registerMask={(el) => registerMask("__rec_pending__", el)}
-        registerNeedle={(el) => registerNeedle("__rec_pending__", el)}
+        registerMask={handlePendingMaskRef}
+        registerNeedle={handlePendingNeedleRef}
       />
       <span className="looper-disc-center" aria-hidden="true">
         <span className="looper-disc-number">{recPendingNum}</span>
@@ -685,8 +786,6 @@ export function LooperBar({
           state={tr.state}
           wave={waves?.[String(tr.id)]}
           isStopped={isStopped}
-          initialDeg={initialNeedle.deg}
-          initialMaskOffset={initialNeedle.maskOffset}
           onToggleMute={handleToggleMute}
           registerNeedle={registerNeedle}
           registerMask={registerMask}
@@ -731,13 +830,11 @@ export function LooperBar({
               >
                 <DiscSvgAndNeedle
                   wavePath={firstRecWavePath}
-                  initialDeg={initialNeedle.deg}
-                  initialMaskOffset={initialNeedle.maskOffset}
-                  registerMask={(el) => registerMask("__rec_first__", el)}
-                  registerNeedle={(el) => registerNeedle("__rec_first__", el)}
+                  registerMask={handleFirstRecMaskRef}
+                  registerNeedle={handleFirstRecNeedleRef}
                 />
                 <span className="looper-disc-center" aria-hidden="true">
-                  <span className="looper-disc-number">1</span>
+                  <span className="looper-disc-number">{firstTrack?.number ?? 1}</span>
                   <DiscStateIcons />
                 </span>
                 <DiscWaitBadge />

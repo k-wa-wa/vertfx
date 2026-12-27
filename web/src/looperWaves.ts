@@ -82,7 +82,7 @@ export function waveBinPoint(
   radius: number,
   stretch = 1,
 ): { x: number; y: number } {
-  const frac = index / count / Math.max(0.0001, stretch);
+  const frac = (index / count) * stretch;
   const angle = loopFractionToAngleRad(frac);
   return {
     x: cx + Math.cos(angle) * radius,
@@ -91,9 +91,20 @@ export function waveBinPoint(
 }
 
 /**
+ * 1 本目の録音終了直後の展開アニメーションで使う倍率（1 = 元の縮んだ形、1/startFrac = 1 周ぴったり）。
+ * `progress` は 0..1（ease 適用済み）。
+ */
+export function expandStretchAt(startFrac: number, progress: number): number {
+  const safeStart = Math.min(1, Math.max(0.0001, startFrac));
+  const target = 1 / safeStart;
+  const p = Math.min(1, Math.max(0, progress));
+  return 1 + (target - 1) * p;
+}
+
+/**
  * 粗いピーク配列（0..=255）を円盤の縁に沿った SVG path（d 属性）へ変換する。
  * 6 時方向（真下）をループの頭（pos = 0）とし、時計回りに並べる。
- * `stretch` は 1 本目の録音終了直後に波形を 1 周ぴったりへ広げる補間に使う（通常は 1）。
+ * `stretch` は円周方向の拡大倍率（通常 1。1 本目終了時の展開では 1 → 1/startFrac へ広げる）。
  */
 export function buildDiscWavePath(
   peaks: readonly number[] | undefined,
@@ -107,7 +118,7 @@ export function buildDiscWavePath(
   const count = peaks.length;
   const parts: string[] = [];
   for (let i = 0; i < count; i++) {
-    const frac = i / count / Math.max(0.0001, stretch);
+    const frac = (i / count) * stretch;
     if (frac >= 1) break;
     const raw = peaks[i] ?? 0;
     if (raw <= 1) continue;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   buildDiscWavePath,
+  expandStretchAt,
   FIRST_REC_INITIAL_SEC,
   firstRecWindowSec,
   loopFractionToAngleRad,
@@ -100,14 +101,30 @@ test("1 本目と 2 本目の録音波形が同じ 6 時スタート・時計回
   const end = segs[23].match(/M([-\d.]+),([-\d.]+)L/) ?? [];
   assert.ok(Number(end[1]) < 20 && Number(end[2]) > 48, `9 時付近へ届いていない: ${segs[23]}`);
 
-  // 1 本目録音終了直後の stretch=0.5 なら、0..47 の半分だけの波形が 1 周全体へ広がる
+  // 1 本目録音終了直後の展開アニメーション: progress=0 は縮んだ元の位置、progress=1 で 1 周全体へ広がる
   const halfPeaks = Array.from({ length: 96 }, (_, i) => (i < 48 ? 180 : 0));
-  const stretched = buildDiscWavePath(halfPeaks, 48, 48, 30, 10, 0.5);
+  const at0 = expandStretchAt(0.5, 0);
+  const atMid = expandStretchAt(0.5, 0.5);
+  const at1 = expandStretchAt(0.5, 1);
+  assert.equal(at0, 1);
+  assert.equal(atMid, 1.5);
+  assert.equal(at1, 2);
+  // 展開が単調増加して縮まないこと
+  assert.ok(at0 < atMid && atMid < at1);
+
+  const p0 = waveBinPoint(48, 96, 48, 48, 30, at0);
+  const pMid = waveBinPoint(48, 96, 48, 48, 30, atMid);
+  const p1 = waveBinPoint(48, 96, 48, 48, 30, at1);
+  assert.ok(Math.abs(p0.x - 48) < 1e-6 && Math.abs(p0.y - 18) < 1e-6, `progress=0 の終端が 12 時でない: ${JSON.stringify(p0)}`);
+  assert.ok(Math.abs(pMid.x - 78) < 1e-6 && Math.abs(pMid.y - 48) < 1e-6, `progress=0.5 の終端が 3 時でない: ${JSON.stringify(pMid)}`);
+  assert.ok(Math.abs(p1.x - 48) < 1e-6 && Math.abs(p1.y - 78) < 1e-6, `progress=1 の終端が 6 時でない: ${JSON.stringify(p1)}`);
+
+  const stretched = buildDiscWavePath(halfPeaks, 48, 48, 30, 10, at1);
   const stretchedSegs = stretched.match(/M[^M]+/g) ?? [];
   assert.equal(stretchedSegs.length, 48);
-  // bin=24（0.5 の半分 = 25% / 0.5 = 50%）が 12 時（x=48, y=18）へ移る
+  // bin=24（0.5 の半分 = 25% * 2 = 50%）が 12 時（x=48, y=18）へ移る
   assert.ok(
     stretchedSegs[24].startsWith("M48.0,18.0L"),
-    `stretch=0.5 の中間点が 12 時でない: ${stretchedSegs[24]}`,
+    `stretch=2 の中間点が 12 時でない: ${stretchedSegs[24]}`,
   );
 });
