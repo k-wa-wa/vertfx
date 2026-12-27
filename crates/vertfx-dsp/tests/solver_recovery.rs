@@ -725,7 +725,8 @@ fn stella_recovers_after_minus_3db_burst_while_playing() {
     let total = BURST_SAMPLES + play_samples;
     let mut inp = vec![0.0; total];
     for (t, s) in inp[..BURST_SAMPLES].iter_mut().enumerate() {
-        *s = 0.707 * (2.0 * PI * 4000.0 * t as f64 / FS).sin();
+        // 4kHz では失敗しないので、計算が実際に失敗する 6kHz で確かめる
+        *s = 0.707 * (2.0 * PI * 6000.0 * t as f64 / FS).sin();
     }
     inp[BURST_SAMPLES..].copy_from_slice(&play);
     let mut out = vec![0.0; total];
@@ -919,10 +920,10 @@ fn load_wav_resampled_peak(
 fn stella_has_few_failures_on_guitar_riffs() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/samples");
     let blk = 32;
-    // 全尺をピーク 0.3 に揃えると上限 10 で 5 回、上限 9 で 34 回失敗する。
-    // 強く弾いた場合も検査するため、各先頭 4 秒をピーク 0.7 に揃える（上限 10 で 162 回）。
+    // 全尺をピーク 0.3 に揃えると上限 10 で 0 回だった。
+    // 強く弾いた場合も検査するため、各先頭 4 秒をピーク 0.7 に揃える（上限 10 で 85 回）。
     for (peak, max_samples, max_failures) in
-        [(0.3, usize::MAX, 20), (0.7, (FS * 4.0) as usize, 220)]
+        [(0.3, usize::MAX, 10), (0.7, (FS * 4.0) as usize, 120)]
     {
         let mut total_failures = 0;
         let mut total_samples = 0;

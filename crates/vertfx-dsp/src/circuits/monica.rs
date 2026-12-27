@@ -1,11 +1,10 @@
 //! Virtues monica（推定回路）を DK 法（`dk.rs`）で解く。
 //!
-//! 実機の回路図は非公開のため、公開されている製品説明（「古典的 OD を JFET 入力オペアンプで再設計」
-//! 「クリップにダイオードではなくバイポーラトランジスタを使用」「Volume・Tone・Gain の 3 つまみ＋
-//! 上面に中域を変えず低域を調整する Low Boost トリム」）に沿って、TS808 の非反転増幅＋アクティブトーン
-//! 骨格をベースに構成した推定回路である（`resources/gear/monica/model.md`）。
-//! 入力段（JFET 入力オペアンプ受け）→ クリッピング段（U1A、帰還に BJT 逆並列）
-//! → ワイドレンジ・トーン段（U1B）→ ポストゲイン Low Boost 段（U2、反転加算型ローシェルフ）
+//! 実機の回路図は非公開のため、TS808 の骨格に、公開されている製品説明（「古典的 OD を JFET 入力オペアンプで再設計」
+//! 「クリップにダイオードではなくバイポーラトランジスタを使用」）と、解析記事の基板写真・記述（8 ピンの 2 回路入り
+//! オペアンプ 1 個、入力バッファ、抵抗の値、500kΩ を超える GAIN、トーンを補助する低域トリマー）を合わせた
+//! 推定回路である（`resources/gear/monica/model.md`）。
+//! 入力バッファ（Q4）→ クリッピング段（U1A、帰還に BJT 逆並列）→ トーン段（U1B、帰還に Low Boost トリマー）
 //! → VOLUME を、一つの回路として 4 倍オーバーサンプリング（192kHz）で解く。
 
 use super::taper::{audio_taper, g_taper};
@@ -23,7 +22,7 @@ const POT_TAU: f64 = 0.03;
 /// ポットの端の抵抗の下限（ワイパーの接触抵抗程度）
 const POT_MIN: f64 = 10.0;
 
-/// JFET 入力オペアンプ（TL072 / OPA2134 等）と推定し、理想 VCVS 利得で近似する
+/// JFET 入力の 2 回路入りオペアンプ（写真の刻印から LF412CN とみる）を、理想 VCVS 利得で近似する
 pub const OPAMP_GAIN: f64 = 1e5;
 /// 電源の半分のバイアス電圧
 pub const VBIAS: f64 = 4.5;
@@ -33,23 +32,25 @@ pub const BJT_IS: f64 = 1e-14;
 pub const BJT_N: f64 = 1.0;
 const VT: f64 = 0.025852;
 
-/// 部品の定数（TS808 骨格＋JFET オペアンプ受け＋BJT クリップ＋ワイドトーン＋ポストゲイン Low Boost）
+/// 部品の定数（TS808 骨格＋基板写真で読めた抵抗＋推定した残り）
 pub mod part {
-    /// 入力段（JFET 入力オペアンプ受け）: R1 1M、C1 47n、R2 1M、R3 1k、C2 1n
+    /// 入力バッファ（Q4、TS808 と同じ）: R1 1M、C1 47n、R2 510k、R3 1k、R4 10k、C2 1µ、R5 10k
     pub const R_IN_PD: f64 = 1e6;
     pub const C_IN: f64 = 47e-9;
-    pub const R_IN_BIAS: f64 = 1e6;
+    pub const R_IN_BIAS: f64 = 510e3;
     pub const R_IN_SER: f64 = 1e3;
-    pub const C_IN_SHUNT: f64 = 1e-9;
+    pub const R_EMITTER: f64 = 10e3;
+    pub const C_BUF_OUT: f64 = 1e-6;
+    pub const R_BUF_BIAS: f64 = 10e3;
 
-    /// クリッピング増幅段（U1A）: R4 4k7 + C3 100n、R5 4k7 + GAIN 500kA、C4 33p
+    /// クリッピング増幅段（U1A）: R6 4k7 + C3 100n、R7 27k + GAIN 1MA、C7 33p
     pub const R_CLIP_GND: f64 = 4.7e3;
     pub const C_CLIP_GND: f64 = 100e-9;
-    pub const R_CLIP_FB: f64 = 4.7e3;
+    pub const R_CLIP_FB: f64 = 27e3;
     pub const C_CLIP_FB: f64 = 33e-12;
-    pub const POT_GAIN: f64 = 500e3;
+    pub const POT_GAIN: f64 = 1e6;
 
-    /// トーン段（U1B、ワイドレンジ化）: R6 1k、C5 47n、R7 10k、R8 1k、TONE 20kG、R9 220、C6 68n
+    /// トーン段（U1B、ワイドレンジ化）: R8 1k、C4 47n、R9 10k、R10 1k、TONE 20kG、R11 220、C5 68n
     pub const R_TONE_LP: f64 = 1e3;
     pub const C_TONE_LP: f64 = 47e-9;
     pub const R_TONE_BIAS: f64 = 10e3;
@@ -58,14 +59,10 @@ pub mod part {
     pub const R_TONE_WIPER: f64 = 220.0;
     pub const C_TONE_WIPER: f64 = 68e-9;
 
-    /// ポストゲイン Low Boost 段（U2、反転加算ローシェルフ）:
-    /// R10 10k、R11 10k、R12 1k5、C7 1µ、LOW BOOST 10kB、R13 4k7
-    pub const R_LB_IN: f64 = 10e3;
-    pub const R_LB_FB: f64 = 10e3;
-    pub const R_LB_LP: f64 = 1.5e3;
-    pub const C_LB_LP: f64 = 1e-6;
+    /// Low Boost（U1B の帰還に入れたトリマー）: R12 4k7、LOW BOOST 10kB ∥ C6 220n
+    pub const R_LB_GND: f64 = 4.7e3;
     pub const POT_LOW_BOOST: f64 = 10e3;
-    pub const R_LB_SUM: f64 = 4.7e3;
+    pub const C_LB: f64 = 220e-9;
 
     /// 出力段: C8 1µ、R14 1k、VOLUME 100kA
     pub const C_OUT: f64 = 1e-6;
@@ -85,7 +82,7 @@ pub struct MonicaKnobs {
 impl Default for MonicaKnobs {
     fn default() -> Self {
         Self {
-            volume: 0.55,
+            volume: 0.5,
             tone: 0.5,
             gain: 0.5,
             low_boost: 0.5,
@@ -99,8 +96,7 @@ pub struct PotValues {
     pub gain: f64,
     pub tone_plus: f64,
     pub tone_minus: f64,
-    pub lb_top: f64,
-    pub lb_bot: f64,
+    pub low_boost: f64,
     pub vol_top: f64,
     pub vol_bottom: f64,
 }
@@ -116,9 +112,7 @@ pub fn pot_values(k: MonicaKnobs) -> PotValues {
         gain: (POT_GAIN * g).max(POT_MIN),
         tone_plus: (POT_TONE * t).max(POT_MIN),
         tone_minus: (POT_TONE * (1.0 - t)).max(POT_MIN),
-        // Low Boost = 0 でワイパーを VBIAS 側（ブースト 0 dB）、1 でローパス側（最大ブースト）
-        lb_top: (POT_LOW_BOOST * (1.0 - lb)).max(POT_MIN),
-        lb_bot: (POT_LOW_BOOST * lb).max(POT_MIN),
+        low_boost: (POT_LOW_BOOST * lb).max(POT_MIN),
         vol_top: (POT_VOLUME * (1.0 - v)).max(POT_MIN),
         vol_bottom: (POT_VOLUME * v).max(POT_MIN),
     }
@@ -128,8 +122,7 @@ struct Pots {
     gain: ResId,
     tone_plus: ResId,
     tone_minus: ResId,
-    lb_top: ResId,
-    lb_bot: ResId,
+    low_boost: ResId,
     vol_top: ResId,
     vol_bottom: ResId,
 }
@@ -144,23 +137,28 @@ fn build_circuit(knobs: MonicaKnobs) -> (Circuit, Pots) {
     c.vsource(input, GND, Source::Input);
     c.vsource(vb, GND, Source::Dc(VBIAS));
 
-    // 1. 入力段（JFET 入力オペアンプ受け）
+    // 1. 入力バッファ（Q4、利得 1 で近似する）
     let in_c1 = c.node("in_c1");
+    let q4_b = c.node("q4_base");
+    let q4_e = c.node("q4_emitter");
     let plus1 = c.node("u1a_plus");
     c.resistor(input, GND, R_IN_PD);
-    c.capacitor(input, in_c1, C_IN);
-    c.resistor(in_c1, vb, R_IN_BIAS);
-    c.resistor(in_c1, plus1, R_IN_SER);
-    c.capacitor(plus1, GND, C_IN_SHUNT);
+    c.resistor(input, in_c1, R_IN_SER);
+    c.capacitor(in_c1, q4_b, C_IN);
+    c.resistor(q4_b, vb, R_IN_BIAS);
+    c.vcvs(q4_e, GND, q4_b, GND, 1.0);
+    c.resistor(q4_e, GND, R_EMITTER);
+    c.capacitor(q4_e, plus1, C_BUF_OUT);
+    c.resistor(plus1, vb, R_BUF_BIAS);
 
     // 2. 非反転クリッピング増幅段（U1A、帰還に逆並列 BJT クリップ）
     let minus1 = c.node("u1a_minus");
     let u1a_out = c.node("u1a_out");
-    let r4_c3 = c.node("r4_c3");
-    let fb_mid = c.node("r5_gain");
+    let r6_c3 = c.node("r6_c3");
+    let fb_mid = c.node("r7_gain");
     c.vcvs(u1a_out, GND, plus1, minus1, OPAMP_GAIN);
-    c.resistor(minus1, r4_c3, R_CLIP_GND);
-    c.capacitor(r4_c3, GND, C_CLIP_GND);
+    c.resistor(minus1, r6_c3, R_CLIP_GND);
+    c.capacitor(r6_c3, GND, C_CLIP_GND);
     c.resistor(minus1, fb_mid, R_CLIP_FB);
     let gain = c.resistor(fb_mid, u1a_out, p.gain);
     c.capacitor(u1a_out, minus1, C_CLIP_FB);
@@ -176,31 +174,22 @@ fn build_circuit(knobs: MonicaKnobs) -> (Circuit, Pots) {
     c.capacitor(plus2, GND, C_TONE_LP);
     c.resistor(plus2, vb, R_TONE_BIAS);
     c.vcvs(u1b_out, GND, plus2, minus2, OPAMP_GAIN);
-    c.resistor(u1b_out, minus2, R_TONE_FB);
+    // 帰還: R10 の先に、低域だけ抵抗が見える Low Boost（トリマー ∥ C6）を入れる
+    let lb = c.node("lb");
+    c.resistor(minus2, lb, R_TONE_FB);
+    let low_boost = c.resistor(lb, u1b_out, p.low_boost);
+    c.capacitor(lb, u1b_out, C_LB);
+    c.resistor(minus2, vb, R_LB_GND);
     let tone_plus = c.resistor(plus2, tone_wiper, p.tone_plus);
     let tone_minus = c.resistor(tone_wiper, minus2, p.tone_minus);
     c.resistor(tone_wiper, tone_rc, R_TONE_WIPER);
     c.capacitor(tone_rc, GND, C_TONE_WIPER);
 
-    // 4. ポストゲイン Low Boost 段（U2、反転加算型ローシェルフ）
-    let minus3 = c.node("u2_minus");
-    let u2_out = c.node("u2_out");
-    let lb_lp = c.node("lb_lp");
-    let lb_wiper = c.node("lb_wiper");
-    c.vcvs(u2_out, GND, vb, minus3, OPAMP_GAIN);
-    c.resistor(u1b_out, minus3, R_LB_IN);
-    c.resistor(minus3, u2_out, R_LB_FB);
-    c.resistor(u1b_out, lb_lp, R_LB_LP);
-    c.capacitor(lb_lp, GND, C_LB_LP);
-    let lb_top = c.resistor(lb_lp, lb_wiper, p.lb_top);
-    let lb_bot = c.resistor(lb_wiper, vb, p.lb_bot);
-    c.resistor(lb_wiper, minus3, R_LB_SUM);
-
-    // 5. 出力段（VOLUME）
+    // 4. 出力段（VOLUME）
     let c8_r14 = c.node("c8_r14");
     let vol_in = c.node("vol_in");
     let out = c.node("out");
-    c.capacitor(u2_out, c8_r14, C_OUT);
+    c.capacitor(u1b_out, c8_r14, C_OUT);
     c.resistor(c8_r14, vol_in, R_OUT);
     let vol_top = c.resistor(vol_in, out, p.vol_top);
     let vol_bottom = c.resistor(out, GND, p.vol_bottom);
@@ -212,8 +201,7 @@ fn build_circuit(knobs: MonicaKnobs) -> (Circuit, Pots) {
             gain,
             tone_plus,
             tone_minus,
-            lb_top,
-            lb_bot,
+            low_boost,
             vol_top,
             vol_bottom,
         },
@@ -258,8 +246,7 @@ impl MonicaCore {
         self.dk.set_resistance(self.pots.gain, p.gain);
         self.dk.set_resistance(self.pots.tone_plus, p.tone_plus);
         self.dk.set_resistance(self.pots.tone_minus, p.tone_minus);
-        self.dk.set_resistance(self.pots.lb_top, p.lb_top);
-        self.dk.set_resistance(self.pots.lb_bot, p.lb_bot);
+        self.dk.set_resistance(self.pots.low_boost, p.low_boost);
         self.dk.set_resistance(self.pots.vol_top, p.vol_top);
         self.dk.set_resistance(self.pots.vol_bottom, p.vol_bottom);
         self.dk.rebuild();

@@ -570,7 +570,7 @@
       "params": [
         {
           "advanced": false,
-          "default": 0.35,
+          "default": 0.5,
           "display": "dial",
           "id": "volume",
           "label": "Volume",
@@ -581,7 +581,7 @@
         },
         {
           "advanced": false,
-          "default": 0.5,
+          "default": 0.75,
           "display": "dial",
           "id": "gain",
           "label": "Gain",
@@ -635,7 +635,7 @@
       "params": [
         {
           "advanced": false,
-          "default": 0.55,
+          "default": 0.5,
           "display": "dial",
           "id": "volume",
           "label": "Volume",

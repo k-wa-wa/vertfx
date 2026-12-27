@@ -1,11 +1,11 @@
 //! Virtues Stella（推定回路）を DK 法（`dk.rs`）で解く。
 //!
-//! 実機の回路図は非公開のため、ProCo RAT（ElectroSmash の解析記事）を骨格とし、
-//! 公開されている製品説明（「RAT 系を発展」「バイポーラトランジスタによるクリップと選別 LED の組み合わせ」
-//! 「Volume・Gain・Treble・Bass の 4 つまみ」）および実機基板写真（TI MC1458 デュアルオペアンプ 1 個＝2 回路、
-//! 赤色 LED 2 本等）に沿って構成した推定回路である（`resources/gear/stella/model.md`）。
-//! 入力段 → 非反転クリッピング増幅段（U1: MC1458）→ BJT B-E 接合＋赤色 LED の複合クリップ
-//! → バクサンドール 2 バンド EQ（U2: MC1458、クリップ段から直接駆動）→ 出力バッファ → VOLUME を、
+//! 実機の回路図は非公開のため、ProCo RAT（ElectroSmash の解析記事）を骨格とし、公開されている製品説明
+//! （「RAT 系を発展」「バイポーラトランジスタと LED のクリップ」「Bass はアクティブ、Treble はパッシブ」）、
+//! 実機基板写真（TI MC1458 1 個＝2 回路、赤色 LED 2 本、TO-92 2 個、フィルムコンデンサの値と個数）、
+//! 実機を録った NAM との比較に沿って構成した推定回路である（`resources/gear/stella/model.md`）。
+//! 入力段 → 非反転増幅段（U1: MC1458、帰還に赤色 LED）→ BJT B-E 接合のクリップ
+//! → アクティブ Bass（U2: MC1458）→ パッシブ Treble → VOLUME を、
 //! 一つの回路として 2 倍オーバーサンプリング（96kHz）で解く。
 
 use std::f64::consts::PI;
@@ -50,7 +50,7 @@ pub const LED_IS: f64 = 5e-18;
 pub const LED_N: f64 = 2.0;
 const VT: f64 = 0.025852;
 
-/// 部品の定数（ProCo RAT 骨格＋推定クリップ部＋推定バクサンドール EQ）
+/// 部品の定数（ProCo RAT 骨格＋基板写真のコンデンサ＋NAM との比較で決めた抵抗）
 pub mod part {
     /// 入力段（RAT 骨格）: R1 1M、C1 22n、R2 1M、R3 1k、C2 1n
     pub const R_IN_PD: f64 = 1e6;
@@ -59,33 +59,29 @@ pub mod part {
     pub const R_IN_SER: f64 = 1e3;
     pub const C_IN_SHUNT: f64 = 1e-9;
 
-    /// クリッピング増幅段（U1）: R4 47 + C5 2.2µ、R5 560 + C6 4.7µ、C4 100p、GAIN 100kA
-    pub const R_SHUNT_HI: f64 = 47.0;
-    pub const C_SHUNT_HI: f64 = 2.2e-6;
-    pub const R_SHUNT_LO: f64 = 560.0;
-    pub const C_SHUNT_LO: f64 = 4.7e-6;
+    /// 増幅段（U1）: R4 1k + C3 100n、R5 6k8 + C4 470n、C5 100p、GAIN 1MA
+    pub const R_SHUNT_HI: f64 = 1e3;
+    pub const C_SHUNT_HI: f64 = 100e-9;
+    pub const R_SHUNT_LO: f64 = 6.8e3;
+    pub const C_SHUNT_LO: f64 = 470e-9;
     pub const C_FB: f64 = 100e-12;
-    pub const POT_GAIN: f64 = 100e3;
+    pub const POT_GAIN: f64 = 1e6;
 
-    /// 複合クリップ段（推定）: C7 4.7µ、R6 1k、BJT ソフトニー側直列 R_BJT 1k、直流基準用リーク 100MΩ
-    pub const C_CLIP: f64 = 4.7e-6;
+    /// クリップ段: R6 1k（BJT は 4.5V バイアスへ落とすので、結合コンデンサは要らない）
     pub const R_CLIP: f64 = 1e3;
-    pub const R_BJT: f64 = 1e3;
-    pub const R_CLIP_LEAK: f64 = 100e6;
 
-    /// バクサンドール 2 バンド EQ（推定: クリップ段から結合コンデンサ C_EQ_IN 1µF で直接駆動、Xotic 型定数）
-    pub const C_EQ_IN: f64 = 1e-6;
+    /// アクティブ Bass（U2、バクサンドール型の低域だけ）: R7・R8 4k7、C6・C7 22n、R9 10k、BASS 25kB
     pub const R_BASS_ARM: f64 = 4.7e3;
-    pub const C_BASS: f64 = 33e-9;
-    pub const R_BASS_MID: f64 = 33e3;
-    pub const C_TREB: f64 = 4.7e-9;
-    pub const R_TREB_MID: f64 = 10e3;
-    pub const POT_EQ: f64 = 50e3;
+    pub const C_BASS: f64 = 22e-9;
+    pub const R_BASS_MID: f64 = 10e3;
+    pub const POT_BASS: f64 = 25e3;
 
-    /// 出力段: C9 22n、R8 1M、ソースフォロワ Q1（R9 10k）、C10 1µ、VOLUME 100kA
-    pub const C_BUF_IN: f64 = 22e-9;
-    pub const R_BUF_BIAS: f64 = 1e6;
-    pub const R_SOURCE: f64 = 10e3;
+    /// パッシブ Treble（RAT の FILTER と同じ 1 次ローパス）: R10 470、TREBLE 10kC、C8 22n
+    pub const R_TREBLE_MIN: f64 = 470.0;
+    pub const POT_TREBLE: f64 = 10e3;
+    pub const C_TREBLE: f64 = 22e-9;
+
+    /// 出力段: C9 1µ、VOLUME 100kA
     pub const C_OUT: f64 = 1e-6;
     pub const POT_VOLUME: f64 = 100e3;
 }
@@ -102,8 +98,8 @@ pub struct StellaKnobs {
 impl Default for StellaKnobs {
     fn default() -> Self {
         Self {
-            volume: 0.35,
-            gain: 0.5,
+            volume: 0.5,
+            gain: 0.75,
             treble: 0.5,
             bass: 0.5,
         }
@@ -116,8 +112,7 @@ pub struct PotValues {
     pub gain: f64,
     pub bass_in: f64,
     pub bass_fb: f64,
-    pub treble_in: f64,
-    pub treble_fb: f64,
+    pub treble: f64,
     pub vol_top: f64,
     pub vol_bottom: f64,
 }
@@ -126,15 +121,14 @@ pub struct PotValues {
 pub fn pot_values(k: StellaKnobs) -> PotValues {
     use part::*;
     let g = audio_taper(k.gain);
-    let t = k.treble.clamp(0.0, 1.0);
     let b = k.bass.clamp(0.0, 1.0);
     let v = audio_taper(k.volume);
     PotValues {
         gain: (POT_GAIN * g).max(POT_MIN),
-        bass_in: (POT_EQ * (1.0 - b)).max(POT_MIN),
-        bass_fb: (POT_EQ * b).max(POT_MIN),
-        treble_in: (POT_EQ * (1.0 - t)).max(POT_MIN),
-        treble_fb: (POT_EQ * t).max(POT_MIN),
+        bass_in: (POT_BASS * (1.0 - b)).max(POT_MIN),
+        bass_fb: (POT_BASS * b).max(POT_MIN),
+        // 右に回すほど抵抗が減り、高域を削らなくなる（C カーブ）
+        treble: (POT_TREBLE * audio_taper(1.0 - k.treble)).max(POT_MIN),
         vol_top: (POT_VOLUME * (1.0 - v)).max(POT_MIN),
         vol_bottom: (POT_VOLUME * v).max(POT_MIN),
     }
@@ -144,8 +138,7 @@ struct Pots {
     gain: ResId,
     bass_in: ResId,
     bass_fb: ResId,
-    treble_in: ResId,
-    treble_fb: ResId,
+    treble: ResId,
     vol_top: ResId,
     vol_bottom: ResId,
 }
@@ -153,8 +146,8 @@ struct Pots {
 mod port {
     pub const U1_SLEW: usize = 0;
     pub const U1_RAIL: usize = 1;
-    pub const BJT: usize = 2;
-    pub const LED: usize = 3;
+    pub const LED: usize = 2;
+    pub const BJT: usize = 3;
     pub const U2_SLEW: usize = 4;
     pub const U2_RAIL: usize = 5;
     pub const COUNT: usize = 6;
@@ -200,58 +193,38 @@ fn build_circuit(knobs: StellaKnobs) -> (Circuit, Pots) {
     c.resistor(in_c1, plus, R_IN_SER);
     c.capacitor(plus, GND, C_IN_SHUNT);
 
-    // 2. 非反転クリッピング増幅段（U1: MC1458）
+    // 2. 非反転増幅段（U1: MC1458、帰還に逆並列の赤色 LED）
     let minus = c.node("u1_minus");
     let op_out = c.node("u1_out");
-    let r4_c5 = c.node("r4_c5");
-    let r5_c6 = c.node("r5_c6");
+    let r4_c3 = c.node("r4_c3");
+    let r5_c4 = c.node("r5_c4");
     let (u1_slew, u1_rail) = add_mc1458(&mut c, plus, minus, op_out, vb, "u1_raw", "u1_pole");
-    c.resistor(minus, r4_c5, R_SHUNT_HI);
-    c.capacitor(r4_c5, GND, C_SHUNT_HI);
-    c.resistor(minus, r5_c6, R_SHUNT_LO);
-    c.capacitor(r5_c6, GND, C_SHUNT_LO);
+    c.resistor(minus, r4_c3, R_SHUNT_HI);
+    c.capacitor(r4_c3, GND, C_SHUNT_HI);
+    c.resistor(minus, r5_c4, R_SHUNT_LO);
+    c.capacitor(r5_c4, GND, C_SHUNT_LO);
     c.capacitor(minus, op_out, C_FB);
     let gain = c.resistor(minus, op_out, p.gain);
+    let led_port = c.port(op_out, minus);
 
-    // 3. BJT＋LED 複合クリップ段（port 0: BJT B-E 逆並列、port 1: LED 逆並列）
-    let c7_r6 = c.node("c7_r6");
+    // 3. BJT クリップ段（B-E 接合の逆並列を 4.5V バイアスへ）
     let clip = c.node("clip");
-    let bjt_n = c.node("bjt_n");
-    c.capacitor(op_out, c7_r6, C_CLIP);
-    c.resistor(c7_r6, clip, R_CLIP);
-    // C_CLIP と C_EQ_IN に挟まれた節点が直流で浮かないようにするリーク抵抗
-    c.resistor(clip, GND, R_CLIP_LEAK);
-    c.resistor(clip, bjt_n, R_BJT);
-    let bjt_port = c.port(bjt_n, GND);
-    let led_port = c.port(clip, GND);
+    c.resistor(op_out, clip, R_CLIP);
+    let bjt_port = c.port(clip, vb);
 
-    // 4. バクサンドール 2 バンド EQ（U2B: MC1458、クリップ段から C_EQ_IN で直接駆動）
-    let eq_in = c.node("eq_in");
-    c.capacitor(clip, eq_in, C_EQ_IN);
-
+    // 4. アクティブ Bass（U2: MC1458、クリップ段から直流でつながる）
     let bass_3 = c.node("bass_3");
     let bass_2 = c.node("bass_2");
     let bass_1 = c.node("bass_1");
-    let treb_3 = c.node("treb_3");
-    let treb_2 = c.node("treb_2");
-    let treb_1 = c.node("treb_1");
     let eq_m = c.node("eq_minus");
     let eq_out = c.node("eq_out");
-
-    c.resistor(eq_in, bass_3, R_BASS_ARM);
+    c.resistor(clip, bass_3, R_BASS_ARM);
     let bass_in = c.resistor(bass_3, bass_2, p.bass_in);
     let bass_fb = c.resistor(bass_2, bass_1, p.bass_fb);
     c.resistor(bass_1, eq_out, R_BASS_ARM);
     c.capacitor(bass_3, bass_2, C_BASS);
     c.capacitor(bass_2, bass_1, C_BASS);
     c.resistor(bass_2, eq_m, R_BASS_MID);
-
-    c.capacitor(eq_in, treb_3, C_TREB);
-    let treble_in = c.resistor(treb_3, treb_2, p.treble_in);
-    let treble_fb = c.resistor(treb_2, treb_1, p.treble_fb);
-    c.capacitor(treb_1, eq_out, C_TREB);
-    c.resistor(treb_2, eq_m, R_TREB_MID);
-
     let (u2_slew, u2_rail) = add_mc1458(&mut c, vb, eq_m, eq_out, vb, "u2_raw", "u2_pole");
 
     assert_eq!(bjt_port, port::BJT);
@@ -261,16 +234,15 @@ fn build_circuit(knobs: StellaKnobs) -> (Circuit, Pots) {
     assert_eq!(u2_slew, port::U2_SLEW);
     assert_eq!(u2_rail, port::U2_RAIL);
 
-    // 5. 出力バッファ＋VOLUME
-    let q1_g = c.node("q1_gate");
-    let q1_s = c.node("q1_source");
+    // 5. パッシブ Treble＋VOLUME
+    let treb_1 = c.node("treb_1");
+    let treb_2 = c.node("treb_2");
     let vol_in = c.node("vol_in");
     let out = c.node("out");
-    c.capacitor(eq_out, q1_g, C_BUF_IN);
-    c.resistor(q1_g, GND, R_BUF_BIAS);
-    c.vcvs(q1_s, GND, q1_g, GND, 1.0);
-    c.resistor(q1_s, GND, R_SOURCE);
-    c.capacitor(q1_s, vol_in, C_OUT);
+    c.resistor(eq_out, treb_1, R_TREBLE_MIN);
+    let treble = c.resistor(treb_1, treb_2, p.treble);
+    c.capacitor(treb_2, GND, C_TREBLE);
+    c.capacitor(treb_2, vol_in, C_OUT);
     let vol_top = c.resistor(vol_in, out, p.vol_top);
     let vol_bottom = c.resistor(out, GND, p.vol_bottom);
     c.output(out, GND);
@@ -281,8 +253,7 @@ fn build_circuit(knobs: StellaKnobs) -> (Circuit, Pots) {
             gain,
             bass_in,
             bass_fb,
-            treble_in,
-            treble_fb,
+            treble,
             vol_top,
             vol_bottom,
         },
@@ -406,7 +377,7 @@ fn limit_stella_voltage(port_id: usize, v: f64, trial: f64) -> f64 {
     }
 }
 
-/// 逆並列 BJT B-E・逆並列 LED・U1/U2B（MC1458）のスルーレートと電源クリップ
+/// 逆並列 BJT B-E・逆並列 LED・U1/U2（MC1458）のスルーレートと電源クリップ
 struct StellaDevices;
 
 impl Devices for StellaDevices {
@@ -463,8 +434,7 @@ impl StellaCore {
         self.dk.set_resistance(self.pots.gain, p.gain);
         self.dk.set_resistance(self.pots.bass_in, p.bass_in);
         self.dk.set_resistance(self.pots.bass_fb, p.bass_fb);
-        self.dk.set_resistance(self.pots.treble_in, p.treble_in);
-        self.dk.set_resistance(self.pots.treble_fb, p.treble_fb);
+        self.dk.set_resistance(self.pots.treble, p.treble);
         self.dk.set_resistance(self.pots.vol_top, p.vol_top);
         self.dk.set_resistance(self.pots.vol_bottom, p.vol_bottom);
         self.dk.rebuild();

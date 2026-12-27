@@ -1,18 +1,16 @@
 * Virtues Stella 推定回路（vertfx の回路モデル crates/vertfx-dsp/src/circuits/stella.rs と突き合わせる参照回路）
 *
 * 注意: Stella の実機回路図は公開されていないため、ProCo RAT（ElectroSmash 解析記事）を骨格とし、
-* メーカー・販売店の公開説明および実機基板写真（TI MC1458 デュアルオペアンプ 1 個＝2 回路、赤色 LED 2 本等）
-* に沿って組んだ推定回路である。
+* 公開説明・実機基板写真・実機を録った NAM との比較に沿って組んだ推定回路である。
 *
-* 実機基板写真で確認した点と推定:
-*   - オペアンプ（U1・U2B）は 8 ピン 1 個の TI MC1458（SLOS067: 開ループ利得 1e5、GBW 1MHz、
-*     スルーレート 0.5V/us、9V 単電源で 4.5V ± 3.0V 付近に出力制限）の 2 回路を使う
-*   - クリップは、R_BJT (1k) と直列のダイオード接続 2SC1815 逆並列（推定ソフトニー圧縮）＋赤色 LED 逆並列（写真確認 LED_1/LED_2）
-*   - オペアンプが 2 回路のため U2A バッファは無く、クリップ段から結合コンデンサ CEQ (1u) で
-*     バクサンドール 2 バンド EQ（U2B: 4k7 / 33n / 33k / 4n7 / 10k / 50kB、Xotic 型定数）を直接駆動する
-*   - 出力段の JFET ソースフォロワ（Q_OUT）は利得 1 の理想バッファ（E 素子）で近似する
+* 確かめた点と推定:
+*   - オペアンプ（U1・U2）は 8 ピン 1 個の TI MC1458（SLOS067: 開ループ利得 1e5、GBW 1MHz、
+*     スルーレート 0.5V/us、9V 単電源で 4.5V ± 3.0V 付近に出力制限）の 2 回路を使う（写真）
+*   - Bass はアクティブ、Treble はパッシブ（販売店の説明）
+*   - コンデンサの値と個数は写真に合わせる（C1・C6・C7・C8 22n、C2 1n、C3 100n、C9 1u、C4 は赤い WIMA を 470n と推定）
+*   - クリップは、ダイオード接続の BJT 2 個（4.5V バイアスへ）と、U1 の帰還の赤色 LED 2 個（つなぎ方は NAM との比較で推定）
 *
-* ポットの抵抗（.param rgain rbi rbf rti rtf rvt rvb）と入力源 VIN はテスト（crates/vertfx-dsp/tests/spice_stella.rs）が後ろに足す。
+* ポットの抵抗（.param rgain rbi rbf rtreb rvt rvb）と入力源 VIN はテスト（crates/vertfx-dsp/tests/spice_stella.rs）が後ろに足す。
 
 V9 v9 0 9
 VB vb 0 4.5
@@ -24,49 +22,37 @@ R2 in_c1 vb 1Meg
 R3 in_c1 plus 1k
 C2 plus 0 1n
 
-* 非反転クリッピング増幅段（U1: MC1458 A）
+* 非反転増幅段（U1: MC1458 A、帰還に赤色 LED の逆並列）
 XU1 plus minus op_out vb MC1458
-R4 minus r4_c5 47
-C5 r4_c5 0 2.2u
-R5 minus r5_c6 560
-C6 r5_c6 0 4.7u
-C4 minus op_out 100p
+R4 minus r4_c3 1k
+C3 r4_c3 0 100n
+R5 minus r5_c4 6.8k
+C4 r5_c4 0 470n
+C5 minus op_out 100p
 RGAIN minus op_out {rgain}
+DL1 op_out minus DLED
+DL2 minus op_out DLED
 
-* ハード＋ソフト複合クリップ段（推定: BJT B-E 接合＋抵抗 // LED）
-C7 op_out c7_r6 4.7u
-R6 c7_r6 clip 1k
-RLEAK clip 0 100Meg
-RBJT clip bjt_n 1k
-QB1 bjt_n bjt_n 0 Q2SC1815
-QB2 0 0 bjt_n Q2SC1815
-DL1 clip 0 DLED
-DL2 0 clip DLED
+* BJT クリップ段（B-E 接合の逆並列を 4.5V バイアスへ）
+R6 op_out clip 1k
+QB1 clip clip vb Q2SC1815
+QB2 vb vb clip Q2SC1815
 
-* バクサンドール 2 バンド EQ（U2B: MC1458 B、C_EQ_IN 1u で直接駆動、Xotic 型定数）
-CEQ clip eq_in 1u
-RB1 eq_in bass_3 4.7k
+* アクティブ Bass（U2: MC1458 B、バクサンドール型の低域だけ）
+R7 clip bass_3 4.7k
 RBI bass_3 bass_2 {rbi}
 RBF bass_2 bass_1 {rbf}
-RB2 bass_1 eq_out 4.7k
-CB1 bass_3 bass_2 33n
-CB2 bass_2 bass_1 33n
-RBM bass_2 eq_m 33k
-
-CT1 eq_in treb_3 4.7n
-RTI treb_3 treb_2 {rti}
-RTF treb_2 treb_1 {rtf}
-CT2 treb_1 eq_out 4.7n
-RTM treb_2 eq_m 10k
-
+R8 bass_1 eq_out 4.7k
+C6 bass_3 bass_2 22n
+C7 bass_2 bass_1 22n
+R9 bass_2 eq_m 10k
 XU2 vb eq_m eq_out vb MC1458
 
-* 出力バッファ（理想ソースフォロワ近似）＋ VOLUME（100kA）
-C9 eq_out q1_g 22n
-R8 q1_g 0 1Meg
-EBUF q1_s 0 q1_g 0 1
-R9 q1_s 0 10k
-C10 q1_s vol_in 1u
+* パッシブ Treble ＋ VOLUME（100kA）
+R10 eq_out treb_1 470
+RTREB treb_1 treb_2 {rtreb}
+C8 treb_2 0 22n
+C9 treb_2 vol_in 1u
 RVT vol_in out {rvt}
 RVB out 0 {rvb}
 
