@@ -31,6 +31,17 @@ function DiscWaitBadge() {
   return (
     <span className="looper-disc-wait-badge" aria-hidden="true">
       <Clock className="looper-disc-wait-icon" strokeWidth={2.6} />
+      <VolumeX className="looper-disc-wait-target is-target-mute" strokeWidth={2.6} />
+      <Play className="looper-disc-wait-target is-target-play" strokeWidth={2.6} />
+    </span>
+  );
+}
+
+/** 録音・重ね録り中に現在ミュート中であることを示す補助バッジ（DOM の出し入れ無し） */
+function DiscMuteBadge() {
+  return (
+    <span className="looper-disc-mute-badge" aria-hidden="true">
+      <VolumeX className="looper-disc-mute-badge-icon" strokeWidth={2.6} />
     </span>
   );
 }
@@ -88,19 +99,32 @@ const TrackDisc = memo(function TrackDisc({
             ? "stopped"
             : "playing";
 
-  const stateText = isRec
-    ? t("looper.node.recordingText")
-    : isOverdub
-      ? t("looper.node.overdubbingText")
-      : isPendingMute
-        ? muted
-          ? t("looper.bar.pendingPlayStateText")
-          : t("looper.bar.pendingMuteStateText")
-        : muted
-          ? t("looper.bar.mutedStateText")
-          : isStopped
-            ? t("looper.node.stoppedText")
-            : t("looper.node.playingText");
+  const stateText = isRec || isOverdub
+    ? (() => {
+        const primary = isRec ? t("looper.node.recordingText") : t("looper.node.overdubbingText");
+        if (isPendingMute) {
+          const secondary = muted
+            ? t("looper.bar.pendingPlayStateText")
+            : t("looper.bar.pendingMuteStateText");
+          return t("looper.bar.combinedStateText", { primary, secondary });
+        }
+        if (muted) {
+          return t("looper.bar.combinedStateText", {
+            primary,
+            secondary: t("looper.bar.mutedStateText"),
+          });
+        }
+        return primary;
+      })()
+    : isPendingMute
+      ? muted
+        ? t("looper.bar.pendingPlayStateText")
+        : t("looper.bar.pendingMuteStateText")
+      : muted
+        ? t("looper.bar.mutedStateText")
+        : isStopped
+          ? t("looper.node.stoppedText")
+          : t("looper.node.playingText");
 
   const ariaLabel = selected
     ? t("looper.bar.trackChipSelectedAriaLabel", {
@@ -158,6 +182,7 @@ const TrackDisc = memo(function TrackDisc({
         <span className="looper-disc-number">{number}</span>
         <DiscStateIcons />
       </span>
+      <DiscMuteBadge />
       <DiscWaitBadge />
     </button>
   );
@@ -331,6 +356,7 @@ export function LooperBar({
       className="looper-disc looper-disc-virtual is-pending-rec is-pending"
       role="status"
       data-pending-rec="true"
+      data-pending="rec"
       data-visual-state="pending-rec"
       aria-label={t("looper.bar.pendingRecAriaLabel", {
         number: String(recPendingNum),

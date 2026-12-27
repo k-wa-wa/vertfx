@@ -148,6 +148,7 @@
   "looper.assign.trackNumberAriaLabel": "トラック番号",
   "looper.assign.trackNumberLabel": "トラック番号",
   "looper.bar.ariaLabel": "ルーパーのトラックバー",
+  "looper.bar.combinedStateText": "{primary}・{secondary}",
   "looper.bar.exitLabel": "抜ける",
   "looper.bar.memoryFullNote": "メモリ枠を使い切りました。不要なトラックを削除してください。",
   "looper.bar.mutedStateText": "ミュート中",

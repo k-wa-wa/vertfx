@@ -359,12 +359,12 @@
   --disc-color: var(--scene-red);
 }
 
-.looper-disc.is-muted,
+.looper-disc.is-muted:not(.is-recording):not(.is-overdubbing),
 .looper-disc.is-stopped {
   --disc-color: var(--scene-gray);
 }
 
-.looper-disc.is-muted:not(.is-pending-play) {
+.looper-disc.is-muted:not(.is-pending-play):not(.is-recording):not(.is-overdubbing) {
   opacity: 0.65;
 }
 
@@ -391,8 +391,17 @@
   animation: looper-disc-ring-blink 0.9s ease-in-out infinite;
 }
 
-.looper-disc.is-pending-mute::before {
+/* 待ち破線の色を「次の頭で起きる操作」で統一し、録音中・重ね録り中のミュート/再生待ちを録音待ちと区別する */
+.looper-disc.is-pending[data-pending="mute"]::before {
   border-color: var(--fg);
+}
+
+.looper-disc.is-pending[data-pending="play"]::before {
+  border-color: var(--scene-green);
+}
+
+.looper-disc.is-pending[data-pending="rec"]::before {
+  border-color: var(--scene-red);
 }
 
 .looper-bar.is-reduced-motion .looper-disc.is-pending::before {
@@ -501,7 +510,8 @@
   color: var(--scene-green);
 }
 
-.looper-disc.is-muted:not(.is-pending-play) .is-icon-mute,
+/* 録音・重ね録り中は中央アイコンを主状態 1 つに保ち、ミュート状態は左下の補助バッジで示す */
+.looper-disc.is-muted:not(.is-pending-play):not(.is-recording):not(.is-overdubbing) .is-icon-mute,
 .looper-disc.is-pending-mute .is-icon-mute {
   display: block;
   color: var(--fg);
@@ -528,10 +538,10 @@
   display: none;
 }
 
-/* 待ち状態バッジ（点滅の瞬間によらず「次の頭待ち」であることを示す） */
-.looper-disc-wait-badge {
+/* 録音・重ね録り中に現在ミュート中であることを示す左下補助バッジ */
+.looper-disc-mute-badge {
   position: absolute;
-  right: -4px;
+  left: -4px;
   bottom: -4px;
   z-index: 3;
   display: none;
@@ -540,6 +550,37 @@
   width: var(--disc-wait-size);
   height: var(--disc-wait-size);
   border-radius: 50%;
+  background: var(--bg);
+  border: 1.5px solid var(--fg);
+  color: var(--fg);
+  pointer-events: none;
+}
+
+.looper-disc.is-muted.is-recording .looper-disc-mute-badge,
+.looper-disc.is-muted.is-overdubbing .looper-disc-mute-badge {
+  display: flex;
+}
+
+.looper-disc-mute-badge-icon {
+  width: var(--disc-wait-icon-size);
+  height: var(--disc-wait-icon-size);
+}
+
+/* 待ち状態バッジ（点滅の瞬間によらず「次の頭待ち」と待ち種別を示す） */
+.looper-disc-wait-badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  z-index: 3;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: var(--disc-wait-size);
+  height: var(--disc-wait-size);
+  padding: 0 3px;
+  box-sizing: border-box;
+  border-radius: 999px;
   background: var(--bg);
   border: 1.5px solid var(--disc-color);
   color: var(--disc-color);
@@ -550,14 +591,41 @@
   display: flex;
 }
 
-.looper-disc.is-pending-mute .looper-disc-wait-badge {
+.looper-disc.is-pending[data-pending="mute"] .looper-disc-wait-badge {
   border-color: var(--fg);
   color: var(--fg);
 }
 
-.looper-disc-wait-icon {
+.looper-disc.is-pending[data-pending="play"] .looper-disc-wait-badge {
+  border-color: var(--scene-green);
+  color: var(--scene-green);
+}
+
+.looper-disc.is-pending[data-pending="rec"] .looper-disc-wait-badge {
+  border-color: var(--scene-red);
+  color: var(--scene-red);
+}
+
+.looper-disc-wait-icon,
+.looper-disc-wait-target {
   width: var(--disc-wait-icon-size);
   height: var(--disc-wait-icon-size);
+  flex-shrink: 0;
+}
+
+.looper-disc-wait-target {
+  display: none;
+}
+
+/* 録音中・重ね録り中のミュート/再生待ちは、時計に続けて次の動作アイコンを並べる */
+.looper-disc.is-recording.is-pending[data-pending="mute"] .is-target-mute,
+.looper-disc.is-overdubbing.is-pending[data-pending="mute"] .is-target-mute {
+  display: block;
+}
+
+.looper-disc.is-recording.is-pending[data-pending="play"] .is-target-play,
+.looper-disc.is-overdubbing.is-pending[data-pending="play"] .is-target-play {
+  display: block;
 }
 
 .looper-bar .nui-button {
@@ -592,8 +660,8 @@
   outline-offset: -3px;
 }
 
-/* タブレット・PC など幅と高さに余裕がある画面では円盤を 96px にして視認性を上げる */
-@media (min-width: 900px) and (min-height: 600px) {
+/* 縦向きを含むタブレット・PC など幅と高さに余裕がある画面では円盤を 96px にして視認性を上げる */
+@media (min-width: 720px) and (min-height: 600px) {
   .looper-disc {
     --disc-size: 96px;
     --disc-number-size: 22px;
@@ -614,9 +682,15 @@
     border-top-width: 9px;
   }
 
+  .looper-disc-mute-badge {
+    left: -5px;
+    bottom: -5px;
+  }
+
   .looper-disc-wait-badge {
     right: -5px;
     bottom: -5px;
+    padding: 0 4px;
   }
 
   .looper-track-row {

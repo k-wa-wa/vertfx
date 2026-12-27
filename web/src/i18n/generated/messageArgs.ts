@@ -150,6 +150,7 @@ export type MessageArgs = {
 	'looper.assign.trackNumberAriaLabel': {}
 	'looper.assign.trackNumberLabel': {}
 	'looper.bar.ariaLabel': {}
+	'looper.bar.combinedStateText': { primary: string; secondary: string }
 	'looper.bar.exitLabel': {}
 	'looper.bar.memoryFullNote': {}
 	'looper.bar.mutedStateText': {}

@@ -663,6 +663,46 @@ export const ModeBarPendingRecOrder: Story = {
   },
 };
 
+export const ModeBarRecOverdubMutedAndPending: Story = {
+  name: "ルーパー円盤バー（録音・重ね録り中のミュートと待ち）",
+  render: () => {
+    const meter: LooperMeter = {
+      ...METER_PLAYING,
+      phase: "overdub",
+      selected: 2,
+      rec_pending: true,
+      rec_pending_number: 5,
+      tracks: [
+        { id: 1, number: 1, muted: true, pending_mute: false, selected: false, state: "muted", wave_rev: 1 },
+        { id: 2, number: 2, muted: true, pending_mute: false, selected: true, state: "overdubbing", wave_rev: 1 },
+        { id: 3, number: 3, muted: false, pending_mute: true, selected: false, state: "recording", wave_rev: 1 },
+        { id: 4, number: 4, muted: true, pending_mute: true, selected: false, state: "overdubbing", wave_rev: 1 },
+      ],
+    };
+    return (
+      <div style={{ width: "100%", maxWidth: 960 }}>
+        <LooperBar meter={meter} waves={SAMPLE_WAVES} onOp={fn()} />
+      </div>
+    );
+  },
+  play: async ({ canvasElement }) => {
+    const bar = within(canvasElement);
+    // ミュート済みの重ね録りも赤のまま不透明で、単なるミュートと区別できること
+    const t1 = bar.getByRole("button", { name: /トラック 1.*ミュート中/ });
+    const t2 = bar.getByRole("button", { name: /トラック 2.*重ね録り・ミュート中/ });
+    await expect(getComputedStyle(t2).opacity).toBe("1");
+    await expect(getComputedStyle(t2).backgroundColor).not.toBe(getComputedStyle(t1).backgroundColor);
+    await expect(t2.getAttribute("data-visual-state")).toBe("overdubbing");
+    // 録音中・重ね録り中のミュート待ち / 再生待ちが aria-label と data-pending で区別できること
+    const t3 = bar.getByRole("button", { name: /トラック 3.*録音中・ミュート待ち/ });
+    await expect(t3.getAttribute("data-pending")).toBe("mute");
+    const t4 = bar.getByRole("button", { name: /トラック 4.*重ね録り・再生待ち/ });
+    await expect(t4.getAttribute("data-pending")).toBe("play");
+    const t5 = bar.getByRole("status", { name: /トラック 5.*録音待ち/ });
+    await expect(t5.getAttribute("data-pending")).toBe("rec");
+  },
+};
+
 const LOOPER_GRAPH = {
   ...GRAPH_SERIAL,
   nodes: [...GRAPH_SERIAL.nodes, makeNode("lp1", "looper", 720, 310, { params: { level: 0 } })],
