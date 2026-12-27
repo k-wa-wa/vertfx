@@ -1104,40 +1104,85 @@ mod tests {
         }
     }
 
+    fn capture_warnings() -> (
+        tracing::subscriber::DefaultGuard,
+        tokio::sync::mpsc::UnboundedReceiver<String>,
+    ) {
+        use tokio::sync::mpsc;
+
+        struct Log(mpsc::UnboundedSender<String>);
+        impl std::io::Write for Log {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0
+                    .send(String::from_utf8_lossy(buf).into_owned())
+                    .unwrap();
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let (tx, logs) = mpsc::unbounded_channel();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(move || Log(tx.clone()))
+            .finish();
+        (tracing::subscriber::set_default(subscriber), logs)
+    }
+
     #[tokio::test]
     async fn status_counts_stream_xruns_separately_and_keeps_totals() {
-        use crate::audio_io::{StreamSide, report_stream_error};
+        use crate::audio_io::{input, output};
         use cpal::ErrorKind;
+        use std::time::Duration;
+        use tokio::time::timeout;
 
         let app = Arc::new(test_app());
-        let mut events = app.events_tx.subscribe();
+        let (_guard, mut logs) = capture_warnings();
+        assert_eq!(app.events_tx.receiver_count(), 0);
         let (fail_tx, mut failures) = tokio::sync::mpsc::channel(4);
-        let report = |side, kind: ErrorKind| {
-            report_stream_error(&kind.into(), side, &app.shared.meters, 1, &fail_tx);
-        };
-        report(StreamSide::Input, ErrorKind::Xrun);
-        report(StreamSide::Output, ErrorKind::Xrun);
-        report(StreamSide::Output, ErrorKind::DeviceChanged);
-        report(StreamSide::Output, ErrorKind::Xrun);
+        let record = input::error_callback(app.shared.clone(), 1, fail_tx.clone());
+        let play = output::error_callback(app.shared.clone(), 1, fail_tx);
+        record(ErrorKind::Xrun.into());
+        play(ErrorKind::Xrun.into());
+        play(ErrorKind::DeviceChanged.into());
+        play(ErrorKind::Xrun.into());
         assert!(matches!(
             failures.try_recv(),
             Err(tokio::sync::mpsc::error::TryRecvError::Empty)
         ));
 
+        assert_eq!(app.shared.meters.input_xruns.load(Ordering::Relaxed), 1);
+        assert_eq!(app.shared.meters.output_xruns.load(Ordering::Relaxed), 2);
+
+        // 画面を閉じている間も入出力の警告を記録する。両方の出力を待ってから購読する。
         let task = tokio::spawn(super::status_loop(app.clone()));
-        for (input, output) in [(1, 2), (0, 0)] {
-            let msg = tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
-                .await
-                .unwrap()
-                .unwrap();
-            let status: serde_json::Value = serde_json::from_str(&msg).unwrap();
-            assert_eq!(status["t"], "status");
-            assert_eq!(status["input_xruns"], input);
-            assert_eq!(status["output_xruns"], output);
-            assert_eq!(status["input_xruns_total"], 1);
-            assert_eq!(status["output_xruns_total"], 2);
-            assert_eq!(status["input_underruns"], 0);
-        }
+        let limit = Duration::from_secs(2);
+        let first = timeout(limit, logs.recv()).await.unwrap().unwrap();
+        let second = timeout(limit, logs.recv()).await.unwrap().unwrap();
+        let warnings = first + &second;
+        assert!(warnings.contains("入力ストリームのアンダーラン/オーバーラン: 1 回"));
+        assert!(warnings.contains("出力ストリームのアンダーラン/オーバーラン: 2 回"));
+
+        // 購読前の通知は累計だけに残り、購読後の通知は次の配信で一度だけ増分に現れる。
+        let mut events = app.events_tx.subscribe();
+        let mut check_status =
+            async |input: u64, output: u64, input_total: u64, output_total: u64| {
+                let msg = timeout(limit, events.recv()).await.unwrap().unwrap();
+                let status: serde_json::Value = serde_json::from_str(&msg).unwrap();
+                assert_eq!(status["t"], "status");
+                assert_eq!(status["input_xruns"], input);
+                assert_eq!(status["output_xruns"], output);
+                assert_eq!(status["input_xruns_total"], input_total);
+                assert_eq!(status["output_xruns_total"], output_total);
+                assert_eq!(status["input_underruns"], 0);
+            };
+        check_status(0, 0, 1, 2).await;
+        record(ErrorKind::Xrun.into());
+        play(ErrorKind::Xrun.into());
+        play(ErrorKind::Xrun.into());
+        check_status(1, 2, 2, 4).await;
+        check_status(0, 0, 2, 4).await;
         task.abort();
     }
 

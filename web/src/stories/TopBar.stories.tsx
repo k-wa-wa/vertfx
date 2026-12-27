@@ -84,7 +84,7 @@ export const StreamXruns: Story = {
     await expect(bar.getByText("再生の途切れ 累計 5 回")).toBeVisible();
     await expect(bar.getByText("録音の途切れ 累計 3 回")).toBeVisible();
     await expect(bar.getByText("補助待ちで超過 累計 2 回")).toBeVisible();
-    await expect(bar.getByText("入力の途切れ 0 サンプル")).toBeVisible();
+    await expect(bar.getByText("入力の不足 直近 0 サンプル")).toBeVisible();
   },
 };
 

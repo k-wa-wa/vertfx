@@ -433,6 +433,14 @@ fn open_output(
     Ok((stream, channels))
 }
 
+pub(crate) fn error_callback(
+    shared: Arc<Shared>,
+    epoch: u64,
+    fail_tx: FailureTx,
+) -> impl Fn(cpal::Error) {
+    move |e| report_stream_error(&e, StreamSide::Output, &shared.meters, epoch, &fail_tx)
+}
+
 fn build<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
@@ -448,16 +456,7 @@ where
     // コールバックの中で確保しないよう、先に取っておく（長いコールバックは分けて回す）
     let mut buf = vec![0f32; MAX_BLOCK * 8 * channels];
     let mut rt_initialized = false;
-    let error_shared = shared.clone();
-    let err_fn = move |e: cpal::Error| {
-        report_stream_error(
-            &e,
-            StreamSide::Output,
-            &error_shared.meters,
-            epoch,
-            &fail_tx,
-        );
-    };
+    let err_fn = error_callback(shared.clone(), epoch, fail_tx);
     Ok(device.build_output_stream(
         config,
         move |data: &mut [T], _: &cpal::OutputCallbackInfo| {

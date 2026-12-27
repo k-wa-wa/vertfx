@@ -155,6 +155,14 @@ fn open_stream(
     ))
 }
 
+pub(crate) fn error_callback(
+    shared: Arc<Shared>,
+    epoch: u64,
+    fail_tx: FailureTx,
+) -> impl Fn(cpal::Error) {
+    move |e| report_stream_error(&e, StreamSide::Input, &shared.meters, epoch, &fail_tx)
+}
+
 /// 全チャンネルをそのままリングバッファに書く。いっぱいなら、フレームの途中で切らずに捨てる（読む側が止まっているとき）
 fn build<T>(
     device: &cpal::Device,
@@ -170,10 +178,7 @@ where
     f32: FromSample<T>,
 {
     let mut rt_initialized = false;
-    let error_shared = shared.clone();
-    let err_fn = move |e: cpal::Error| {
-        report_stream_error(&e, StreamSide::Input, &error_shared.meters, epoch, &fail_tx);
-    };
+    let err_fn = error_callback(shared.clone(), epoch, fail_tx);
     Ok(device.build_input_stream(
         config,
         move |data: &[T], _: &cpal::InputCallbackInfo| {
