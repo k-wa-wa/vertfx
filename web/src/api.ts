@@ -551,10 +551,22 @@ const LEGACY_POWEROFF_UNAVAILABLE: PoweroffState = {
   state: "idle",
 };
 
-/** `poweroff` フィールドを持たない旧版サーバーの応答を安全な既定値で補う。 */
+const LEGACY_HOSTNAME_UNAVAILABLE: HostnameState = {
+  available: false,
+  unavailable_reason: t("api.hostname.legacyUnavailableText"),
+  configured: "vertfx",
+  active: "vertfx",
+  error: null,
+};
+
+/** `poweroff` / `hostname` フィールドを持たない旧版サーバーの応答を安全な既定値で補う。 */
 export function normalizeSystemState(raw: SystemState): SystemState {
-  if (raw.poweroff) return raw;
-  return { ...raw, poweroff: LEGACY_POWEROFF_UNAVAILABLE };
+  if (raw.poweroff && raw.hostname) return raw;
+  return {
+    ...raw,
+    poweroff: raw.poweroff ?? LEGACY_POWEROFF_UNAVAILABLE,
+    hostname: raw.hostname ?? LEGACY_HOSTNAME_UNAVAILABLE,
+  };
 }
 
 export async function fetchSystemState(options?: {

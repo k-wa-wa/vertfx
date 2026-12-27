@@ -1,6 +1,7 @@
 // このファイルは nuage-i18n-types で自動生成される。手編集しないこと。
 
 export type MessageArgs = {
+	'api.hostname.legacyUnavailableText': {}
 	'api.poweroff.legacyUnavailableText': {}
 	'app.audio.playErrorToast': { error: string }
 	'app.controls.addGearAriaLabel': {}
@@ -232,6 +233,8 @@ export type MessageArgs = {
 	'settings.categories.wifiTitle': {}
 	'settings.closeAriaLabel': {}
 	'settings.hostname.errorChipLabel': {}
+	'settings.hostname.summary.fetchFailedText': {}
+	'settings.hostname.summary.loadingText': {}
 	'settings.poweroff.confirm.submitLabel': {}
 	'settings.poweroff.confirm.text': {}
 	'settings.poweroff.confirm.title': {}
@@ -323,6 +326,7 @@ export type MessageArgs = {
 	'wifi.ap.qrAriaLabel': {}
 	'wifi.ap.startingText': {}
 	'wifi.ap.switchingText': { ssid: string; url: string }
+	'wifi.ap.switchingUnknownHostText': { ssid: string }
 	'wifi.ap.timeoutText': {}
 	'wifi.delete.confirm.activeText': { ssid: string }
 	'wifi.delete.confirm.submitLabel': {}
@@ -343,6 +347,7 @@ export type MessageArgs = {
 	'wifi.join.passwordOptionalLabel': {}
 	'wifi.join.passwordShowAriaLabel': {}
 	'wifi.join.remoteApWarningText': { url: string }
+	'wifi.join.remoteApWarningUnknownHostText': {}
 	'wifi.join.savedHintText': {}
 	'wifi.join.ssidLabel': {}
 	'wifi.join.submitLabel': {}

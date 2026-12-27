@@ -161,6 +161,8 @@ in
       };
       serviceConfig = {
         Type = "oneshot";
+        # avahi-daemon の再起動で再実行され、成功の仮状態を上書きするのを防ぐ
+        RemainAfterExit = true;
         ExecStart = "${vertfx}/bin/vertfx system-hostname-sync --no-restart-avahi";
       };
     };

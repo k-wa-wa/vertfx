@@ -375,7 +375,7 @@ AP 動作中（`/run/vertfx-wifi/ap-active` が存在するとき）および各
 | :-- | :-- | :-- |
 | `GET /api/system` | 現在の commit・開発者設定・SSH 稼働状態・チャンネル一覧・更新進捗・自動ロールバック通知・電源オフ状態（`poweroff`）・ホスト名状態（`hostname`）を返す | `SystemState` JSON |
 | `POST /api/system/settings` | `{ metrics?, ssh_enabled?, channel?, foot_demo? }` を更新して保存し、`ssh_enabled` は systemd の path ユニット経由で `sshd.service` に反映する | `SystemState` JSON（SSH 制御非対応環境で `ssh_enabled` を変えようとした場合は HTTP 501 `{ error }`） |
-| `POST /api/system/hostname` | `{ hostname }` を検証（RFC 1123 ラベル: 英小文字・数字・ハイフン、1〜63 文字、先頭・末尾のハイフン不可、`.` 不可、`localhost` 不可）して保存し、root 権限の `vertfx-hostname-sync.service`（`vertfx system-hostname-sync`）でカーネルホスト名と `avahi-daemon` に反映する。擬似モード（`VERTFX_SYSTEM_FAKE=1`）時はメモリ上で更新する | `{ ok: true, system }`（非対応環境は 501、不正な名前は保存せず 400、反映失敗は黙って戻さず 500） |
+| `POST /api/system/hostname` | `{ hostname }` を検証（RFC 1123 ラベル: 英小文字・数字・ハイフン、1〜63 文字、先頭・末尾のハイフン不可、`.` 不可、`localhost` 不可）して保存し、root 権限の `vertfx-hostname-sync.service`（`vertfx system-hostname-sync`）でカーネルホスト名と `avahi-daemon` に反映する。擬似モード（`VERTFX_SYSTEM_FAKE=1`）時はメモリ上で更新する | `{ ok: true, system }`（非対応環境は 501、不正な名前は保存せず 400、反映失敗は黙って戻さず 500。500 時も最新状態を全クライアントへ配信する） |
 | `POST /api/system/update/check` | 公開 Release API から `channel-master-*.json` / `channel-pr-<番号>-*.json` 一覧を取得して最新の版を返す | `SystemState` JSON（取得失敗時は HTTP 502 `{ error }`） |
 | `POST /api/system/update/apply` | `{ channel, commit, toplevel }` の更新要求を書き出し、root 権限の `vertfx-update.service`（`/boot/firmware` 確認・署名付き取得・`switch-to-configuration boot`・再起動）を起動する | `{ ok: true, system }`（非対応環境は 501、実行中は 409） |
 | `POST /api/system/rollback/dismiss` | 直前の自動ロールバック通知を消す | `{ ok: true, system }` |

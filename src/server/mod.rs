@@ -530,6 +530,9 @@ async fn api_system_hostname(
         }
         Ok(Err((code, msg))) => {
             let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            if status == StatusCode::INTERNAL_SERVER_ERROR {
+                broadcast_system(&app, &app.system.snapshot());
+            }
             wifi_error_response(status, msg)
         }
         Err(e) => task_error_response(&e),

@@ -70,6 +70,7 @@ export function HostnameSettings({
       setSavedUrl(formatDeviceUrl(res.system.hostname.active));
     } catch (err) {
       setError(formatApiError(err));
+      onRetrySystem();
     } finally {
       setBusy(false);
     }

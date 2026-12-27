@@ -92,8 +92,13 @@ where
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => DEFAULT_HOSTNAME.to_string(),
         Err(e) => {
-            let msg = format!("ホスト名設定ファイルを読めません: {e}");
-            let _ = write_hostname_status(cfg, &current_active, &current_active, Some(&msg));
+            tracing::error!("{} を読めない: {e:#}", cfg.hostname_path().display());
+            let _ = write_hostname_status(
+                cfg,
+                &current_active,
+                &current_active,
+                Some("ホスト名設定ファイルを読めませんでした"),
+            );
             return Err(e).with_context(|| format!("{} を読めない", cfg.hostname_path().display()));
         }
     };
@@ -113,11 +118,21 @@ where
     };
 
     let kernel_changed = current_active != target;
-    if kernel_changed && let Err(e) = set_kernel_hostname(&target) {
-        let msg = format!("{e:#}");
-        let _ = write_hostname_status(cfg, &target, &current_active, Some(&msg));
-        return Err(e);
-    }
+    let active_after_kernel = if kernel_changed {
+        if let Err(e) = set_kernel_hostname(&target) {
+            tracing::error!("カーネルホスト名の変更に失敗した ({target}): {e:#}");
+            let _ = write_hostname_status(
+                cfg,
+                &target,
+                &current_active,
+                Some("カーネルのホスト名を変更できませんでした。もう一度お試しください"),
+            );
+            return Err(e);
+        }
+        target.clone()
+    } else {
+        current_active
+    };
 
     let prev_avahi = fs::read_to_string(cfg.avahi_hostname_path())
         .ok()
@@ -136,8 +151,16 @@ where
             }
         }
         Err(e) => {
-            let msg = format!("mDNS（avahi-daemon）へのホスト名反映に失敗しました: {e:#}");
-            let _ = write_hostname_status(cfg, &target, &current_active, Some(&msg));
+            // systemd の英語の詳細出力はログへ残し、画面には短い日本語の理由と次の行動を出す
+            tracing::error!("avahi-daemon へのホスト名反映に失敗した ({target}): {e:#}");
+            let _ = write_hostname_status(
+                cfg,
+                &target,
+                &active_after_kernel,
+                Some(
+                    "mDNS（avahi-daemon）を再起動できませんでした。SSH で avahi-daemon の状態を確認してください",
+                ),
+            );
             return Err(e).context("avahi-daemon へのホスト名反映に失敗した");
         }
     }
@@ -147,9 +170,10 @@ where
     Ok(())
 }
 
-/// `avahi-daemon.service` が読み込まれて稼働中のときだけ再起動する。
+/// `avahi-daemon.service` が読み込まれて稼働中・失敗状態・または有効化済みのときに再起動する。
+/// （`systemctl reset-failed` 直後のように一時的に `inactive` でも有効化済みなら再起動して復帰させる。）
 /// 起動時に `avahi-daemon` より前に動く間は何もしない（新しいカーネルホスト名で初回起動するため）。
-/// 再起動したら `Ok(true)`、稼働していなければ `Ok(false)` を返す。
+/// 再起動したら `Ok(true)`、無効・未導入なら `Ok(false)` を返す。
 fn restart_avahi_if_active(need_restart: bool) -> Result<bool> {
     if !need_restart {
         return Ok(false);
@@ -162,11 +186,31 @@ fn restart_avahi_if_active(need_restart: bool) -> Result<bool> {
     if !loaded {
         return Ok(false);
     }
-    let active = Command::new("systemctl")
-        .args(["is-active", "--quiet", "avahi-daemon.service"])
+    let active_state = Command::new("systemctl")
+        .args([
+            "show",
+            "-p",
+            "ActiveState",
+            "--value",
+            "avahi-daemon.service",
+        ])
+        .output()
+        .map(|o| {
+            if o.status.success() {
+                String::from_utf8_lossy(&o.stdout).trim().to_string()
+            } else {
+                String::new()
+            }
+        })
+        .unwrap_or_default();
+    let should_restart = matches!(
+        active_state.as_str(),
+        "active" | "reloading" | "activating" | "failed"
+    ) || Command::new("systemctl")
+        .args(["is-enabled", "--quiet", "avahi-daemon.service"])
         .status()
         .is_ok_and(|s| s.success());
-    if !active {
+    if !should_restart {
         return Ok(false);
     }
     tracing::info!("ホスト名変更を反映するため avahi-daemon.service を再起動する");
@@ -1033,7 +1077,7 @@ mod tests {
         assert_eq!(st_err["active"], "vertfx");
         assert!(st_err["error"].as_str().is_some());
 
-        // 3. 正常な値 → avahi 再起動失敗時はエラーを記録して失敗
+        // 3. 正常な値 → avahi 再起動失敗時はカーネル名（vertfx-1）と短い日本語エラーを記録して失敗
         write_atomic_bytes(&cfg.state_dir, &cfg.hostname_path(), b"vertfx-1\n", 0o644).unwrap();
         let err = run_hostname_sync_with(
             &cfg,
@@ -1044,7 +1088,9 @@ mod tests {
             },
             |need| {
                 assert!(need);
-                bail!("restart failed")
+                bail!(
+                    "Job for avahi-daemon.service failed.\nSee \"journalctl -xeu avahi-daemon.service\" for details."
+                )
             },
         )
         .unwrap_err();
@@ -1052,12 +1098,11 @@ mod tests {
         let st_avahi_err: serde_json::Value =
             serde_json::from_slice(&fs::read(cfg.hostname_status_path()).unwrap()).unwrap();
         assert_eq!(st_avahi_err["configured"], "vertfx-1");
-        assert!(
-            st_avahi_err["error"]
-                .as_str()
-                .unwrap()
-                .contains("avahi-daemon")
-        );
+        assert_eq!(st_avahi_err["active"], "vertfx-1");
+        let ui_err = st_avahi_err["error"].as_str().unwrap();
+        assert!(ui_err.contains("avahi-daemon"), "{ui_err}");
+        assert!(!ui_err.contains("Job for"), "{ui_err}");
+        assert!(!ui_err.contains("journalctl"), "{ui_err}");
 
         // 4. 正常な値で成功
         run_hostname_sync_with(

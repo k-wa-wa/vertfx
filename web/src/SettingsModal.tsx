@@ -189,8 +189,12 @@ export function SettingsModal({
 
   const audioSummary = summarizeAudio(bufferSize, t);
   const wifiSummary = summarizeWifi(wifi, wifiLoading, wifiError, t);
-  const deviceHostname = system?.hostname.active ?? "vertfx";
-  const hostnameSummary = `${deviceHostname}.local`;
+  const deviceHostname = system ? system.hostname.active : null;
+  const hostnameSummary = deviceHostname
+    ? `${deviceHostname}.local`
+    : systemError
+      ? t("settings.hostname.summary.fetchFailedText")
+      : t("settings.hostname.summary.loadingText");
   const hostnameChip = system?.hostname.error ? (
     <Chip tone="warn">{t("settings.hostname.errorChipLabel")}</Chip>
   ) : undefined;

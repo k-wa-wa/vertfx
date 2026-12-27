@@ -1059,6 +1059,16 @@ fn read_configured_hostname_raw(config: &SystemConfig) -> Option<String> {
 }
 
 fn read_hostname_state(config: &SystemConfig) -> HostnameState {
+    read_hostname_state_with(config, read_kernel_hostname)
+}
+
+pub(crate) fn read_hostname_state_with<G>(
+    config: &SystemConfig,
+    get_kernel_hostname: G,
+) -> HostnameState
+where
+    G: FnOnce() -> String,
+{
     let configured_file = read_configured_hostname_raw(config);
     let status = read_hostname_status_file(config);
 
@@ -1081,32 +1091,36 @@ fn read_hostname_state(config: &SystemConfig) -> HostnameState {
     let configured = configured_file
         .or_else(|| status.as_ref().map(|s| s.configured.clone()))
         .unwrap_or_else(|| DEFAULT_HOSTNAME.to_string());
+    // 状態ファイルの active を盲信せず、常に実カーネルのホスト名と照合する
+    let kernel_active = get_kernel_hostname();
 
-    let (active, error) = if let Some(st) = status {
-        let active = if st.active.is_empty() {
-            read_kernel_hostname()
-        } else {
-            st.active
-        };
-        let err = st.error.or_else(|| {
+    let error = if let Some(st) = status {
+        st.error.or_else(|| {
             if st.configured != configured {
                 Some(format!(
-                    "設定されたホスト名「{configured}」がまだ反映されていません（現在: {active}）"
+                    "設定されたホスト名「{configured}」がまだ反映されていません（現在: {kernel_active}）"
+                ))
+            } else if kernel_active != configured {
+                Some(format!(
+                    "設定されたホスト名「{configured}」が現在のホスト名「{kernel_active}」と一致していません"
                 ))
             } else {
                 None
             }
-        });
-        (active, err)
+        })
+    } else if configured != kernel_active {
+        Some(format!(
+            "設定されたホスト名「{configured}」がまだ反映されていません（現在: {kernel_active}）"
+        ))
     } else {
-        (read_kernel_hostname(), None)
+        None
     };
 
     HostnameState {
         available: true,
         unavailable_reason: None,
         configured,
-        active,
+        active: kernel_active,
         error,
     }
 }
@@ -2246,10 +2260,29 @@ mod tests {
         assert!(msg.contains("avahi-daemon"));
         let snap = mgr.snapshot();
         assert_eq!(snap.hostname.configured, "vertfx-3");
-        assert_eq!(snap.hostname.active, "vertfx");
         assert_eq!(
             snap.hostname.error.as_deref(),
             Some("avahi-daemon の再起動に失敗しました")
+        );
+
+        // 状態ファイルが成功（vertfx-1）でも、実カーネル名が vertfx に戻っていれば食い違いを報告する
+        write_atomic_bytes(
+            &mgr.config.state_dir,
+            &mgr.config.hostname_path(),
+            b"vertfx-1\n",
+            0o644,
+        )
+        .unwrap();
+        write_hostname_status(&mgr.config, "vertfx-1", "vertfx-1", None).unwrap();
+        let mismatch = read_hostname_state_with(&mgr.config, || "vertfx".to_string());
+        assert_eq!(mismatch.configured, "vertfx-1");
+        assert_eq!(mismatch.active, "vertfx");
+        assert!(
+            mismatch
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("一致していません")),
+            "{mismatch:?}"
         );
 
         let _ = fs::remove_dir_all(&dir);

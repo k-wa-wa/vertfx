@@ -38,6 +38,7 @@ function SettingsHarness({
   midiSignal = null,
   failWifiNetwork = false,
   failRollbackDismiss = false,
+  failHostnameInvalid = false,
 }: {
   bufferSize?: number;
   initialSystem: SystemState | null;
@@ -49,11 +50,13 @@ function SettingsHarness({
   midiSignal?: MidiSignal | null;
   failWifiNetwork?: boolean;
   failRollbackDismiss?: boolean;
+  failHostnameInvalid?: boolean;
 }) {
   const [live, setLive] = useState(initialLive);
   const [size, setSize] = useState(bufferSize);
   const [system, setSystem] = useState<SystemState | null>(initialSystem);
-  const needsFetchMock = failWifiFetch || failWifiNetwork || failRollbackDismiss;
+  const needsFetchMock =
+    failWifiFetch || failWifiNetwork || failRollbackDismiss || failHostnameInvalid;
   const [fetchReady, setFetchReady] = useState(!needsFetchMock);
 
   useEffect(() => {
@@ -73,13 +76,21 @@ function SettingsHarness({
           new Response("<html>502 Bad Gateway</html>", { status: 502 }),
         );
       }
+      if (failHostnameInvalid && url.includes("/api/system/hostname")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ error: ".local などのドット（.）は付けず、名前だけを入力してください" }),
+            { status: 400, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
       return origFetch(input, init);
     };
     setFetchReady(true);
     return () => {
       window.fetch = origFetch;
     };
-  }, [needsFetchMock, failWifiFetch, failWifiNetwork, failRollbackDismiss]);
+  }, [needsFetchMock, failWifiFetch, failWifiNetwork, failRollbackDismiss, failHostnameInvalid]);
 
   if (!fetchReady) return null;
 
@@ -849,29 +860,59 @@ export const HostnameChangeAndWifiUrl: Story = {
   play: async () => {
     const body = within(document.body);
     const input = await body.findByLabelText("ホスト名（.local は不要）");
+    await waitFor(() => expect(input).toBeVisible());
     await expect(input).toHaveValue("vertfx");
 
-    // 不正な名前は保存されず理由が出る
+    // 正常な名前へ変更（モーダル初期フォーカスの割り込みを避けてからクリアする）
+    await userEvent.click(input);
+    await waitFor(() => expect(input).toHaveFocus());
     await userEvent.clear(input);
-    await userEvent.type(input, "vertfx.local");
-    await userEvent.click(body.getByRole("button", { name: "変更" }));
-    await waitFor(() =>
-      expect(body.getByText(/ドット（\.）は付けず/)).toBeVisible(),
-    );
-
-    // 正常な名前へ変更
-    await userEvent.clear(input);
+    await expect(input).toHaveValue("");
     await userEvent.type(input, "vertfx-1");
     await userEvent.click(body.getByRole("button", { name: "変更" }));
     await waitFor(() =>
       expect(body.getByText(/http:\/\/vertfx-1\.local:8787 で開けます/)).toBeVisible(),
     );
 
+    // 狭い画面幅（mobile / kiosk）では詳細画面だけが出るため、先に一覧へ戻る
+    const back = body.queryByRole("button", { name: "戻る" });
+    if (back) {
+      await userEvent.click(back);
+    }
+
     // Wi-Fi 画面の接続先 URL も新しいホスト名に変わる
-    await userEvent.click(body.getByRole("button", { name: /Wi-Fi/ }));
+    await userEvent.click(await body.findByRole("button", { name: /Wi-Fi/ }));
     await userEvent.click(await body.findByRole("button", { name: /HomeStudio-5G の詳細/ }));
     await waitFor(() =>
       expect(body.getByRole("link", { name: "http://vertfx-1.local:8787" })).toBeVisible(),
+    );
+  },
+};
+
+export const HostnameInvalidError: Story = {
+  name: "ホスト名 / 不正な名前のエラー",
+  args: {
+    initialCategory: "hostname",
+    initialSystem: SYSTEM_LATEST,
+    failHostnameInvalid: true,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_CLIENT }),
+    },
+  },
+  play: async () => {
+    const body = within(document.body);
+    const input = await body.findByLabelText("ホスト名（.local は不要）");
+    await waitFor(() => expect(input).toBeVisible());
+    await userEvent.click(input);
+    await waitFor(() => expect(input).toHaveFocus());
+    await userEvent.clear(input);
+    await expect(input).toHaveValue("");
+    await userEvent.type(input, "vertfx.local");
+    await userEvent.click(body.getByRole("button", { name: "変更" }));
+    await waitFor(() =>
+      expect(body.getByText(/ドット（\.）は付けず/)).toBeVisible(),
     );
   },
 };

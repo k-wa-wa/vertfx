@@ -35,7 +35,7 @@ interface Props {
   loading: boolean;
   wifiError: string | null;
   hostname: string;
-  deviceHostname: string;
+  deviceHostname: string | null;
   isKiosk: boolean;
   onWifiChange: Dispatch<SetStateAction<WifiState | null>>;
   onReload: () => Promise<void>;
@@ -110,7 +110,7 @@ export function WifiSettings({
   onReload,
 }: Props) {
   const t = useT();
-  const urlLocal = `http://${deviceHostname}.local:8787`;
+  const urlLocal = deviceHostname ? `http://${deviceHostname}.local:8787` : null;
   const [browse, setBrowse] = useState(false);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [operation, setOperation] = useState<"scan" | "other" | { ssid: string } | null>(null);
@@ -346,7 +346,9 @@ export function WifiSettings({
       {apRequest && remote && <Alert tone="accent">{t("wifi.ap.guideText")}</Alert>}
       {remoteAp && wifi.switching_to && (
         <Alert tone="accent">
-          {t("wifi.ap.switchingText", { ssid: wifi.switching_to, url: urlLocal })}
+          {urlLocal
+            ? t("wifi.ap.switchingText", { ssid: wifi.switching_to, url: urlLocal })
+            : t("wifi.ap.switchingUnknownHostText", { ssid: wifi.switching_to })}
         </Alert>
       )}
       {message && !dialog && (
@@ -496,7 +498,9 @@ export function WifiSettings({
                 {dialog.saved && needsPassword && <p>{t("wifi.join.savedHintText")}</p>}
                 {remoteAp && (
                   <Alert tone="accent">
-                    {t("wifi.join.remoteApWarningText", { url: urlLocal })}
+                    {urlLocal
+                      ? t("wifi.join.remoteApWarningText", { url: urlLocal })
+                      : t("wifi.join.remoteApWarningUnknownHostText")}
                   </Alert>
                 )}
                 <Button
@@ -563,9 +567,13 @@ export function WifiSettings({
                       <ListItem
                         title={t("wifi.info.urlTitle")}
                         end={
-                          <a className="wifi-url-link" href={urlLocal}>
-                            {urlLocal}
-                          </a>
+                          urlLocal ? (
+                            <a className="wifi-url-link" href={urlLocal}>
+                              {urlLocal}
+                            </a>
+                          ) : (
+                            t("wifi.info.ipUnsetText")
+                          )
                         }
                       />
                     </>
