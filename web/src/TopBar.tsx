@@ -63,6 +63,8 @@ export function TopBar({
   const dkKinds = new Set(state.catalog.products.filter((p) => p.dk_solver).map((p) => p.id));
   const showAmpFailures = graph.nodes.some((n) => dkKinds.has(n.kind));
   const underruns = status?.input_underruns ?? 0;
+  const outputXruns = status?.output_xruns_total ?? 0;
+  const inputXruns = status?.input_xruns_total ?? 0;
   const ampFailures = status?.amp_failures ?? 0;
 
   const describeRt = (rt: AudioRtStatus | undefined) => {
@@ -196,6 +198,16 @@ export function TopBar({
           <Chip tone={dspPct >= 80 ? "warn" : "neutral"} className="debug-chip">
             {t("topBar.metrics.dspText", { pct: String(dspPct) })}
           </Chip>
+          {showUnderruns && (
+            <>
+              <Chip tone={outputXruns > 0 ? "warn" : "neutral"} className="debug-chip">
+                {t("topBar.metrics.outputXrunsText", { count: String(outputXruns) })}
+              </Chip>
+              <Chip tone={inputXruns > 0 ? "warn" : "neutral"} className="debug-chip">
+                {t("topBar.metrics.inputXrunsText", { count: String(inputXruns) })}
+              </Chip>
+            </>
+          )}
           {pipeline && (
             <>
               <Chip tone={pipeline.main_load >= 0.8 ? "warn" : "neutral"} className="debug-chip">

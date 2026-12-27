@@ -18,12 +18,12 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 use vertfx_dsp::core::BASE_RATE;
 
-use super::FailureTx;
 use super::buffer::resolve_buffer_size;
 use super::clock::{AudioTx, clock_loop, distribute};
 use super::devices::{DEVICE_PREFIX, device_id, direct_id, openable};
 use super::fake;
 use super::input::{self, CaptureStream};
+use super::{FailureTx, StreamSide, report_stream_error};
 use crate::control::NO_INTERFACE;
 use crate::control::engine::{Engine, Shared};
 use crate::realtime::rig::{Capture, MAX_CHANNELS};
@@ -448,7 +448,16 @@ where
     // コールバックの中で確保しないよう、先に取っておく（長いコールバックは分けて回す）
     let mut buf = vec![0f32; MAX_BLOCK * 8 * channels];
     let mut rt_initialized = false;
-    let err_fn = move |e: cpal::Error| super::report_stream_error(&e, "出力", epoch, &fail_tx);
+    let error_shared = shared.clone();
+    let err_fn = move |e: cpal::Error| {
+        report_stream_error(
+            &e,
+            StreamSide::Output,
+            &error_shared.meters,
+            epoch,
+            &fail_tx,
+        );
+    };
     Ok(device.build_output_stream(
         config,
         move |data: &mut [T], _: &cpal::OutputCallbackInfo| {

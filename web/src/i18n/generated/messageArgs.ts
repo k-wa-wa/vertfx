@@ -259,7 +259,9 @@ export type MessageArgs = {
 	'topBar.metrics.helperLoadText': { cpu: string; pct: string }
 	'topBar.metrics.helperStalledText': {}
 	'topBar.metrics.inputRtText': { status: string }
+	'topBar.metrics.inputXrunsText': { count: string }
 	'topBar.metrics.mainLoadText': { cpu: string; pct: string }
+	'topBar.metrics.outputXrunsText': { count: string }
 	'topBar.metrics.rtActiveText': { priority: string }
 	'topBar.metrics.rtAffinityFailedText': { priority: string }
 	'topBar.metrics.rtFailedText': {}

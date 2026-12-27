@@ -66,6 +66,28 @@ const pipeline = {
   stalled: false,
 };
 
+/** 直近の増分がゼロでも、録音・再生と補助待ちの累計を残す。 */
+export const StreamXruns: Story = {
+  name: "計測バーあり（途切れと補助待ちの累計）",
+  args: {
+    debug: true,
+    state: makeServerState({ interface: "usb-audio", devices: MOCK_DEVICES }),
+    status: {
+      ...STATUS_NORMAL,
+      output_xruns_total: 5,
+      input_xruns_total: 3,
+      pipeline: { ...pipeline, wait_misses: 2 },
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const bar = within(canvasElement);
+    await expect(bar.getByText("再生の途切れ 累計 5 回")).toBeVisible();
+    await expect(bar.getByText("録音の途切れ 累計 3 回")).toBeVisible();
+    await expect(bar.getByText("補助待ちで超過 累計 2 回")).toBeVisible();
+    await expect(bar.getByText("入力の途切れ 0 サンプル")).toBeVisible();
+  },
+};
+
 export const DualCore: Story = {
   name: "計測バーあり（2 コア）",
   args: { debug: true, status: { ...STATUS_NORMAL, dsp_load: 0.53, pipeline } },

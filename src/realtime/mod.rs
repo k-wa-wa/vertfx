@@ -31,6 +31,9 @@ pub struct Meters {
     pub amp_failures: AtomicU64,
     /// インターフェースの入力が足りなかったフレーム数（累計）
     pub input_underruns: AtomicU64,
+    /// 録音・再生ストリームの xrun 通知回数（サービス起動からの累計）
+    pub input_xruns: AtomicU64,
+    pub output_xruns: AtomicU64,
 }
 
 impl Default for Meters {
@@ -43,6 +46,8 @@ impl Default for Meters {
             helper_stalled: std::sync::atomic::AtomicBool::default(),
             amp_failures: AtomicU64::new(0),
             input_underruns: AtomicU64::new(0),
+            input_xruns: AtomicU64::new(0),
+            output_xruns: AtomicU64::new(0),
         }
     }
 }

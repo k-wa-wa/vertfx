@@ -784,11 +784,26 @@ fn log_audio_rt_change(snap: &AudioRtSnapshot) {
     }
 }
 
+/// 前回の計測からの増分と累計は同じ読み取り値から求める。
+fn sample_xruns(side: &str, counter: &AtomicU64, previous: &mut u64) -> (u64, u64) {
+    let total = counter.load(Ordering::Relaxed);
+    let count = total.wrapping_sub(*previous);
+    *previous = total;
+    if count > 0 {
+        tracing::warn!(
+            "{side}ストリームのアンダーラン/オーバーラン: {count} 回（累計 {total} 回）"
+        );
+    }
+    (count, total)
+}
+
 /// 計測値を 10Hz で全クライアントに配る
 async fn status_loop(app: Arc<App>) {
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut last_amp_failures = 0u64;
     let mut last_underruns = 0u64;
+    let mut last_input_xruns = 0;
+    let mut last_output_xruns = 0;
     let mut last_rt_gen = 0u64;
     let mut last_input_rt_gen = 0u64;
     let mut tick_count = 0u64;
@@ -812,6 +827,11 @@ async fn status_loop(app: Arc<App>) {
             log_audio_rt_change(&sh.audio_input_rt.snapshot(audio_cpus));
         }
         let m = &sh.meters;
+        // 計測画面を開いていないときもストリームの警告を残す。
+        let (input_xruns, input_xruns_total) =
+            sample_xruns("入力", &m.input_xruns, &mut last_input_xruns);
+        let (output_xruns, output_xruns_total) =
+            sample_xruns("出力", &m.output_xruns, &mut last_output_xruns);
         let stalled = m.helper_stalled.load(Ordering::Acquire);
         if !stalled && app.events_tx.receiver_count() == 0 {
             continue;
@@ -840,6 +860,10 @@ async fn status_loop(app: Arc<App>) {
             })),
             "amp_failures": amp_failures,
             "input_underruns": input_underruns,
+            "input_xruns": input_xruns,
+            "input_xruns_total": input_xruns_total,
+            "output_xruns": output_xruns,
+            "output_xruns_total": output_xruns_total,
             "node_loads": node_loads,
             "node_meters": node_meters,
             "clients": app.audio_tx.receiver_count(),
@@ -1078,6 +1102,43 @@ mod tests {
             foot_tx: std::sync::mpsc::channel().0,
             publishing: std::sync::Mutex::new(()),
         }
+    }
+
+    #[tokio::test]
+    async fn status_counts_stream_xruns_separately_and_keeps_totals() {
+        use crate::audio_io::{StreamSide, report_stream_error};
+        use cpal::ErrorKind;
+
+        let app = Arc::new(test_app());
+        let mut events = app.events_tx.subscribe();
+        let (fail_tx, mut failures) = tokio::sync::mpsc::channel(4);
+        let report = |side, kind: ErrorKind| {
+            report_stream_error(&kind.into(), side, &app.shared.meters, 1, &fail_tx);
+        };
+        report(StreamSide::Input, ErrorKind::Xrun);
+        report(StreamSide::Output, ErrorKind::Xrun);
+        report(StreamSide::Output, ErrorKind::DeviceChanged);
+        report(StreamSide::Output, ErrorKind::Xrun);
+        assert!(matches!(
+            failures.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        ));
+
+        let task = tokio::spawn(super::status_loop(app.clone()));
+        for (input, output) in [(1, 2), (0, 0)] {
+            let msg = tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let status: serde_json::Value = serde_json::from_str(&msg).unwrap();
+            assert_eq!(status["t"], "status");
+            assert_eq!(status["input_xruns"], input);
+            assert_eq!(status["output_xruns"], output);
+            assert_eq!(status["input_xruns_total"], 1);
+            assert_eq!(status["output_xruns_total"], 2);
+            assert_eq!(status["input_underruns"], 0);
+        }
+        task.abort();
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

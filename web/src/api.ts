@@ -286,6 +286,12 @@ export interface Status {
   amp_failures: number;
   /** インターフェースの入力が足りなかったサンプル数（直近 100ms） */
   input_underruns?: number;
+  /** 前回の計測からの録音・再生ストリームの xrun 通知回数 */
+  input_xruns: number;
+  output_xruns: number;
+  /** サービス起動からの xrun 通知回数 */
+  input_xruns_total: number;
+  output_xruns_total: number;
   clients: number;
   /** 各ノードの処理時間の、実時間に対する比（直近 100ms の最大） */
   node_loads?: Record<string, number>;

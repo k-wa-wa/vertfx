@@ -12,9 +12,9 @@ use cpal::{FromSample, SizedSample};
 
 use vertfx_dsp::core::BASE_RATE;
 
-use super::FailureTx;
 use super::buffer::resolve_buffer_size;
 use super::devices::{device_id, direct_id, openable};
+use super::{FailureTx, StreamSide, report_stream_error};
 use crate::control::engine::Shared;
 use crate::realtime::rig::{Capture, MAX_CHANNELS};
 use crate::realtime::{AUDIO_INPUT_RT_PRIORITY, RtThreadKind, apply_audio_thread_rt_with_priority};
@@ -170,7 +170,10 @@ where
     f32: FromSample<T>,
 {
     let mut rt_initialized = false;
-    let err_fn = move |e: cpal::Error| super::report_stream_error(&e, "入力", epoch, &fail_tx);
+    let error_shared = shared.clone();
+    let err_fn = move |e: cpal::Error| {
+        report_stream_error(&e, StreamSide::Input, &error_shared.meters, epoch, &fail_tx);
+    };
     Ok(device.build_input_stream(
         config,
         move |data: &[T], _: &cpal::InputCallbackInfo| {
