@@ -489,6 +489,11 @@ impl DumbloidCore {
     pub fn newton_failures(&self) -> u64 {
         self.dk.newton_failures
     }
+
+    /// 直流の動作点へ自動復帰した回数の累計
+    pub fn recoveries(&self) -> u64 {
+        self.dk.recoveries
+    }
 }
 
 /// Dumbloid Special の部品（基本レートで入出力する）
@@ -532,6 +537,11 @@ impl Dumbloid {
     /// ニュートン法が収束しなかったサンプル数の累計
     pub fn newton_failures(&self) -> u64 {
         self.core.newton_failures()
+    }
+
+    /// 直流の動作点へ自動復帰した回数の累計
+    pub fn recoveries(&self) -> u64 {
+        self.core.recoveries()
     }
 
     /// つまみを置いたまま、なめらか化を飛ばして今の値にする（作った直後に使う）
