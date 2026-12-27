@@ -11,20 +11,28 @@ module boards() {
 }
 disp_top = case_h - wall - disp_foam;
 module glass() translate([disp_x, disp_y, disp_top - disp_edge]) cube([disp_w, disp_d, disp_edge]);
-module screen() translate([disp_x + (disp_w - view_w) / 2, disp_y + (disp_d - view_d) / 2, disp_top]) cube([view_w, view_d, 0.2]);
-// 画面の裏: 部品は基板の全面にあるものとして扱う。四隅の柱と、右の短辺の DSI コネクタを足す
+module screen() translate([disp_x + (disp_w - view_w) / 2 + view_off[0], disp_y + (disp_d - view_d) / 2 + view_off[1], disp_top]) cube([view_w, view_d, 0.2]);
+// 画面の裏: 部品は基板の全面にあるものとして扱う。四隅の柱を足す
 module display_back() {
   z = disp_top - disp_edge;
   translate([disp_x + 1, disp_y + 1, z - disp_parts]) cube([disp_w - 2, disp_d - 2, disp_parts]);
   for (i = [0, 1], j = [0, 1]) translate([post(i, j)[0], post(i, j)[1], z - post_h]) cylinder(d = post_d, h = post_h);
 }
-// 画面と Pi をつなぐ DSI ケーブル。幅は画面側 16、Pi 側 12。前後に 27mm ほど寄せる必要があり、曲げ方は仮
-module dsi_cable() {
-  z = disp_top - disp_edge - 1.5; yd = disp_y + disp_d / 2 + dsi_y; 
-  p = [[disp_x + disp_w - 1, yd, z, 16], [disp_x + disp_w + 5, yd, z, 16], [disp_x + disp_w + 9, yd + 1, ps_z - 4, 16],
-       [px(66), py(47.6), ps_z - 4, 12], [px(63.8), py(47.6), pi_top + 18, 12], [px(63.8), py(47.6), pi_top + 4.4, 12]];
-  for (i = [0:len(p) - 2]) hull() for (q = [p[i], p[i + 1]]) translate([q[0], q[1], q[2]]) cube([0.4, q[3], 0.4], center = true);
-}
+// 画面と Pi をつなぐ DSI ケーブル。幅は画面側 16、Pi 側 12。左の壁との間で折り返し、余りを画面の裏で
+// 1 往復たたんでから Pi へ向かう。前後に 23mm ほど寄せる必要があり、曲げ方は仮
+dsi_z = disp_top - disp_edge - 1.5; dsi_yd = disp_y + disp_d / 2 + dsi_y;
+dsi_path = [[disp_x + 0.5, dsi_yd, dsi_z, 16], [disp_x - dsi_out, dsi_yd, dsi_z, 16],
+            [disp_x - dsi_out, dsi_yd, 18, 16], [78, dsi_yd, 18, 16], [78, dsi_yd, 23, 16],
+            [38, dsi_yd, 23, 16], [38, dsi_yd, 28, 16], [disp_x + disp_w + 2, dsi_yd, 28, 16],
+            [disp_x + disp_w + 9, dsi_yd + 1, ps_z - 4, 16],
+            [px(66), py(47.6), ps_z - 4, 12], [px(63.8), py(47.6), pi_top + 18, 12], [px(63.8), py(47.6), pi_top + 4.4, 12]];
+module dsi_run(p) for (i = [0:len(p) - 2]) hull() for (q = [p[i], p[i + 1]]) translate([q[0], q[1], q[2]]) cube([0.4, q[3], 0.4], center = true);
+module dsi_cable() dsi_run(dsi_path);
+// 画面に挿した後、本体へ入れるときに画面と一緒に動く折り返し
+module dsi_bend() dsi_run([for (i = [0:2]) dsi_path[i]]);
+function dsi_used(i = 0) = i > len(dsi_path) - 2 ? 0 :
+  norm([for (k = [0:2]) dsi_path[i + 1][k] - dsi_path[i][k]]) + dsi_used(i + 1);
+assert(dsi_used() <= dsi_len, str("DSI ケーブルが足りない: 道のり ", dsi_used(), "mm"));
 module jacks() for (x = jack_x) box_ps(x - 9.1, x + 9.1, 32.5, 59, ps_z - jack_low, ps_z);
 module black_parts() {
   for (y = midi_y) difference() {

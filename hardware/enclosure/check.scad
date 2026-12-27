@@ -22,14 +22,16 @@ if (t == "knobs-nuts") intersection() { union() { knobs(); nuts(); } union() { s
 
 // 組み立ての途中: かたまりごと上からかぶせる
 if (t == "assemble") intersection() { upper(); for (z = [e : 1.5 : 50]) translate([0, 0, -z]) lower(); }
-if (t == "insert-display") intersection() { shell(); for (z = [e : 1.5 : 46]) translate([0, 0, -z]) display(); }
+if (t == "insert-display") intersection() { shell(); for (z = [e : 1.5 : 46]) translate([0, 0, -z]) { display(); dsi_bend(); } }
 
 // 配線した状態
 if (t == "power-plug") intersection() { power_plug(); union() { shell(); floor_plate(); jacks(); } }
 if (t == "jack-plugs") intersection() { jack_plugs(); union() { shell(); floor_plate(); power_plug(); } }
 if (t == "midi-plug") intersection() { midi_plug(19); union() { shell(); floor_plate(); } }
 if (t == "usb-cable") intersection() { usb_cable(); union() { shell(); floor_plate(); clamps(); display(); boards_all(); nano_board(); } }
-if (t == "dsi-cable") intersection() { dsi_cable(); union() { shell(); floor_plate(); clamps(); glass(); boards_all(); cooler(); usb_cable(); } }
+if (t == "dsi-cable") intersection() { dsi_cable(); union() { shell(); floor_plate(); clamps(); display(); boards_all(); cooler(); usb_cable(); } }
+// 天面が表示部を隠さない
+if (t == "window") intersection() { shell(); translate([0, 0, -1]) linear_extrude(case_h + 2) projection() screen(); }
 
 // 印刷と組み立てのずれ: 中身が前後左右に 0.25mm、上に 0.6mm ずれても本体に当たらない
 if (t == "tolerance") intersection() { shell(); for (x = [-0.25, 0.25], y = [-0.25, 0.25], z = [-e, 0.6]) translate([x, y, z]) boards_all(); }
