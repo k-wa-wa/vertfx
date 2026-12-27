@@ -70,7 +70,8 @@ impl Engine {
     pub fn with_block(shared: Arc<Shared>, capture: Option<Capture>, block: usize) -> Self {
         let rig = shared.graph.build_rig(capture);
         let mut engine = Self { shared, rig };
-        if let Some(cpu) = engine.shared.rt_config.helper_cpu.clone() {
+        if let Some(cpu) = engine.shared.rt_config.helper_cpu() {
+            let cpu = cpu.to_owned();
             let config = engine.shared.rt_config.clone();
             engine.shared.meters.main_load.store(0.);
             engine.shared.meters.helper_load.store(0.);
@@ -148,19 +149,52 @@ impl Engine {
                 .fetch_add(m.input_underruns, Ordering::Relaxed);
             done += k;
         }
-        let elapsed = start.elapsed();
-        let deadline = Duration::from_secs_f64(n.max(1) as f64 / BASE_RATE as f64);
-        let main = elapsed.saturating_sub(total.wait_time);
-        let meters = &self.shared.meters;
-        meters
-            .main_load
-            .fetch_max((main.as_secs_f64() / deadline.as_secs_f64()) as f32);
-        meters
-            .helper_load
-            .fetch_max((total.helper_time.as_secs_f64() / deadline.as_secs_f64()) as f32);
-        if main <= deadline && elapsed > deadline {
-            meters.wait_misses.fetch_add(1, Ordering::Relaxed);
-        }
+        record_load(&self.shared.meters, n, start.elapsed(), &total);
         total
+    }
+}
+
+fn record_load(meters: &Meters, n: usize, elapsed: Duration, total: &RigMeters) {
+    let deadline = Duration::from_secs_f64(n.max(1) as f64 / BASE_RATE as f64);
+    let main = elapsed.saturating_sub(total.wait_time);
+    meters
+        .main_load
+        .fetch_max((main.as_secs_f64() / deadline.as_secs_f64()) as f32);
+    meters
+        .helper_load
+        .fetch_max((total.helper_time.as_secs_f64() / deadline.as_secs_f64()) as f32);
+    if main <= deadline && elapsed > deadline {
+        meters.wait_misses.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+impl Engine {
+    pub(crate) fn with_helper_probe(
+        shared: Arc<Shared>,
+        run: impl FnMut() + Send + 'static,
+    ) -> Self {
+        let mut engine = Self {
+            shared,
+            rig: Rig::with_helper_probe(run),
+        };
+        // 最初の 1 ブロックは後半にまだ入力がない。
+        engine.render(32, None);
+        engine
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn wait_misses_count_only_deadlines_crossed_while_waiting() {
+    // 48 フレームで締め切りは 1 ms。実行環境に左右されないよう時間を指定する。
+    let meters = Meters::default();
+    let total = RigMeters {
+        wait_time: Duration::from_micros(200),
+        ..RigMeters::default()
+    };
+    for (elapsed, expected) in [(1000, 0), (1100, 1), (1200, 2), (1201, 2)] {
+        record_load(&meters, 48, Duration::from_micros(elapsed), &total);
+        assert_eq!(meters.wait_misses.load(Ordering::Relaxed), expected);
     }
 }

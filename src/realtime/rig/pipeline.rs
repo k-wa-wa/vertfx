@@ -544,6 +544,16 @@ mod tests {
         }
     }
 
+    impl Rig {
+        /// 後半だけに試験用の処理を置き、実際の往復キューを通す。
+        pub(crate) fn with_helper_probe(run: impl FnMut() + Send + 'static) -> Self {
+            let mut r = rig(&["delay"]);
+            r.slots[0] = Some(effect("delay", Probe(run)));
+            r.enable_pipeline(32, || Ok(())).unwrap();
+            r
+        }
+    }
+
     fn job(run: impl FnMut() + Send + 'static) -> Box<Batch> {
         let mut b = Box::new(Batch::new(32));
         b.slots[0] = Some(effect("delay", Probe(run)));
@@ -559,6 +569,28 @@ mod tests {
         let mut w = Worker::start(|| Ok(())).unwrap();
         w.dispatch(job(|| panic!("補助の異常終了を再現")));
         assert!(w.collect().is_none());
+    }
+
+    #[test]
+    fn process_pause_does_not_disable_helper_or_hide_elapsed_time() {
+        let (release, gate) = mpsc::channel();
+        let mut w = Worker::start(|| Ok(())).unwrap();
+        w.dispatch(job(move || gate.recv().unwrap()));
+        // 待ちの途中で両スレッドを 150 ms 止め、主スレッドから先に再開する。
+        let pause = Duration::from_millis(150);
+        let mut calls = 0;
+        let (_, waited) = w
+            .collect_with_clock(|| {
+                calls += 1;
+                if calls == 3 {
+                    release.send(()).unwrap();
+                }
+                Instant::now() + if calls == 1 { Duration::ZERO } else { pause }
+            })
+            .unwrap();
+        assert!(waited >= pause);
+        w.dispatch(job(|| {}));
+        assert!(w.collect().is_some());
     }
 
     #[test]

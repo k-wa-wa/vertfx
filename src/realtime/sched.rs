@@ -113,14 +113,19 @@ fn parse_cpu_num(s: &str, whole: &str) -> Result<usize> {
 #[derive(Clone, Debug, Default)]
 pub struct AudioRtConfig {
     audio_cpus: Option<CpuSet>,
-    pub helper_cpu: Option<String>,
+    // 補助の指定に誤りがあっても 1 コアで起動できるよう、検証は補助の起動時に行う。
+    helper_cpu: Option<String>,
     other_cpus: Option<CpuSet>,
     #[cfg(target_os = "linux")]
     audio_mask: Option<libc::cpu_set_t>,
 }
 
 impl AudioRtConfig {
-    pub fn new(audio_cpus: Option<CpuSet>, other_cpus: Option<CpuSet>) -> Result<Self> {
+    pub fn new(
+        audio_cpus: Option<CpuSet>,
+        other_cpus: Option<CpuSet>,
+        helper_cpu: Option<String>,
+    ) -> Result<Self> {
         #[cfg(target_os = "linux")]
         let audio_mask = match &audio_cpus {
             Some(set) => Some(set.to_libc()?),
@@ -128,7 +133,7 @@ impl AudioRtConfig {
         };
         Ok(Self {
             audio_cpus,
-            helper_cpu: None,
+            helper_cpu,
             other_cpus,
             #[cfg(target_os = "linux")]
             audio_mask,
@@ -149,7 +154,7 @@ impl AudioRtConfig {
         {
             return Err(format!("補助コア {id} が他のスレッドと重複しています。"));
         }
-        let config = Self::new(Some(cpu), None).map_err(|e| e.to_string())?;
+        let config = Self::new(Some(cpu), None, None).map_err(|e| e.to_string())?;
         let status = AudioRtStatus::default();
         apply_audio_thread_rt(&config, &status, RtThreadKind::Helper);
         let result = status.snapshot(Some(spec));
@@ -173,6 +178,10 @@ impl AudioRtConfig {
 
     pub fn audio_cpus(&self) -> Option<&CpuSet> {
         self.audio_cpus.as_ref()
+    }
+
+    pub fn helper_cpu(&self) -> Option<&str> {
+        self.helper_cpu.as_deref()
     }
 
     pub fn other_cpus(&self) -> Option<&CpuSet> {
@@ -478,6 +487,7 @@ mod tests {
         let config = AudioRtConfig::new(
             Some(CpuSet::parse("2").unwrap()),
             Some(CpuSet::parse("0-1").unwrap()),
+            None,
         )
         .unwrap();
         for spec in ["0", "1", "2"] {
@@ -520,7 +530,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn apply_records_affinity_error_for_nonexistent_cpu() {
-        let cfg = AudioRtConfig::new(Some(CpuSet::parse("1023").unwrap()), None).unwrap();
+        let cfg = AudioRtConfig::new(Some(CpuSet::parse("1023").unwrap()), None, None).unwrap();
         let st = AudioRtStatus::default();
         std::thread::spawn(move || {
             apply_audio_thread_rt(&cfg, &st, RtThreadKind::Device);

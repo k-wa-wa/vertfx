@@ -58,6 +58,9 @@ enum Cmd {
         /// 音声以外のスレッドを固定する CPU コア（例: 0-1）
         #[arg(long, env = "VERTFX_OTHER_CPUS")]
         other_cpus: Option<String>,
+        /// 後半の音声処理を任せる補助コア（例: 3、未指定なら 1 コアで処理する）
+        #[arg(long, env = "VERTFX_HELPER_CPU")]
+        helper_cpu: Option<String>,
     },
     /// WAV をオフラインで処理する（48kHz・モノラル・32bit float で書き出す）
     Render {
@@ -157,10 +160,12 @@ fn main() -> Result<()> {
             buffer_size,
             audio_cpus,
             other_cpus,
+            helper_cpu,
         } => {
             let rt_config = AudioRtConfig::new(
                 audio_cpus.as_deref().map(CpuSet::parse).transpose()?,
                 other_cpus.as_deref().map(CpuSet::parse).transpose()?,
+                helper_cpu,
             )?;
             app::serve(
                 listen,

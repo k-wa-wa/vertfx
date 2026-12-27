@@ -79,6 +79,13 @@ impl Worker {
     }
 
     pub fn collect(&mut self) -> Option<(Box<Batch>, Duration)> {
+        self.collect_with_clock(Instant::now)
+    }
+
+    pub(super) fn collect_with_clock(
+        &mut self,
+        mut now: impl FnMut() -> Instant,
+    ) -> Option<(Box<Batch>, Duration)> {
         self.pending = false;
         if self.stop.load(Ordering::Acquire) {
             return None;
@@ -86,12 +93,20 @@ impl Worker {
         if let Ok(batch) = self.recv.pop() {
             return Some((batch, Duration::ZERO));
         }
-        let start = Instant::now();
+        let start = now();
+        let mut last = start;
+        let mut remaining = Duration::from_millis(100);
         loop {
             if let Ok(batch) = self.recv.pop() {
-                return Some((batch, start.elapsed()));
+                return Some((batch, now().duration_since(start)));
             }
-            if self.recv.is_abandoned() || start.elapsed() > Duration::from_millis(100) {
+            // プロセス全体が止まると補助も進めない。停止判定だけは、待ちの 1 周を
+            // 最大 1 ms と数える。負荷・締め切りの計測には中断を含む実時間を返す。
+            let current = now();
+            let step = current.duration_since(last).min(Duration::from_millis(1));
+            last = current;
+            remaining = remaining.saturating_sub(step);
+            if self.recv.is_abandoned() || remaining.is_zero() {
                 self.stop.store(true, Ordering::Release);
                 return None;
             }

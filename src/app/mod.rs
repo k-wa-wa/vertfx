@@ -134,9 +134,6 @@ pub fn serve(
     let initial_buffer_size = buffer_size
         .or_else(|| graph.buffer_size())
         .unwrap_or(DEFAULT_BUFFER_SIZE);
-    let mut rt_config = rt_config;
-    rt_config.helper_cpu =
-        std::env::var_os("VERTFX_HELPER_CPU").map(|s| s.to_string_lossy().into_owned());
     let shared = Arc::new(Shared::with_rt(graph, rt_config));
     let (audio_tx, _) = broadcast::channel(256);
     let (events_tx, _) = broadcast::channel(256);

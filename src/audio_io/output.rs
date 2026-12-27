@@ -118,6 +118,11 @@ impl AudioManager {
     }
 
     #[cfg(test)]
+    pub(crate) fn stop_for_test(&self) {
+        self.state.lock().unwrap().running.take().unwrap().stop();
+    }
+
+    #[cfg(test)]
     pub(crate) fn set_open_device_for_test(&self, id: &str) {
         let mut st = self.state.lock().unwrap();
         st.id = id.to_string();
@@ -563,8 +568,8 @@ mod tests {
             MAX_BLOCK,
         )
         .unwrap();
-        let mut config = crate::realtime::AudioRtConfig::default();
-        config.helper_cpu = Some("invalid".into());
+        let config =
+            crate::realtime::AudioRtConfig::new(None, None, Some("invalid".into())).unwrap();
         let shared = Arc::new(Shared::with_rt(graph, config));
         let (tx, _) = broadcast::channel(4);
         let (audio, _) = AudioManager::new(shared.clone(), tx, 128);
@@ -602,7 +607,7 @@ mod tests {
                 .unwrap()
                 > -60.
         });
-        audio.state.lock().unwrap().running.take().unwrap().stop();
+        audio.stop_for_test();
     }
 
     #[test]

@@ -830,7 +830,7 @@ async fn status_loop(app: Arc<App>) {
         let msg = json!({
             "t": "status",
             "dsp_load": m.dsp_load.take(0.0),
-            "pipeline": sh.rt_config.helper_cpu.as_ref().map(|cpu| json!({
+            "pipeline": sh.rt_config.helper_cpu().map(|cpu| json!({
                 "cpu": cpu,
                 "main_load": m.main_load.take(0.0),
                 "helper_load": m.helper_load.take(0.0),
@@ -1036,7 +1036,7 @@ mod tests {
     use crate::system::SystemManager;
     use crate::wifi::WifiConfig;
 
-    fn test_app() -> App {
+    fn test_graph() -> GraphStore {
         let res = Arc::new(Resources {
             nams: vec![],
             irs: vec![],
@@ -1048,12 +1048,19 @@ mod tests {
             source_rate: 48000,
             source_channels: 1,
         })]);
-        test_app_with(GraphStore::load(None, res, samples, MAX_BLOCK).unwrap())
+        GraphStore::load(None, res, samples, MAX_BLOCK).unwrap()
+    }
+
+    fn test_app() -> App {
+        test_app_with(test_graph())
     }
 
     /// 配線を渡して作る（保存はしない）
     pub(super) fn test_app_with(graph: GraphStore) -> App {
-        let shared = Arc::new(Shared::new(graph));
+        test_app_with_shared(Arc::new(Shared::new(graph)))
+    }
+
+    fn test_app_with_shared(shared: Arc<Shared>) -> App {
         let (audio_tx, _) = broadcast::channel(4);
         let (events_tx, _) = broadcast::channel(4);
         let (audio, _fail_rx) = AudioManager::new(shared.clone(), audio_tx.clone(), 128);
@@ -1071,6 +1078,48 @@ mod tests {
             foot_tx: std::sync::mpsc::channel().0,
             publishing: std::sync::Mutex::new(()),
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn helper_timeout_recovers_without_status_subscribers() {
+        use crate::control::Engine;
+        use crate::realtime::AudioRtConfig;
+        use std::time::Duration;
+
+        let config = AudioRtConfig::new(None, None, Some("3".into())).unwrap();
+        let shared = Arc::new(Shared::with_rt(test_graph(), config));
+        let app = Arc::new(test_app_with_shared(shared.clone()));
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let mut engine = Engine::with_helper_probe(shared.clone(), move || {
+            let _ = gate.recv();
+        });
+        assert!(engine.render_timed(32, None).stalled);
+        assert!(shared.meters.helper_stalled.load(Ordering::Acquire));
+        drop(release);
+        drop(engine);
+
+        assert_eq!(app.events_tx.receiver_count(), 0);
+        let task = tokio::spawn(super::status_loop(app.clone()));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while shared.audio_rt.generation() == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        task.abort();
+        let _ = task.await;
+        app.audio.stop_for_test();
+        assert!(!shared.meters.helper_stalled.load(Ordering::Acquire));
+        assert!(
+            shared
+                .helper_error
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .contains("応答")
+        );
     }
 
     #[tokio::test]

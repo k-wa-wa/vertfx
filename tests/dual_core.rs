@@ -173,8 +173,7 @@ fn serial_repartition_and_rewire_preserve_state_outside_duck() {
 fn failed_helper_keeps_the_original_latency() {
     let g = graph(false);
     g.connect("n1", "n2").unwrap();
-    let mut cfg = AudioRtConfig::default();
-    cfg.helper_cpu = Some("invalid".into());
+    let cfg = AudioRtConfig::new(None, None, Some("invalid".into())).unwrap();
     let sh = Arc::new(Shared::with_rt(g, cfg));
     let mut engine = Engine::new(sh.clone(), None);
     assert!(

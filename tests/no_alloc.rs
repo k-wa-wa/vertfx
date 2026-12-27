@@ -188,7 +188,7 @@ fn render_graph(dual: bool) {
 
     let (mut rec, cons) = rtrb::RingBuffer::new(48000 * 2);
     // 音声スレッドの RT 設定（失敗時の errno 記録を含む）がヒープを確保しないことも計数区間で確かめる
-    let rt_config = AudioRtConfig::new(Some(CpuSet::parse("1023").unwrap()), None).unwrap();
+    let rt_config = AudioRtConfig::new(Some(CpuSet::parse("1023").unwrap()), None, None).unwrap();
     let shared = Arc::new(Shared::with_rt(graph, rt_config));
     let mut engine = Engine::new(
         shared.clone(),
