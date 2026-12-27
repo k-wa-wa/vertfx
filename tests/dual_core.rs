@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use vertfx::assets::{nam::load_nam, wav};
+use vertfx::control::library::Action;
 use vertfx::control::{Engine, GraphStore, Shared};
 use vertfx::nodes::Resources;
 use vertfx::realtime::{AudioRtConfig, Capture, MAX_BLOCK};
@@ -89,6 +90,16 @@ fn branches(dual: bool, block: usize) -> [Vec<f32>; 3] {
             31 => sh.graph.set_bypass(&reverb, true).unwrap(),
             36 => sh.graph.set_bypass(&delay, true).unwrap(),
             46 => sh.graph.set_bypass(&reverb, false).unwrap(),
+            47 | 52 => {
+                sh.graph
+                    .run_action(&Action::Boost, None, Instant::now())
+                    .unwrap();
+            }
+            53 | 57 => {
+                sh.graph
+                    .run_action(&Action::Tuner, None, Instant::now())
+                    .unwrap();
+            }
             _ => {}
         }
         let mut buf = vec![0.; n * 2];
