@@ -86,6 +86,10 @@ fn count_helper(engine: &mut Engine, gate: &'static AtomicBool) {
             Ok(())
         })
         .unwrap();
+    // 補助スレッドが起動通知の mpsc::Sender を解放して処理ループに入ってから計数を始める。
+    // 先に gate を立てると、mpsc::Sender::drop（スレッド横断で 2 回の解放）を誤って数える。
+    engine.render(128, None);
+    engine.settle();
     gate.store(true, Ordering::Release);
 }
 
