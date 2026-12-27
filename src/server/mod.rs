@@ -126,7 +126,9 @@ fn build_router(app: Arc<App>) -> Router {
         .route("/api/state", get(api_state))
         .route(
             "/api/nam-packs",
-            post(api_upload_nam_pack).layer(DefaultBodyLimit::max(nampack::MAX_ZIP_BYTES)),
+            post(api_upload_nam_pack)
+                .layer(DefaultBodyLimit::max(nampack::MAX_ZIP_BYTES))
+                .layer(axum::middleware::from_fn(check_nam_pack_content_length)),
         )
         .route("/api/samples/{id}/original", get(api_sample_original))
         .route("/api/wifi", get(api_wifi_state))
@@ -304,6 +306,26 @@ async fn api_state(State(app): State<Arc<App>>) -> Json<Value> {
 struct UploadNamPackQuery {
     #[serde(default)]
     filename: Option<String>,
+}
+
+async fn check_nam_pack_content_length(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if let Some(raw) = req.headers().get(header::CONTENT_LENGTH)
+        && let Ok(s) = raw.to_str()
+        && let Ok(len) = s.trim().parse::<u64>()
+        && len > nampack::MAX_ZIP_BYTES as u64
+    {
+        return wifi_error_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "ZIP ファイルが大きすぎます（上限 {} MB）",
+                nampack::MAX_ZIP_BYTES / (1024 * 1024)
+            ),
+        );
+    }
+    next.run(req).await
 }
 
 fn is_zip_content_type(headers: &HeaderMap) -> bool {
@@ -2235,17 +2257,22 @@ mod tests {
             let mut left = over_limit;
             while left > 0 {
                 let n = left.min(chunk.len());
-                if wr.write_all(&chunk[..n]).await.is_err() {
-                    break;
+                match wr.write_all(&chunk[..n]).await {
+                    Ok(()) => left -= n,
+                    Err(e) => return (over_limit - left, Some(e.kind())),
                 }
-                left -= n;
             }
+            (over_limit, None)
         });
         let mut resp = Vec::new();
-        let _ = rd.read_to_end(&mut resp).await;
-        writer.abort();
+        let read_res = rd.read_to_end(&mut resp).await;
+        let written = writer.await.ok();
         let head = String::from_utf8_lossy(&resp);
-        assert!(head.starts_with("HTTP/1.1 413"), "got: {head}");
+        assert!(
+            head.starts_with("HTTP/1.1 413"),
+            "read_res={read_res:?} written={written:?} got: {head}"
+        );
+        assert!(head.contains("ZIP ファイルが大きすぎます"), "got: {head}");
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);
