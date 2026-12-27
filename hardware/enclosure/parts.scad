@@ -22,7 +22,7 @@ module display_back() {
 // 1 往復たたんでから Pi へ向かう。前後に 23mm ほど寄せる必要があり、曲げ方は仮
 dsi_z = disp_top - disp_edge - 1.5; dsi_yd = disp_y + disp_d / 2 + dsi_y;
 dsi_path = [[disp_x + 0.5, dsi_yd, dsi_z, 16], [disp_x - dsi_out, dsi_yd, dsi_z, 16],
-            [disp_x - dsi_out, dsi_yd, 18, 16], [78, dsi_yd, 18, 16], [78, dsi_yd, 23, 16],
+            [disp_x - dsi_out, dsi_yd, 18, 16], [72, dsi_yd, 18, 16], [72, dsi_yd, 23, 16],
             [38, dsi_yd, 23, 16], [38, dsi_yd, 28, 16], [disp_x + disp_w + 2, dsi_yd, 28, 16],
             [disp_x + disp_w + 9, dsi_yd + 1, ps_z - 4, 16],
             [px(66), py(47.6), ps_z - 4, 12], [px(63.8), py(47.6), pi_top + 18, 12], [px(63.8), py(47.6), pi_top + 4.4, 12]];
@@ -32,7 +32,8 @@ module dsi_cable() dsi_run(dsi_path);
 module dsi_bend() dsi_run([for (i = [0:2]) dsi_path[i]]);
 function dsi_used(i = 0) = i > len(dsi_path) - 2 ? 0 :
   norm([for (k = [0:2]) dsi_path[i + 1][k] - dsi_path[i][k]]) + dsi_used(i + 1);
-assert(dsi_used() <= dsi_len, str("DSI ケーブルが足りない: 道のり ", dsi_used(), "mm"));
+// 道のりは端子の口までなので、両端の差し込み分を足して比べる
+assert(dsi_used() + 2 * dsi_plug <= dsi_len, str("DSI ケーブルが足りない: 差し込み分を含めて ", dsi_used() + 2 * dsi_plug, "mm"));
 module jacks() for (x = jack_x) box_ps(x - 9.1, x + 9.1, 32.5, 59, ps_z - jack_low, ps_z);
 module black_parts() {
   for (y = midi_y) difference() {
