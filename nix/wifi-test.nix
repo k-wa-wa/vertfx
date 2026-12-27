@@ -183,8 +183,12 @@ pkgs.testers.runNixOSTest {
     assert client_state["ip"].startswith("10.42.0."), client_state
     assert any(s["ssid"] == "HomeWiFi" for s in client_state["saved"]), client_state
 
-    # mDNS（vertfx.local）が名前解決できること
+    # mDNS（vertfx.local）が名前解決できることと、標準 DNS-SD（_http._tcp）が出ていること
     pi.wait_until_succeeds("avahi-resolve -n vertfx.local | grep -q '10.42.0.'", timeout=20)
+    pi.wait_until_succeeds(
+        "avahi-browse -rpt _http._tcp | grep -q 'app=vertfx'",
+        timeout=20,
+    )
 
     # 3b. HomeWiFi を一度止めると 30 秒後に AP へ戻り、無通信 15 秒で再探索して復帰した HomeWiFi に再接続すること
     pi.succeed("pkill -F /run/sim-hostapd.pid")
@@ -264,5 +268,7 @@ pkgs.testers.runNixOSTest {
     assert "vertfx-1234" in ap_screen and "vertfx-setup" in ap_screen and "192.168.4.1:8787" in ap_screen
     conn_screen = pi.succeed("bash ${./vertfx-tty-display.sh} --connected HomeWiFi 10.42.0.50")
     assert "HomeWiFi" in conn_screen and "vertfx.local:8787" in conn_screen
+    custom_screen = pi.succeed("bash ${./vertfx-tty-display.sh} --connected HomeWiFi 10.42.0.50 vertfx-1")
+    assert "HomeWiFi" in custom_screen and "vertfx-1.local:8787" in custom_screen
   '';
 }

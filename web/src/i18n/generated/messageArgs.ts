@@ -60,6 +60,18 @@ export type MessageArgs = {
 	'gearBrowser.searchEmpty': {}
 	'gearBrowser.searchPlaceholder': {}
 	'gearBrowser.title': {}
+	'hostname.applyErrorDetailText': { active: string; configured: string }
+	'hostname.applyErrorTitle': {}
+	'hostname.current.nameTitle': {}
+	'hostname.current.title': {}
+	'hostname.current.urlTitle': {}
+	'hostname.edit.label': {}
+	'hostname.edit.note': {}
+	'hostname.edit.placeholder': {}
+	'hostname.edit.submitLabel': {}
+	'hostname.edit.title': {}
+	'hostname.savedText': { url: string }
+	'hostname.unavailableText': {}
 	'inspector.closeAriaLabel': {}
 	'inspector.effect.presetsTitle': {}
 	'inspector.footer.removeEffectAriaLabel': {}
@@ -214,10 +226,12 @@ export type MessageArgs = {
 	'settings.audio.bufferSizeTitle': {}
 	'settings.categories.audioTitle': {}
 	'settings.categories.developerTitle': {}
+	'settings.categories.hostnameTitle': {}
 	'settings.categories.midiTitle': {}
 	'settings.categories.updateTitle': {}
 	'settings.categories.wifiTitle': {}
 	'settings.closeAriaLabel': {}
+	'settings.hostname.errorChipLabel': {}
 	'settings.poweroff.confirm.submitLabel': {}
 	'settings.poweroff.confirm.text': {}
 	'settings.poweroff.confirm.title': {}

@@ -126,6 +126,13 @@ enum Cmd {
     /// 開発者モードの SSH 設定を sshd.service へ反映する（systemd 用）
     #[command(hide = true)]
     SystemSshSync,
+    /// ホスト名設定をカーネルと avahi-daemon へ反映する（systemd 用）
+    #[command(hide = true)]
+    SystemHostnameSync {
+        /// 起動時に avahi-daemon より前に実行する場合に再起動を省く
+        #[arg(long)]
+        no_restart_avahi: bool,
+    },
     /// 終了要求を処理し、状態を書き出してから電源を切る（systemd 用）
     #[command(hide = true)]
     SystemPoweroff,
@@ -229,6 +236,9 @@ fn main() -> Result<()> {
             gw_probe_interval: Duration::from_secs(gw_probe_secs.max(1)),
         }),
         Cmd::SystemSshSync => ops::run_ssh_sync(&SystemConfig::from_env(None)),
+        Cmd::SystemHostnameSync { no_restart_avahi } => {
+            ops::run_hostname_sync(&SystemConfig::from_env(None), !no_restart_avahi)
+        }
         Cmd::SystemPoweroff => ops::run_poweroff(&SystemConfig::from_env(None)),
         Cmd::OtaApply => ops::run_ota_apply(&SystemConfig::from_env(None)),
         Cmd::OtaBootGuard => ops::run_ota_boot_guard(&SystemConfig::from_env(None)),

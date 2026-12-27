@@ -46,23 +46,44 @@ in
   # USB モデムは使わないため modemmanager（libqmi 等）を外す
   networking.modemmanager.enable = false;
 
-  # mDNS で vertfx.local を公開する
+  # mDNS で <ホスト名>.local と標準の DNS-SD サービス（_http._tcp）を公開する。
+  # hostName を空にしてカーネルのホスト名（vertfx-hostname-init / vertfx-hostname-sync が反映）へ追従させる。
+  # 5353/udp の応答範囲は同じサブネット内だけに絞らない。
   services.avahi = {
     enable = true;
     nssmdns4 = true;
     openFirewall = true;
+    extraServiceFiles = {
+      vertfx = ''
+        <?xml version="1.0" standalone='no'?><!--*-nxml-*-->
+        <!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+        <service-group>
+          <name replace-wildcards="yes">%h</name>
+          <service>
+            <type>_http._tcp</type>
+            <port>8787</port>
+            <txt-record>path=/</txt-record>
+            <txt-record>app=vertfx</txt-record>
+          </service>
+        </service-group>
+      '';
+    };
   }
   // (
     if options.services.avahi ? settings then
       {
-        settings.publish = {
-          disable-publishing = false;
-          publish-addresses = true;
-          publish-domain = true;
+        settings = {
+          server.host-name = "";
+          publish = {
+            disable-publishing = false;
+            publish-addresses = true;
+            publish-domain = true;
+          };
         };
       }
     else
       {
+        hostName = "";
         publish = {
           enable = true;
           addresses = true;

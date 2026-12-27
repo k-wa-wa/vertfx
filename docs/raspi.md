@@ -1,6 +1,6 @@
 # Raspberry Pi 5 用 SD イメージの使い方
 
-Raspberry Pi 5 に SD カードを刺して電源を入れるだけで、`vertfx serve`（`0.0.0.0:8787`）、本体の DSI タッチ画面へのキオスク表示（`http://localhost:8787`）、Wi-Fi 管理（NetworkManager + Avahi）が立ち上がる。普段は自宅の Wi-Fi や iPhone のテザリングにつないだまま `http://vertfx.local:8787` や本体画面から操作し、つなげる Wi-Fi が無い場所や初回設定時、手動で選んだときに Pi 自身が設定用のアクセスポイント（AP）を出す。
+Raspberry Pi 5 に SD カードを刺して電源を入れるだけで、`vertfx serve`（`0.0.0.0:8787`）、本体の DSI タッチ画面へのキオスク表示（`http://localhost:8787`）、Wi-Fi 管理（NetworkManager + Avahi）が立ち上がる。普段は自宅の Wi-Fi や iPhone のテザリングにつないだまま `http://vertfx.local:8787`（ホスト名変更時は `http://<ホスト名>.local:8787`）や本体画面から操作し、つなげる Wi-Fi が無い場所や初回設定時、手動で選んだときに Pi 自身が設定用のアクセスポイント（AP）を出す。
 
 ## 1. Raspberry Pi 5 用イメージ（1 種類に統一）
 
@@ -218,6 +218,16 @@ UI にログインは無いため、どの端末からでも「開発者設定�
 2. **確認画面と実行（「更新」ボタン）**: 更新対象と再起動の確認画面を挟んで実行すると、`vertfx` が `/var/lib/vertfx/update-request/request.json` を書き出し、root 権限の `vertfx-update.path` / `vertfx-update.service`（`vertfx ota-apply`）が起動する。更新が `running` または `rebooting` のあいだはアプリ全体に最前面のロックオーバーレイを出し、設定画面を閉じても進捗を追跡して他の操作を遮断する。
 3. **起動区画の事前検査**: `vertfx ota-apply` は最初に `/boot/firmware` の automount を発動し、`vfat` としてマウント済みかつ書き込み可能であることを確かめる。付いていなければ何も変えずに失敗させる。
 4. **差分取得と世代切り替え**: `nix-store --realise` で `cache.nixos.org`・`nixos-raspberrypi.cachix.org`・Release `cache` から不足分だけを署名検証付きで取得し、`nix-env -p /nix/var/nix/profiles/system --set <toplevel>` と `<toplevel>/bin/switch-to-configuration boot` で `/boot/firmware/nixos/default` を書き換えたあと、`/var/lib/vertfx-ota/pending.json` を書いて再起動する。途中で失敗した場合は元のまま動き続ける。
+
+### ホスト名と mDNS（DNS-SD）
+
+同じ LAN に複数台を置くときの名前衝突を避けるため、設定画面の「ネットワーク」→「ホスト名」からホスト名を変更できる（既定は `vertfx`）。
+
+- **永続化と特権分離**: `vertfx` ユーザーは特権を持たず、`/var/lib/vertfx/hostname-state/hostname` を書き換えるだけである。起動時は `vertfx-hostname-init.service`（`avahi-daemon` 等より前、`--no-restart-avahi`）、変更時は `vertfx-hostname-sync.path` / `vertfx-hostname-sync.service`（root）が名前を再検証したうえで `/proc/sys/kernel/hostname` と `avahi-daemon` を更新する。
+- **mDNS とサービス広告**: `services.avahi.hostName` を空にしてカーネルのホスト名へ追従させるため、名前を変えると `<ホスト名>.local` と標準の DNS-SD サービス（`_http._tcp`、ポート `8787`、TXT レコード `path=/`・`app=vertfx`、サービス名 `%h`）が自動で切り替わる。Wi-Fi 案内 URL と `tty2` の QR 表示も有効なホスト名に追従する。5353/udp の応答範囲は同じサブネット内だけに絞らない。
+- **保持と失敗時の扱い**: `/var/lib/vertfx` に保存されるため、再起動・OTA 更新・自動ロールバックの後も残る。不正な名前（英小文字・数字・ハイフン以外、64 文字以上、先頭・末尾のハイフン、`.` を含む名前、`localhost`）は保存せず理由を表示する。root 側の反映失敗時も黙って既定値へ戻さず、エラーと設定値・現在有効な名前を表示する。
+- **変えないもの**: AP の SSID（`vertfx-XXXX`）と本体キオスクの接続先（`http://localhost:8787`）は変わらない。
+- **開発時の確認**: `./scripts/dev.sh --system-fake`（`VERTFX_SYSTEM_FAKE=1`）でメモリ上のホスト名変更を試せる。
 
 ### 電源を切る操作
 

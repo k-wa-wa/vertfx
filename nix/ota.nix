@@ -81,6 +81,7 @@ in
       "d /var/lib/vertfx 0755 vertfx vertfx -"
       "d /var/lib/vertfx/ota 0755 vertfx vertfx -"
       "d /var/lib/vertfx/ssh-state 0755 vertfx vertfx -"
+      "d /var/lib/vertfx/hostname-state 0755 vertfx vertfx -"
       "d /var/lib/vertfx/update-request 0755 vertfx vertfx -"
       "d /var/lib/vertfx/poweroff-request 0755 vertfx vertfx -"
       "r! /var/lib/vertfx/poweroff-request/request.json - - - - -"
@@ -100,6 +101,7 @@ in
         VERTFX_RELEASE_API_URL = cfg.releaseApiUrl;
         VERTFX_OTA_ENABLED = "1";
         VERTFX_SSH_CONTROL_ENABLED = "1";
+        VERTFX_HOSTNAME_CONTROL_ENABLED = "1";
         VERTFX_POWEROFF_ENABLED = "1";
       };
     };
@@ -132,6 +134,69 @@ in
       serviceConfig = {
         Type = "oneshot";
         ExecStart = "${vertfx}/bin/vertfx system-ssh-sync";
+      };
+    };
+
+    # 起動時に avahi-daemon 等より先にカーネルホスト名を設定する（再起動を伴わず循環依存を避ける）
+    systemd.services.vertfx-hostname-init = {
+      description = "Apply persisted vertfx hostname before network discovery";
+      wantedBy = [ "multi-user.target" ];
+      after = [
+        "local-fs.target"
+        "systemd-tmpfiles-setup.service"
+      ];
+      before = [
+        "avahi-daemon.service"
+        "NetworkManager.service"
+        "vertfx.service"
+        "vertfx-tty.service"
+      ];
+      path = [
+        pkgs.systemd
+        pkgs.coreutils
+      ];
+      environment = {
+        VERTFX_STATE_DIR = "/var/lib/vertfx";
+        VERTFX_SYSTEM_RUN_DIR = "/run/vertfx-system";
+      };
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${vertfx}/bin/vertfx system-hostname-sync --no-restart-avahi";
+      };
+    };
+
+    systemd.services.avahi-daemon = lib.mkIf config.services.avahi.enable {
+      after = [ "vertfx-hostname-init.service" ];
+      wants = [ "vertfx-hostname-init.service" ];
+    };
+
+    # UI からのホスト名変更を検知してカーネルホスト名と avahi-daemon に反映する
+    systemd.paths.vertfx-hostname-sync = {
+      description = "Watch vertfx hostname setting";
+      wantedBy = [ "multi-user.target" ];
+      pathConfig = {
+        PathChanged = "/var/lib/vertfx/hostname-state";
+        Unit = "vertfx-hostname-sync.service";
+      };
+    };
+
+    systemd.services.vertfx-hostname-sync = {
+      description = "Sync kernel hostname and avahi-daemon from vertfx setting";
+      after = [
+        "local-fs.target"
+        "systemd-tmpfiles-setup.service"
+      ];
+      path = [
+        pkgs.systemd
+        pkgs.coreutils
+      ];
+      environment = {
+        VERTFX_STATE_DIR = "/var/lib/vertfx";
+        VERTFX_SYSTEM_RUN_DIR = "/run/vertfx-system";
+      };
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${vertfx}/bin/vertfx system-hostname-sync";
       };
     };
 

@@ -8,10 +8,11 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 
 use super::{
-    PendingUpdate, PoweroffPhaseState, PoweroffRequestFile, RollbackInfo, SystemConfig,
-    UpdatePhaseState, UpdateRequestFile, UpdateStatus, is_sshd_active, is_valid_commit,
-    is_valid_store_path, is_valid_system_store_path, read_current_commit, unix_now,
-    write_atomic_bytes, write_poweroff_status, write_update_status,
+    DEFAULT_HOSTNAME, PendingUpdate, PoweroffPhaseState, PoweroffRequestFile, RollbackInfo,
+    SystemConfig, UpdatePhaseState, UpdateRequestFile, UpdateStatus, is_sshd_active,
+    is_valid_commit, is_valid_store_path, is_valid_system_store_path, read_current_commit,
+    read_kernel_hostname, unix_now, validate_hostname, write_atomic_bytes, write_hostname_status,
+    write_poweroff_status, write_update_status,
 };
 
 const SYSTEM_PROFILE: &str = "/nix/var/nix/profiles/system";
@@ -50,6 +51,127 @@ pub fn run_ssh_sync(cfg: &SystemConfig) -> Result<()> {
         0o644,
     );
     Ok(())
+}
+
+/// `/var/lib/vertfx/hostname-state/hostname` を検証してカーネルホスト名と Avahi に反映する。
+///
+/// 起動時（`avahi-daemon.service` の前）は `allow_restart_avahi = false` で呼び、
+/// 再起動による循環依存（デッドロック）を避けつつ初回起動前から正しい名前を適用する。
+pub fn run_hostname_sync(cfg: &SystemConfig, allow_restart_avahi: bool) -> Result<()> {
+    run_hostname_sync_with(
+        cfg,
+        read_kernel_hostname,
+        |name| {
+            let body = format!("{name}\n");
+            fs::write("/proc/sys/kernel/hostname", body)
+                .with_context(|| format!("カーネルのホスト名を「{name}」へ変更できませんでした"))
+        },
+        |need| {
+            if allow_restart_avahi {
+                restart_avahi_if_active(need)
+            } else {
+                Ok(false)
+            }
+        },
+    )
+}
+
+pub(crate) fn run_hostname_sync_with<G, S, R>(
+    cfg: &SystemConfig,
+    get_kernel_hostname: G,
+    set_kernel_hostname: S,
+    restart_avahi: R,
+) -> Result<()>
+where
+    G: Fn() -> String,
+    S: FnOnce(&str) -> Result<()>,
+    R: FnOnce(bool) -> Result<bool>,
+{
+    let current_active = get_kernel_hostname();
+    let raw = match fs::read_to_string(cfg.hostname_path()) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => DEFAULT_HOSTNAME.to_string(),
+        Err(e) => {
+            let msg = format!("ホスト名設定ファイルを読めません: {e}");
+            let _ = write_hostname_status(cfg, &current_active, &current_active, Some(&msg));
+            return Err(e).with_context(|| format!("{} を読めない", cfg.hostname_path().display()));
+        }
+    };
+
+    let trimmed = raw.trim();
+    let target = if trimmed.is_empty() {
+        DEFAULT_HOSTNAME.to_string()
+    } else {
+        match validate_hostname(trimmed) {
+            Ok(name) => name,
+            Err(reason) => {
+                // 不正な値を黙って既定値へ戻さず、エラーを記録して失敗させる
+                let _ = write_hostname_status(cfg, trimmed, &current_active, Some(&reason));
+                bail!("hostname-state/hostname の値が不正である ({trimmed:?}): {reason}");
+            }
+        }
+    };
+
+    let kernel_changed = current_active != target;
+    if kernel_changed && let Err(e) = set_kernel_hostname(&target) {
+        let msg = format!("{e:#}");
+        let _ = write_hostname_status(cfg, &target, &current_active, Some(&msg));
+        return Err(e);
+    }
+
+    let prev_avahi = fs::read_to_string(cfg.avahi_hostname_path())
+        .ok()
+        .map(|s| s.trim().to_string());
+    let need_avahi_restart = kernel_changed || prev_avahi.as_deref() != Some(target.as_str());
+
+    match restart_avahi(need_avahi_restart) {
+        Ok(restarted) => {
+            if restarted || prev_avahi.is_none() || !need_avahi_restart {
+                let _ = write_atomic_bytes(
+                    &cfg.run_dir,
+                    &cfg.avahi_hostname_path(),
+                    format!("{target}\n").as_bytes(),
+                    0o644,
+                );
+            }
+        }
+        Err(e) => {
+            let msg = format!("mDNS（avahi-daemon）へのホスト名反映に失敗しました: {e:#}");
+            let _ = write_hostname_status(cfg, &target, &current_active, Some(&msg));
+            return Err(e).context("avahi-daemon へのホスト名反映に失敗した");
+        }
+    }
+
+    write_hostname_status(cfg, &target, &target, None)?;
+    tracing::info!("ホスト名を「{target}」に同期した（kernel_changed={kernel_changed}）");
+    Ok(())
+}
+
+/// `avahi-daemon.service` が読み込まれて稼働中のときだけ再起動する。
+/// 起動時に `avahi-daemon` より前に動く間は何もしない（新しいカーネルホスト名で初回起動するため）。
+/// 再起動したら `Ok(true)`、稼働していなければ `Ok(false)` を返す。
+fn restart_avahi_if_active(need_restart: bool) -> Result<bool> {
+    if !need_restart {
+        return Ok(false);
+    }
+    let loaded = Command::new("systemctl")
+        .args(["show", "-p", "LoadState", "--value", "avahi-daemon.service"])
+        .output()
+        .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "loaded")
+        .unwrap_or(false);
+    if !loaded {
+        return Ok(false);
+    }
+    let active = Command::new("systemctl")
+        .args(["is-active", "--quiet", "avahi-daemon.service"])
+        .status()
+        .is_ok_and(|s| s.success());
+    if !active {
+        return Ok(false);
+    }
+    tracing::info!("ホスト名変更を反映するため avahi-daemon.service を再起動する");
+    run_cmd("systemctl", &["restart", "avahi-daemon.service"])?;
+    Ok(true)
 }
 
 /// 電源オフ要求を受け取り、状態書き出し・`sync`・短時間待機の後に `systemctl poweroff` を実行する。
@@ -685,7 +807,9 @@ fn run_cmd_path(bin: &Path, args: &[&str]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{consume_ota_request, run_poweroff_with, write_updating_marker};
+    use super::{
+        consume_ota_request, run_hostname_sync_with, run_poweroff_with, write_updating_marker,
+    };
     use crate::system::{
         PoweroffPhaseState, SystemConfig, UpdatePhaseState, UpdateStatus, write_atomic_bytes,
     };
@@ -861,6 +985,96 @@ mod tests {
             serde_json::from_slice(&fs::read(cfg.update_status_path()).unwrap()).unwrap();
         assert_eq!(status.state, UpdatePhaseState::Running);
         assert_eq!(status.stage.as_deref(), Some("checking_boot"));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn hostname_sync_defaults_validates_and_reports_errors() {
+        let base = std::env::temp_dir().join(format!("vertfx-ops-host-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let cfg = test_cfg(&base);
+
+        // 1. 設定ファイル無し → 既定値 vertfx を適用
+        let set_called = std::cell::RefCell::new(None::<String>);
+        run_hostname_sync_with(
+            &cfg,
+            || "pi".to_string(),
+            |name| {
+                *set_called.borrow_mut() = Some(name.to_string());
+                Ok(())
+            },
+            |need| {
+                assert!(need);
+                Ok(false)
+            },
+        )
+        .unwrap();
+        assert_eq!(set_called.borrow().as_deref(), Some("vertfx"));
+        let st: serde_json::Value =
+            serde_json::from_slice(&fs::read(cfg.hostname_status_path()).unwrap()).unwrap();
+        assert_eq!(st["configured"], "vertfx");
+        assert_eq!(st["active"], "vertfx");
+        assert!(st["error"].is_null());
+
+        // 2. 不正な設定ファイル → 既定値へ戻さずエラーを記録して失敗
+        write_atomic_bytes(&cfg.state_dir, &cfg.hostname_path(), b"Bad.Host\n", 0o644).unwrap();
+        let err = run_hostname_sync_with(
+            &cfg,
+            || "vertfx".to_string(),
+            |_| panic!("不正なホスト名で sethostname してはならない"),
+            |_| panic!("不正なホスト名で avahi を再起動してはならない"),
+        )
+        .unwrap_err();
+        assert!(format!("{err:#}").contains("不正"));
+        let st_err: serde_json::Value =
+            serde_json::from_slice(&fs::read(cfg.hostname_status_path()).unwrap()).unwrap();
+        assert_eq!(st_err["configured"], "Bad.Host");
+        assert_eq!(st_err["active"], "vertfx");
+        assert!(st_err["error"].as_str().is_some());
+
+        // 3. 正常な値 → avahi 再起動失敗時はエラーを記録して失敗
+        write_atomic_bytes(&cfg.state_dir, &cfg.hostname_path(), b"vertfx-1\n", 0o644).unwrap();
+        let err = run_hostname_sync_with(
+            &cfg,
+            || "vertfx".to_string(),
+            |name| {
+                assert_eq!(name, "vertfx-1");
+                Ok(())
+            },
+            |need| {
+                assert!(need);
+                bail!("restart failed")
+            },
+        )
+        .unwrap_err();
+        assert!(format!("{err:#}").contains("avahi-daemon"));
+        let st_avahi_err: serde_json::Value =
+            serde_json::from_slice(&fs::read(cfg.hostname_status_path()).unwrap()).unwrap();
+        assert_eq!(st_avahi_err["configured"], "vertfx-1");
+        assert!(
+            st_avahi_err["error"]
+                .as_str()
+                .unwrap()
+                .contains("avahi-daemon")
+        );
+
+        // 4. 正常な値で成功
+        run_hostname_sync_with(
+            &cfg,
+            || "vertfx-1".to_string(),
+            |_| panic!("同じ名前なので再設定不要"),
+            |need| {
+                assert!(need); // 前回 avahi 再起動が失敗しているので再試行する
+                Ok(true)
+            },
+        )
+        .unwrap();
+        let st_ok: serde_json::Value =
+            serde_json::from_slice(&fs::read(cfg.hostname_status_path()).unwrap()).unwrap();
+        assert_eq!(st_ok["configured"], "vertfx-1");
+        assert_eq!(st_ok["active"], "vertfx-1");
+        assert!(st_ok["error"].is_null());
 
         let _ = fs::remove_dir_all(&base);
     }

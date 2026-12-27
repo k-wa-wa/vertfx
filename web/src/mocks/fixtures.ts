@@ -361,6 +361,13 @@ export const SYSTEM_LATEST: SystemState = {
     unavailable_reason: null,
     state: "idle",
   },
+  hostname: {
+    available: true,
+    unavailable_reason: null,
+    configured: "vertfx",
+    active: "vertfx",
+    error: null,
+  },
 };
 
 export const SYSTEM_UPDATE_AVAILABLE: SystemState = {
@@ -458,6 +465,28 @@ export const SYSTEM_SHUTTING_DOWN: SystemState = {
     available: true,
     unavailable_reason: null,
     state: "shutting_down",
+  },
+};
+
+export const SYSTEM_HOSTNAME_UNAVAILABLE: SystemState = {
+  ...SYSTEM_LATEST,
+  hostname: {
+    available: false,
+    unavailable_reason: "Raspberry Pi 5 実機環境でのみホスト名を変更できます",
+    configured: "vertfx",
+    active: "vertfx",
+    error: null,
+  },
+};
+
+export const SYSTEM_HOSTNAME_ERROR: SystemState = {
+  ...SYSTEM_LATEST,
+  hostname: {
+    available: true,
+    unavailable_reason: null,
+    configured: "vertfx-3",
+    active: "vertfx",
+    error: "mDNS（avahi-daemon）へのホスト名反映に失敗しました",
   },
 };
 

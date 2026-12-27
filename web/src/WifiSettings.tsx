@@ -35,12 +35,11 @@ interface Props {
   loading: boolean;
   wifiError: string | null;
   hostname: string;
+  deviceHostname: string;
   isKiosk: boolean;
   onWifiChange: Dispatch<SetStateAction<WifiState | null>>;
   onReload: () => Promise<void>;
 }
-
-const URL_LOCAL = "http://vertfx.local:8787";
 
 type Dialog =
   | { kind: "ap" | "edit" }
@@ -105,11 +104,13 @@ export function WifiSettings({
   loading,
   wifiError,
   hostname,
+  deviceHostname,
   isKiosk,
   onWifiChange,
   onReload,
 }: Props) {
   const t = useT();
+  const urlLocal = `http://${deviceHostname}.local:8787`;
   const [browse, setBrowse] = useState(false);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [operation, setOperation] = useState<"scan" | "other" | { ssid: string } | null>(null);
@@ -345,7 +346,7 @@ export function WifiSettings({
       {apRequest && remote && <Alert tone="accent">{t("wifi.ap.guideText")}</Alert>}
       {remoteAp && wifi.switching_to && (
         <Alert tone="accent">
-          {t("wifi.ap.switchingText", { ssid: wifi.switching_to, url: URL_LOCAL })}
+          {t("wifi.ap.switchingText", { ssid: wifi.switching_to, url: urlLocal })}
         </Alert>
       )}
       {message && !dialog && (
@@ -495,7 +496,7 @@ export function WifiSettings({
                 {dialog.saved && needsPassword && <p>{t("wifi.join.savedHintText")}</p>}
                 {remoteAp && (
                   <Alert tone="accent">
-                    {t("wifi.join.remoteApWarningText", { url: URL_LOCAL })}
+                    {t("wifi.join.remoteApWarningText", { url: urlLocal })}
                   </Alert>
                 )}
                 <Button
@@ -562,8 +563,8 @@ export function WifiSettings({
                       <ListItem
                         title={t("wifi.info.urlTitle")}
                         end={
-                          <a className="wifi-url-link" href={URL_LOCAL}>
-                            {URL_LOCAL}
+                          <a className="wifi-url-link" href={urlLocal}>
+                            {urlLocal}
                           </a>
                         }
                       />

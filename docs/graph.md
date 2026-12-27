@@ -367,22 +367,24 @@ Live:
 
 AP 動作中（`/run/vertfx-wifi/ap-active` が存在するとき）および各 OS の captive portal 判定パス（`/hotspot-detect.html`, `/generate_204` 等）へのリクエストは、`http://192.168.4.1:8787/?wifi=1` へ `302 Found`（`Cache-Control: no-store`）で転送し、画面は設定画面の「Wi-Fi」を最初から開く。
 
-## システム更新・開発者設定・電源制御（HTTP API・WebSocket 通知）
+## システム更新・開発者設定・ホスト名・電源制御（HTTP API・WebSocket 通知）
 
-設定画面の「開発者設定」「ソフトウェア更新」「電源を切る」から `src/system/` 経由で、開発者設定・SSH 制御・OS（toplevel）更新・ロールバック確認・電源オフを行う。設定は `/var/lib/vertfx/system-settings.json` 等に保存され、再起動後も残る。
+設定画面の「ホスト名」「開発者設定」「ソフトウェア更新」「電源を切る」から `src/system/` 経由で、ホスト名変更・開発者設定・SSH 制御・OS（toplevel）更新・ロールバック確認・電源オフを行う。設定は `/var/lib/vertfx/system-settings.json` や `/var/lib/vertfx/hostname-state/hostname` 等に保存され、再起動・OTA 更新・ロールバック後も残る。
 
 | メソッド・パス | 役割 | 返すもの |
 | :-- | :-- | :-- |
-| `GET /api/system` | 現在の commit・開発者設定・SSH 稼働状態・チャンネル一覧・更新進捗・自動ロールバック通知・電源オフ状態（`poweroff`）を返す | `SystemState` JSON |
+| `GET /api/system` | 現在の commit・開発者設定・SSH 稼働状態・チャンネル一覧・更新進捗・自動ロールバック通知・電源オフ状態（`poweroff`）・ホスト名状態（`hostname`）を返す | `SystemState` JSON |
 | `POST /api/system/settings` | `{ metrics?, ssh_enabled?, channel?, foot_demo? }` を更新して保存し、`ssh_enabled` は systemd の path ユニット経由で `sshd.service` に反映する | `SystemState` JSON（SSH 制御非対応環境で `ssh_enabled` を変えようとした場合は HTTP 501 `{ error }`） |
+| `POST /api/system/hostname` | `{ hostname }` を検証（RFC 1123 ラベル: 英小文字・数字・ハイフン、1〜63 文字、先頭・末尾のハイフン不可、`.` 不可、`localhost` 不可）して保存し、root 権限の `vertfx-hostname-sync.service`（`vertfx system-hostname-sync`）でカーネルホスト名と `avahi-daemon` に反映する。擬似モード（`VERTFX_SYSTEM_FAKE=1`）時はメモリ上で更新する | `{ ok: true, system }`（非対応環境は 501、不正な名前は保存せず 400、反映失敗は黙って戻さず 500） |
 | `POST /api/system/update/check` | 公開 Release API から `channel-master-*.json` / `channel-pr-<番号>-*.json` 一覧を取得して最新の版を返す | `SystemState` JSON（取得失敗時は HTTP 502 `{ error }`） |
 | `POST /api/system/update/apply` | `{ channel, commit, toplevel }` の更新要求を書き出し、root 権限の `vertfx-update.service`（`/boot/firmware` 確認・署名付き取得・`switch-to-configuration boot`・再起動）を起動する | `{ ok: true, system }`（非対応環境は 501、実行中は 409） |
 | `POST /api/system/rollback/dismiss` | 直前の自動ロールバック通知を消す | `{ ok: true, system }` |
 | `POST /api/system/poweroff` | 電源オフ要求を書き出し、root 権限の `vertfx-poweroff.service`（`vertfx system-poweroff`）で状態を `shutting_down` にしたあと `systemctl poweroff` を実行する。擬似モード（`VERTFX_SYSTEM_FAKE=1`）時は数秒間 `shutting_down` にしたあと自動で `idle` へ戻す | `{ ok: true, system }`（非対応環境は 501、すでに終了処理中は 409） |
 
 `SystemState.poweroff` は `{ available, unavailable_reason, state }`（`state` は `"idle"` または `"shutting_down"`）を持つ。
+`SystemState.hostname` は `{ available, unavailable_reason, configured, active, error }`（既定の `configured` / `active` は `"vertfx"`）を持つ。
 
-`/api/system/settings`・`/api/system/update/check`・`/api/system/update/apply`・`/api/system/rollback/dismiss`・`/api/system/poweroff` が状態を変えたとき（および擬似モードでの自動遷移時）は、接続中の全クライアントへ WebSocket で `{ t: "system", system }` を配る。
+`/api/system/settings`・`/api/system/hostname`・`/api/system/update/check`・`/api/system/update/apply`・`/api/system/rollback/dismiss`・`/api/system/poweroff` が状態を変えたとき（および擬似モードでの自動遷移時）は、接続中の全クライアントへ WebSocket で `{ t: "system", system }` を配る。
 
 アップデート中（`update.status.state` が `"running"` または `"rebooting"`）と電源オフ中（`poweroff.state === "shutting_down"`）は画面全体に最前面のブロッキングオーバーレイを出し、他の操作と Escape キーを遮断する（終了中は更新中より優先して表示する）。一度 `shutting_down` を受けたクライアントは接続が切れても「終了中…」を出し続け、再起動後の再接続で `poweroff.state === "idle"` を受けたら通常画面へ戻る。
 
@@ -397,7 +399,7 @@ AP 動作中（`/run/vertfx-wifi/ap-active` が存在するとき）および各
 | `src/control/library.rs`・`live.rs`・`foot.rs` | パッチ・シーン・セットリストの保存形式と位置の動き、その適用（シーン・パッチの切り替え）、短押し・長押しの判定 |
 | `src/midi/` | ALSA の MIDI 入力を受けるスレッド。番号と値だけを `foot` のスレッド（`src/server/foot.rs`）へ渡す |
 | `src/wifi/` | NetworkManager（`nmcli`）による Wi-Fi 設定操作と監視（`vertfx wifi-watch`）。音声スレッドに関わらない |
-| `src/system/` | 開発者設定・SSH 制御・OTA 更新・自動ロールバック管理（`system-ssh-sync` / `ota-apply` / `ota-boot-guard`）。音声スレッドに関わらない |
+| `src/system/` | ホスト名・開発者設定・SSH 制御・OTA 更新・自動ロールバック管理（`system-hostname-sync` / `system-ssh-sync` / `system-poweroff` / `ota-apply` / `ota-boot-guard`）。音声スレッドに関わらない |
 | `web/src/` | キャンバス（@xyflow/react）、下のシーンのバー（`SceneBar`）・全画面の演奏画面（`Stage`）、パッチとセットリスト（`SetlistModal`）、@nuage/ui に取り込む予定の部品（`ui/`）、機材ブラウザ、つまみの面板、MIDI・Wi-Fi・アップデート・開発者設定画面 |
 
 - 制御スレッドは部品を作り（回路モデルは 0.3 秒の空回しを含むので重い）、命令の列（rtrb の SPSC リングバッファ）で音声スレッドへ渡す。

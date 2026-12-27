@@ -405,6 +405,14 @@ export interface PoweroffState {
   state: PoweroffPhaseState;
 }
 
+export interface HostnameState {
+  available: boolean;
+  unavailable_reason?: string | null;
+  configured: string;
+  active: string;
+  error?: string | null;
+}
+
 export interface SystemState {
   current_commit: string;
   current_toplevel?: string | null;
@@ -412,6 +420,7 @@ export interface SystemState {
   ssh: SshState;
   update: UpdateState;
   poweroff: PoweroffState;
+  hostname: HostnameState;
 }
 
 export type WifiMode = "ap" | "client" | "disconnected" | "unavailable";
@@ -608,6 +617,19 @@ export async function requestPoweroff(): Promise<{ ok: boolean; system: SystemSt
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
+    }),
+  );
+  return { ...res, system: normalizeSystemState(res.system) };
+}
+
+export async function updateHostname(
+  hostname: string,
+): Promise<{ ok: boolean; system: SystemState }> {
+  const res = await readJsonOrThrow<{ ok: boolean; system: SystemState }>(
+    await fetch("/api/system/hostname", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hostname }),
     }),
   );
   return { ...res, system: normalizeSystemState(res.system) };

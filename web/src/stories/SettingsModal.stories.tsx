@@ -9,6 +9,8 @@ import { BUNDLED_CATALOG } from "../mocks/catalog";
 import { applyLiveOp } from "../mocks/live";
 import {
   MOCK_LIVE,
+  SYSTEM_HOSTNAME_ERROR,
+  SYSTEM_HOSTNAME_UNAVAILABLE,
   SYSTEM_LATEST,
   SYSTEM_POWEROFF_UNAVAILABLE,
   SYSTEM_REBOOTING,
@@ -830,5 +832,72 @@ export const PoweroffConfirmUnavailable: Story = {
       ).toBeVisible();
       expect(dialog.getByRole("button", { name: "電源を切る" })).toBeDisabled();
     });
+  },
+};
+
+export const HostnameChangeAndWifiUrl: Story = {
+  name: "ホスト名 / 変更して Wi-Fi 案内 URL に反映",
+  args: {
+    initialCategory: "hostname",
+    initialSystem: SYSTEM_LATEST,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_CLIENT }),
+    },
+  },
+  play: async () => {
+    const body = within(document.body);
+    const input = await body.findByLabelText("ホスト名（.local は不要）");
+    await expect(input).toHaveValue("vertfx");
+
+    // 不正な名前は保存されず理由が出る
+    await userEvent.clear(input);
+    await userEvent.type(input, "vertfx.local");
+    await userEvent.click(body.getByRole("button", { name: "変更" }));
+    await waitFor(() =>
+      expect(body.getByText(/ドット（\.）は付けず/)).toBeVisible(),
+    );
+
+    // 正常な名前へ変更
+    await userEvent.clear(input);
+    await userEvent.type(input, "vertfx-1");
+    await userEvent.click(body.getByRole("button", { name: "変更" }));
+    await waitFor(() =>
+      expect(body.getByText(/http:\/\/vertfx-1\.local:8787 で開けます/)).toBeVisible(),
+    );
+
+    // Wi-Fi 画面の接続先 URL も新しいホスト名に変わる
+    await userEvent.click(body.getByRole("button", { name: /Wi-Fi/ }));
+    await userEvent.click(await body.findByRole("button", { name: /HomeStudio-5G の詳細/ }));
+    await waitFor(() =>
+      expect(body.getByRole("link", { name: "http://vertfx-1.local:8787" })).toBeVisible(),
+    );
+  },
+};
+
+export const HostnameError: Story = {
+  name: "ホスト名 / 反映エラー",
+  args: {
+    initialCategory: "hostname",
+    initialSystem: SYSTEM_HOSTNAME_ERROR,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_HOSTNAME_ERROR, wifi: WIFI_CLIENT }),
+    },
+  },
+};
+
+export const HostnameUnavailable: Story = {
+  name: "ホスト名 / 非対応環境",
+  args: {
+    initialCategory: "hostname",
+    initialSystem: SYSTEM_HOSTNAME_UNAVAILABLE,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_HOSTNAME_UNAVAILABLE, wifi: WIFI_CLIENT }),
+    },
   },
 };

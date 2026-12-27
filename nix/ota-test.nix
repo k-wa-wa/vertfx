@@ -40,13 +40,57 @@ let
       commit,
       broken ? false,
     }:
-    { lib, pkgs, ... }:
+    { lib, options, pkgs, ... }:
     {
       imports = [ ./ota.nix ];
 
       _module.args = {
         inherit vertfx;
       };
+
+      networking.hostName = lib.mkForce "vertfx";
+      services.avahi = {
+        enable = true;
+        nssmdns4 = true;
+        openFirewall = true;
+        extraServiceFiles = {
+          vertfx = ''
+            <?xml version="1.0" standalone='no'?><!--*-nxml-*-->
+            <!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+            <service-group>
+              <name replace-wildcards="yes">%h</name>
+              <service>
+                <type>_http._tcp</type>
+                <port>8787</port>
+                <txt-record>path=/</txt-record>
+                <txt-record>app=vertfx</txt-record>
+              </service>
+            </service-group>
+          '';
+        };
+      }
+      // (
+        if options.services.avahi ? settings then
+          {
+            settings = {
+              server.host-name = "";
+              publish = {
+                disable-publishing = false;
+                publish-addresses = true;
+                publish-domain = true;
+              };
+            };
+          }
+        else
+          {
+            hostName = "";
+            publish = {
+              enable = true;
+              addresses = true;
+              domain = true;
+            };
+          }
+      );
 
       virtualisation = {
         useBootLoader = true;
@@ -372,7 +416,44 @@ pkgs.testers.runNixOSTest {
       assert sys0["current_commit"] == "${commitGen1}", sys0
       assert sys0["developer"]["ssh_enabled"] is False, sys0
       assert sys0["ssh"]["available"] is True and sys0["ssh"]["active"] is False, sys0
+      assert sys0["hostname"]["available"] is True, sys0
+      assert sys0["hostname"]["configured"] == "vertfx", sys0
+      assert sys0["hostname"]["active"] == "vertfx", sys0
       pi.fail("systemctl is-active --quiet sshd.service")
+
+      # 2b. ホスト名の初期 mDNS / DNS-SD と変更・バリデーションを確かめる
+      pi.wait_for_unit("avahi-daemon.service")
+      pi.wait_for_unit("vertfx-hostname-sync.path")
+      pi.wait_until_succeeds("avahi-resolve -n vertfx.local", timeout=20)
+      pi.wait_until_succeeds(
+          "avahi-browse -rpt _http._tcp | grep -q 'app=vertfx'",
+          timeout=20,
+      )
+
+      bad_code = pi.succeed(
+          "curl -sS -o /tmp/bad-host.json -w '%{http_code}' -X POST "
+          "-H 'Content-Type: application/json' "
+          "-d '{\"hostname\":\"Bad.Host\"}' http://127.0.0.1:8787/api/system/hostname"
+      ).strip()
+      assert bad_code == "400", f"expected 400, got {bad_code}"
+      pi.fail("test -e /var/lib/vertfx/hostname-state/hostname")
+
+      host_res = json.loads(
+          pi.succeed(
+              "curl -fsS -X POST -H 'Content-Type: application/json' "
+              "-d '{\"hostname\":\"vertfx-1\"}' http://127.0.0.1:8787/api/system/hostname"
+          )
+      )
+      assert host_res["ok"] is True, host_res
+      assert host_res["system"]["hostname"]["configured"] == "vertfx-1", host_res
+      assert host_res["system"]["hostname"]["active"] == "vertfx-1", host_res
+      assert host_res["system"]["hostname"]["error"] is None, host_res
+      assert pi.succeed("cat /proc/sys/kernel/hostname").strip() == "vertfx-1"
+      pi.wait_until_succeeds("avahi-resolve -n vertfx-1.local", timeout=20)
+      pi.wait_until_succeeds(
+          "avahi-browse -rpt _http._tcp | grep -q ';vertfx-1;.*8787;.*app=vertfx'",
+          timeout=20,
+      )
 
       # 3. 開発者モード API で sshd の起動・停止と設定保存を確かめる
       pi.copy_from_host("${testSshKey}/id_ed25519", "/tmp/test_ssh_key")
@@ -451,13 +532,18 @@ pkgs.testers.runNixOSTest {
       pi.wait_for_unit("vertfx.service")
       pi.wait_for_open_port(8787)
 
-      # Gen2 へ切り替わり、起動確認が確定し、開発者モード設定（metrics / ssh_enabled）が残っていること
+      # Gen2 へ切り替わり、起動確認が確定し、開発者モード設定（metrics / ssh_enabled）とホスト名が残っていること
       assert pi.succeed("readlink -f /run/current-system").strip() == "${gen2Toplevel}"
       pi.wait_until_succeeds("test ! -e /var/lib/vertfx-ota/pending.json", timeout=30)
       sys2 = json.loads(pi.succeed("curl -fsS http://127.0.0.1:8787/api/system"))
       assert sys2["current_commit"] == "${commitGen2}", sys2
       assert sys2["developer"]["metrics"] is True, sys2
       assert sys2["developer"]["ssh_enabled"] is True, sys2
+      assert sys2["hostname"]["configured"] == "vertfx-1", sys2
+      assert sys2["hostname"]["active"] == "vertfx-1", sys2
+      assert sys2["hostname"]["error"] is None, sys2
+      assert pi.succeed("cat /proc/sys/kernel/hostname").strip() == "vertfx-1"
+      pi.wait_until_succeeds("avahi-resolve -n vertfx-1.local", timeout=20)
       pi.wait_for_unit("sshd.service")
       assert sys2["ssh"]["active"] is True, sys2
 
@@ -487,6 +573,10 @@ pkgs.testers.runNixOSTest {
       assert sys_rb["update"]["rollback"] is not None, sys_rb
       assert sys_rb["update"]["rollback"]["from_commit"] == "${commitGen3Broken}", sys_rb
       assert sys_rb["update"]["rollback"]["to_commit"] == "${commitGen2}", sys_rb
+      assert sys_rb["hostname"]["configured"] == "vertfx-1", sys_rb
+      assert sys_rb["hostname"]["active"] == "vertfx-1", sys_rb
+      assert pi.succeed("cat /proc/sys/kernel/hostname").strip() == "vertfx-1"
+      pi.wait_until_succeeds("avahi-resolve -n vertfx-1.local", timeout=20)
 
       # ロールバック通知を消去できること
       pi.succeed("curl -fsS -X POST http://127.0.0.1:8787/api/system/rollback/dismiss >/dev/null")
@@ -516,5 +606,9 @@ pkgs.testers.runNixOSTest {
       sys_booted = json.loads(pi.succeed("curl -fsS http://127.0.0.1:8787/api/system"))
       assert sys_booted["poweroff"]["available"] is True, sys_booted
       assert sys_booted["poweroff"]["state"] == "idle", sys_booted
+      assert sys_booted["hostname"]["configured"] == "vertfx-1", sys_booted
+      assert sys_booted["hostname"]["active"] == "vertfx-1", sys_booted
+      assert pi.succeed("cat /proc/sys/kernel/hostname").strip() == "vertfx-1"
+      pi.wait_until_succeeds("avahi-resolve -n vertfx-1.local", timeout=20)
     '';
 }
