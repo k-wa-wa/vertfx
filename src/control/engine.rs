@@ -198,3 +198,65 @@ fn wait_misses_count_only_deadlines_crossed_while_waiting() {
         assert_eq!(meters.wait_misses.load(Ordering::Relaxed), expected);
     }
 }
+
+#[cfg(test)]
+#[test]
+fn looper_recovers_after_real_helper_stall_and_resets_loop() {
+    use crate::control::library::FootAction;
+    use crate::control::{GraphStore, LiveOp};
+    use crate::nodes::Resources;
+    use crate::realtime::MAX_BLOCK;
+
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+    });
+    let g = GraphStore::load(None, res, Arc::new(vec![]), MAX_BLOCK).unwrap();
+    let lp = g.add_node("looper", 0.0, 0.0).unwrap();
+    g.connect("n1", &lp).unwrap();
+    g.connect(&lp, "n2").unwrap();
+    g.live_op(LiveOp::LooperMode { on: true }).unwrap();
+    let cfg = AudioRtConfig::new(None, None, Some("0".into())).unwrap();
+    let sh = Arc::new(Shared::with_rt(g, cfg));
+
+    // 1. 補助スレッドを実際に panic させて応答停止を発生させる
+    let mut stalled_engine = Engine::with_helper_probe(sh.clone(), || panic!("補助停止を再現"));
+    stalled_engine.render(32, None);
+    assert!(sh.meters.helper_stalled.load(Ordering::Acquire));
+
+    // 2. 制御スレッドの実際の復帰手順で 1 コアへ作り直す
+    drop(stalled_engine);
+    sh.disable_stalled_helper();
+    assert!(!sh.meters.helper_stalled.load(Ordering::Acquire));
+    let mut recovered = Engine::with_block(sh.clone(), None, 32);
+    assert!(sh.helper_error.lock().unwrap().is_some());
+    assert_eq!(sh.meters.helper_load.load(), 0.0);
+
+    // 3. 作り直しで録音領域は空に戻り、ルーパーモードは維持されたまま新しく録音・再生できる
+    assert_eq!(sh.graph.live_view()["looper_mode"], serde_json::json!(true));
+    let before = sh.graph.take_meters();
+    assert_eq!(before[&lp]["looper"]["loop_len"].as_f64().unwrap(), 0.0);
+    assert!(
+        before[&lp]["looper"]["tracks"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    let now = Instant::now();
+    sh.graph
+        .run_action(&FootAction::LooperRec, None, now)
+        .unwrap();
+    for _ in 0..10 {
+        let mut buf = [0.0f32; 32];
+        recovered.render(32, Some((&mut buf, 1)));
+    }
+    sh.graph
+        .run_action(&FootAction::LooperRec, None, now)
+        .unwrap();
+    let mut buf = [0.0f32; 32];
+    recovered.render(32, Some((&mut buf, 1)));
+    let after = sh.graph.take_meters();
+    assert!(after[&lp]["looper"]["loop_len"].as_f64().unwrap() > 0.0);
+    assert_eq!(after[&lp]["looper"]["tracks"].as_array().unwrap().len(), 1);
+}

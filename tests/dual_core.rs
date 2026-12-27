@@ -486,31 +486,3 @@ fn looper_on_helper_core_matches_single_core_and_keeps_meters() {
     assert_eq!(single_pending, dual_pending);
     assert!(dual_len > 0.0);
 }
-
-#[test]
-fn looper_continues_after_helper_stall_fallback_to_single_core() {
-    let g = graph(false);
-    let lp = g.add_node("looper", 0., 0.).unwrap();
-    g.connect("n1", &lp).unwrap();
-    g.connect(&lp, "n2").unwrap();
-    let cfg = AudioRtConfig::new(None, None, Some("invalid".into())).unwrap();
-    let sh = Arc::new(Shared::with_rt(g, cfg));
-    let mut engine = Engine::new(sh.clone(), None);
-    assert!(sh.helper_error.lock().unwrap().is_some());
-    let now = Instant::now();
-    sh.graph
-        .run_action(&FootAction::LooperRec, None, now)
-        .unwrap();
-    for _ in 0..10 {
-        let mut buf = [0f32; 32];
-        engine.render(32, Some((&mut buf, 1)));
-    }
-    sh.graph
-        .run_action(&FootAction::LooperRec, None, now)
-        .unwrap();
-    let mut buf = [0f32; 32];
-    engine.render(32, Some((&mut buf, 1)));
-    let meters = sh.graph.take_meters();
-    assert!(meters[&lp]["looper"]["loop_len"].as_f64().unwrap() > 0.0);
-    assert_eq!(sh.meters.helper_load.load(), 0.0);
-}

@@ -32,8 +32,9 @@ const WAVE_CHUNK_LEN: usize = 16;
 const WAVE_FULL_MASK: u8 = (1u8 << (WAVE_BINS / WAVE_CHUNK_LEN)) - 1;
 /// 1 ブロックあたりに進めるオーバーダブレイヤーの統合サンプル数
 const MERGE_SAMPLES_PER_BLOCK: usize = 4096;
-/// 1 ブロックあたりに進める波形再計算のサンプル数
-const WAVE_REBUILD_SAMPLES_PER_BLOCK: usize = 4096;
+/// 1 ブロックあたりに進める波形再計算のサンプル数の下限・上限（ブロック長 × 4 で調整）
+const WAVE_REBUILD_MIN_BUDGET: usize = 128;
+const WAVE_REBUILD_MAX_BUDGET: usize = 1024;
 /// フェード時間（秒）: 再生・停止・ミュート・録音の継ぎ目・消去・取り消し
 const FADE_SEC: f64 = 0.005;
 /// 音量つまみの追従時定数（秒）
@@ -981,9 +982,9 @@ impl LooperEngine {
         self.flush_trash();
         self.poll_commands();
         self.step_merges(MERGE_SAMPLES_PER_BLOCK);
-        self.step_wave_rebuilds(WAVE_REBUILD_SAMPLES_PER_BLOCK);
-
         let n = input.len();
+        let wave_budget = (n * 4).clamp(WAVE_REBUILD_MIN_BUDGET, WAVE_REBUILD_MAX_BUDGET);
+        self.step_wave_rebuilds(wave_budget);
         for j in 0..n {
             self.level_lin =
                 level_lin_target + (self.level_lin - level_lin_target) * self.level_coef;
@@ -1933,6 +1934,18 @@ impl LooperEngine {
         }
     }
 
+    /// 保持している波形を次のブロックでそのまま再送させる（Redo・短押し復帰用）
+    fn mark_wave_resend(&mut self, slot: u16) {
+        if slot == NONE || !self.tracks[slot as usize].in_use || self.tracks[slot as usize].is_layer
+        {
+            return;
+        }
+        let t = &mut self.tracks[slot as usize];
+        t.wave_dirty = true;
+        t.wave_force_emit = true;
+        self.dirty_events = true;
+    }
+
     /// `wave_rebuilds` を最大 `budget` サンプル分だけ進める
     fn step_wave_rebuilds(&mut self, mut budget: usize) {
         let loop_len = self.loop_len;
@@ -1960,20 +1973,76 @@ impl LooperEngine {
             let start = self.wave_rebuilds[i].pos;
             let end = (start + budget).min(loop_len);
             let mut acc = self.wave_rebuilds[i].acc;
-            for pos in start..end {
-                let cno = pos / CHUNK_SAMPLES;
-                let off = pos % CHUNK_SAMPLES;
-                let mut s = self.read_track_with_unmerged(slot, id, pos, cno, off);
-                if id == undo_layer_target && undo_layer_slot != NONE && !undo_layer_undone {
-                    s += self.read_sample_at(undo_layer_slot, cno, off) as f64;
+            let has_undo_layer =
+                id == undo_layer_target && undo_layer_slot != NONE && !undo_layer_undone;
+            let has_active_layer = id == active_layer_target && active_layer_slot != NONE;
+            let has_merge = self.pending_merges.iter().any(|j| j.target_id == id);
+
+            if !has_undo_layer && !has_active_layer && !has_merge {
+                // 通常経路: ビン境界とチャンク境界ごとにスライスを直接走査し、除算と分岐を排除する
+                let base = slot as usize * self.max_loop_chunks;
+                let mut pos = start;
+                while pos < end {
+                    let bin = (pos * WAVE_BINS / loop_len).min(WAVE_BINS - 1);
+                    let bin_end = if bin + 1 >= WAVE_BINS {
+                        end
+                    } else {
+                        ((bin + 1) * loop_len).div_ceil(WAVE_BINS).min(end)
+                    };
+                    let mut peak = acc[bin] as f32 / 255.0;
+                    while pos < bin_end {
+                        let cno = pos / CHUNK_SAMPLES;
+                        let off = pos % CHUNK_SAMPLES;
+                        let seg_end = ((cno + 1) * CHUNK_SAMPLES).min(bin_end);
+                        let seg_len = seg_end - pos;
+                        let cslot = self.chunk_maps[base + cno];
+                        if cslot != NONE
+                            && let Some(buf) = self.chunks[cslot as usize].as_deref()
+                        {
+                            for &v in &buf[off..off + seg_len] {
+                                let a = v.abs();
+                                if a > peak {
+                                    peak = a;
+                                }
+                            }
+                        }
+                        pos = seg_end;
+                    }
+                    let q = (peak.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                    if q > acc[bin] {
+                        acc[bin] = q;
+                    }
                 }
-                if id == active_layer_target && active_layer_slot != NONE {
-                    s += self.read_sample_at(active_layer_slot, cno, off) as f64;
-                }
-                let q = (s.abs().clamp(0.0, 1.0) * 255.0).round() as u8;
-                let bin = (pos * WAVE_BINS / loop_len).min(WAVE_BINS - 1);
-                if q > acc[bin] {
-                    acc[bin] = q;
+            } else {
+                let mut pos = start;
+                while pos < end {
+                    let bin = (pos * WAVE_BINS / loop_len).min(WAVE_BINS - 1);
+                    let bin_end = if bin + 1 >= WAVE_BINS {
+                        end
+                    } else {
+                        ((bin + 1) * loop_len).div_ceil(WAVE_BINS).min(end)
+                    };
+                    let mut peak = acc[bin] as f64 / 255.0;
+                    while pos < bin_end {
+                        let cno = pos / CHUNK_SAMPLES;
+                        let off = pos % CHUNK_SAMPLES;
+                        let mut s = self.read_track_with_unmerged(slot, id, pos, cno, off);
+                        if has_undo_layer {
+                            s += self.read_sample_at(undo_layer_slot, cno, off) as f64;
+                        }
+                        if has_active_layer {
+                            s += self.read_sample_at(active_layer_slot, cno, off) as f64;
+                        }
+                        let a = s.abs();
+                        if a > peak {
+                            peak = a;
+                        }
+                        pos += 1;
+                    }
+                    let q = (peak.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                    if q > acc[bin] {
+                        acc[bin] = q;
+                    }
                 }
             }
             budget -= end - start;
@@ -3651,6 +3720,7 @@ impl LooperEngine {
                         self.order.retain(|&s| s != track_slot);
                         if !undone {
                             self.insert_order_sorted(track_slot);
+                            self.mark_wave_resend(track_slot);
                         }
                     }
                     UndoSlot::Overdub { target_slot, .. } => {
@@ -3685,6 +3755,7 @@ impl LooperEngine {
                 let was_empty = self.order.is_empty();
                 self.cancel_fade_free(slot);
                 self.insert_order_sorted(slot);
+                self.mark_wave_resend(slot);
                 self.tracks[slot as usize].pending_mute = prev_pending_mute;
                 // 短押し中にフェードしていた音量から滑らかに戻す
                 self.tracks[slot as usize].vis_gain = soft_fade.clamp(0.0, 1.0);
@@ -3723,6 +3794,7 @@ impl LooperEngine {
                     let s = self.order[i];
                     self.cancel_fade_free(s);
                     self.tracks[s as usize].vis_gain = vg;
+                    self.mark_wave_resend(s);
                 }
                 for i in 0..self.saved_pending_mutes.len() {
                     let s = self.saved_pending_mutes[i];
@@ -3924,6 +3996,7 @@ impl LooperEngine {
                     *undone = false;
                     // トラックの本数によらず今の vis_gain から滑らかに 1.0 へ戻す（残響中なら切らず、無音ならフェードインする）
                     self.insert_order_sorted(slot);
+                    self.mark_wave_resend(slot);
                     self.selected_id = id;
                     if self.order.len() == 1 && self.loop_len > 0 {
                         self.playing = true;
@@ -5326,7 +5399,7 @@ mod tests {
                 send_act(&mut h, LooperAction::Rec);
                 h.maintain();
             }
-            for block in [64usize, 480] {
+            for block in [32usize, 64, 480] {
                 let iters = 48_000 / block;
                 let input = vec![0.0f64; block];
                 let mut out = vec![0.0f64; block];
@@ -5342,6 +5415,32 @@ mod tests {
                 );
             }
         }
+        // 波形再計算中（60 秒ループ・32 フレーム）の負荷を測る
+        let sample_rate = 48_000;
+        let cfg = LooperConfig {
+            sample_rate,
+            max_chunks: 128,
+            reserve_chunks: 16,
+            max_loop_samples: sample_rate * 300,
+        };
+        let (mut eng, mut h) = new_looper(cfg);
+        send_act(&mut h, LooperAction::Rec);
+        for _ in 0..60 {
+            run(&mut eng, &vec![0.25; sample_rate]);
+            h.maintain();
+        }
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &vec![0.0; 512]);
+        let input = [0.0f64; 32];
+        let mut out = [0.0f64; 32];
+        let t0 = Instant::now();
+        let blocks = 500;
+        for _ in 0..blocks {
+            eng.process(&input, &mut out, 1.0);
+        }
+        let elapsed = t0.elapsed();
+        let per_block_us = elapsed.as_secs_f64() * 1e6 / blocks as f64;
+        println!("looper wave_rebuild(60s) block=32: {per_block_us:.2} us/block");
     }
 
     #[test]
@@ -6340,15 +6439,24 @@ mod tests {
 
     #[test]
     fn wave_updates_follow_rec_overdub_and_undo_and_send_only_diffs() {
+        let wait_wave = |eng: &mut LooperEngine, h: &mut LooperHandle, tid: &str| {
+            for _ in 0..10 {
+                run(eng, &vec![0.0; 512]);
+                let s = h.snapshot();
+                if let Some(w) = s.wave_updates.get(tid) {
+                    return Some(w.clone());
+                }
+            }
+            None
+        };
+
         let (mut eng, mut h) = new_looper(test_cfg(16));
         send_act(&mut h, LooperAction::Rec);
         run(&mut eng, &vec![0.5; 4_000]);
         send_act(&mut h, LooperAction::Rec);
         run(&mut eng, &vec![0.0; 512]); // ポストロール完了・rebuild 予約
-        run(&mut eng, &vec![0.0; 512]); // rebuild 完了・送信
-        let snap = h.snapshot();
-        let tid = snap.tracks[0].id.to_string();
-        let w1 = snap.wave_updates.get(&tid).expect("初回録音後の波形が無い");
+        let tid = h.snapshot().tracks[0].id.to_string();
+        let w1 = wait_wave(&mut eng, &mut h, &tid).expect("初回録音後の波形が無い");
         assert_eq!(w1.peaks.len(), WAVE_BINS);
         assert!(w1.peaks[WAVE_BINS / 2] > 100);
 
@@ -6360,25 +6468,85 @@ mod tests {
         send_act(&mut h, LooperAction::Overdub);
         run(&mut eng, &vec![0.4; 4_000]);
         send_act(&mut h, LooperAction::Overdub);
-        run(&mut eng, &vec![0.0; 512]);
-        run(&mut eng, &vec![0.0; 512]);
-        let snap_ov = h.snapshot();
-        let w_ov = snap_ov
-            .wave_updates
-            .get(&tid)
-            .expect("重ね録り後の波形が無い");
+        let w_ov = wait_wave(&mut eng, &mut h, &tid).expect("重ね録り後の波形が無い");
         assert!(w_ov.peaks[WAVE_BINS / 2] > w1.peaks[WAVE_BINS / 2]);
 
         send_act(&mut h, LooperAction::Undo);
-        run(&mut eng, &vec![0.0; 512]);
-        run(&mut eng, &vec![0.0; 512]);
-        let snap_undo = h.snapshot();
-        let w_undo = snap_undo
-            .wave_updates
-            .get(&tid)
-            .expect("Undo 後の波形が無い");
+        let w_undo = wait_wave(&mut eng, &mut h, &tid).expect("Undo 後の波形が無い");
         let diff = (w_undo.peaks[WAVE_BINS / 2] as i32 - w1.peaks[WAVE_BINS / 2] as i32).abs();
         assert!(diff <= 2, "Undo 後の波形が元とずれた: {diff}");
+    }
+
+    #[test]
+    fn wave_resends_after_new_track_undo_redo_and_short_reverts() {
+        let wait_wave = |eng: &mut LooperEngine, h: &mut LooperHandle, tid: &str| {
+            let mut got = None;
+            for _ in 0..20 {
+                run(eng, &vec![0.0; 512]);
+                let s = h.snapshot();
+                if let Some(w) = s.wave_updates.get(tid) {
+                    got = Some(w.clone());
+                    break;
+                }
+            }
+            got
+        };
+
+        let (mut eng, mut h) = new_looper(test_cfg(16));
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &vec![0.4; 4_000]);
+        send_act(&mut h, LooperAction::Rec);
+        let snap = h.snapshot();
+        let _ = snap;
+        // 録音直後の波形を取得
+        run(&mut eng, &vec![0.0; 512]);
+        let tid = h.snapshot().tracks[0].id.to_string();
+        let orig = wait_wave(&mut eng, &mut h, &tid).expect("初回波形が無い");
+        assert!(orig.peaks[WAVE_BINS / 2] > 80);
+
+        // 1. 新しいトラックの Undo → Redo で波形が再送される
+        send_act(&mut h, LooperAction::Undo);
+        run(&mut eng, &vec![0.0; 512]);
+        assert!(h.snapshot().tracks.is_empty());
+        send_act(&mut h, LooperAction::Undo);
+        let redone = wait_wave(&mut eng, &mut h, &tid).expect("Redo 後に波形が戻らない");
+        assert_eq!(redone.peaks, orig.peaks);
+
+        // 2. 短押し Undo → RevertShort で波形が再送される
+        h.send(LooperCmd::BeginShort {
+            token: 1,
+            action: LooperAction::Undo,
+        });
+        run(&mut eng, &vec![0.0; 512]);
+        assert!(h.snapshot().tracks.is_empty());
+        h.send(LooperCmd::RevertShort { token: 1 });
+        let reverted_undo =
+            wait_wave(&mut eng, &mut h, &tid).expect("短押し Undo の取り消し後に波形が戻らない");
+        assert_eq!(reverted_undo.peaks, orig.peaks);
+
+        // 3. 短押し ClearTrack → RevertShort で波形が再送される
+        h.send(LooperCmd::BeginShort {
+            token: 2,
+            action: LooperAction::ClearTrack,
+        });
+        run(&mut eng, &vec![0.0; 512]);
+        assert!(h.snapshot().tracks.is_empty());
+        h.send(LooperCmd::RevertShort { token: 2 });
+        let reverted_clear = wait_wave(&mut eng, &mut h, &tid)
+            .expect("短押し ClearTrack の取り消し後に波形が戻らない");
+        assert_eq!(reverted_clear.peaks, orig.peaks);
+
+        // 4. 短押し ClearAll → RevertShort で波形が再送される
+        h.send(LooperCmd::BeginShort {
+            token: 3,
+            action: LooperAction::ClearAll,
+        });
+        run(&mut eng, &vec![0.0; 512]);
+        assert!(h.snapshot().tracks.is_empty());
+        h.send(LooperCmd::RevertShort { token: 3 });
+        let reverted_all = wait_wave(&mut eng, &mut h, &tid)
+            .expect("短押し ClearAll の取り消し後に波形が戻らない");
+        assert_eq!(reverted_all.peaks, orig.peaks);
     }
 }
 

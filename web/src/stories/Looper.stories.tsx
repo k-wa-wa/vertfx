@@ -488,6 +488,67 @@ export const ModeBarLockedTap: Story = {
   },
 };
 
+function LiveUpdatingDiscBarHarness({ onOpSpy = () => {} }: { onOpSpy?: (op: LiveOp) => void }) {
+  const [meter, setMeter] = useState<LooperMeter>(METER_PLAYING);
+  // 実際の 10Hz 配信と同じ間隔で position と tracks 配列を更新し続ける
+  const timerStartedRef = useRef(false);
+  if (!timerStartedRef.current) {
+    timerStartedRef.current = true;
+    const id = window.setInterval(() => {
+      setMeter((prev) => ({
+        ...prev,
+        position: (prev.position + 0.1) % prev.loop_len,
+        tracks: prev.tracks.map((tr) => ({ ...tr })),
+      }));
+    }, 100);
+    window.setTimeout(() => window.clearInterval(id), 8000);
+  }
+  const handleOp = (op: LiveOp) => {
+    onOpSpy(op);
+    if (op.op === "looper_action" && op.action.do === "looper_track_mute") {
+      const num = op.action.track;
+      setMeter((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((tr) =>
+          tr.number === num ? { ...tr, pending_mute: !tr.pending_mute } : tr,
+        ),
+      }));
+    }
+  };
+  return (
+    <div style={{ width: "100%", maxWidth: 960 }}>
+      <LooperBar meter={meter} waves={SAMPLE_WAVES} locked onOp={handleOp} />
+    </div>
+  );
+}
+
+export const ModeBarTapDuring10HzUpdates: Story = {
+  name: "ルーパー円盤バー（10Hz 更新中のタップと取り消し）",
+  args: {
+    onOpSpy: fn(),
+  },
+  render: ({ onOpSpy }) => <LiveUpdatingDiscBarHarness onOpSpy={onOpSpy} />,
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    // 数回の 10Hz 更新をまたいでからタップ
+    await new Promise((r) => setTimeout(r, 260));
+    await userEvent.click(canvas.getByRole("button", { name: /トラック 1.*再生中/ }));
+    await expect(args.onOpSpy).toHaveBeenLastCalledWith({
+      op: "looper_action",
+      action: { do: "looper_track_mute", track: 1 },
+    });
+    await waitFor(() => {
+      expect(canvas.getByRole("button", { name: /トラック 1.*ミュート待ち/ })).toBeVisible();
+    });
+    // さらに 10Hz 更新をまたいでからもう一度タップして取り消し
+    await new Promise((r) => setTimeout(r, 260));
+    await userEvent.click(canvas.getByRole("button", { name: /トラック 1.*ミュート待ち/ }));
+    await waitFor(() => {
+      expect(canvas.getByRole("button", { name: /トラック 1.*再生中/ })).toBeVisible();
+    });
+  },
+};
+
 export const ModeBarFirstRec: Story = {
   name: "ルーパー円盤バー（最初の録音中）",
   render: () => (
@@ -690,13 +751,17 @@ export const WorkspaceExitEditing: Story = {
 
 export const WorkspaceLocked: Story = {
   name: "全体画面（固定中・Stage と円盤バーと足元スイッチ）",
-  render: () => (
+  args: {
+    onOpSpy: fn(),
+  },
+  render: ({ onOpSpy }) => (
     <LooperWorkspaceHarness
       initialLive={{ ...liveInSetlist("l1", 0), looper_mode: true }}
       initialMeter={METER_PLAYING}
+      onOpSpy={onOpSpy}
     />
   ),
-  play: async ({ canvasElement }) => {
+  play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement);
     await userEvent.click(await canvas.findByRole("button", { name: "画面を固定" }));
     await expect(canvasElement.querySelector(".stage-grid")).toBeVisible();
@@ -705,6 +770,12 @@ export const WorkspaceLocked: Story = {
     const bar = within(barEl);
     const t1 = bar.getByRole("button", { name: /トラック 1/ });
     await expect(t1).not.toBeDisabled();
+    // 固定した全体画面の上で実際に円盤をタップできることを確かめる
+    await userEvent.click(t1);
+    await expect(args.onOpSpy).toHaveBeenCalledWith({
+      op: "looper_action",
+      action: { do: "looper_track_mute", track: 1 },
+    });
     const exitBtn = bar.getByRole("button", { name: "抜ける" });
     await expect(exitBtn).toBeVisible();
     await expect(exitBtn).not.toBeDisabled();

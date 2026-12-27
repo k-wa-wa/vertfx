@@ -212,6 +212,12 @@ fn render_graph(dual: bool) {
     let mut cable: Option<String> = None;
     let mut heard = 0f32;
     let mut browser_peak = -120f64;
+    let mut saw_rec_pending = false;
+    let mut saw_rec_track = false;
+    let mut saw_auto_finish = false;
+    let mut saw_pending_mute = false;
+    let mut saw_muted = false;
+    let mut saw_wave_update = false;
     for i in 0..300 {
         // 制御スレッドの操作（ヒープを使ってよい）: つまみ・ON/OFF・配線・ノードの追加と削除・再生の操作
         g.set_param(&bd2, "gain", (i % 10) as f64 / 10.0).unwrap();
@@ -282,63 +288,82 @@ fn render_graph(dual: bool) {
             g.set_param(&sw, &format!("loop{l}"), ((i / every) % 2) as f64)
                 .unwrap();
         }
-        // ルーパーの録音・再生・重ね録り・Retarget・分割マージ・取り消し・ミュート・消去が音声スレッドで確保しない
+        // ルーパーの録音・頭待ち・自動終了・重ね録り・Retarget・分割マージ・波形再計算・取り消し・ミュート待ち・消去が音声スレッドで確保しない
         match i {
             2 => {
+                // 最初の録音開始（10 ブロック = 4800 サンプル）
                 g.run_short_action(&FootAction::LooperRec, std::time::Instant::now())
                     .unwrap();
             }
-            20 => {
+            12 => {
+                // 最初の録音終了（loop_len = 4800 サンプル = 10 ブロック）
                 g.run_action(&FootAction::LooperRec, None, std::time::Instant::now())
                     .unwrap();
             }
-            30 => {
+            15 => {
+                // 再生中の 2 本目録音は待ちになり、頭（i=22）で開始→1 周（i=32）で自動終了する
+                g.run_action(&FootAction::LooperRec, None, std::time::Instant::now())
+                    .unwrap();
+            }
+            38 => {
+                // 再生中のミュートは待ちになり、頭（i=42）で切り替わる
+                g.run_action(&FootAction::LooperMute, None, std::time::Instant::now())
+                    .unwrap();
+            }
+            48 => {
+                // 短押し Rec（待ち）→ 2 回踏み Overdub（待ち取消＋即重ね録り）
                 let u = g
                     .run_short_action(&FootAction::LooperRec, std::time::Instant::now())
                     .unwrap();
                 g.run_action(&FootAction::LooperOverdub, u, std::time::Instant::now())
                     .unwrap();
             }
-            55 => {
+            60 => {
+                // 重ね録り終了 → 波形再計算ジョブを走らせる
                 g.run_action(&FootAction::LooperOverdub, None, std::time::Instant::now())
                     .unwrap();
             }
-            // 次の録音開始で分割マージ（pending_merges）が走る
-            60 => {
-                g.run_action(&FootAction::LooperRec, None, std::time::Instant::now())
-                    .unwrap();
-            }
             65 => {
+                // 停止してから即座に録音を開始し、分割マージ（pending_merges）を実際に積む
+                g.run_action(&FootAction::LooperPlayStop, None, std::time::Instant::now())
+                    .unwrap();
+            }
+            68 => {
                 g.run_action(&FootAction::LooperRec, None, std::time::Instant::now())
                     .unwrap();
             }
-            70 => {
+            82 => {
+                // 取り消し・やり直し（波形再送を含む）
                 g.run_action(&FootAction::LooperUndo, None, std::time::Instant::now())
                     .unwrap();
             }
-            80 => {
-                g.run_action(&FootAction::LooperMute, None, std::time::Instant::now())
+            86 => {
+                g.run_action(&FootAction::LooperUndo, None, std::time::Instant::now())
                     .unwrap();
             }
-            90 => {
+            92 => {
+                // 短押し Rec（待ち）を取り消す（RevertShort）
+                let u = g
+                    .run_short_action(&FootAction::LooperRec, std::time::Instant::now())
+                    .unwrap();
+                g.run_action(&FootAction::Boost, u, std::time::Instant::now())
+                    .unwrap();
+            }
+            96 => {
+                // 短押し Mute（待ち）を取り消す（RevertShort）
+                let u = g
+                    .run_short_action(&FootAction::LooperMute, std::time::Instant::now())
+                    .unwrap();
+                g.run_action(&FootAction::Boost, u, std::time::Instant::now())
+                    .unwrap();
+            }
+            105 => {
                 g.run_action(
                     &FootAction::LooperClearTrack,
                     None,
                     std::time::Instant::now(),
                 )
                 .unwrap();
-            }
-            110 => {
-                g.run_action(&FootAction::LooperRec, None, std::time::Instant::now())
-                    .unwrap();
-            }
-            115 => {
-                // 短押しを取り消す（RevertShort）経路も音声スレッドで確保しない
-                let u = g
-                    .run_short_action(&FootAction::LooperMute, std::time::Instant::now())
-                    .unwrap();
-                g.run_action(&FootAction::Boost, u, std::time::Instant::now())
-                    .unwrap();
             }
             130 => {
                 g.run_action(&FootAction::LooperClearAll, None, std::time::Instant::now())
@@ -404,6 +429,39 @@ fn render_graph(dual: bool) {
         let _ = g.take_loads();
         let m = g.take_meters();
         browser_peak = browser_peak.max(m[out]["peak_db"].as_f64().unwrap());
+        if let Some(lp) = m.values().find_map(|v| v.get("looper")) {
+            let phase = lp["phase"].as_str().unwrap_or("");
+            if lp["rec_pending"].as_bool() == Some(true) {
+                saw_rec_pending = true;
+            }
+            if phase == "rec_track" {
+                saw_rec_track = true;
+            }
+            if saw_rec_track
+                && phase == "playing"
+                && lp["tracks"].as_array().is_some_and(|a| a.len() >= 2)
+            {
+                saw_auto_finish = true;
+            }
+            if lp["tracks"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|t| t["pending_mute"].as_bool() == Some(true)))
+            {
+                saw_pending_mute = true;
+            }
+            if lp["tracks"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|t| t["muted"].as_bool() == Some(true)))
+            {
+                saw_muted = true;
+            }
+            if lp["wave_updates"]
+                .as_object()
+                .is_some_and(|w| !w.is_empty())
+            {
+                saw_wave_update = true;
+            }
+        }
     }
 
     if dual {
@@ -413,6 +471,30 @@ fn render_graph(dual: bool) {
         ALLOCS.load(Ordering::Relaxed),
         0,
         "Engine::render がヒープを確保・解放した"
+    );
+    assert!(
+        saw_rec_pending,
+        "録音待ちの経路を通っていない (dual={dual})"
+    );
+    assert!(
+        saw_rec_track,
+        "頭での録音開始の経路を通っていない (dual={dual})"
+    );
+    assert!(
+        saw_auto_finish,
+        "1 周での自動終了の経路を通っていない (dual={dual})"
+    );
+    assert!(
+        saw_pending_mute,
+        "ミュート待ちの経路を通っていない (dual={dual})"
+    );
+    assert!(
+        saw_muted,
+        "頭でのミュート切替の経路を通っていない (dual={dual})"
+    );
+    assert!(
+        saw_wave_update,
+        "波形差分送信の経路を通っていない (dual={dual})"
     );
     assert!(buf.iter().all(|v| v.is_finite()));
     assert!(heard > 0.1, "インターフェースへ音が出ていない");
