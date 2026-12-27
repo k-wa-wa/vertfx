@@ -24,6 +24,12 @@ function validateHostnameInput(
   mode: "live" | "submit",
   t: TFunction,
 ): string | null {
+  if (!raw) {
+    return mode === "submit" ? t("hostname.validation.emptyText") : null;
+  }
+  if (/\s/.test(raw)) {
+    return t("hostname.validation.charsText");
+  }
   const normalized = stripLocalSuffix(raw);
   if (!normalized) {
     return mode === "submit" ? t("hostname.validation.emptyText") : null;

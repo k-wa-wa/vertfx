@@ -182,7 +182,7 @@ fn is_captive_redirect(
     listen_port: u16,
     host: Option<&str>,
     path: &str,
-    active_hostname: &str,
+    active_hostname: impl FnOnce() -> String,
 ) -> bool {
     if CAPTIVE_PROBE_PATHS.contains(&path) {
         return true;
@@ -198,7 +198,7 @@ fn is_captive_redirect(
         return true;
     }
     let lower = hostname.to_ascii_lowercase();
-    let active_lower = active_hostname.to_ascii_lowercase();
+    let active_lower = active_hostname().to_ascii_lowercase();
     let active_local = format!("{active_lower}.local");
     !(lower == active_lower
         || lower == active_local
@@ -227,15 +227,13 @@ fn captive_redirect_response(listen_port: u16) -> Response {
 async fn static_handler(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri) -> Response {
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
     let listen_port = app.listen_port();
-    if wifi::is_ap_active(&app.wifi)
-        && is_captive_redirect(
-            true,
-            listen_port,
-            host,
-            uri.path(),
-            &app.system.active_hostname(),
-        )
-    {
+    if is_captive_redirect(
+        wifi::is_ap_active(&app.wifi),
+        listen_port,
+        host,
+        uri.path(),
+        || app.system.active_hostname(),
+    ) {
         return captive_redirect_response(listen_port);
     }
 
@@ -1526,50 +1524,85 @@ mod tests {
             8787,
             Some("captive.apple.com"),
             "/hotspot-detect.html",
-            "vertfx"
+            || panic!("判定パスでは active_hostname を呼ばない")
         ));
         assert!(is_captive_redirect(
             true,
             8787,
             Some("connectivitycheck.gstatic.com"),
             "/generate_204",
-            "vertfx"
+            || panic!("判定パスでは active_hostname を呼ばない")
         ));
         assert!(is_captive_redirect(
             true,
             8787,
             Some("192.168.4.1"),
             "/",
-            "vertfx"
+            || "vertfx".to_string()
         ));
         assert!(!is_captive_redirect(
             true,
             8787,
             Some("192.168.4.1:8787"),
             "/",
-            "vertfx"
+            || "vertfx".to_string()
         ));
         assert!(!is_captive_redirect(
             true,
             8787,
             Some("vertfx-1.local:8787"),
             "/",
-            "vertfx-1"
+            || "vertfx-1".to_string()
         ));
         assert!(is_captive_redirect(
             true,
             8787,
             Some("other.local:8787"),
             "/",
-            "vertfx-1"
+            || "vertfx-1".to_string()
         ));
         assert!(!is_captive_redirect(
             false,
             8787,
             Some("atelier.local:8787"),
             "/",
-            "vertfx"
+            || panic!("AP 停止中は active_hostname を呼ばない")
         ));
+    }
+
+    #[tokio::test]
+    async fn static_handler_redirects_captive_probes_even_when_ap_inactive() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let app = test_app();
+        assert!(!crate::wifi::is_ap_active(&app.wifi));
+        let router = super::build_router(Arc::new(app));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        for (host, path) in [
+            ("connectivitycheck.gstatic.com", "/generate_204"),
+            ("captive.apple.com", "/hotspot-detect.html"),
+        ] {
+            let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+            stream.write_all(req.as_bytes()).await.unwrap();
+            let mut buf = Vec::new();
+            stream.read_to_end(&mut buf).await.unwrap();
+            let resp = String::from_utf8_lossy(&buf);
+            assert!(resp.starts_with("HTTP/1.1 302"), "{path}: {resp}");
+            assert!(
+                resp.contains("location: http://192.168.4.1:8787/?wifi=1")
+                    || resp.contains("Location: http://192.168.4.1:8787/?wifi=1"),
+                "{path}: {resp}"
+            );
+        }
+
+        server.abort();
     }
 
     #[tokio::test]

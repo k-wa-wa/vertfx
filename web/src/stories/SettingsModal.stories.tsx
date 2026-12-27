@@ -993,11 +993,19 @@ export const HostnameInvalidError: Story = {
     await expect(body.queryByText(/英小文字（a-z）/)).toBeNull();
     await expect(body.queryByRole("alert")).toBeNull();
 
-    // 不正な入力をすると欄のエラーとして表示される
+    // 不正な入力をすると「変更」を押す前に欄のエラーとして表示される（空欄では出さない）
     await userEvent.click(input);
     await waitFor(() => expect(input).toHaveFocus());
     await userEvent.clear(input);
     await expect(input).toHaveValue("");
+    await expect(body.queryByRole("alert")).toBeNull();
+    await userEvent.type(input, " ");
+    await waitFor(() => {
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(body.getByRole("alert")).toHaveTextContent("英小文字（a-z）・数字（0-9）・ハイフン（-）のみ使えます");
+    });
+    await userEvent.clear(input);
+    await expect(body.queryByRole("alert")).toBeNull();
     await userEvent.type(input, "vertfx.example");
     await waitFor(() => {
       expect(input).toHaveAttribute("aria-invalid", "true");

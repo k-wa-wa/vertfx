@@ -2301,7 +2301,7 @@ mod tests {
             &mgr.config,
             "vertfx-3",
             "vertfx",
-            Some("avahi-daemon の再起動に失敗しました"),
+            Some("新しい名前で接続できるようにする処理に失敗しました"),
             true,
         )
         .unwrap();
@@ -2309,13 +2309,13 @@ mod tests {
             .set_hostname_with_timeout("vertfx-3", Duration::from_millis(250))
             .unwrap_err();
         assert_eq!(code, 500);
-        assert!(msg.contains("avahi-daemon"));
+        assert!(msg.contains("接続できるようにする処理"));
         assert!(mgr.config.hostname_request_path().is_file());
         let snap = mgr.snapshot();
         assert_eq!(snap.hostname.configured, "vertfx-3");
         assert_eq!(
             snap.hostname.error.as_deref(),
-            Some("avahi-daemon の再起動に失敗しました")
+            Some("新しい名前で接続できるようにする処理に失敗しました")
         );
 
         // avahi 失敗後、カーネル名が一致していても avahi が停止中ならエラーを残す
@@ -2323,7 +2323,7 @@ mod tests {
             &mgr.config,
             "vertfx-3",
             "vertfx-3",
-            Some("mDNS（avahi-daemon）を再起動できませんでした"),
+            Some("新しい名前で接続できるようにする処理に失敗しました"),
             true,
         )
         .unwrap();
@@ -2343,7 +2343,7 @@ mod tests {
             &mgr.config,
             "vertfx-3",
             "vertfx-3",
-            Some("カーネルのホスト名を変更できませんでした"),
+            Some("ホスト名を変更できませんでした"),
             false,
         )
         .unwrap();

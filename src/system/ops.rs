@@ -161,7 +161,7 @@ where
                 &target,
                 &current_active,
                 Some(
-                    "カーネルのホスト名を変更できませんでした。もう一度「変更」を押してください。直らなければ本体を再起動してください",
+                    "ホスト名を変更できませんでした。もう一度「変更」を押してください。直らなければ本体を再起動してください",
                 ),
                 false,
             );
@@ -196,7 +196,7 @@ where
                 &target,
                 &active_after_kernel,
                 Some(
-                    "mDNS（avahi-daemon）を再起動できませんでした。もう一度「変更」を押してください。直らなければ本体を再起動してください",
+                    "新しい名前で接続できるようにする処理に失敗しました。もう一度「変更」を押してください。直らなければ本体を再起動してください",
                 ),
                 true,
             );
@@ -1153,9 +1153,15 @@ mod tests {
         assert_eq!(st_avahi_err["active"], "vertfx-1");
         assert_eq!(st_avahi_err["avahi_failed"], true);
         let ui_err = st_avahi_err["error"].as_str().unwrap();
-        assert!(ui_err.contains("avahi-daemon"), "{ui_err}");
+        assert!(
+            ui_err.contains("新しい名前で接続できるようにする処理"),
+            "{ui_err}"
+        );
         assert!(ui_err.contains("変更"), "{ui_err}");
         assert!(ui_err.contains("再起動"), "{ui_err}");
+        assert!(!ui_err.contains("avahi-daemon"), "{ui_err}");
+        assert!(!ui_err.contains("mDNS"), "{ui_err}");
+        assert!(!ui_err.contains("カーネル"), "{ui_err}");
         assert!(!ui_err.contains("SSH"), "{ui_err}");
         assert!(!ui_err.contains("Job for"), "{ui_err}");
         assert!(!ui_err.contains("journalctl"), "{ui_err}");
