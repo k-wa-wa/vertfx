@@ -95,6 +95,22 @@ export const HelperStopped: Story = {
   args: { debug: true, status: { ...STATUS_WARN, pipeline: { ...pipeline, stalled: true } } },
 };
 
+export const PlayingHelperStopped: Story = {
+  name: "演奏中（補助の応答停止）",
+  args: { ...HelperStopped.args, debug: false, locked: true },
+};
+
+export const PlayingSingleCore: Story = {
+  name: "演奏中（1 コアで再開）",
+  args: {
+    locked: true,
+    status: {
+      ...STATUS_NORMAL,
+      pipeline: { ...pipeline, helper_load: 0, error: "補助スレッドの応答が途絶えたため、再起動まで補助を停止します。" },
+    },
+  },
+};
+
 export const DebugRtFailed: Story = {
   name: "計測バーあり（RT 優先度無効）",
   args: {

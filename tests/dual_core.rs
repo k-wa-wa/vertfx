@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use vertfx::assets::{nam::load_nam, wav};
 use vertfx::control::{Engine, GraphStore, Shared};
 use vertfx::nodes::Resources;
@@ -214,7 +214,7 @@ fn scene(scene: usize) -> Arc<Shared> {
     Arc::new(Shared::new(g))
 }
 
-fn run_scene(sh: &Arc<Shared>, dual: bool, blocks: usize, pin: bool) -> (Vec<f32>, Vec<u128>) {
+fn scene_engine(sh: &Arc<Shared>, dual: bool, pin: bool) -> Engine {
     sh.graph.seek("n1", 1.0).unwrap();
     let mut engine = Engine::new(sh.clone(), None);
     if dual {
@@ -227,15 +227,17 @@ fn run_scene(sh: &Arc<Shared>, dual: bool, blocks: usize, pin: bool) -> (Vec<f32
             })
             .unwrap();
     }
-    let mut output = vec![0.; blocks * 32];
-    let mut times = Vec::with_capacity(blocks);
+    engine
+}
+
+fn run_scene(sh: &Arc<Shared>, dual: bool) -> Vec<f32> {
+    let mut engine = scene_engine(sh, dual, false);
+    let mut output = vec![0.; 256 * 32];
     for out in output.as_chunks_mut::<32>().0 {
-        let start = Instant::now();
         engine.render(32, Some((out, 1)));
-        times.push(start.elapsed().as_nanos());
     }
     assert!(!sh.meters.helper_stalled.load(Ordering::Relaxed));
-    (output, times)
+    output
 }
 
 fn pin_cpu(cpu: &str) {
@@ -250,11 +252,85 @@ fn pin_cpu(cpu: &str) {
 fn recreating_engine_for_both_scenes() {
     for i in [2, 3] {
         let sh = scene(i);
-        let single = run_scene(&sh, false, 256, false).0;
+        let single = run_scene(&sh, false);
         for _ in 0..2 {
-            let dual = run_scene(&sh, true, 256, false).0;
+            let dual = run_scene(&sh, true);
             compare(&single, &dual, 32, &[]);
         }
+    }
+}
+
+// 主スレッドの CPU 時間は補助待ちのスピンも含み、OS が実行を止めた時間を含まない。
+#[cfg(target_os = "linux")]
+fn thread_time() -> Duration {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: 初期化した timespec への有効なポインタを書き込み先として渡す。
+    let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+    assert_eq!(rc, 0);
+    Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
+}
+
+struct Timing {
+    elapsed: Duration,
+    wake: Duration,
+    wait: Duration,
+    helper: Duration,
+    #[cfg(target_os = "linux")]
+    cpu: Duration,
+}
+
+fn measure(engine: &mut Engine) -> Timing {
+    let mut out = [0.; 32];
+    #[cfg(target_os = "linux")]
+    let cpu = thread_time();
+    let start = Instant::now();
+    let meters = engine.render_timed(32, Some((&mut out, 1)));
+    Timing {
+        elapsed: start.elapsed(),
+        wake: meters.wake_time,
+        wait: meters.wait_time,
+        helper: meters.helper_time,
+        #[cfg(target_os = "linux")]
+        cpu: thread_time() - cpu,
+    }
+}
+
+fn report(label: &str, samples: &mut [Timing]) {
+    let us = |d: Duration| d.as_secs_f64() * 1e6;
+    samples.sort_unstable_by_key(|t| t.elapsed);
+    let max = samples.last().unwrap();
+    let late = samples.iter().filter(|t| us(t.elapsed) > 1e6 / 1500.);
+    let missed = late.clone().count();
+    let waited = late
+        .filter(|t| us(t.elapsed - t.wait) <= 1e6 / 1500.)
+        .count();
+    println!(
+        "{label} (µs) 中央値 {:.2}, p99.9 {:.2}, 最大 {:.2} (起床 {:.2}, 待ち {:.2}, 補助 {:.2}), 超過 {missed} (待ちによる超過 {waited})",
+        us(samples[samples.len() / 2].elapsed),
+        us(samples[(samples.len() * 999).div_ceil(1000) - 1].elapsed),
+        us(max.elapsed),
+        us(max.wake),
+        us(max.wait),
+        us(max.helper)
+    );
+    #[cfg(target_os = "linux")]
+    println!("最大時の主 CPU {:.2} µs", us(max.cpu));
+    if samples.iter().any(|t| !t.helper.is_zero()) {
+        let mut detail = |name: &str, time: fn(&Timing) -> Duration| {
+            samples.sort_unstable_by_key(time);
+            println!(
+                "{name} (µs) 中央値 {:.2}, p99.9 {:.2}, 最大 {:.2}",
+                us(time(&samples[samples.len() / 2])),
+                us(time(&samples[(samples.len() * 999).div_ceil(1000) - 1])),
+                us(time(samples.last().unwrap()))
+            );
+        };
+        detail("起床", |t| t.wake);
+        detail("待ち", |t| t.wait);
+        detail("補助", |t| t.helper);
     }
 }
 
@@ -263,19 +339,68 @@ fn recreating_engine_for_both_scenes() {
 fn bench_scenes() {
     pin_cpu("2");
     for i in [2, 3] {
-        let sh = scene(i);
-        for dual in [false, true] {
-            let (_, mut elapsed) = run_scene(&sh, dual, 21000, true);
-            let t = &mut elapsed[1000..];
-            t.sort_unstable();
-            let us = |i: usize| t[i] as f64 / 1000.;
-            println!(
-                "シーン {i} / {} コア: 中央値 {:.2} µs, p99.9 {:.2} µs, 最大 {:.2} µs",
-                if dual { 2 } else { 1 },
-                us(t.len() / 2),
-                us(t.len() * 999 / 1000 - 1),
-                us(t.len() - 1)
+        let graphs = [scene(i), scene(i)];
+        let mut engines = [
+            scene_engine(&graphs[0], false, true),
+            scene_engine(&graphs[1], true, true),
+        ];
+        let mut times = [Vec::with_capacity(20000), Vec::with_capacity(20000)];
+        // 同じ入力位置で両構成を交互に実行し、先に処理する側も入れ替える。
+        for k in 0..21000 {
+            for j in [k % 2, 1 - k % 2] {
+                let t = measure(&mut engines[j]);
+                if k >= 1000 {
+                    times[j].push(t);
+                }
+            }
+        }
+        for j in 0..2 {
+            assert!(!graphs[j].meters.helper_stalled.load(Ordering::Relaxed));
+            report(&format!("シーン {i} / {} コア", j + 1), &mut times[j]);
+        }
+    }
+    // 切り替えは実際の呼び出し間隔で測り、直後の回収待ちも別に確認する。
+    let sh = scene(2);
+    let mut engine = scene_engine(&sh, true, true);
+    for _ in 0..1000 {
+        measure(&mut engine);
+    }
+    let graph = sh.graph.view();
+    let mut groups = [vec![], vec![], vec![]];
+    let mut direct: Option<String> = None;
+    for k in 0..60 {
+        // OFF だけが移る場合は分割を保つ。直結の追加・削除を伴わせ、毎回差し替えを通す。
+        if let Some(id) = direct.take() {
+            sh.graph.disconnect(&id).unwrap();
+        } else {
+            direct = Some(sh.graph.connect("n1", "n2").unwrap());
+        }
+        for node in graph["nodes"].as_array().unwrap() {
+            let bypass = match node["kind"].as_str().unwrap() {
+                "stella" => k % 2 != 0,
+                "zendrive" | "dumbloid" => k % 2 == 0,
+                _ => continue,
+            };
+            sh.graph
+                .set_bypass(node["id"].as_str().unwrap(), bypass)
+                .unwrap();
+        }
+        for block in 0..64 {
+            let start = Instant::now();
+            let t = measure(&mut engine);
+            match block {
+                7 => groups[0].push(t),
+                8 => groups[1].push(t),
+                32.. => groups[2].push(t),
+                _ => {}
+            }
+            std::thread::sleep(
+                Duration::from_secs_f64(32. / 48000.).saturating_sub(start.elapsed()),
             );
         }
+    }
+    assert!(!sh.meters.helper_stalled.load(Ordering::Relaxed));
+    for (label, samples) in ["差し替え", "回収", "定常"].into_iter().zip(&mut groups) {
+        report(label, samples);
     }
 }

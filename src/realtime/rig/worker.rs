@@ -16,6 +16,7 @@ pub(super) struct Worker {
     recv: rtrb::Consumer<Box<Batch>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    pending: bool,
 }
 
 impl Worker {
@@ -46,6 +47,7 @@ impl Worker {
                         continue;
                     };
                     let start = Instant::now();
+                    batch.wake = start.duration_since(batch.sent);
                     batch.run();
                     batch.elapsed = start.elapsed();
                     if output.push(batch).is_err() {
@@ -59,6 +61,7 @@ impl Worker {
             recv,
             stop,
             thread: Some(thread),
+            pending: false,
         };
         started
             .recv()
@@ -66,7 +69,9 @@ impl Worker {
         Ok(worker)
     }
 
-    pub fn dispatch(&mut self, batch: Box<Batch>) {
+    pub fn dispatch(&mut self, mut batch: Box<Batch>) {
+        batch.sent = Instant::now();
+        self.pending = true;
         if self.send.push(batch).is_err() {
             unreachable!("直前の仕事は回収済み");
         }
@@ -74,6 +79,10 @@ impl Worker {
     }
 
     pub fn collect(&mut self) -> Option<(Box<Batch>, Duration)> {
+        self.pending = false;
+        if self.stop.load(Ordering::Acquire) {
+            return None;
+        }
         if let Ok(batch) = self.recv.pop() {
             return Some((batch, Duration::ZERO));
         }
@@ -93,6 +102,10 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
+        // 旧配線の最後の処理を待つ場合も、通常の回収と同じ時間で打ち切る。
+        if self.pending {
+            let _ = self.collect();
+        }
         let timed_out = self.stop.swap(true, Ordering::AcqRel);
         if let Some(thread) = self.thread.take() {
             thread.thread().unpark();

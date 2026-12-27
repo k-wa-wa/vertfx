@@ -276,8 +276,10 @@ export interface Status {
     cpu: string;
     main_load: number;
     helper_load: number;
+    /** 現在のエンジンで補助待ちにより締め切りを超えた累計 */
     wait_misses: number;
     error: string | null;
+    /** 補助が停止し、1 コアで再開するまでの間は真 */
     stalled: boolean;
   } | null;
   /** 前回の配信からの、アンプの回路の解が収束しなかった回数 */

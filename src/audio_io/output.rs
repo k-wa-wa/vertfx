@@ -165,11 +165,29 @@ impl AudioManager {
         if let Some(r) = st.running.take() {
             r.stop();
         }
+        self.shared.disable_stalled_helper();
         st.epoch += 1;
         let epoch = st.epoch;
         let buffer_size = st.buffer_size;
         *st = self.clock_state(epoch, buffer_size, Some(msg.to_string()));
         true
+    }
+
+    /// 停止したエンジンを制御側から作り直す。「なし」の時計でも同じ経路を通す。
+    pub(crate) fn recover_helper(&self) -> Result<()> {
+        let mut st = self.state.lock().unwrap();
+        // デバイスの開き直しで復旧済みなら、もう一度止めない。
+        if !self.shared.meters.helper_stalled.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let id = st.id.clone();
+        let size = st.buffer_size;
+        let last_error = st.last_error.clone();
+        self.apply_selection(&mut st, &id, size)?;
+        if id == NO_INTERFACE {
+            st.last_error = last_error;
+        }
+        Ok(())
     }
 
     /// バッファサイズを変える。インターフェースを使用中なら開き直す（一瞬途切れる）
@@ -191,6 +209,7 @@ impl AudioManager {
         if let Some(r) = st.running.take() {
             r.stop();
         }
+        self.shared.disable_stalled_helper();
         st.epoch += 1;
         let epoch = st.epoch;
         let r = if id == NO_INTERFACE {
@@ -522,6 +541,68 @@ mod tests {
         audio.select("none").unwrap();
         assert_eq!(audio.current(), "none");
         assert!(audio.last_error().is_none());
+    }
+
+    #[test]
+    fn helper_failure_reopens_clock_once_and_keeps_processing_commands() {
+        use std::sync::atomic::Ordering;
+        use std::time::{Duration, Instant};
+        let graph = GraphStore::load(
+            None,
+            Arc::new(Resources {
+                nams: vec![],
+                irs: vec![],
+            }),
+            Arc::new(vec![Arc::new(Sample {
+                name: "s".into(),
+                path: "s".into(),
+                frames: vec![0.1; 48000],
+                source_rate: 48000,
+                source_channels: 1,
+            })]),
+            MAX_BLOCK,
+        )
+        .unwrap();
+        let mut config = crate::realtime::AudioRtConfig::default();
+        config.helper_cpu = Some("invalid".into());
+        let shared = Arc::new(Shared::with_rt(graph, config));
+        let (tx, _) = broadcast::channel(4);
+        let (audio, _) = AudioManager::new(shared.clone(), tx, 128);
+        audio.select("none").unwrap();
+        let wait = |ready: &dyn Fn() -> bool| {
+            let start = Instant::now();
+            while !ready() {
+                assert!(start.elapsed() < Duration::from_secs(5));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        wait(&|| shared.audio_rt.generation() > 0);
+        let before = shared.audio_rt.generation();
+        shared.meters.helper_stalled.store(true, Ordering::Release);
+        audio.recover_helper().unwrap();
+        wait(&|| shared.audio_rt.generation() > before);
+        assert!(
+            shared
+                .helper_error
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .contains("応答")
+        );
+        let epoch = audio.state.lock().unwrap().epoch;
+        audio.recover_helper().unwrap();
+        assert_eq!(audio.state.lock().unwrap().epoch, epoch);
+        assert_eq!(audio.buffer_size(), 128);
+        shared.graph.connect("n1", "n2").unwrap();
+        shared.graph.set_bypass("n1", false).unwrap();
+        wait(&|| {
+            shared.graph.take_meters()["n2"]["peak_db"]
+                .as_f64()
+                .unwrap()
+                > -60.
+        });
+        audio.state.lock().unwrap().running.take().unwrap().stop();
     }
 
     #[test]

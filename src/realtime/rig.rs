@@ -358,6 +358,7 @@ pub struct TunerSink {
 pub struct RigMeters {
     pub amp_failures: u64,
     pub input_underruns: u64,
+    pub wake_time: std::time::Duration,
     pub helper_time: std::time::Duration,
     pub wait_time: std::time::Duration,
     pub stalled: bool,
@@ -506,20 +507,40 @@ impl Rig {
         }
     }
 
+    fn apply_change(&mut self) {
+        if let Some(t) = self.pending.take() {
+            let old = std::mem::replace(&mut self.topo, t);
+            self.throw(Trash::Topo(old));
+        }
+        if let Some(p) = self.pipeline.as_mut() {
+            p.reset(&self.topo, &self.slots);
+        }
+    }
+
+    fn collect_change(&mut self, m: &mut RigMeters) {
+        if let Some(mut pipeline) = self.pipeline.take() {
+            let change = pipeline.collect_change(self, m);
+            self.pipeline = Some(pipeline);
+            if change {
+                self.apply_change();
+            }
+        }
+    }
+
     /// 音を作っていない間に、たまった命令を絞りを待たずに反映する。
     /// 呼ばないと、聴いている人がいない間の配線やパッチの切り替えで命令の列が詰まる
-    pub fn settle(&mut self) {
-        if self.pipeline.as_ref().is_some_and(Pipeline::stalled) {
-            return;
+    pub fn settle(&mut self) -> bool {
+        let mut m = RigMeters::default();
+        self.collect_change(&mut m);
+        if m.stalled {
+            return false;
         }
         loop {
             self.take_commands();
-            let Some(t) = self.pending.take() else { break };
-            let old = std::mem::replace(&mut self.topo, t);
-            self.throw(Trash::Topo(old));
-            if let Some(p) = self.pipeline.as_mut() {
-                p.reset(&self.topo, &self.slots);
+            if self.pending.is_none() {
+                return true;
             }
+            self.apply_change();
         }
     }
 
@@ -537,17 +558,13 @@ impl Rig {
         last: bool,
     ) -> RigMeters {
         assert!(n <= self.max_block);
-        if self.pipeline.as_ref().is_some_and(Pipeline::stalled) {
-            return RigMeters {
-                stalled: true,
-                ..Default::default()
-            };
+        let mut m = RigMeters::default();
+        self.collect_change(&mut m);
+        if m.stalled {
+            return m;
         }
         self.take_commands();
-        let mut m = RigMeters {
-            input_underruns: self.read_capture(n),
-            ..Default::default()
-        };
+        m.input_underruns = self.read_capture(n);
 
         // 配線の切り替えで絞る量
         let mut pipeline = self.pipeline.take();
@@ -694,14 +711,8 @@ impl Rig {
         }
 
         // 絞りきったら順番を差し替える（次のブロックから戻していく）
-        if last && self.duck <= 0.0 && (self.pending.is_some() || repartition) {
-            if let Some(t) = self.pending.take() {
-                let old = std::mem::replace(&mut self.topo, t);
-                self.throw(Trash::Topo(old));
-            }
-            if let Some(p) = self.pipeline.as_mut() {
-                p.reset(&self.topo, &self.slots);
-            }
+        if self.pipeline.is_none() && last && self.duck <= 0.0 && self.pending.is_some() {
+            self.apply_change();
         }
         m
     }

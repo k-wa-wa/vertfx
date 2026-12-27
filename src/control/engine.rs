@@ -2,13 +2,13 @@
 //! `Engine::render` は音声スレッドから呼ばれる。ヒープ確保・ロック・I/O をしない。
 //! 制御スレッドとは `Shared` の原子変数と、配線の命令の列だけでやりとりする。
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vertfx_dsp::core::BASE_RATE;
 
 use super::store::GraphStore;
-use crate::realtime::rig::{Capture, Rig};
+use crate::realtime::rig::{Capture, Rig, RigMeters};
 use crate::realtime::{AudioRtConfig, AudioRtStatus, Meters};
 
 /// 制御スレッドと音声スレッドで共有する状態
@@ -20,6 +20,8 @@ pub struct Shared {
     pub rt_config: AudioRtConfig,
     /// エンジン構築時と状態配信だけが触る。音声処理中はロックしない。
     pub helper_error: Mutex<Option<String>>,
+    /// 実行中に応答が途絶えた補助は、サービスを再起動するまで使わない。
+    helper_disabled: AtomicBool,
     /// 音声出力スレッドのリアルタイム優先度・コア固定の適用結果
     pub audio_rt: AudioRtStatus,
     /// 音声入力（録音）スレッドのリアルタイム優先度・コア固定の適用結果
@@ -37,8 +39,17 @@ impl Shared {
             meters: Meters::default(),
             rt_config,
             helper_error: Mutex::default(),
+            helper_disabled: Default::default(),
             audio_rt: AudioRtStatus::default(),
             audio_input_rt: AudioRtStatus::default(),
+        }
+    }
+
+    /// 旧エンジンを止めてから、新しい時計を起動する前に呼ぶ。
+    /// 時計が別スレッドで配線を構築中に、同じ停止を再検知して開き直すのを防ぐ。
+    pub(crate) fn disable_stalled_helper(&self) {
+        if self.meters.helper_stalled.swap(false, Ordering::AcqRel) {
+            self.helper_disabled.store(true, Ordering::Release);
         }
     }
 }
@@ -64,16 +75,15 @@ impl Engine {
             engine.shared.meters.main_load.store(0.);
             engine.shared.meters.helper_load.store(0.);
             engine.shared.meters.wait_misses.store(0, Ordering::Relaxed);
-            let result = engine.enable_pipeline(block, move || config.setup_helper(&cpu));
+            let result = if engine.shared.helper_disabled.load(Ordering::Acquire) {
+                Err("補助スレッドの応答が途絶えたため、再起動まで補助を停止します。".into())
+            } else {
+                engine.enable_pipeline(block, move || config.setup_helper(&cpu))
+            };
             if let Err(e) = &result {
                 tracing::error!("2 コア化できないため 1 コアで処理する: {e}");
             }
             *engine.shared.helper_error.lock().unwrap() = result.err();
-            engine
-                .shared
-                .meters
-                .helper_stalled
-                .store(false, Ordering::Relaxed);
         }
         engine
     }
@@ -89,15 +99,28 @@ impl Engine {
 
     /// 音を作らない間に、制御スレッドからの命令だけを反映する
     pub fn settle(&mut self) {
-        self.rig.settle();
+        if !self.rig.settle() {
+            self.shared
+                .meters
+                .helper_stalled
+                .store(true, Ordering::Release);
+        }
     }
 
     /// n フレームを 48kHz で処理する。ブラウザ出力の音は各出力ノードのリングバッファへ書く。
     /// dev_out はインターフェースへ出す音（フレームごとに channels 個が並ぶ。呼ぶ側で 0 にしておく）
-    pub fn render(&mut self, n: usize, mut dev_out: Option<(&mut [f32], usize)>) {
+    pub fn render(&mut self, n: usize, dev_out: Option<(&mut [f32], usize)>) {
+        self.render_timed(n, dev_out);
+    }
+
+    /// 比較測定用に、補助の起床・実処理・主スレッドの完了待ちを含む計測値を返す。
+    pub fn render_timed(
+        &mut self,
+        n: usize,
+        mut dev_out: Option<(&mut [f32], usize)>,
+    ) -> RigMeters {
         let start = Instant::now();
-        let mut wait = Duration::ZERO;
-        let mut helper = Duration::ZERO;
+        let mut total = RigMeters::default();
         self.rig.set_capture_window(n);
         let mut done = 0;
         while done < n {
@@ -109,11 +132,15 @@ impl Engine {
                 .map(|(buf, ch)| (&mut buf[done * *ch..(done + k) * *ch], *ch));
             let m = self.rig.process_part(k, out, k == remaining);
             let meters = &self.shared.meters;
-            wait += m.wait_time;
-            helper += m.helper_time;
+            total.wait_time += m.wait_time;
+            total.wake_time += m.wake_time;
+            total.helper_time += m.helper_time;
+            total.amp_failures = m.amp_failures;
+            total.input_underruns += m.input_underruns;
             if m.stalled {
-                meters.helper_stalled.store(true, Ordering::Relaxed);
-                return;
+                meters.helper_stalled.store(true, Ordering::Release);
+                total.stalled = true;
+                return total;
             }
             meters.amp_failures.store(m.amp_failures, Ordering::Relaxed);
             meters
@@ -123,16 +150,17 @@ impl Engine {
         }
         let elapsed = start.elapsed();
         let deadline = Duration::from_secs_f64(n.max(1) as f64 / BASE_RATE as f64);
-        let main = elapsed.saturating_sub(wait);
+        let main = elapsed.saturating_sub(total.wait_time);
         let meters = &self.shared.meters;
         meters
             .main_load
             .fetch_max((main.as_secs_f64() / deadline.as_secs_f64()) as f32);
         meters
             .helper_load
-            .fetch_max((helper.as_secs_f64() / deadline.as_secs_f64()) as f32);
+            .fetch_max((total.helper_time.as_secs_f64() / deadline.as_secs_f64()) as f32);
         if main <= deadline && elapsed > deadline {
             meters.wait_misses.fetch_add(1, Ordering::Relaxed);
         }
+        total
     }
 }

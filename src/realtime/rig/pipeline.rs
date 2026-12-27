@@ -6,11 +6,13 @@ use super::{
     Step, Topo, emit, run_effect, worker::Worker,
 };
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type Slots = [Option<Box<Slot>>];
 
-// Pi 5 の演奏時の見積もりを相対値として使う。無音時の実測値で境界を動かさない。
+// Pi 5 の 32 フレームに対する負荷率を目安にする。歪みは演奏時の推定値、
+// NAM は JCM800 の実測値を代表値にする。未測定の機材は仮に 20 とし、
+// 重い機材の追加時は演奏時の計測に合わせて更新する。
 pub(super) fn weight(kind: &str) -> usize {
     match kind {
         "stella" => 80,
@@ -139,6 +141,10 @@ pub(super) struct Batch {
     pos: usize,
     n: usize,
     prime: bool,
+    // 切り替え時だけ、旧配線の未処理区間を古い順に消化する。
+    drain: Option<usize>,
+    pub sent: Instant,
+    pub wake: Duration,
     pub elapsed: Duration,
 }
 
@@ -160,6 +166,9 @@ impl Batch {
             pos: 0,
             n: 0,
             prime: true,
+            drain: None,
+            sent: Instant::now(),
+            wake: Duration::ZERO,
             elapsed: Duration::ZERO,
         }
     }
@@ -185,6 +194,14 @@ impl Batch {
     }
 
     pub fn run(&mut self) {
+        if let Some(delay) = self.drain.take() {
+            if !self.prime {
+                self.process(self.pos, delay, true);
+            }
+            self.prime = false;
+            self.process(0, self.pos, true);
+            return;
+        }
         self.device[..self.n * self.channels].fill(0.);
         self.process(self.pos, self.pos + self.n, false);
     }
@@ -298,15 +315,28 @@ impl Pipeline {
         self.batch.as_ref().is_some_and(|b| b.prime)
     }
 
-    pub fn stalled(&self) -> bool {
-        self.batch.is_none()
+    /// 切り替え時だけ、次の呼び出しの先頭で旧後半の所有権を回収する。
+    pub fn collect_change(&mut self, rig: &mut Rig, m: &mut RigMeters) -> bool {
+        if self.batch.is_some() {
+            return false;
+        }
+        let Some((mut b, wait)) = self.worker.collect() else {
+            m.stalled = true;
+            return false;
+        };
+        m.wait_time += wait;
+        m.wake_time += b.wake;
+        m.helper_time += b.elapsed;
+        b.restore(rig);
+        self.batch = Some(b);
+        true
     }
 
     pub fn limit(&mut self, n: usize) -> usize {
         if self.delay == 0 {
             self.delay = n;
         }
-        self.batch.as_ref().map_or(n, |b| n.min(self.delay - b.pos))
+        n.min(self.delay - self.batch.as_ref().map_or(0, |b| b.pos))
     }
 
     pub fn reset(&mut self, topo: &Topo, slots: &Slots) {
@@ -363,8 +393,9 @@ impl Pipeline {
             m.stalled = true;
             return;
         };
-        m.wait_time = wait;
-        m.helper_time = b.elapsed;
+        m.wait_time += wait;
+        m.wake_time += b.wake;
+        m.helper_time += b.elapsed;
         if let Some((dest, _)) = out {
             for (d, s) in dest.iter_mut().zip(&b.device) {
                 *d = (*d + *s).clamp(-1., 1.);
@@ -373,14 +404,200 @@ impl Pipeline {
         b.last[b.pos + b.n - 1] = last;
         b.save(rig, self.delay);
         if change {
-            // 旧配線の最後の入力も 1 度だけ処理してから部品を移す。絞り切ったので送り先には書かない。
-            if !b.prime {
-                b.process(b.pos, self.delay, true);
+            // 絞り切ったら直ちに補助に渡し、次のコールバックまでの時間を使う。
+            // 差し替えを済ませるまでは命令を取り出さない。
+            // 回収前は後半の Slot が Rig にない。未収束の累計が一時的に減るのを防ぐ。
+            for s in b.slots.iter().flatten() {
+                if let Body::Effect(dsp) = &s.body {
+                    m.amp_failures += dsp.failures();
+                }
             }
-            b.prime = false;
-            b.process(0, b.pos, true);
+            b.drain = Some(self.delay);
+            self.worker.dispatch(b);
+            return;
         }
         b.restore(rig);
         self.batch = Some(b);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nodes::{Missing, NodeDsp};
+    use crate::realtime::TunerSink;
+    use std::sync::{Arc, mpsc};
+
+    fn step(slot: u16, stage: u8) -> Step {
+        Step {
+            slot,
+            stage,
+            inputs: vec![],
+        }
+    }
+
+    fn effect(kind: &str, dsp: impl NodeDsp + 'static) -> Box<Slot> {
+        Slot::effect(
+            Box::new(dsp),
+            Arc::new(NodeShared::new(&[], false, -1, 0)),
+            32,
+            kind,
+        )
+    }
+
+    fn rig(kinds: &[&str]) -> Rig {
+        let mut slots: Vec<_> = (0..SLOTS).map(|_| None).collect();
+        let mut topo = Topo::empty();
+        for (i, kind) in kinds.iter().enumerate() {
+            slots[i] = Some(effect(kind, Missing));
+            topo.steps.push(step(i as u16, 0));
+        }
+        Rig::new(
+            slots,
+            Box::new(topo),
+            Arc::default(),
+            None,
+            Arc::default(),
+            TunerSink {
+                open: Arc::default(),
+                tx: rtrb::RingBuffer::new(32).0,
+            },
+            32,
+        )
+        .0
+    }
+
+    #[test]
+    fn scene_cut_tracks_only_enabled_effects() {
+        let mut r = rig(&[
+            "stella",
+            "zendrive",
+            "dumbloid",
+            "nam:marshall-jcm800",
+            "reverb",
+            "delay",
+        ]);
+        let off = |i: usize, v| {
+            r.slots[i]
+                .as_ref()
+                .unwrap()
+                .shared
+                .bypass
+                .store(v, Ordering::Relaxed);
+        };
+        off(0, true);
+        let mut p = Pipeline::new(&r, 32, || Ok(())).unwrap();
+        assert_eq!(p.cut, 3);
+        r.slots[3].as_ref().unwrap().shared.load.store(1.);
+        assert!(!p.reconsider(&r.topo, &r.slots));
+        off(0, false);
+        off(1, true);
+        off(2, true);
+        // シーン 2 から替える場合、境界を動かしても OFF の 2 台が移るだけである。
+        assert!(!p.reconsider(&r.topo, &r.slots));
+        assert_eq!(p.next, 3);
+        p.reset(&r.topo, &r.slots);
+        assert_eq!(p.cut, 1);
+        off(0, true);
+        off(1, false);
+        off(2, false);
+        assert!(p.reconsider(&r.topo, &r.slots));
+        assert_eq!(p.next, 3);
+        for i in 0..6 {
+            off(i, true);
+        }
+        assert!(!p.reconsider(&r.topo, &r.slots));
+        r.topo.steps.truncate(3);
+        off(1, false);
+        off(2, false);
+        p.reset(&r.topo, &r.slots);
+        assert_eq!(p.cut, 2, "Dumbloid 単独を後半に回す");
+    }
+
+    #[test]
+    fn five_percent_does_not_move_the_cut() {
+        // 35 + 5 + 20 + 20 + 20。境界を 1 から 2 へ動かすと重い側が 65 から 60 になる。
+        let r = rig(&["zendrive", "ir:x", "bd2", "bd2", "bd2"]);
+        let mask = active(&r.topo, &r.slots);
+        assert_eq!(split(&r.topo, &r.slots, mask, None), 2);
+        assert_eq!(split(&r.topo, &r.slots, mask, Some(1)), 1);
+    }
+
+    #[test]
+    fn never_splits_between_switcher_stages() {
+        let mut r = rig(&["bd2", "switcher", "bd2", "bd2", "bd2"]);
+        r.slots[1] = Some(Slot::switcher(
+            Arc::new(NodeShared::new(&[1.; LOOPS], false, -1, 0)),
+            32,
+        ));
+        r.topo.steps.insert(4, step(1, 1));
+        let cut = split(&r.topo, &r.slots, active(&r.topo, &r.slots), None);
+        assert!(matches!(cut, 1 | 5));
+    }
+
+    struct Probe<F>(F);
+
+    impl<F: FnMut() + Send> NodeDsp for Probe<F> {
+        fn set_param(&mut self, _: usize, _: f64) {}
+        fn process(&mut self, _: &[f64], _: &mut [f64]) {
+            (self.0)();
+        }
+    }
+
+    fn job(run: impl FnMut() + Send + 'static) -> Box<Batch> {
+        let mut b = Box::new(Batch::new(32));
+        b.slots[0] = Some(effect("delay", Probe(run)));
+        b.steps.push(step(0, 0));
+        b.prime = false;
+        b.ends.fill(32);
+        b.n = 32;
+        b
+    }
+
+    #[test]
+    fn panic_ends_the_wait() {
+        let mut w = Worker::start(|| Ok(())).unwrap();
+        w.dispatch(job(|| panic!("補助の異常終了を再現")));
+        assert!(w.collect().is_none());
+    }
+
+    #[test]
+    fn timeout_does_not_join_a_blocked_helper() {
+        let (release, gate) = mpsc::channel::<()>();
+        let (done, finished) = mpsc::channel();
+        let mut w = Worker::start(|| Ok(())).unwrap();
+        w.dispatch(job(move || {
+            let _ = gate.recv();
+        }));
+        let start = Instant::now();
+        std::thread::spawn(move || {
+            assert!(w.collect().is_none());
+            drop(w);
+            done.send(start.elapsed()).unwrap();
+        });
+        let elapsed = finished.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(elapsed >= Duration::from_millis(100));
+        drop(release);
+    }
+
+    #[test]
+    fn drain_runs_on_helper_and_is_reclaimed_before_rewiring() {
+        let mut r = rig(&["zendrive", "dumbloid"]);
+        let (tx, rx) = mpsc::channel();
+        r.slots[1] = Some(effect(
+            "dumbloid",
+            Probe(move || tx.send(std::thread::current().id()).unwrap()),
+        ));
+        r.enable_pipeline(32, || Ok(())).unwrap();
+        r.duck = 0.;
+        r.pending = Some(Box::new(Topo::empty()));
+        assert!(!r.process(32, None).stalled);
+        assert_ne!(
+            rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            std::thread::current().id()
+        );
+        assert!(r.settle());
+        assert!(r.topo.steps.is_empty());
+        assert!(r.slots[1].is_some());
     }
 }

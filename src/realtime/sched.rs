@@ -474,6 +474,21 @@ mod tests {
     }
 
     #[test]
+    fn rejects_multiple_or_overlapping_helper_cpus() {
+        let config = AudioRtConfig::new(
+            Some(CpuSet::parse("2").unwrap()),
+            Some(CpuSet::parse("0-1").unwrap()),
+        )
+        .unwrap();
+        for spec in ["0", "1", "2"] {
+            assert!(config.setup_helper(spec).unwrap_err().contains("重複"));
+        }
+        for spec in ["3,4", "3-4"] {
+            assert!(config.setup_helper(spec).unwrap_err().contains("1 つだけ"));
+        }
+    }
+
+    #[test]
     fn status_records_failure_and_advances_generation() {
         let st = AudioRtStatus::default();
         assert_eq!(st.generation(), 0);

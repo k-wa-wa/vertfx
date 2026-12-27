@@ -17,16 +17,20 @@ use vertfx_dsp::core::convolver::Ir;
 
 struct CountingAlloc;
 
-static RENDERING: AtomicBool = AtomicBool::new(false);
+static GRAPH: AtomicBool = AtomicBool::new(false);
+static SCENES: AtomicBool = AtomicBool::new(false);
 static ALLOCS: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
-    static HELPER: Cell<bool> = const { Cell::new(false) };
+    static HELPER: Cell<Option<&'static AtomicBool>> = const { Cell::new(None) };
     static COUNTING: Cell<bool> = const { Cell::new(false) };
 }
 
 fn counting() -> bool {
-    COUNTING.with(Cell::get) || (HELPER.with(Cell::get) && RENDERING.load(Ordering::Relaxed))
+    COUNTING.with(Cell::get)
+        || (HELPER
+            .with(Cell::get)
+            .is_some_and(|gate| gate.load(Ordering::Acquire)))
 }
 
 // SAFETY: 実際のメモリ管理はすべて標準の System アロケータへそのまま委譲するため、GlobalAlloc の契約を満たす
@@ -74,7 +78,28 @@ fn render_does_not_allocate() {
     }
 }
 
+// 切り替え直後は render の外でも補助が旧配線を処理する。起動から最後の回収まで計数する。
+fn count_helper(engine: &mut Engine, gate: &'static AtomicBool) {
+    engine
+        .enable_pipeline(128, move || {
+            HELPER.with(|c| c.set(Some(gate)));
+            Ok(())
+        })
+        .unwrap();
+    gate.store(true, Ordering::Release);
+}
+
+fn finish_helper(engine: &mut Engine, shared: &Shared, gate: &AtomicBool) {
+    COUNTING.with(|c| c.set(true));
+    engine.settle();
+    COUNTING.with(|c| c.set(false));
+    gate.store(false, Ordering::Release);
+    assert!(!shared.meters.helper_stalled.load(Ordering::Relaxed));
+    assert!(shared.meters.helper_load.load() > 0.);
+}
+
 fn render_graph(dual: bool) {
+    let gate = &GRAPH;
     let ir = |name: &str, d: usize| {
         let h: Vec<f64> = (0..600).map(|i| if i == d { 1.0 } else { 0.0 }).collect();
         Arc::new(Ir::from_samples(name, &h, 48000.0).unwrap())
@@ -173,12 +198,7 @@ fn render_graph(dual: bool) {
         }),
     );
     if dual {
-        engine
-            .enable_pipeline(128, || {
-                HELPER.with(|c| c.set(true));
-                Ok(())
-            })
-            .unwrap();
+        count_helper(&mut engine, gate);
     }
     let mut buf = vec![0f32; 480 * 2];
     let g = &shared.graph;
@@ -302,9 +322,7 @@ fn render_graph(dual: bool) {
         if i == 0 {
             apply_audio_thread_rt(&shared.rt_config, &shared.audio_rt, RtThreadKind::Device);
         }
-        RENDERING.store(true, Ordering::Relaxed);
         engine.render(480, Some((&mut buf, 2)));
-        RENDERING.store(false, Ordering::Relaxed);
         COUNTING.with(|c| c.set(false));
         heard = heard.max(buf.iter().fold(0f32, |m, v| m.max(v.abs())));
         // ブラウザへ配る係の代わりに読み捨てる
@@ -317,15 +335,14 @@ fn render_graph(dual: bool) {
         browser_peak = browser_peak.max(m[out]["peak_db"].as_f64().unwrap());
     }
 
+    if dual {
+        finish_helper(&mut engine, &shared, gate);
+    }
     assert_eq!(
         ALLOCS.load(Ordering::Relaxed),
         0,
         "Engine::render がヒープを確保・解放した"
     );
-    assert!(!shared.meters.helper_stalled.load(Ordering::Relaxed));
-    if dual {
-        assert!(shared.meters.helper_load.load() > 0.0);
-    }
     assert!(buf.iter().all(|v| v.is_finite()));
     assert!(heard > 0.1, "インターフェースへ音が出ていない");
     assert!(browser_peak > -60.0, "ブラウザ出力に音が出ていない");
@@ -333,6 +350,13 @@ fn render_graph(dual: bool) {
 
 #[test]
 fn switching_scenes_and_patches_does_not_allocate() {
+    for dual in [false, true] {
+        switch_scenes(dual);
+    }
+}
+
+fn switch_scenes(dual: bool) {
+    let gate = &SCENES;
     // 見本のパッチはキャビに IR を使う（無いと部品が作られず鳴らない）
     let h: Vec<f64> = (0..600).map(|i| if i == 0 { 1.0 } else { 0.0 }).collect();
     let ir = Ir::from_samples("04-greenback-e606", &h, 48000.0).unwrap();
@@ -345,6 +369,9 @@ fn switching_scenes_and_patches_does_not_allocate() {
     let graph = GraphStore::load_or(None, res, samples, MAX_BLOCK, demo::library()).unwrap();
     let shared = Arc::new(Shared::new(graph));
     let mut engine = Engine::new(shared.clone(), None);
+    if dual {
+        count_helper(&mut engine, gate);
+    }
     let g = &shared.graph;
     let open = |at: usize| {
         let setlist = "l40".to_string();
@@ -382,6 +409,9 @@ fn switching_scenes_and_patches_does_not_allocate() {
             heard[at] = heard[at].max(peak);
             c.commit_all();
         }
+    }
+    if dual {
+        finish_helper(&mut engine, &shared, gate);
     }
     assert_eq!(
         ALLOCS.load(Ordering::Relaxed),

@@ -97,6 +97,11 @@ export function TopBar({
 
   const dspPct = status ? Math.round(status.dsp_load * 100) : 0;
   const pipeline = status?.pipeline;
+  const helperWarning = pipeline?.stalled
+    ? t("topBar.metrics.helperStalledText")
+    : pipeline?.error
+      ? t("topBar.metrics.helperFailedText", { reason: pipeline.error })
+      : null;
   const limiting = limiterMin !== undefined && limiterMin < -0.1;
   const outRt = describeRt(status?.audio_rt);
   const inRt = describeRt(status?.audio_input_rt);
@@ -178,6 +183,11 @@ export function TopBar({
           )}
         </div>
       </header>
+      {!debug && helperWarning && (
+        <div className="audio-warning" role="alert">
+          {helperWarning}
+        </div>
+      )}
       {debug && (
         <div className="debug-bar" aria-label={t("topBar.metrics.ariaLabel")}>
           <Chip tone={limiting ? "blocked" : "neutral"} className="debug-chip">
@@ -195,17 +205,13 @@ export function TopBar({
                 })}
               </Chip>
               <Chip
-                tone={pipeline.stalled || pipeline.error || pipeline.helper_load >= 0.8 ? "warn" : "neutral"}
+                tone={helperWarning || pipeline.helper_load >= 0.8 ? "warn" : "neutral"}
                 className="debug-chip"
               >
-                {pipeline.stalled
-                  ? t("topBar.metrics.helperStalledText")
-                  : pipeline.error
-                    ? t("topBar.metrics.helperFailedText", { reason: pipeline.error })
-                    : t("topBar.metrics.helperLoadText", {
-                        cpu: pipeline.cpu,
-                        pct: String(Math.round(pipeline.helper_load * 100)),
-                      })}
+                {helperWarning ?? t("topBar.metrics.helperLoadText", {
+                  cpu: pipeline.cpu,
+                  pct: String(Math.round(pipeline.helper_load * 100)),
+                })}
               </Chip>
               <Chip tone={pipeline.wait_misses > 0 ? "warn" : "neutral"} className="debug-chip">
                 {t("topBar.metrics.waitMissesText", { count: String(pipeline.wait_misses) })}

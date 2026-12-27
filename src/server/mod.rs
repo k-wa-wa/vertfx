@@ -789,7 +789,6 @@ async fn status_loop(app: Arc<App>) {
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut last_amp_failures = 0u64;
     let mut last_underruns = 0u64;
-    let mut last_stalled = false;
     let mut last_rt_gen = 0u64;
     let mut last_input_rt_gen = 0u64;
     let mut tick_count = 0u64;
@@ -813,12 +812,8 @@ async fn status_loop(app: Arc<App>) {
             log_audio_rt_change(&sh.audio_input_rt.snapshot(audio_cpus));
         }
         let m = &sh.meters;
-        let stalled = m.helper_stalled.load(Ordering::Relaxed);
-        if stalled && !last_stalled {
-            tracing::error!("補助スレッドの応答がないため音声処理を停止した");
-        }
-        last_stalled = stalled;
-        if app.events_tx.receiver_count() == 0 {
+        let stalled = m.helper_stalled.load(Ordering::Acquire);
+        if !stalled && app.events_tx.receiver_count() == 0 {
             continue;
         }
         // 前回の配信からの増分（エンジンが作り直されて累計が減ったときは今の値）
@@ -835,13 +830,13 @@ async fn status_loop(app: Arc<App>) {
         let msg = json!({
             "t": "status",
             "dsp_load": m.dsp_load.take(0.0),
-            "pipeline": sh.rt_config.helper_cpu.as_ref().map(|cpu|json!({
-                "cpu":cpu,
-                "main_load":m.main_load.take(0.0),
-                "helper_load":m.helper_load.take(0.0),
-                "wait_misses":m.wait_misses.swap(0,Ordering::Relaxed),
-                "error":sh.helper_error.lock().unwrap().clone(),
-                "stalled":stalled,
+            "pipeline": sh.rt_config.helper_cpu.as_ref().map(|cpu| json!({
+                "cpu": cpu,
+                "main_load": m.main_load.take(0.0),
+                "helper_load": m.helper_load.take(0.0),
+                "wait_misses": m.wait_misses.load(Ordering::Relaxed),
+                "error": sh.helper_error.lock().unwrap().clone(),
+                "stalled": stalled,
             })),
             "amp_failures": amp_failures,
             "input_underruns": input_underruns,
@@ -852,6 +847,17 @@ async fn status_loop(app: Arc<App>) {
             "audio_input_rt": audio_input_rt,
         });
         let _ = app.events_tx.send(msg.to_string());
+        // 作り直しに時間がかかる場合も、先に停止理由を表示する。
+        if stalled {
+            tracing::error!("補助が応答しないため、同じ入出力で音声エンジンを作り直す");
+            if let Err(e) = tokio::task::block_in_place(|| app.audio.recover_helper()) {
+                tracing::error!("音声の再開に失敗した: {e:#}");
+                let _ = app
+                    .events_tx
+                    .send(json!({"t":"error","message":e.to_string()}).to_string());
+            }
+            publish(&app, || state_json(&app));
+        }
     }
 }
 
