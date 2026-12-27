@@ -268,18 +268,29 @@ export type LooperPhase = "empty" | "playing" | "stopped" | "rec_first" | "rec_t
 
 export type LooperTrackState = "playing" | "stopped" | "muted" | "recording" | "overdubbing";
 
+export interface LooperWaveUpdate {
+  rev: number;
+  peaks: number[];
+}
+
 export interface LooperTrack {
   id: number;
   number: number;
   muted: boolean;
+  pending_mute: boolean;
   selected: boolean;
   state: LooperTrackState;
+  wave_rev: number;
 }
 
 export interface LooperMeter {
   phase: LooperPhase;
   loop_len: number;
   position: number;
+  rec_first_elapsed: number;
+  rec_first_level: number;
+  rec_pending: boolean;
+  rec_pending_number: number | null;
   selected: number | null;
   can_undo: boolean;
   can_redo: boolean;
@@ -287,6 +298,7 @@ export interface LooperMeter {
   used_bytes: number;
   max_bytes: number;
   tracks: LooperTrack[];
+  wave_updates?: Record<string, LooperWaveUpdate>;
 }
 
 export interface NodeMeter {
@@ -399,6 +411,7 @@ export interface Handlers {
   onMidiIn: (trigger: Trigger, value: number) => void;
   onNodeParam: (id: string, param: string, v: number) => void;
   onStatus: (s: Status) => void;
+  onLooperWaves?: (node: string, waves: Record<string, LooperWaveUpdate>) => void;
   onTuner?: (r: TunerReading) => void;
   onSystem?: (s: SystemState) => void;
   onAudio: (buf: ArrayBuffer) => void;
@@ -777,6 +790,12 @@ export class Connection {
           break;
         case "status":
           this.h.onStatus(msg as Status);
+          break;
+        case "looper_waves":
+          this.h.onLooperWaves?.(
+            msg.node as string,
+            msg.waves as Record<string, LooperWaveUpdate>,
+          );
           break;
         case "tuner":
           this.h.onTuner?.(msg as TunerReading);

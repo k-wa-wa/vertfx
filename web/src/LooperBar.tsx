@@ -1,61 +1,249 @@
-import { Alert, Button, IconButton, usePrefersReducedMotion } from "@nuage/ui";
-import {
-  ChevronLeft,
-  ChevronRight,
-  Circle,
-  Disc,
-  LogOut,
-  Play,
-  Redo2,
-  Square,
-  Trash2,
-  Undo2,
-  VolumeX,
-} from "lucide-react";
-import { useEffect, useRef } from "react";
-import type { LiveOp, LooperMeter, LooperTrack, SwitchAction } from "./api";
-import { useT, type NoArgMessageId } from "./i18n/t";
-import { formatSec } from "./live";
+import { Alert, Button, usePrefersReducedMotion } from "@nuage/ui";
+import { Circle, Layers, LogOut, Play, Square, VolumeX } from "lucide-react";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
+import type { LiveOp, LooperMeter, LooperTrack, LooperWaveUpdate } from "./api";
+import { useT } from "./i18n/t";
+import { buildDiscWavePath, type LooperWaveMap } from "./looperWaves";
 import "./live.css";
 import "./looper.css";
 
-const TRACK_STATE_LABEL_IDS = {
-  playing: "looper.node.playingText",
-  stopped: "looper.node.stoppedText",
-  muted: "looper.bar.mutedStateText",
-  recording: "looper.node.recordingText",
-  overdubbing: "looper.node.overdubbingText",
-} as const satisfies Record<LooperTrack["state"], NoArgMessageId>;
+const DISC_VIEWBOX = 64;
+const DISC_CENTER = DISC_VIEWBOX / 2;
+const DISC_RING_R = 21;
+const DISC_WAVE_MAX = 8;
+const REC_FIRST_PERIOD_SEC = 2.0;
 
-/** ルーパーモード中に画面下のシーンバーを置き換える操作バー */
+/** 状態アイコンを DOM の出し入れ無しで CSS 表示切替する（iOS Safari のタップ抜け防止） */
+function DiscStateIcons() {
+  return (
+    <span className="looper-disc-icons" aria-hidden="true">
+      <Play className="looper-disc-icon is-icon-play" size={12} strokeWidth={2.5} />
+      <VolumeX className="looper-disc-icon is-icon-mute" size={13} strokeWidth={2.5} />
+      <Circle className="looper-disc-icon is-icon-rec" size={11} fill="currentColor" strokeWidth={0} />
+      <Layers className="looper-disc-icon is-icon-overdub" size={12} strokeWidth={2.4} />
+      <Square className="looper-disc-icon is-icon-stop" size={10} fill="currentColor" strokeWidth={0} />
+    </span>
+  );
+}
+
+interface TrackDiscProps {
+  track: LooperTrack;
+  wave?: LooperWaveUpdate;
+  isStopped: boolean;
+  onToggleMute: (trackNumber: number) => void;
+  registerRotor: (key: string, el: HTMLDivElement | null) => void;
+  registerMarker: (key: string, el: HTMLDivElement | null) => void;
+}
+
+const TrackDisc = memo(function TrackDisc({
+  track,
+  wave,
+  isStopped,
+  onToggleMute,
+  registerRotor,
+  registerMarker,
+}: TrackDiscProps) {
+  const t = useT();
+  const rotorKey = String(track.id);
+  const wavePath = useMemo(
+    () => buildDiscWavePath(wave?.peaks, DISC_CENTER, DISC_CENTER, DISC_RING_R, DISC_WAVE_MAX),
+    [wave],
+  );
+
+  // 表示状態の決定（待ちは色だけでなく点滅・アイコン・aria-label で区別する）
+  const isRec = track.state === "recording";
+  const isOverdub = track.state === "overdubbing";
+  const isPendingMute = track.pending_mute && !isStopped;
+  const pendingAction = isPendingMute ? (track.muted ? "play" : "mute") : "none";
+  const visualState = isRec
+    ? "recording"
+    : isOverdub
+      ? "overdubbing"
+      : isPendingMute
+        ? track.muted
+          ? "pending-play"
+          : "pending-mute"
+        : track.muted
+          ? "muted"
+          : isStopped
+            ? "stopped"
+            : "playing";
+
+  const stateText = isRec
+    ? t("looper.node.recordingText")
+    : isOverdub
+      ? t("looper.node.overdubbingText")
+      : isPendingMute
+        ? track.muted
+          ? t("looper.bar.pendingPlayStateText")
+          : t("looper.bar.pendingMuteStateText")
+        : track.muted
+          ? t("looper.bar.mutedStateText")
+          : isStopped
+            ? t("looper.node.stoppedText")
+            : t("looper.node.playingText");
+
+  const ariaLabel = track.selected
+    ? t("looper.bar.trackChipSelectedAriaLabel", {
+        number: String(track.number),
+        state: stateText,
+      })
+    : t("looper.bar.trackChipAriaLabel", {
+        number: String(track.number),
+        state: stateText,
+      });
+
+  const handleRotorRef = useCallback(
+    (el: HTMLDivElement | null) => registerRotor(rotorKey, el),
+    [registerRotor, rotorKey],
+  );
+  const handleMarkerRef = useCallback(
+    (el: HTMLDivElement | null) => registerMarker(rotorKey, el),
+    [registerMarker, rotorKey],
+  );
+
+  return (
+    <button
+      type="button"
+      data-selected={track.selected}
+      data-track-id={track.id}
+      data-track-number={track.number}
+      data-visual-state={visualState}
+      data-pending={pendingAction}
+      aria-label={ariaLabel}
+      aria-pressed={track.muted}
+      className={`looper-disc nui-pressable is-${visualState} ${track.selected ? "is-selected" : ""} ${track.muted ? "is-muted" : ""} ${isPendingMute ? "is-pending" : ""}`}
+      onClick={() => onToggleMute(track.number)}
+    >
+      <div className="looper-disc-rotor" ref={handleRotorRef} aria-hidden="true">
+        <svg className="looper-disc-svg" viewBox={`0 0 ${DISC_VIEWBOX} ${DISC_VIEWBOX}`}>
+          <circle
+            className="looper-disc-base"
+            cx={DISC_CENTER}
+            cy={DISC_CENTER}
+            r={DISC_RING_R}
+          />
+          <line
+            className="looper-disc-head-tick"
+            x1={DISC_CENTER}
+            y1={DISC_CENTER - DISC_RING_R - DISC_WAVE_MAX}
+            x2={DISC_CENTER}
+            y2={DISC_CENTER - DISC_RING_R + 3}
+          />
+          <path className="looper-disc-wave" d={wavePath} />
+        </svg>
+      </div>
+      <div className="looper-disc-marker-layer" ref={handleMarkerRef} aria-hidden="true">
+        <span className="looper-disc-marker" />
+      </div>
+      <span className="looper-disc-center" aria-hidden="true">
+        <span className="looper-disc-number">{track.number}</span>
+        <DiscStateIcons />
+      </span>
+    </button>
+  );
+});
+
+/** ルーパーモード中に画面下のシーンバーを置き換えるトラック円盤バー */
 export function LooperBar({
   meter,
+  waves,
   locked = false,
   onOp,
 }: {
   meter?: LooperMeter;
+  waves?: LooperWaveMap;
   locked?: boolean;
   onOp: (op: LiveOp) => void;
 }) {
   const t = useT();
   const phase = meter?.phase ?? "empty";
-  const isRec = phase === "rec_first" || phase === "rec_track";
-  const isOverdub = phase === "overdub";
-  const isPlaying = phase === "playing";
-  const loopLen = meter?.loop_len ?? 0;
-  const pos = meter?.position ?? 0;
-  const pct = loopLen > 0 ? Math.min(100, (pos / loopLen) * 100) : 0;
-  const fillCls = isRec ? "is-rec" : isOverdub ? "is-overdub" : isPlaying ? "is-play" : "";
+  const isRecFirst = phase === "rec_first";
+  const isStopped = phase === "stopped" || phase === "empty";
   const tracks = meter?.tracks ?? [];
-  const hasUndoRedo = Boolean(meter?.can_undo || meter?.can_redo);
-  const act = (action: SwitchAction) => onOp({ op: "looper_action", action });
+  const recPending = Boolean(meter?.rec_pending && !isRecFirst);
+  const recPendingNum = meter?.rec_pending_number ?? tracks.length + 1;
   const trackRowRef = useRef<HTMLDivElement | null>(null);
   const trackRowInnerRef = useRef<HTMLDivElement | null>(null);
   const reducedMotion = usePrefersReducedMotion();
   const selectedTrackId = tracks.find((tr) => tr.selected)?.id ?? meter?.selected ?? 0;
 
-  // トラック数が多くても（固定中の inert や Web フォント読み込み後の幅変化を含む）、
-  // 選択中・録音中のトラックを見える位置へ寄せる
+  // 回転用 DOM の ref を保持し、React の再描画を毎フレーム起こさずに角度を更新する
+  const rotorElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const markerElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const registerRotor = useCallback((key: string, el: HTMLDivElement | null) => {
+    if (el) rotorElsRef.current.set(key, el);
+    else rotorElsRef.current.delete(key);
+  }, []);
+  const registerMarker = useCallback((key: string, el: HTMLDivElement | null) => {
+    if (el) markerElsRef.current.set(key, el);
+    else markerElsRef.current.delete(key);
+  }, []);
+
+  const motionRef = useRef({
+    phase,
+    loopLen: meter?.loop_len ?? 0,
+    position: meter?.position ?? 0,
+    recFirstElapsed: meter?.rec_first_elapsed ?? 0,
+    receivedAtMs: performance.now(),
+    reducedMotion,
+  });
+  useEffect(() => {
+    motionRef.current = {
+      phase,
+      loopLen: meter?.loop_len ?? 0,
+      position: meter?.position ?? 0,
+      recFirstElapsed: meter?.rec_first_elapsed ?? 0,
+      receivedAtMs: performance.now(),
+      reducedMotion,
+    };
+  }, [phase, meter?.loop_len, meter?.position, meter?.rec_first_elapsed, reducedMotion]);
+
+  // 届いた位置の間を補間して全円盤を同じ位相で回す（ずれをためない）
+  useEffect(() => {
+    let rafId = 0;
+    const applyAngles = (nowMs: number) => {
+      const m = motionRef.current;
+      const dt = Math.min(0.25, Math.max(0, (nowMs - m.receivedAtMs) / 1000));
+      let deg = 0;
+      if (m.phase === "rec_first") {
+        deg = (((m.recFirstElapsed + dt) % REC_FIRST_PERIOD_SEC) / REC_FIRST_PERIOD_SEC) * 360;
+      } else if (m.phase !== "stopped" && m.phase !== "empty" && m.loopLen > 0) {
+        const estPos = (m.position + dt) % m.loopLen;
+        deg = (estPos / m.loopLen) * 360;
+      }
+      if (m.reducedMotion) {
+        for (const el of rotorElsRef.current.values()) {
+          el.style.transform = "rotate(0deg)";
+        }
+        for (const el of markerElsRef.current.values()) {
+          el.style.transform = `rotate(${deg.toFixed(2)}deg)`;
+        }
+      } else {
+        for (const el of rotorElsRef.current.values()) {
+          el.style.transform = `rotate(${(-deg).toFixed(2)}deg)`;
+        }
+        for (const el of markerElsRef.current.values()) {
+          el.style.transform = "rotate(0deg)";
+        }
+      }
+    };
+
+    const tick = (nowMs: number) => {
+      applyAngles(nowMs);
+      rafId = requestAnimationFrame(tick);
+    };
+
+    applyAngles(performance.now());
+    if (phase !== "stopped" && phase !== "empty") {
+      rafId = requestAnimationFrame(tick);
+    }
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [phase, reducedMotion, tracks.length, recPending]);
+
+  // トラック数が多くても選択中・録音中の円盤を見える位置へ寄せる
   useEffect(() => {
     const row = trackRowRef.current;
     const inner = trackRowInnerRef.current;
@@ -105,10 +293,23 @@ export function LooperBar({
       cancelled = true;
       resize.disconnect();
     };
-  }, [selectedTrackId, tracks.length, reducedMotion]);
+  }, [selectedTrackId, tracks.length, recPending, reducedMotion]);
+
+  const handleToggleMute = useCallback(
+    (trackNumber: number) => {
+      onOp({ op: "looper_action", action: { do: "looper_track_mute", track: trackNumber } });
+    },
+    [onOp],
+  );
+
+  const showEmpty = !isRecFirst && tracks.length === 0 && !recPending;
 
   return (
-    <div className={`looper-bar ${locked ? "is-locked" : ""}`} role="region" aria-label={t("looper.bar.ariaLabel")}>
+    <div
+      className={`looper-bar ${locked ? "is-locked" : ""} ${reducedMotion ? "is-reduced-motion" : ""}`}
+      role="region"
+      aria-label={t("looper.bar.ariaLabel")}
+    >
       {/* 10Hz の計測値で要素を出し入れしないよう、常に置いたままクラスで切り替える */}
       <div
         className={`looper-bar-alert ${meter?.memory_full ? "is-visible" : ""}`}
@@ -117,47 +318,102 @@ export function LooperBar({
         <Alert tone="warn">{t("looper.bar.memoryFullNote")}</Alert>
       </div>
 
-      <div className="looper-bar-top">
-        <div className="looper-bar-progress-wrap">
-          <div className="looper-bar-progress" aria-hidden="true">
-            <div className={`looper-progress-fill ${fillCls}`} style={{ width: `${pct}%` }} />
-          </div>
-          <span className="looper-bar-time">
-            {formatSec(pos)} / {formatSec(loopLen)}
-          </span>
-        </div>
-
-        <div className="looper-track-row" ref={trackRowRef} inert={locked}>
+      <div className="looper-bar-main">
+        {/* 固定中も円盤をタップして次からミュート / 再生を切り替えられるようにする */}
+        <div className="looper-track-row" ref={trackRowRef}>
           <div className="looper-track-row-inner" ref={trackRowInnerRef}>
-            {tracks.length === 0 ? (
+            {showEmpty && (
               <span className="looper-track-empty">{t("looper.bar.noTracksText")}</span>
-            ) : (
-              tracks.map((tr) => {
-                const stateText = t(TRACK_STATE_LABEL_IDS[tr.state]);
-                const ariaLabel = tr.selected
-                  ? t("looper.bar.trackChipSelectedAriaLabel", {
-                      number: String(tr.number),
-                      state: stateText,
-                    })
-                  : t("looper.bar.trackChipAriaLabel", {
-                      number: String(tr.number),
-                      state: stateText,
-                    });
-                return (
-                  <button
-                    key={tr.id}
-                    type="button"
-                    disabled={locked}
-                    data-selected={tr.selected}
-                    aria-label={ariaLabel}
-                    aria-pressed={tr.muted}
-                    className={`looper-track-chip nui-pressable is-${tr.state} ${tr.selected ? "is-selected" : ""} ${tr.muted ? "is-muted" : ""}`}
-                    onClick={() => act({ do: "looper_track_mute", track: tr.number })}
-                  >
-                    <span>{t("looper.bar.trackChipLabel", { number: String(tr.number) })}</span>
-                  </button>
-                );
-              })
+            )}
+
+            {isRecFirst && (
+              <div
+                className="looper-disc looper-disc-virtual is-recording is-selected"
+                role="status"
+                aria-label={t("looper.bar.recFirstAriaLabel")}
+              >
+                <div
+                  className="looper-disc-rotor"
+                  ref={(el) => registerRotor("__rec_first__", el)}
+                  aria-hidden="true"
+                >
+                  <svg className="looper-disc-svg" viewBox={`0 0 ${DISC_VIEWBOX} ${DISC_VIEWBOX}`}>
+                    <circle
+                      className="looper-disc-base"
+                      cx={DISC_CENTER}
+                      cy={DISC_CENTER}
+                      r={DISC_RING_R}
+                    />
+                    <circle
+                      className="looper-disc-rec-arc"
+                      cx={DISC_CENTER}
+                      cy={DISC_CENTER}
+                      r={DISC_RING_R + 4}
+                    />
+                  </svg>
+                </div>
+                <div
+                  className="looper-disc-marker-layer"
+                  ref={(el) => registerMarker("__rec_first__", el)}
+                  aria-hidden="true"
+                >
+                  <span className="looper-disc-marker" />
+                </div>
+                <span className="looper-disc-center" aria-hidden="true">
+                  <span className="looper-disc-number">1</span>
+                  <DiscStateIcons />
+                </span>
+              </div>
+            )}
+
+            {!isRecFirst &&
+              tracks.map((tr) => (
+                <TrackDisc
+                  key={tr.id}
+                  track={tr}
+                  wave={waves?.[String(tr.id)]}
+                  isStopped={isStopped}
+                  onToggleMute={handleToggleMute}
+                  registerRotor={registerRotor}
+                  registerMarker={registerMarker}
+                />
+              ))}
+
+            {recPending && (
+              <div
+                className="looper-disc looper-disc-virtual is-pending-rec is-pending"
+                role="status"
+                data-visual-state="pending-rec"
+                aria-label={t("looper.bar.pendingRecAriaLabel", {
+                  number: String(recPendingNum),
+                })}
+              >
+                <div
+                  className="looper-disc-rotor"
+                  ref={(el) => registerRotor("__rec_pending__", el)}
+                  aria-hidden="true"
+                >
+                  <svg className="looper-disc-svg" viewBox={`0 0 ${DISC_VIEWBOX} ${DISC_VIEWBOX}`}>
+                    <circle
+                      className="looper-disc-base"
+                      cx={DISC_CENTER}
+                      cy={DISC_CENTER}
+                      r={DISC_RING_R}
+                    />
+                  </svg>
+                </div>
+                <div
+                  className="looper-disc-marker-layer"
+                  ref={(el) => registerMarker("__rec_pending__", el)}
+                  aria-hidden="true"
+                >
+                  <span className="looper-disc-marker" />
+                </div>
+                <span className="looper-disc-center" aria-hidden="true">
+                  <span className="looper-disc-number">{recPendingNum}</span>
+                  <DiscStateIcons />
+                </span>
+              </div>
             )}
           </div>
         </div>
@@ -170,85 +426,6 @@ export function LooperBar({
           onClick={() => onOp({ op: "looper_mode", on: false })}
         >
           {t("looper.bar.exitLabel")}
-        </Button>
-      </div>
-
-      <div className="looper-bar-actions" inert={locked}>
-        <Button
-          size="sm"
-          disabled={locked}
-          variant={isRec ? "danger" : "secondary"}
-          icon={<Circle size={15} aria-hidden="true" />}
-          onClick={() => act({ do: "looper_rec" })}
-        >
-          {t("looper.bar.recLabel")}
-        </Button>
-        <Button
-          size="sm"
-          disabled={locked}
-          variant={isOverdub ? "primary" : "secondary"}
-          icon={<Disc size={15} aria-hidden="true" />}
-          onClick={() => act({ do: "looper_overdub" })}
-        >
-          {t("looper.bar.overdubLabel")}
-        </Button>
-        <Button
-          size="sm"
-          disabled={locked}
-          variant="secondary"
-          icon={isPlaying ? <Square size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
-          onClick={() => act({ do: "looper_play_stop" })}
-        >
-          {t(isPlaying ? "looper.bar.stopLabel" : "looper.bar.playLabel")}
-        </Button>
-        <Button
-          size="sm"
-          disabled={locked}
-          variant="secondary"
-          icon={<VolumeX size={15} aria-hidden="true" />}
-          onClick={() => act({ do: "looper_mute" })}
-        >
-          {t("looper.bar.muteLabel")}
-        </Button>
-        <IconButton
-          label={t("looper.bar.prevTrackAriaLabel")}
-          disabled={locked}
-          icon={<ChevronLeft size={18} aria-hidden="true" />}
-          onClick={() => act({ do: "looper_prev_track" })}
-        />
-        <IconButton
-          label={t("looper.bar.nextTrackAriaLabel")}
-          disabled={locked}
-          icon={<ChevronRight size={18} aria-hidden="true" />}
-          onClick={() => act({ do: "looper_next_track" })}
-        />
-        <Button
-          size="sm"
-          disabled={locked || !hasUndoRedo}
-          variant="secondary"
-          icon={meter?.can_redo ? <Redo2 size={15} aria-hidden="true" /> : <Undo2 size={15} aria-hidden="true" />}
-          onClick={() => act({ do: "looper_undo" })}
-        >
-          {t(meter?.can_redo ? "looper.bar.redoLabel" : "looper.bar.undoLabel")}
-        </Button>
-        <span className="looper-bar-spacer" />
-        <Button
-          size="sm"
-          disabled={locked}
-          variant="secondary"
-          icon={<Trash2 size={15} aria-hidden="true" />}
-          onClick={() => act({ do: "looper_clear_track" })}
-        >
-          {t("looper.bar.clearTrackLabel")}
-        </Button>
-        <Button
-          size="sm"
-          disabled={locked}
-          variant="secondary"
-          className="looper-bar-clear-all"
-          onClick={() => act({ do: "looper_clear_all" })}
-        >
-          {t("looper.bar.clearAllLabel")}
         </Button>
       </div>
     </div>

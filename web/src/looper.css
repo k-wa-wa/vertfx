@@ -63,20 +63,13 @@
     0 0 0 2.5px rgba(0, 0, 0, 0.35);
 }
 
-.looper-led.is-rec {
+.looper-led.is-rec,
+.looper-led.is-overdub {
   background: radial-gradient(circle at 40% 35%, #ffd0c8, #ff3b2e 55%, #b3120a);
   box-shadow:
     0 0 0 1.5px #b9c0c7,
     0 0 0 2.5px rgba(0, 0, 0, 0.35),
     0 0 10px 3px rgba(255, 60, 46, 0.65);
-}
-
-.looper-led.is-overdub {
-  background: radial-gradient(circle at 40% 35%, #ffe6b8, #ff9f0a 55%, #b36200);
-  box-shadow:
-    0 0 0 1.5px #b9c0c7,
-    0 0 0 2.5px rgba(0, 0, 0, 0.35),
-    0 0 10px 3px rgba(255, 159, 10, 0.65);
 }
 
 .looper-led.is-play {
@@ -85,6 +78,14 @@
     0 0 0 1.5px #b9c0c7,
     0 0 0 2.5px rgba(0, 0, 0, 0.35),
     0 0 10px 3px rgba(48, 209, 88, 0.55);
+}
+
+.looper-led.is-pending {
+  background: radial-gradient(circle at 40% 35%, #ffe6b8, #ff9f0a 55%, #b36200);
+  box-shadow:
+    0 0 0 1.5px #b9c0c7,
+    0 0 0 2.5px rgba(0, 0, 0, 0.35),
+    0 0 10px 3px rgba(255, 159, 10, 0.65);
 }
 
 .looper-title {
@@ -103,19 +104,20 @@
   color: rgba(233, 237, 241, 0.85);
 }
 
-.looper-state-badge.is-rec {
+.looper-state-badge.is-rec,
+.looper-state-badge.is-overdub {
   background: rgba(255, 69, 58, 0.32);
   color: #ffd0cd;
-}
-
-.looper-state-badge.is-overdub {
-  background: rgba(255, 159, 10, 0.32);
-  color: #ffe3b3;
 }
 
 .looper-state-badge.is-play {
   background: rgba(48, 209, 88, 0.26);
   color: #c7f8d3;
+}
+
+.looper-state-badge.is-pending {
+  background: rgba(255, 159, 10, 0.32);
+  color: #ffe3b3;
 }
 
 .looper-screen {
@@ -142,12 +144,9 @@
   background: var(--accent);
 }
 
-.looper-progress-fill.is-rec {
-  background: var(--danger);
-}
-
+.looper-progress-fill.is-rec,
 .looper-progress-fill.is-overdub {
-  background: var(--blocked);
+  background: var(--danger);
 }
 
 .looper-progress-fill.is-play {
@@ -250,8 +249,8 @@
   font-size: 13px;
 }
 
-/* ---------------------------------------------------------------- ルーパーモード中の下部バー */
-/* live.css の平らなタイル（グラデーション・影・細枠なし、--radius-sm、隙間 4px）に揃える */
+/* ---------------------------------------------------------------- ルーパーモード中の下部円盤バー */
+/* 平らなタイル（グラデーション・光る影・細枠なし）に揃える */
 .looper-bar {
   display: flex;
   flex-direction: column;
@@ -271,53 +270,11 @@
   display: block;
 }
 
-.looper-bar-top {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.looper-bar-progress-wrap {
+.looper-bar-main {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  flex-shrink: 0;
-}
-
-.looper-bar-progress {
-  position: relative;
-  width: 64px;
-  height: 8px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--scene-gray) var(--scene-dim-ratio), var(--bg));
-  overflow: hidden;
-  flex-shrink: 0;
-}
-
-.looper-bar .looper-progress-fill {
-  background: var(--scene-blue);
-}
-
-.looper-bar .looper-progress-fill.is-rec {
-  background: var(--scene-red);
-}
-
-.looper-bar .looper-progress-fill.is-overdub {
-  background: var(--scene-orange);
-}
-
-.looper-bar .looper-progress-fill.is-play {
-  background: var(--scene-green);
-}
-
-.looper-bar-time {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 12px;
-  color: var(--muted);
-  white-space: nowrap;
 }
 
 .looper-track-row {
@@ -326,136 +283,259 @@
   align-items: center;
   flex: 1;
   min-width: 0;
+  min-height: 76px;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
-}
-
-.looper-track-row-inner {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  width: max-content;
+  padding: 6px;
 }
 
 .looper-track-row::-webkit-scrollbar {
   display: none;
 }
 
-.looper-track-empty {
-  font-size: 12px;
-  color: var(--muted);
-  white-space: nowrap;
+.looper-track-row-inner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: max-content;
 }
 
-.looper-track-chip {
-  --track-color: var(--scene-gray);
+.looper-track-empty {
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  padding-inline: var(--space-1);
+}
+
+/* ---------------------------------------------------------------- トラック円盤（タップ的 56px 以上） */
+@keyframes looper-disc-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.looper-disc {
+  --disc-color: var(--scene-gray);
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 40px;
-  height: 32px;
-  padding: 0 10px;
+  width: 64px;
+  height: 64px;
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--track-color) var(--scene-dim-ratio), var(--bg));
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--disc-color) var(--scene-dim-ratio), var(--bg));
   color: var(--fg);
-  font-size: 12px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
   flex-shrink: 0;
   box-shadow: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.looper-track-chip.is-playing {
-  --track-color: var(--scene-green);
+.looper-disc-virtual {
+  cursor: default;
 }
 
-.looper-track-chip.is-recording {
-  --track-color: var(--scene-red);
+.looper-disc.is-playing {
+  --disc-color: var(--scene-green);
 }
 
-.looper-track-chip.is-overdubbing {
-  --track-color: var(--scene-orange);
+.looper-disc.is-recording,
+.looper-disc.is-overdubbing,
+.looper-disc.is-pending-rec {
+  --disc-color: var(--scene-red);
 }
 
-.looper-track-chip.is-selected {
-  background: var(--track-color);
-  color: var(--bg);
+.looper-disc.is-muted,
+.looper-disc.is-stopped {
+  --disc-color: var(--scene-gray);
 }
 
-.looper-track-chip.is-muted {
-  opacity: 0.45;
+.looper-disc.is-muted {
+  opacity: 0.58;
 }
 
-.looper-bar-actions {
+.looper-disc.is-pending-mute {
+  --disc-color: var(--scene-gray);
+}
+
+.looper-disc.is-pending-play {
+  --disc-color: var(--scene-green);
+  opacity: 0.85;
+}
+
+.looper-disc.is-pending {
+  animation: looper-disc-blink 0.9s ease-in-out infinite;
+}
+
+.looper-bar.is-reduced-motion .looper-disc.is-pending {
+  animation: none;
+}
+
+.looper-bar.is-reduced-motion .looper-disc.is-pending .looper-disc-base {
+  stroke: var(--disc-color);
+  stroke-width: 2.2;
+  stroke-dasharray: 5 4;
+}
+
+.looper-disc.is-selected {
+  outline: 2.5px solid var(--fg);
+  outline-offset: 2px;
+}
+
+.looper-disc-rotor,
+.looper-disc-marker-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.looper-disc-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.looper-disc-base {
+  fill: none;
+  stroke: color-mix(in srgb, var(--disc-color) 60%, var(--bg));
+  stroke-width: 1.5;
+}
+
+.looper-disc-rec-arc {
+  fill: none;
+  stroke: var(--disc-color);
+  stroke-width: 3;
+  stroke-dasharray: 40 96;
+  stroke-linecap: butt;
+}
+
+.looper-disc-head-tick {
+  stroke: var(--fg);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  opacity: 0.8;
+}
+
+.looper-disc-wave {
+  fill: none;
+  stroke: var(--disc-color);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.looper-disc-marker {
+  position: absolute;
+  top: 1px;
+  left: 50%;
+  width: 4px;
+  height: 7px;
+  margin-left: -2px;
+  border-radius: 1px;
+  background: var(--fg);
+}
+
+.looper-disc-center {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  pointer-events: none;
+}
+
+.looper-disc-number {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.looper-disc-icons {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
-  overflow-x: auto;
-  scrollbar-width: none;
+  justify-content: center;
+  height: 13px;
 }
 
-.looper-bar-actions::-webkit-scrollbar {
+.looper-disc-icon {
   display: none;
 }
 
-.looper-bar .nui-button,
-.looper-bar .nui-icon-button {
+.looper-disc.is-playing .is-icon-play,
+.looper-disc.is-pending-play .is-icon-play {
+  display: block;
+  color: var(--scene-green);
+}
+
+.looper-disc.is-muted:not(.is-pending-play) .is-icon-mute,
+.looper-disc.is-pending-mute .is-icon-mute {
+  display: block;
+  color: var(--fg);
+}
+
+.looper-disc.is-recording .is-icon-rec,
+.looper-disc.is-pending-rec .is-icon-rec {
+  display: block;
+  color: var(--scene-red);
+}
+
+.looper-disc.is-overdubbing .is-icon-overdub {
+  display: block;
+  color: var(--scene-red);
+}
+
+.looper-disc.is-stopped .is-icon-stop {
+  display: block;
+  color: var(--muted);
+}
+
+/* 停止中かつミュート中のときはミュートアイコンを優先する */
+.looper-disc.is-stopped.is-muted .is-icon-stop {
+  display: none;
+}
+
+.looper-bar .nui-button {
   flex-shrink: 0;
   border: 0;
   border-radius: var(--radius-sm);
   box-shadow: none;
 }
 
-.looper-bar .nui-icon-button {
-  width: 32px;
-  height: 32px;
-}
-
-.looper-bar .nui-button[data-variant='secondary'],
-.looper-bar .nui-icon-button {
+.looper-bar .nui-button[data-variant='secondary'] {
   background: color-mix(in srgb, var(--scene-gray) var(--scene-dim-ratio), var(--bg));
   color: var(--fg);
 }
 
-.looper-bar .nui-button[data-variant='primary'] {
-  background: var(--scene-orange);
-  color: var(--bg);
-}
-
-.looper-bar .nui-button[data-variant='danger'] {
-  background: var(--scene-red);
-  color: var(--bg);
-}
-
-/* 全消去は録音中の明るい赤塗りと見分けるため、非選択の赤タイル（暗くした赤＋明るい文字）にする */
-.looper-bar .nui-button[data-variant='secondary'].looper-bar-clear-all {
-  background: color-mix(in srgb, var(--scene-red) var(--scene-dim-ratio), var(--bg));
-  color: var(--fg);
-}
-
 @media (hover: hover) {
-  .looper-bar .nui-button[data-variant='secondary']:hover:not(:disabled),
-  .looper-bar .nui-icon-button:hover:not(:disabled) {
+  .looper-bar .nui-button[data-variant='secondary']:hover:not(:disabled) {
     background: color-mix(in srgb, var(--scene-gray) var(--scene-hover-ratio), var(--bg));
   }
 
-  .looper-bar .nui-button[data-variant='secondary'].looper-bar-clear-all:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--scene-red) var(--scene-hover-ratio), var(--bg));
+  .looper-disc:not(.looper-disc-virtual):hover {
+    background: color-mix(in srgb, var(--disc-color) var(--scene-hover-ratio), var(--bg));
   }
-
-  .looper-track-chip:hover:not(:disabled):not(.is-selected) {
-    background: color-mix(in srgb, var(--track-color) var(--scene-hover-ratio), var(--bg));
-  }
-}
-
-.looper-bar-spacer {
-  flex: 1;
 }
 
 .looper-bar-exit {
   flex-shrink: 0;
+}
+
+/* 足元スイッチ（試用）の待ち表示 */
+.demo-pedal.is-pending {
+  outline: 2px dashed var(--scene-red);
+  outline-offset: -3px;
 }
 
 @media (max-width: 719px) {
@@ -464,11 +544,12 @@
       calc(var(--space-2) + var(--safe-right));
   }
 
-  .looper-bar-progress {
-    width: 44px;
+  .looper-disc {
+    width: 60px;
+    height: 60px;
   }
 
-  .looper-bar-time {
-    font-size: 11px;
+  .looper-track-row {
+    min-height: 72px;
   }
 }

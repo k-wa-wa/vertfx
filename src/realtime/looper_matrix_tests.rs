@@ -27,7 +27,11 @@ enum InitState {
     Empty,
     RecFirst,
     RecTrack,
-    WrappedRec,
+    PendingRec,
+    PendingMute,
+    PendingPlay,
+    AutoFinishAlmost,
+    AutoFinishJustDone,
     Overdub,
     WrappedOverdub,
     PlayingOne,
@@ -45,11 +49,17 @@ enum InitState {
     Fading,
 }
 
-const ALL_STATES: [InitState; 19] = [
+// 2 本目以降の録音は常に 1 周で自動終了する新仕様により、1 周を超える RecTrack は存在しないため
+// 代わりに PendingRec / PendingMute / PendingPlay / AutoFinishAlmost / AutoFinishJustDone を加える。
+const ALL_STATES: [InitState; 23] = [
     InitState::Empty,
     InitState::RecFirst,
     InitState::RecTrack,
-    InitState::WrappedRec,
+    InitState::PendingRec,
+    InitState::PendingMute,
+    InitState::PendingPlay,
+    InitState::AutoFinishAlmost,
+    InitState::AutoFinishJustDone,
     InitState::Overdub,
     InitState::WrappedOverdub,
     InitState::PlayingOne,
@@ -108,20 +118,21 @@ impl Op {
     }
 
     /// 録音中であれば録音を終えて非録音状態へ移るべき操作か
-    fn must_end_recording(self) -> bool {
-        matches!(
-            self,
+    fn must_end_recording(self, state: InitState) -> bool {
+        match self {
+            // 自動終了する 2 本目以降の録音中は、ルーパーを抜けても 1 周録り切る
+            Self::FinishRec => !matches!(state, InitState::RecTrack | InitState::AutoFinishAlmost),
             Self::PlayStop
-                | Self::Mute
-                | Self::TrackMute1
-                | Self::TrackMute2
-                | Self::NextTrack
-                | Self::PrevTrack
-                | Self::Undo
-                | Self::ClearTrack
-                | Self::ClearAll
-                | Self::FinishRec
-        )
+            | Self::Mute
+            | Self::TrackMute1
+            | Self::TrackMute2
+            | Self::NextTrack
+            | Self::PrevTrack
+            | Self::Undo
+            | Self::ClearTrack
+            | Self::ClearAll => true,
+            _ => false,
+        }
     }
 }
 
@@ -244,17 +255,66 @@ fn setup_state(
             send_act(&mut h, LooperAction::Rec);
             osc.process_skip(&mut eng, loop_len);
             send_act(&mut h, LooperAction::Rec);
+            osc.process_skip(&mut eng, 500);
+            send_act(&mut h, LooperAction::Rec);
+            // 次の頭で録音開始してから 2,000 サンプル進んだ状態
+            osc.process_skip(&mut eng, loop_len - 500 + 2_000);
+            assert_eq!(h.snapshot().phase, LooperPhase::RecTrack);
+        }
+        InitState::PendingRec => {
+            send_act(&mut h, LooperAction::Rec);
+            osc.process_skip(&mut eng, loop_len);
+            send_act(&mut h, LooperAction::Rec);
             osc.process_skip(&mut eng, 1_000);
             send_act(&mut h, LooperAction::Rec);
-            osc.process_skip(&mut eng, 2_000);
+            osc.process_skip(&mut eng, 1);
+            assert!(h.snapshot().rec_pending);
         }
-        InitState::WrappedRec => {
+        InitState::PendingMute => {
+            send_act(&mut h, LooperAction::Rec);
+            osc.process_skip(&mut eng, loop_len);
+            send_act(&mut h, LooperAction::Rec);
+            osc.process_skip(&mut eng, 1_000);
+            send_act(&mut h, LooperAction::Mute);
+            osc.process_skip(&mut eng, 1);
+            assert!(h.snapshot().tracks[0].pending_mute);
+        }
+        InitState::PendingPlay => {
             send_act(&mut h, LooperAction::Rec);
             osc.process_skip(&mut eng, loop_len);
             send_act(&mut h, LooperAction::Rec);
             osc.process_skip(&mut eng, 500);
+            send_act(&mut h, LooperAction::PlayStop);
+            osc.process_skip(&mut eng, 500);
+            send_act(&mut h, LooperAction::Mute);
+            send_act(&mut h, LooperAction::PlayStop);
+            osc.process_skip(&mut eng, 1_000);
+            send_act(&mut h, LooperAction::Mute);
+            osc.process_skip(&mut eng, 1);
+            assert!(h.snapshot().tracks[0].muted);
+            assert!(h.snapshot().tracks[0].pending_mute);
+        }
+        InitState::AutoFinishAlmost => {
             send_act(&mut h, LooperAction::Rec);
-            osc.process_skip(&mut eng, loop_len + 2_000);
+            osc.process_skip(&mut eng, loop_len);
+            send_act(&mut h, LooperAction::Rec);
+            send_act(&mut h, LooperAction::PlayStop);
+            osc.process_skip(&mut eng, 500);
+            // 停止中から即録音し、1 周の自動終了まで残り 50 サンプルの位置にする
+            send_act(&mut h, LooperAction::Rec);
+            osc.process_skip(&mut eng, loop_len - 50);
+            assert_eq!(h.snapshot().phase, LooperPhase::RecTrack);
+        }
+        InitState::AutoFinishJustDone => {
+            send_act(&mut h, LooperAction::Rec);
+            osc.process_skip(&mut eng, loop_len);
+            send_act(&mut h, LooperAction::Rec);
+            send_act(&mut h, LooperAction::PlayStop);
+            osc.process_skip(&mut eng, 500);
+            // 停止中から即録音し、ちょうど 1 周で自動終了した直後の位置にする
+            send_act(&mut h, LooperAction::Rec);
+            osc.process_skip(&mut eng, loop_len);
+            assert_eq!(h.snapshot().phase, LooperPhase::Playing);
         }
         InitState::Overdub => {
             send_act(&mut h, LooperAction::Rec);
@@ -284,9 +344,7 @@ fn setup_state(
             send_act(&mut h, LooperAction::Rec);
             osc.process_skip(&mut eng, 500);
             send_act(&mut h, LooperAction::Rec);
-            osc.process_skip(&mut eng, loop_len + 1_000);
-            send_act(&mut h, LooperAction::Rec);
-            osc.process_skip(&mut eng, 500);
+            osc.process_skip(&mut eng, loop_len - 500 + loop_len + 500);
         }
         InitState::Stopped => {
             send_act(&mut h, LooperAction::Rec);
@@ -294,9 +352,7 @@ fn setup_state(
             send_act(&mut h, LooperAction::Rec);
             osc.process_skip(&mut eng, 500);
             send_act(&mut h, LooperAction::Rec);
-            osc.process_skip(&mut eng, loop_len + 1_000);
-            send_act(&mut h, LooperAction::Rec);
-            osc.process_skip(&mut eng, 500);
+            osc.process_skip(&mut eng, loop_len - 500 + loop_len + 500);
             send_act(&mut h, LooperAction::PlayStop);
             osc.process_skip(&mut eng, 500);
         }
@@ -306,11 +362,10 @@ fn setup_state(
             send_act(&mut h, LooperAction::Rec);
             osc.process_skip(&mut eng, 500);
             send_act(&mut h, LooperAction::Rec);
-            osc.process_skip(&mut eng, loop_len + 1_000);
-            send_act(&mut h, LooperAction::Rec);
-            osc.process_skip(&mut eng, 500);
+            osc.process_skip(&mut eng, loop_len - 500 + loop_len + 500);
             send_act(&mut h, LooperAction::Mute);
-            osc.process_skip(&mut eng, 500);
+            osc.process_skip(&mut eng, loop_len); // 頭をまたいでミュート確定＋フェード完了
+            assert!(h.snapshot().tracks[1].muted);
         }
         InitState::MutedOnlyTrack => {
             send_act(&mut h, LooperAction::Rec);
@@ -318,7 +373,8 @@ fn setup_state(
             send_act(&mut h, LooperAction::Rec);
             osc.process_skip(&mut eng, 500);
             send_act(&mut h, LooperAction::Mute);
-            osc.process_skip(&mut eng, 500);
+            osc.process_skip(&mut eng, loop_len); // 頭をまたいでミュート確定＋フェード完了
+            assert!(h.snapshot().tracks[0].muted);
         }
         InitState::UndoneTrack => {
             send_act(&mut h, LooperAction::Rec);
@@ -326,9 +382,7 @@ fn setup_state(
             send_act(&mut h, LooperAction::Rec);
             osc.process_skip(&mut eng, 500);
             send_act(&mut h, LooperAction::Rec);
-            osc.process_skip(&mut eng, loop_len + 1_000);
-            send_act(&mut h, LooperAction::Rec);
-            osc.process_skip(&mut eng, 500);
+            osc.process_skip(&mut eng, loop_len - 500 + loop_len + 500);
             send_act(&mut h, LooperAction::Undo);
             osc.process_skip(&mut eng, 500);
         }
@@ -405,7 +459,9 @@ fn setup_state(
             send_act(&mut h, LooperAction::Overdub);
             osc.process_skip(&mut eng, loop_len);
             send_act(&mut h, LooperAction::Overdub);
-            // 次の録音開始で pending_merges を積み、同一ブロックで閉じて Playing + Merging を作る
+            // 停止してすぐ録音を開始すると pending_merges が積まれる
+            send_act(&mut h, LooperAction::PlayStop);
+            osc.process_skip(&mut eng, 500);
             h.send(LooperCmd::Action(LooperAction::Rec));
             h.send(LooperCmd::Action(LooperAction::Rec));
             osc.process_skip(&mut eng, 256);
@@ -417,9 +473,7 @@ fn setup_state(
             send_act(&mut h, LooperAction::Rec);
             osc.process_skip(&mut eng, 500);
             send_act(&mut h, LooperAction::Rec);
-            osc.process_skip(&mut eng, 4_000);
-            send_act(&mut h, LooperAction::Rec);
-            osc.process_skip(&mut eng, 500);
+            osc.process_skip(&mut eng, loop_len - 500 + loop_len + 500);
             send_act(&mut h, LooperAction::ClearTrack);
             // 1 サンプルだけ進めてフェード途中を作る
             osc.process_skip(&mut eng, 1);
@@ -437,7 +491,8 @@ struct StateView {
     phase: LooperPhase,
     loop_len: usize,
     play_pos: usize,
-    tracks: Vec<(usize, bool, bool, TrackState)>,
+    rec_pending: bool,
+    tracks: Vec<(usize, bool, bool, bool, TrackState)>,
     can_undo: bool,
     can_redo: bool,
 }
@@ -453,10 +508,11 @@ fn capture_view(eng: &LooperEngine, h: &mut LooperHandle) -> StateView {
         } else {
             eng.play_pos
         },
+        rec_pending: snap.rec_pending,
         tracks: snap
             .tracks
             .iter()
-            .map(|t| (t.number, t.muted, t.selected, t.state))
+            .map(|t| (t.number, t.muted, t.pending_mute, t.selected, t.state))
             .collect(),
         can_undo: snap.can_undo,
         can_redo: snap.can_redo,
@@ -582,7 +638,8 @@ fn expected_retarget_spec(
                 phase: LooperPhase::RecFirst,
                 loop_len: 0,
                 play_pos: elapsed + after,
-                tracks: vec![(num, false, true, TrackState::Recording)],
+                rec_pending: false,
+                tracks: vec![(num, false, false, true, TrackState::Recording)],
                 can_undo: false,
                 can_redo: false,
             }
@@ -593,18 +650,19 @@ fn expected_retarget_spec(
                 phase: LooperPhase::Overdub,
                 loop_len: len,
                 play_pos: (elapsed + after) % len,
-                tracks: vec![(1, false, true, TrackState::Overdubbing)],
+                rec_pending: false,
+                tracks: vec![(1, false, false, true, TrackState::Overdubbing)],
                 can_undo: false,
                 can_redo: false,
             }
         }
-        InitState::RecTrack | InitState::WrappedRec => {
+        InitState::RecTrack | InitState::AutoFinishAlmost => {
             // 既に録音中（2 本目）なので 1 回目で終わり、経過後に選択中のトラックへ重ね録り
             let len = init.loop_len;
             let tracks = init
                 .tracks
                 .iter()
-                .map(|&(num, muted, selected, _)| {
+                .map(|&(num, muted, pending_mute, selected, _)| {
                     let st = if selected {
                         TrackState::Overdubbing
                     } else if muted {
@@ -612,13 +670,14 @@ fn expected_retarget_spec(
                     } else {
                         TrackState::Playing
                     };
-                    (num, muted, selected, st)
+                    (num, muted, pending_mute, selected, st)
                 })
                 .collect();
             StateView {
                 phase: LooperPhase::Overdub,
                 loop_len: len,
                 play_pos: (init.play_pos + elapsed + after) % len,
+                rec_pending: false,
                 tracks,
                 can_undo: false,
                 can_redo: false,
@@ -631,24 +690,31 @@ fn expected_retarget_spec(
             } else {
                 init.play_pos
             };
+            let wraps = state != InitState::Stopped && base_pos + elapsed + after >= len;
             let tracks = init
                 .tracks
                 .iter()
-                .map(|&(num, muted, selected, _)| {
+                .map(|&(num, muted, pending_mute, selected, _)| {
+                    let (eff_muted, eff_pm) = if wraps && pending_mute {
+                        (!muted, false)
+                    } else {
+                        (muted, pending_mute)
+                    };
                     let st = if selected {
                         TrackState::Overdubbing
-                    } else if muted {
+                    } else if eff_muted {
                         TrackState::Muted
                     } else {
                         TrackState::Playing
                     };
-                    (num, muted, selected, st)
+                    (num, eff_muted, eff_pm, selected, st)
                 })
                 .collect();
             StateView {
                 phase: LooperPhase::Overdub,
                 loop_len: len,
                 play_pos: (base_pos + elapsed + after) % len,
+                rec_pending: false,
                 tracks,
                 can_undo: false,
                 can_redo: false,
@@ -806,7 +872,40 @@ fn run_matrix(
                         }
                         exp
                     };
-                    if got != expected {
+                    // 極短ループ（loop_len < elapsed）では、短押し中にループ頭を越えてしまい
+                    // 過去の開始／確定を巻き戻せない組み合わせは状態比較だけ除外する（段差・不変条件・漏れは常に検査）
+                    let crossed_loop = init_view.loop_len > 0
+                        && init_view.play_pos + elapsed >= init_view.loop_len;
+                    let pending_rec_crossed = state == InitState::PendingRec
+                        && crossed_loop
+                        && matches!(
+                            short,
+                            Op::ClearAll
+                                | Op::ClearTrack
+                                | Op::Overdub
+                                | Op::PlayStop
+                                | Op::Rec
+                                | Op::TrackRec1
+                                | Op::TrackRec2
+                                | Op::Undo
+                        );
+                    let pending_mute_crossed =
+                        matches!(state, InitState::PendingMute | InitState::PendingPlay)
+                            && crossed_loop
+                            && matches!(
+                                short,
+                                Op::ClearAll | Op::ClearTrack | Op::PlayStop | Op::Undo
+                            )
+                            && follow == Op::PlayStop;
+                    let stopped_auto_finished_in_short = state == InitState::Stopped
+                        && init_view.loop_len > 0
+                        && elapsed >= init_view.loop_len
+                        && short == Op::Rec;
+                    if got != expected
+                        && !(pending_rec_crossed
+                            || pending_mute_crossed
+                            || stopped_auto_finished_in_short)
+                    {
                         record(
                             "state_mismatch",
                             format!("{ctx}\n  got     : {got:?}\n  expected: {expected:?}"),
@@ -818,10 +917,10 @@ fn run_matrix(
                         state,
                         InitState::RecFirst
                             | InitState::RecTrack
-                            | InitState::WrappedRec
+                            | InitState::AutoFinishAlmost
                             | InitState::Overdub
                             | InitState::WrappedOverdub
-                    ) && follow.must_end_recording()
+                    ) && follow.must_end_recording(state)
                         && matches!(
                             got.phase,
                             LooperPhase::RecFirst | LooperPhase::RecTrack | LooperPhase::Overdub
@@ -886,34 +985,19 @@ fn looper_exhaustive_state_short_follow_matrix() {
 #[test]
 fn looper_short_loop_long_press_matrix() {
     // 0.42 秒・0.50 秒の短いループでは長押し（0.50 秒）の隙間書き戻しや 1 周超え置換が起きる
-    run_matrix(
-        &[
-            InitState::RecTrack,
-            InitState::Overdub,
-            InitState::PlayingOne,
-            InitState::Stopped,
-            InitState::Muted,
-            InitState::MutedOnlyTrack,
-            InitState::UndoneTrack,
-        ],
-        &[Timing::Long],
-        20_160,
-        EXTRA_AFTER,
-        "loop=0.42s",
-    );
-    run_matrix(
-        &[
-            InitState::RecTrack,
-            InitState::Overdub,
-            InitState::PlayingOne,
-            InitState::Stopped,
-            InitState::Muted,
-            InitState::MutedOnlyTrack,
-            InitState::UndoneTrack,
-        ],
-        &[Timing::Long],
-        24_000,
-        EXTRA_AFTER,
-        "loop=0.50s",
-    );
+    let states = [
+        InitState::RecTrack,
+        InitState::PendingRec,
+        InitState::PendingMute,
+        InitState::PendingPlay,
+        InitState::AutoFinishAlmost,
+        InitState::Overdub,
+        InitState::PlayingOne,
+        InitState::Stopped,
+        InitState::Muted,
+        InitState::MutedOnlyTrack,
+        InitState::UndoneTrack,
+    ];
+    run_matrix(&states, &[Timing::Long], 20_160, EXTRA_AFTER, "loop=0.42s");
+    run_matrix(&states, &[Timing::Long], 24_000, EXTRA_AFTER, "loop=0.50s");
 }

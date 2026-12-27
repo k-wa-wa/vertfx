@@ -150,24 +150,18 @@ export type MessageArgs = {
 	'looper.assign.trackNumberAriaLabel': {}
 	'looper.assign.trackNumberLabel': {}
 	'looper.bar.ariaLabel': {}
-	'looper.bar.clearAllLabel': {}
-	'looper.bar.clearTrackLabel': {}
 	'looper.bar.exitLabel': {}
 	'looper.bar.memoryFullNote': {}
-	'looper.bar.muteLabel': {}
 	'looper.bar.mutedStateText': {}
-	'looper.bar.nextTrackAriaLabel': {}
 	'looper.bar.noTracksText': {}
-	'looper.bar.overdubLabel': {}
-	'looper.bar.playLabel': {}
-	'looper.bar.prevTrackAriaLabel': {}
-	'looper.bar.recLabel': {}
-	'looper.bar.redoLabel': {}
-	'looper.bar.stopLabel': {}
+	'looper.bar.pendingMuteStateText': {}
+	'looper.bar.pendingPlayStateText': {}
+	'looper.bar.pendingRecAriaLabel': { number: string }
+	'looper.bar.recFirstAriaLabel': {}
 	'looper.bar.trackChipAriaLabel': { number: string; state: string }
 	'looper.bar.trackChipLabel': { number: string }
 	'looper.bar.trackChipSelectedAriaLabel': { number: string; state: string }
-	'looper.bar.undoLabel': {}
+	'looper.demo.pendingText': {}
 	'looper.group.clearLabel': {}
 	'looper.group.modeLabel': {}
 	'looper.group.normalLabel': {}
@@ -175,10 +169,11 @@ export type MessageArgs = {
 	'looper.group.recordLabel': {}
 	'looper.group.selectLabel': {}
 	'looper.mode.enterLabel': {}
-	'looper.mode.exitLabel': {}
 	'looper.node.emptyText': {}
 	'looper.node.memoryFullText': {}
 	'looper.node.overdubbingText': {}
+	'looper.node.pendingMuteText': {}
+	'looper.node.pendingRecText': {}
 	'looper.node.playingText': {}
 	'looper.node.recordingText': {}
 	'looper.node.stoppedText': {}

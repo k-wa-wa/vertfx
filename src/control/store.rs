@@ -893,6 +893,14 @@ impl GraphStore {
         out
     }
 
+    /// 新規接続・遅延復帰時に送るルーパー全トラックの波形（無ければ None）
+    pub fn looper_waves(&self) -> Option<(String, BTreeMap<String, crate::realtime::WaveUpdate>)> {
+        let mut g = self.inner.lock().unwrap();
+        let (id, handle) = g.looper.as_mut()?;
+        let waves = handle.all_waves();
+        (!waves.is_empty()).then(|| (id.clone(), waves))
+    }
+
     /// ルーパーのチャンク補充・回収を進め、メモリ満杯・最長 5 分到達の通知を 1 回ずつ返す
     pub fn maintain_looper(&self) -> (bool, bool) {
         let mut g = self.inner.lock().unwrap();

@@ -492,15 +492,17 @@ export function InspectorPanel({
 
         {isEffect && node.kind === "looper" && live && onLiveOp && (
           <>
-            <section className="inspector-section">
-              <Button
-                variant={live.looper_mode ? "secondary" : "primary"}
-                block
-                onClick={() => onLiveOp({ op: "looper_mode", on: !live.looper_mode })}
-              >
-                {t(live.looper_mode ? "looper.mode.exitLabel" : "looper.mode.enterLabel")}
-              </Button>
-            </section>
+            {!live.looper_mode && (
+              <section className="inspector-section">
+                <Button
+                  variant="primary"
+                  block
+                  onClick={() => onLiveOp({ op: "looper_mode", on: true })}
+                >
+                  {t("looper.mode.enterLabel")}
+                </Button>
+              </section>
+            )}
             <LooperAssignSection live={live} catalog={state.catalog} onOp={onLiveOp} />
           </>
         )}

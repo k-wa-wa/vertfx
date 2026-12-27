@@ -47,17 +47,30 @@ function LooperBox({
   const t = useT();
   const pointerHandlers = useLongPress(onLongPress && (() => onLongPress(node.id)));
   const phase = meter?.phase ?? "empty";
-  const cls = phaseClass(phase);
+  const hasPendingMute = Boolean(meter?.tracks.some((tr) => tr.pending_mute));
+  const hasPendingRec = Boolean(meter?.rec_pending);
+  const cls =
+    phase === "rec_first" || phase === "rec_track"
+      ? "is-rec"
+      : phase === "overdub"
+        ? "is-overdub"
+        : hasPendingRec || hasPendingMute
+          ? "is-pending"
+          : phaseClass(phase);
   const stateLabel =
     phase === "rec_first" || phase === "rec_track"
       ? t("looper.node.recordingText")
       : phase === "overdub"
         ? t("looper.node.overdubbingText")
-        : phase === "playing"
-          ? t("looper.node.playingText")
-          : phase === "stopped"
-            ? t("looper.node.stoppedText")
-            : t("looper.node.emptyText");
+        : hasPendingRec
+          ? t("looper.node.pendingRecText")
+          : hasPendingMute
+            ? t("looper.node.pendingMuteText")
+            : phase === "playing"
+              ? t("looper.node.playingText")
+              : phase === "stopped"
+                ? t("looper.node.stoppedText")
+                : t("looper.node.emptyText");
   const loopLen = meter?.loop_len ?? 0;
   const pos = meter?.position ?? 0;
   const pct = loopLen > 0 ? Math.min(100, (pos / loopLen) * 100) : 0;

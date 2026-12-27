@@ -966,11 +966,21 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
     reconcile_devices(&app, false).await;
 
     // 最初の状態を作ってから受け取り始めるまでの変化を、取りこぼさないようにする
-    let (first, mut events_rx) = {
+    let (first, initial_waves, mut events_rx) = {
         let _order = app.publishing.lock().unwrap();
-        (state_json(&app).to_string(), app.events_tx.subscribe())
+        let waves = app.shared.graph.looper_waves().map(|(node, waves)| {
+            json!({ "t": "looper_waves", "node": node, "waves": waves }).to_string()
+        });
+        (
+            state_json(&app).to_string(),
+            waves,
+            app.events_tx.subscribe(),
+        )
     };
     let _ = out_tx.send(Message::Text(first.into())).await;
+    if let Some(w) = initial_waves {
+        let _ = out_tx.send(Message::Text(w.into())).await;
+    }
 
     // 状態の配信
     let ev_app = app.clone();
@@ -985,12 +995,20 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     // 落とした分に位置や配線の変化が入っていたかもしれないので、全部送り直す
-                    let all = {
+                    let (all, waves) = {
                         let _order = ev_app.publishing.lock().unwrap();
                         events_rx = events_rx.resubscribe();
-                        state_json(&ev_app).to_string()
+                        let waves = ev_app.shared.graph.looper_waves().map(|(node, waves)| {
+                            json!({ "t": "looper_waves", "node": node, "waves": waves }).to_string()
+                        });
+                        (state_json(&ev_app).to_string(), waves)
                     };
                     if ev_tx.send(Message::Text(all.into())).await.is_err() {
+                        break;
+                    }
+                    if let Some(w) = waves
+                        && ev_tx.send(Message::Text(w.into())).await.is_err()
+                    {
                         break;
                     }
                 }

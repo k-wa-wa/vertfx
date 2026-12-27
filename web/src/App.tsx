@@ -55,6 +55,7 @@ import { useT } from "./i18n/t";
 import { InspectorPanel } from "./InspectorPanel";
 import { LooperBar } from "./LooperBar";
 import { LooperNode } from "./LooperNode";
+import { mergeLooperWaves, type LooperWaveMap } from "./looperWaves";
 import { ModifyModal } from "./ModifyModal";
 import { DemoPedals } from "./DemoPedals";
 import { SetlistModal } from "./SetlistModal";
@@ -137,6 +138,7 @@ export interface WorkspaceProps {
   live: Live;
   midiSignal: MidiSignal | null;
   status: Status | null;
+  looperWaves?: LooperWaveMap;
   system: SystemState | null;
   connected: boolean;
   listeningOutId: string | null;
@@ -159,6 +161,7 @@ export function FlowWorkspace({
   live,
   midiSignal,
   status,
+  looperWaves,
   system,
   connected,
   listeningOutId,
@@ -1025,6 +1028,7 @@ export function FlowWorkspace({
             const lp = graph.nodes.find((n) => n.kind === "looper");
             return lp ? status?.node_meters?.[lp.id]?.looper : undefined;
           })()}
+          waves={looperWaves}
           onOp={sendLive}
         />
       ) : (
@@ -1071,7 +1075,19 @@ export function FlowWorkspace({
       )}
 
       {footDemo && (
-        <DemoPedals live={live} catalog={state.catalog} onSend={onSend} />
+        <DemoPedals
+          live={live}
+          catalog={state.catalog}
+          looperMeter={
+            live.looper_mode
+              ? (() => {
+                  const lp = graph.nodes.find((n) => n.kind === "looper");
+                  return lp ? status?.node_meters?.[lp.id]?.looper : undefined;
+                })()
+              : undefined
+          }
+          onSend={onSend}
+        />
       )}
 
       <Presence>
@@ -1178,6 +1194,7 @@ function AppContent() {
   const [live, setLive] = useState<Live | null>(null);
   const [midiSignal, setMidiSignal] = useState<MidiSignal | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
+  const [looperWaves, setLooperWaves] = useState<LooperWaveMap>({});
   const [systemState, setSystemState] = useState<SystemState | null>(null);
   const [connected, setConnected] = useState(false);
   const [synced, setSynced] = useState(false);
@@ -1256,7 +1273,28 @@ function AppContent() {
           };
         });
       },
-      onStatus: setStatus,
+      onStatus: (next) => {
+        setStatus(next);
+        const meters = next.node_meters;
+        if (meters) {
+          for (const m of Object.values(meters)) {
+            if (!m.looper) continue;
+            const lp = m.looper;
+            if (lp.wave_updates && Object.keys(lp.wave_updates).length > 0) {
+              const liveIds = new Set(lp.tracks.map((tr) => String(tr.id)));
+              setLooperWaves((prev) => mergeLooperWaves(prev, lp.wave_updates, liveIds));
+            } else {
+              const liveIds = new Set(lp.tracks.map((tr) => String(tr.id)));
+              setLooperWaves((prev) => mergeLooperWaves(prev, undefined, liveIds));
+            }
+            return;
+          }
+        }
+        setLooperWaves((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+      },
+      onLooperWaves: (_node, waves) => {
+        setLooperWaves((prev) => mergeLooperWaves(prev, waves));
+      },
       onTuner: (reading) => {
         if (tunerVisibleRef.current) tunerStoreRef.current.set(reading);
       },
@@ -1496,6 +1534,7 @@ function AppContent() {
               live={live}
               midiSignal={midiSignal}
               status={status}
+              looperWaves={looperWaves}
               system={systemState}
               connected={connected}
               listeningOutId={listeningOutId}
