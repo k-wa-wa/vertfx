@@ -19,7 +19,7 @@ pub const STELLA_FACTOR: usize = 2;
 /// ポットの値を追いかけて行列を組み直す間隔（基本レートのサンプル数）
 const REBUILD_EVERY: usize = 32;
 /// 素子を評価してよい回数（内部サンプルあたりの平均）
-const EVAL_BUDGET_PER_SAMPLE: u64 = 6;
+const EVAL_BUDGET_PER_SAMPLE: u64 = 10;
 /// ポットのなめらか化の時定数（秒）
 const POT_TAU: f64 = 0.03;
 /// ポットの端の抵抗の下限（ワイパーの接触抵抗程度）
@@ -484,6 +484,11 @@ impl StellaCore {
     pub fn newton_failures(&self) -> u64 {
         self.dk.newton_failures
     }
+
+    /// 直流の動作点へ自動復帰した回数の累計
+    pub fn recoveries(&self) -> u64 {
+        self.dk.recoveries
+    }
 }
 
 /// Virtues Stella（推定回路）の部品（基本レートで入出力する）
@@ -527,6 +532,11 @@ impl Stella {
     /// ニュートン法が収束しなかったサンプル数の累計
     pub fn newton_failures(&self) -> u64 {
         self.core.newton_failures()
+    }
+
+    /// 直流の動作点へ自動復帰した回数の累計
+    pub fn recoveries(&self) -> u64 {
+        self.core.recoveries()
     }
 
     /// つまみを置いたまま、なめらか化を飛ばして今の値にする（作った直後に使う）
