@@ -1,6 +1,7 @@
 //! root 権限の systemd サービスから実行する特権処理（SSH 同期・OTA 更新・自動ロールバック）。
 
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -17,6 +18,50 @@ use super::{
 
 const SYSTEM_PROFILE: &str = "/nix/var/nix/profiles/system";
 const POWEROFF_WAIT_DURATION: Duration = Duration::from_millis(800);
+const MAX_HOSTNAME_FILE_BYTES: u64 = 256;
+
+/// シンボリックリンクを追わず、通常ファイルかつ上限サイズ以内のときだけ設定ファイルを読む。
+fn read_hostname_file_safe(path: &Path) -> Result<Option<String>> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    }
+    let file = match opts.open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("{} を開けない", path.display())),
+    };
+    let meta = file
+        .metadata()
+        .with_context(|| format!("{} の情報を取得できない", path.display()))?;
+    if !meta.is_file() {
+        bail!("{} は通常ファイルではない", path.display());
+    }
+    if meta.len() > MAX_HOSTNAME_FILE_BYTES {
+        bail!(
+            "{} のサイズが大きすぎる（上限 {} バイト）",
+            path.display(),
+            MAX_HOSTNAME_FILE_BYTES
+        );
+    }
+    let mut buf = Vec::new();
+    file.take(MAX_HOSTNAME_FILE_BYTES + 1)
+        .read_to_end(&mut buf)
+        .with_context(|| format!("{} を読めない", path.display()))?;
+    if buf.len() as u64 > MAX_HOSTNAME_FILE_BYTES {
+        bail!(
+            "{} のサイズが大きすぎる（上限 {} バイト）",
+            path.display(),
+            MAX_HOSTNAME_FILE_BYTES
+        );
+    }
+    let text = String::from_utf8(buf)
+        .map_err(|_| anyhow::anyhow!("{} を UTF-8 として読めない", path.display()))?;
+    Ok(Some(text))
+}
 
 /// `/var/lib/vertfx/ssh-state/enabled` を読み、`sshd.service` を起動または停止する。
 pub fn run_ssh_sync(cfg: &SystemConfig) -> Result<()> {
@@ -101,11 +146,12 @@ where
     // PathExists と組み合わせ、処理中に届いた次の要求を終了後に確実に再実行させる
     if consume_request && let Err(e) = consume_hostname_request(cfg) {
         let current_active = get_kernel_hostname();
-        let configured = fs::read_to_string(cfg.hostname_path())
+        let configured = read_hostname_file_safe(&cfg.hostname_path())
             .ok()
+            .flatten()
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| DEFAULT_HOSTNAME.to_string());
+            .filter(|s| validate_hostname(s).is_ok())
+            .unwrap_or_else(|| current_active.clone());
         tracing::error!("ホスト名変更要求ファイルを削除できない: {e:#}");
         let _ = write_hostname_status(
             cfg,
@@ -120,11 +166,11 @@ where
     }
 
     let current_active = get_kernel_hostname();
-    let raw = match fs::read_to_string(cfg.hostname_path()) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => DEFAULT_HOSTNAME.to_string(),
+    let raw = match read_hostname_file_safe(&cfg.hostname_path()) {
+        Ok(Some(s)) => s,
+        Ok(None) => DEFAULT_HOSTNAME.to_string(),
         Err(e) => {
-            tracing::error!("{} を読めない: {e:#}", cfg.hostname_path().display());
+            tracing::error!("ホスト名設定ファイルを読めない: {e:#}");
             let _ = write_hostname_status(
                 cfg,
                 &current_active,
@@ -134,7 +180,7 @@ where
                 ),
                 false,
             );
-            return Err(e).with_context(|| format!("{} を読めない", cfg.hostname_path().display()));
+            return Err(e);
         }
     };
 
@@ -145,9 +191,15 @@ where
         match validate_hostname(trimmed) {
             Ok(name) => name,
             Err(reason) => {
-                // 不正な値を黙って既定値へ戻さず、エラーを記録して失敗させる
-                let _ = write_hostname_status(cfg, trimmed, &current_active, Some(&reason), false);
-                bail!("hostname-state/hostname の値が不正である ({trimmed:?}): {reason}");
+                // 不正な値（リンク先の中身を含む）は状態ファイルにもログにも出さず、理由だけを残す
+                let _ = write_hostname_status(
+                    cfg,
+                    &current_active,
+                    &current_active,
+                    Some(&reason),
+                    false,
+                );
+                bail!("hostname-state/hostname の値が不正である: {reason}");
             }
         }
     };
@@ -1106,7 +1158,7 @@ mod tests {
         assert!(st["error"].is_null());
         assert_eq!(st["avahi_failed"], false);
 
-        // 2. 不正な設定ファイル → 既定値へ戻さずエラーを記録して失敗
+        // 2. 不正な設定ファイル → 既定値へ戻さずエラーを記録して失敗し、生の値は状態ファイルにもログにも出さない
         write_atomic_bytes(&cfg.state_dir, &cfg.hostname_path(), b"Bad.Host\n", 0o644).unwrap();
         write_atomic_bytes(&cfg.state_dir, &cfg.hostname_request_path(), b"1\n", 0o644).unwrap();
         let err = run_hostname_sync_with(
@@ -1117,11 +1169,14 @@ mod tests {
             |_| panic!("不正なホスト名で avahi を再起動してはならない"),
         )
         .unwrap_err();
-        assert!(format!("{err:#}").contains("不正"));
+        let err_msg = format!("{err:#}");
+        assert!(err_msg.contains("不正"), "{err_msg}");
+        assert!(!err_msg.contains("Bad.Host"), "{err_msg}");
         assert!(!cfg.hostname_request_path().exists());
-        let st_err: serde_json::Value =
-            serde_json::from_slice(&fs::read(cfg.hostname_status_path()).unwrap()).unwrap();
-        assert_eq!(st_err["configured"], "Bad.Host");
+        let st_raw = fs::read_to_string(cfg.hostname_status_path()).unwrap();
+        assert!(!st_raw.contains("Bad.Host"), "{st_raw}");
+        let st_err: serde_json::Value = serde_json::from_str(&st_raw).unwrap();
+        assert_eq!(st_err["configured"], "vertfx");
         assert_eq!(st_err["active"], "vertfx");
         assert!(st_err["error"].as_str().is_some());
         assert_eq!(st_err["avahi_failed"], false);
@@ -1206,6 +1261,43 @@ mod tests {
         let consume_ui_err = st_consume_err["error"].as_str().unwrap();
         assert!(consume_ui_err.contains("変更要求"), "{consume_ui_err}");
         assert_eq!(st_consume_err["avahi_failed"], false);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn hostname_sync_rejects_symlink_without_leaking_contents() {
+        let base = std::env::temp_dir().join(format!("vertfx-ops-symlink-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let cfg = test_cfg(&base);
+
+        let secret_path = base.join("secret.key");
+        let secret_content = "SECRET-HOST-KEY-CONTENT-DO-NOT-LEAK";
+        fs::create_dir_all(&base).unwrap();
+        fs::write(&secret_path, secret_content).unwrap();
+
+        let hostname_path = cfg.hostname_path();
+        fs::create_dir_all(hostname_path.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&secret_path, &hostname_path).unwrap();
+        write_atomic_bytes(&cfg.state_dir, &cfg.hostname_request_path(), b"1\n", 0o644).unwrap();
+
+        let err = run_hostname_sync_with(
+            &cfg,
+            true,
+            || "vertfx".to_string(),
+            |_| panic!("シンボリックリンク時に sethostname してはならない"),
+            |_| panic!("シンボリックリンク時に avahi を再起動してはならない"),
+        )
+        .unwrap_err();
+        let err_msg = format!("{err:#}");
+        assert!(!err_msg.contains(secret_content), "{err_msg}");
+        let status_raw = fs::read_to_string(cfg.hostname_status_path()).unwrap();
+        assert!(!status_raw.contains(secret_content), "{status_raw}");
+        let st: serde_json::Value = serde_json::from_str(&status_raw).unwrap();
+        assert_eq!(st["configured"], "vertfx");
+        assert_eq!(st["active"], "vertfx");
+        assert!(st["error"].as_str().is_some());
 
         let _ = fs::remove_dir_all(&base);
     }

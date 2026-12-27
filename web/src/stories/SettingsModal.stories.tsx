@@ -957,14 +957,23 @@ export const HostnameChangeAndWifiUrl: Story = {
     await userEvent.clear(input);
     await expect(input).toHaveValue("");
     await userEvent.type(input, "vertfx-1.local");
-    await expect(input).toHaveValue("vertfx-1");
+    await expect(input).toHaveValue("vertfx-1.local");
     await userEvent.click(submitBtn);
     await waitFor(() => {
+      expect(input).toHaveValue("vertfx-1");
       expect(body.getByText("ホスト名を変更しました")).toBeVisible();
       expect(body.getByRole("link", { name: "http://vertfx-1.local:8787" })).toBeVisible();
     });
     // 保存通知はトーストで出るため、入力欄が下へずれない
     await expect(Math.abs(inputGroup.getBoundingClientRect().top - inputTopBefore)).toBeLessThanOrEqual(1);
+    // 短時間に続けて保存しても同じトーストが積み重ならない
+    await userEvent.clear(input);
+    await userEvent.type(input, "vertfx-2");
+    await userEvent.click(submitBtn);
+    await waitFor(() => {
+      expect(body.getByRole("link", { name: "http://vertfx-2.local:8787" })).toBeVisible();
+    });
+    await expect(body.getAllByText("ホスト名を変更しました")).toHaveLength(1);
 
     // 狭い画面幅（mobile / kiosk）では詳細画面だけが出るため、先に一覧へ戻る
     const back = body.queryByRole("button", { name: "戻る" });
@@ -976,7 +985,7 @@ export const HostnameChangeAndWifiUrl: Story = {
     await userEvent.click(await body.findByRole("button", { name: /Wi-Fi/ }));
     await userEvent.click(await body.findByRole("button", { name: /HomeStudio-5G の詳細/ }));
     await waitFor(() =>
-      expect(body.getByRole("link", { name: "http://vertfx-1.local:8787" })).toBeVisible(),
+      expect(body.getByRole("link", { name: "http://vertfx-2.local:8787" })).toBeVisible(),
     );
   },
 };
@@ -1013,6 +1022,15 @@ export const HostnameInvalidError: Story = {
       expect(input).toHaveAttribute("aria-invalid", "true");
       expect(body.getByRole("alert")).toHaveTextContent("英小文字（a-z）・数字（0-9）・ハイフン（-）のみ使えます");
     });
+    await userEvent.clear(input);
+    await expect(body.queryByRole("alert")).toBeNull();
+    await userEvent.type(input, "foo.localhost");
+    await waitFor(() => {
+      expect(input).toHaveValue("foo.localhost");
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(body.getByRole("alert")).toHaveTextContent("ドット（.）は使えません");
+    });
+
     await userEvent.clear(input);
     await expect(body.queryByRole("alert")).toBeNull();
     await userEvent.type(input, "vertfx.example");

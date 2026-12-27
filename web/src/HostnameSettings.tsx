@@ -9,7 +9,14 @@ import {
   useToast,
 } from "@nuage/ui";
 import { X } from "lucide-react";
-import { useEffect, useId, useState, type ClipboardEvent, type FormEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type FormEvent,
+} from "react";
 import { ApiError, formatApiError, updateHostname, type SystemState } from "./api";
 import { useT, type TFunction } from "./i18n/t";
 
@@ -77,6 +84,7 @@ export function HostnameSettings({
   const [busy, setBusy] = useState(false);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const lastSavedToastAtRef = useRef(0);
 
   useEffect(() => {
     setValue(configured);
@@ -110,9 +118,15 @@ export function HostnameSettings({
   const showInlineError = error !== null && !hostname.error && !systemError;
 
   const applyInputValue = (nextRaw: string) => {
-    const next = nextRaw.replace(/\.local$/i, "");
-    setValue(next);
-    setFieldError(validateHostnameInput(next, "live", t));
+    setValue(nextRaw);
+    setFieldError(validateHostnameInput(nextRaw, "live", t));
+  };
+
+  const handleBlur = () => {
+    const stripped = stripLocalSuffix(value);
+    if (stripped === value) return;
+    setValue(stripped);
+    setFieldError(validateHostnameInput(stripped, "live", t));
   };
 
   const handlePaste = (e: ClipboardEvent<HTMLInputElement>) => {
@@ -142,7 +156,11 @@ export function HostnameSettings({
       const res = await updateHostname(normalized);
       onSystemChange(res.system);
       setValue(res.system.hostname.configured);
-      toast(t("hostname.savedText"), "accent");
+      const now = Date.now();
+      if (now - lastSavedToastAtRef.current >= 5000) {
+        lastSavedToastAtRef.current = now;
+        toast(t("hostname.savedText"), "accent");
+      }
     } catch (err) {
       if (err instanceof ApiError && err.status === 400) {
         setFieldError(formatApiError(err));
@@ -238,6 +256,7 @@ export function HostnameSettings({
                     aria-invalid={fieldError ? "true" : undefined}
                     aria-describedby={fieldError ? errorId : undefined}
                     onPaste={handlePaste}
+                    onBlur={handleBlur}
                     onChange={(e) => applyInputValue(e.target.value)}
                   />
                   <span className="hostname-suffix" aria-hidden="true">
