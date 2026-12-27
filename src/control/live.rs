@@ -337,6 +337,14 @@ impl GraphStore {
                 if let Some(scene) = g.patch().scene(&nav.pos.scene) {
                     for n in &g.patch().nodes {
                         if let Some(pack_id) = n.kind.strip_prefix("nampack:") {
+                            // パックが一覧に無い（破損・削除済み）場合は差し替え対象から外す
+                            if !res.nam_packs.iter().any(|p| p.id == pack_id) {
+                                continue;
+                            }
+                            let live = &g.live[&n.id];
+                            if live.shared.len() <= NAM_PACK_VARIANT_IDX {
+                                continue;
+                            }
                             let target_v = scene
                                 .nodes
                                 .get(&n.id)
@@ -345,11 +353,13 @@ impl GraphStore {
                                 .unwrap_or(0.0)
                                 .round()
                                 .max(0.0) as usize;
-                            let live = &g.live[&n.id];
                             let cur_v =
                                 live.shared.get(NAM_PACK_VARIANT_IDX).round().max(0.0) as usize;
-                            if target_v != cur_v || live.dsp_error.is_some() {
-                                wants.push((n.id.clone(), pack_id.to_string(), target_v));
+                            if target_v != cur_v {
+                                wants.push((n.id.clone(), pack_id.to_string(), target_v, true));
+                            } else if live.dsp_error.is_some() {
+                                // 番号が変わらない機材の再読み込み失敗は他の操作を止めない
+                                wants.push((n.id.clone(), pack_id.to_string(), target_v, false));
                             }
                         }
                     }
@@ -363,7 +373,7 @@ impl GraphStore {
         let mut swap_errors = Vec::new();
         let mut patch_dsp_errors = Vec::new();
         if let Some(wants) = same_pending_swaps {
-            for (node_id, pack_id, variant) in wants {
+            for (node_id, pack_id, variant, required) in wants {
                 match res.create_nam_pack(&pack_id, variant, self.max_block) {
                     Ok(dsp) => prepared_swaps.push((node_id, dsp)),
                     Err(e) => {
@@ -371,7 +381,9 @@ impl GraphStore {
                             "シーン切替で NAM パック {pack_id} のモデルを読み込めませんでした: {e:#}"
                         );
                         tracing::warn!("{msg}");
-                        swap_errors.push(msg);
+                        if required {
+                            swap_errors.push(msg);
+                        }
                     }
                 }
             }
@@ -720,8 +732,8 @@ impl GraphStore {
     }
 
     fn remove_scene(&self, id: &str) -> Result<()> {
-        let move_to = {
-            let mut g = self.inner();
+        let (patch, move_to) = {
+            let g = self.inner();
             let p = g.lib.patch_of_scene(id);
             let p = p.ok_or_else(|| anyhow!("指定したシーンが見つかりません: {id}"))?;
             if p.scenes.len() == 1 {
@@ -730,17 +742,22 @@ impl GraphStore {
             let i = p.scenes.iter().position(|s| s.id == id).expect("ある");
             let near = p.scenes[if i == 0 { 1 } else { i - 1 }].id.clone();
             let patch = p.id.clone();
-            let p = g.lib.patch_mut(&patch).expect("ある");
-            p.scenes.retain(|s| s.id != id);
-            p.drop_assigns(|a| matches!(a, Action::Scene { scene } if scene == id));
-
-            let mut pos = g.nav.pos.clone();
-            if pos.scene == id {
+            let move_to = (g.nav.pos.scene == id).then(|| {
+                let mut pos = g.nav.pos.clone();
                 pos.scene = near;
-            }
-            Nav::at(pos)
+                Nav::at(pos)
+            });
+            (patch, move_to)
         };
-        self.go(move_to)
+        // 削除対象が今のシーンなら先に移り先へ切り替える。モデル読み込みに失敗しても位置が宙に浮かない
+        if let Some(nav) = move_to {
+            self.go(nav)?;
+        }
+        let mut g = self.inner();
+        let p = g.lib.patch_mut(&patch).expect("ある");
+        p.scenes.retain(|s| s.id != id);
+        p.drop_assigns(|a| matches!(a, Action::Scene { scene } if scene == id));
+        Ok(())
     }
 
     /// スイッチに割り当てた機能を行う。先に undo（短押しの結果）を取り消す。
@@ -869,6 +886,9 @@ impl GraphStore {
         let n = g.patch().nodes.iter().find(|n| n.id == id);
         let n = n.ok_or_else(|| anyhow!("割り当てた機材が今のパッチにありません"))?;
         if !param.is_empty() {
+            if n.kind.starts_with("nampack:") && param == "variant" {
+                bail!("モデルファイル（variant）はスイッチに割り当てられません");
+            }
             let v = n.params.get(param).copied();
             let v = v.ok_or_else(|| anyhow!("{} にパラメータ {param} がありません", n.kind))?;
             self.write_param(&mut g, id, param, if v >= 0.5 { 0.0 } else { 1.0 });
@@ -931,6 +951,11 @@ impl GraphStore {
         let Some(n) = g.patch_mut().nodes.iter_mut().find(|n| n.id == id) else {
             return;
         };
+        // `variant` は `Cmd::SwapDsp` が必要なため、この経路からは書き換えない
+        if n.kind.starts_with("nampack:") && param == "variant" {
+            tracing::warn!("write_param では nampack の variant を変更しない: {id}");
+            return;
+        }
         let specs = res.params_of(&n.kind).unwrap_or(&[]);
         let Some(i) = specs.iter().position(|s| s.id == param) else {
             return;

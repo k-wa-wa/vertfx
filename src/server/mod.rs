@@ -353,6 +353,13 @@ async fn api_upload_nam_pack(
             "Content-Type に application/zip を指定してください",
         );
     }
+    // 同時アップロードで 64 MiB の本文を複数抱え込まないよう、本文を読む前にロックを取る
+    let Ok(_upload_guard) = app.nam_upload_lock.try_lock() else {
+        return wifi_error_response(
+            StatusCode::TOO_MANY_REQUESTS,
+            "別の ZIP ファイルを追加中です。完了してから再度お試しください",
+        );
+    };
     let Ok(body) = axum::body::to_bytes(body, nampack::MAX_ZIP_BYTES).await else {
         return wifi_error_response(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -362,7 +369,6 @@ async fn api_upload_nam_pack(
             ),
         );
     };
-    let _upload_guard = app.nam_upload_lock.lock().await;
     let existing_ids = app
         .shared
         .graph
@@ -995,6 +1001,10 @@ async fn status_loop(app: Arc<App>) {
         let stalled = m.helper_stalled.load(Ordering::Acquire);
         if !stalled && app.events_tx.receiver_count() == 0 {
             continue;
+        }
+        // `build_rig` で NAM パックの読み込み失敗状態が変わったら、接続中の画面へ知らせる
+        if sh.graph.take_dsp_errors_changed() {
+            publish(&app, || json!({"t": "graph", "graph": sh.graph.view()}));
         }
         // 前回の配信からの増分（エンジンが作り直されて累計が減ったときは今の値）
         let fails = m.amp_failures.load(Ordering::Relaxed);
@@ -2375,5 +2385,141 @@ mod tests {
         assert_eq!(n["params"]["variant"], 0.0);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn command_node_param_variant_recovery_broadcasts_graph_to_clear_dsp_error() {
+        use super::commands::apply_command;
+        use super::protocol::Command;
+        use std::collections::HashSet;
+        use std::io::{Cursor, Write};
+        use zip::write::SimpleFileOptions;
+
+        let dir =
+            std::env::temp_dir().join(format!("vertfx-cmd-variant-recover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let lstm = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/nam/lstm.nam"),
+        )
+        .unwrap();
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut buf);
+            let opts = SimpleFileOptions::default();
+            zw.start_file("01.nam", opts).unwrap();
+            zw.write_all(&lstm).unwrap();
+            zw.start_file("02.nam", opts).unwrap();
+            zw.write_all(&lstm).unwrap();
+            zw.finish().unwrap();
+        }
+        let imported = super::nampack::import_nam_pack_zip(
+            &dir,
+            Some("Recover.zip"),
+            &buf.into_inner(),
+            MAX_BLOCK,
+            &HashSet::new(),
+        )
+        .unwrap();
+        let pack_dir = imported.pack.dir.clone();
+        let kind = imported.pack.kind();
+        let base_app = test_app();
+        let saved_samples = base_app.shared.graph.samples().clone();
+        drop(base_app);
+
+        // graph.json に保存してから 0001.nam を壊して起動し、dsp_error が付いた状態にする
+        let graph_file = dir.join("graph.json");
+        let saved_res = Arc::new(crate::nodes::Resources {
+            nams: vec![],
+            irs: vec![],
+            nam_packs: vec![Arc::new(imported.pack)],
+        });
+        let store = crate::control::GraphStore::load(
+            Some(&graph_file),
+            saved_res,
+            saved_samples.clone(),
+            MAX_BLOCK,
+        )
+        .unwrap();
+        let node_id = store.add_node(&kind, 0.0, 0.0).unwrap();
+        store.set_param(&node_id, "variant", 1.0).unwrap();
+        store
+            .live_op(crate::control::LiveOp::PatchSave { patch: "p1".into() })
+            .unwrap();
+        drop(store);
+
+        std::fs::write(pack_dir.join("0001.nam"), "{broken").unwrap();
+        let reloaded_res = Arc::new(crate::nodes::Resources {
+            nams: vec![],
+            irs: vec![],
+            nam_packs: super::nampack::load_nam_packs(&dir),
+        });
+        let store = crate::control::GraphStore::load(
+            Some(&graph_file),
+            reloaded_res,
+            saved_samples,
+            MAX_BLOCK,
+        )
+        .unwrap();
+        let mut app = test_app();
+        app.shared = Arc::new(crate::control::Shared::new(store));
+        let _rig = app.shared.graph.build_rig(None);
+        assert!(app.shared.graph.has_dsp_error(&node_id));
+        // すでに下書きがある状態でも node_param ではなく graph を配って警告を消す
+        app.shared
+            .graph
+            .set_param(&node_id, "input_db", 1.0)
+            .unwrap();
+        let _ = app.shared.graph.take_draft_started();
+
+        std::fs::write(pack_dir.join("0001.nam"), &lstm).unwrap();
+        let mut rx = app.events_tx.subscribe();
+        apply_command(
+            &app,
+            Command::NodeParam {
+                id: node_id.clone(),
+                param: "variant".into(),
+                v: 1.0,
+            },
+        )
+        .unwrap();
+
+        let msg: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(msg["t"], "graph", "dsp_error 解消時は graph を送るべき");
+        let n = msg["graph"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == node_id)
+            .unwrap();
+        assert!(n.get("dsp_error").is_none(), "dsp_error が消えているべき");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn api_upload_nam_pack_rejects_concurrent_upload_with_429() {
+        use super::{UploadNamPackQuery, api_upload_nam_pack};
+        use axum::extract::{Query, State};
+        use axum::http::{HeaderMap, StatusCode, header};
+
+        let app = Arc::new(test_app());
+        let _guard = app.nam_upload_lock.lock().await;
+        let mut zip_headers = HeaderMap::new();
+        zip_headers.insert(
+            header::CONTENT_TYPE,
+            header::HeaderValue::from_static("application/zip"),
+        );
+        let res = api_upload_nam_pack(
+            State(app.clone()),
+            zip_headers,
+            Query(UploadNamPackQuery {
+                filename: Some("dup.zip".into()),
+            }),
+            axum::body::Body::from(b"not read".to_vec()),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
     }
 }

@@ -139,6 +139,26 @@ export const NamPackAmp: Story = {
   },
 };
 
+export const NamPackAmpDspError: Story = {
+  name: "アンプ（NAM パック・読み込み失敗警告）",
+  args: {
+    node: makeNode("pack1", "nampack:demo-twin-pack", 0, 0, {
+      params: { input_db: 0, output_db: 0, variant: 1 },
+      dsp_error: "NAM パック「demo-twin-pack」のモデル（2 番目）を読み込めませんでした",
+    }),
+    onChangeParam: fn(),
+  },
+  play: async ({ canvasElement, args }) => {
+    const panel = within(canvasElement);
+    await expect(
+      panel.getByText("NAM パック「demo-twin-pack」のモデル（2 番目）を読み込めませんでした"),
+    ).toBeVisible();
+    const target = panel.getByRole("option", { name: "Twin_Vol6_B4_M6_T7_Bright.nam" });
+    await userEvent.click(target);
+    await expect(args.onChangeParam).toHaveBeenCalledWith("pack1", "variant", 2);
+  },
+};
+
 export const Switcher: Story = {
   name: "スイッチャー（ループ 1〜4）",
   args: {

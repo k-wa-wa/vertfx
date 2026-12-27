@@ -368,7 +368,7 @@ TONE3000 等の ZIP ファイル（複数の `.nam` を含む）を手元で解�
 
 | メソッド・パス | 役割 | 返すもの |
 | :-- | :-- | :-- |
-| `POST /api/nam-packs?filename=<ZIP名>` | 生の ZIP バイト列（上限 64 MiB、`Content-Type: application/zip` または `application/x-zip-compressed`）を検証・展開して新しい NAM パックとして保存し、`state` を全クライアントへ配信する | `201 Created` `{ ok: true, pack: { id, kind, name, variant_count }, skipped: [{ label, reason }] }`（Content-Type 不一致は `415`、検証エラーは `400`、上限超過は `Content-Length` あり・なしとも `413` で `{ error }` JSON を返す） |
+| `POST /api/nam-packs?filename=<ZIP名>` | 生の ZIP バイト列（上限 64 MiB、`Content-Type: application/zip` または `application/x-zip-compressed`）を検証・展開して新しい NAM パックとして保存し、`state` を全クライアントへ配信する | `201 Created` `{ ok: true, pack: { id, kind, name, variant_count }, skipped: [{ label, reason }] }`（Content-Type 不一致は `415`、他の ZIP を追加中は `429`、検証エラーは `400`、上限超過は `Content-Length` あり・なしとも `413` で `{ error }` JSON を返す） |
 
 - 選択中の `.nam` は `params.variant`（0 始まりの整数インデックス、`advanced: true`）に保存するため、パッチ・シーン・下書き・再起動後の復元がそのまま働く（`LIBRARY_VERSION` は変更しない）。
 - 起動時やパッチ切替時に NAM パックのモデルを読み込めない場合、パッチ自体は開いたままにし、そのノードの JSON（`graph.nodes[]`）に永続化しない `dsp_error` を添えて画面へ知らせる。機材追加時や同じパッチ内のシーン切替時に読み込めない場合は、エラーを返して位置や選択を変更しない。

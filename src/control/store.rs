@@ -130,6 +130,8 @@ pub struct GraphStore {
     dirty: AtomicBool,
     /// 下書きを始めた（画面へ知らせる）
     draft_started: AtomicBool,
+    /// `build_rig` で `dsp_error` が変化した（画面へ `graph` を配る）
+    dsp_errors_changed: AtomicBool,
     /// バックグラウンド先読みの世代（新しいパッチ切替や `build_rig` で古い先読みを止める）
     preload_gen: Arc<AtomicU64>,
     pub(super) max_block: usize,
@@ -254,6 +256,7 @@ impl GraphStore {
             saving: Mutex::new(()),
             dirty: AtomicBool::new(false),
             draft_started: AtomicBool::new(false),
+            dsp_errors_changed: AtomicBool::new(false),
             preload_gen: Arc::new(AtomicU64::new(0)),
             max_block,
         })
@@ -312,8 +315,10 @@ impl GraphStore {
     }
 
     /// 今の配線で Rig を作る（部品を全部作るので重い）。走っている Rig への口と、ブラウザ出力の受け口を差し替える。
+    /// 構築中は `ops` を保持して、切替・追加・`variant` 変更が古いスロットと混ざるのを防ぐ。
     /// 現在のシーンのモデルだけ同期で読み込み、他シーンのバリアントは起動後に裏で先読みする
     pub fn build_rig(&self, capture: Option<Capture>) -> Rig {
+        let _ops = self.ops.lock().unwrap();
         let res = self.resources();
         let (nodes_snapshot, epoch, preload_targets) = {
             let g = self.inner.lock().unwrap();
@@ -341,8 +346,13 @@ impl GraphStore {
             taps.extend(tap);
         }
         let mut g = self.inner.lock().unwrap();
+        let mut errors_changed = false;
         for (id, live) in &mut g.live {
-            live.dsp_error = dsp_errors.remove(id);
+            let next_err = dsp_errors.remove(id);
+            if live.dsp_error != next_err {
+                errors_changed = true;
+            }
+            live.dsp_error = next_err;
         }
         let topo = g.topo();
         let (tuner_tx, tuner_rx) = rtrb::RingBuffer::new(TUNER_RING);
@@ -362,6 +372,9 @@ impl GraphStore {
         *self.taps.lock().unwrap() = taps;
         *self.tuner_rx.lock().unwrap() = Some(tuner_rx);
         drop(g);
+        if errors_changed {
+            self.dsp_errors_changed.store(true, Ordering::Release);
+        }
         self.spawn_preload_nam_variants(res, preload_targets);
         rig
     }
@@ -414,17 +427,25 @@ impl GraphStore {
                 let res = self.resources();
                 let mut dsp_error = None;
                 let dsp: Box<dyn NodeDsp> = if let Some(pack_id) = kind.strip_prefix("nampack:") {
-                    let variant = shared.get(NAM_PACK_VARIANT_IDX).round().max(0.0) as usize;
-                    res.create_nam_pack(pack_id, variant, self.max_block)
-                        .unwrap_or_else(|e| {
-                            let msg = format!(
-                                "NAM パック「{pack_id}」のモデル（{} 番目）を読み込めませんでした: {e:#}",
-                                variant + 1
-                            );
-                            tracing::warn!("{msg}");
-                            dsp_error = Some(msg);
-                            Box::new(Missing)
-                        })
+                    // パック自体が読めず一覧に無い場合は `make_shared` の値が空になるため、
+                    // `Missing` へ落として panic を防ぐ（missing 警告は正規化側で付ける）
+                    if !res.nam_packs.iter().any(|p| p.id == pack_id)
+                        || shared.len() <= NAM_PACK_VARIANT_IDX
+                    {
+                        Box::new(Missing)
+                    } else {
+                        let variant = shared.get(NAM_PACK_VARIANT_IDX).round().max(0.0) as usize;
+                        res.create_nam_pack(pack_id, variant, self.max_block)
+                            .unwrap_or_else(|e| {
+                                let msg = format!(
+                                    "NAM パック「{pack_id}」のモデル（{} 番目）を読み込めませんでした: {e:#}",
+                                    variant + 1
+                                );
+                                tracing::warn!("{msg}");
+                                dsp_error = Some(msg);
+                                Box::new(Missing)
+                            })
+                    }
                 } else {
                     res.create(kind, self.max_block)
                         .unwrap_or_else(|| Box::new(Missing))
@@ -466,6 +487,17 @@ impl GraphStore {
             .iter()
             .find(|n| n.id == id)
             .and_then(|n| n.params.get(param).copied())
+    }
+
+    /// 指定ノードに実行時 `dsp_error` が付いているか
+    pub fn has_dsp_error(&self, id: &str) -> bool {
+        let g = self.inner.lock().unwrap();
+        g.live.get(id).is_some_and(|l| l.dsp_error.is_some())
+    }
+
+    /// `build_rig` で `dsp_error` が変化してから、まだ画面へ知らせていなければ true
+    pub fn take_dsp_errors_changed(&self) -> bool {
+        self.dsp_errors_changed.swap(false, Ordering::AcqRel)
     }
 
     /// ノードの種類（kind）

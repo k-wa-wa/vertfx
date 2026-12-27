@@ -602,3 +602,354 @@ fn background_preload_warms_other_scene_variant_after_build_rig() {
         "他シーンのバリアントが先読みされるべき"
     );
 }
+
+#[test]
+fn missing_nam_pack_does_not_panic_on_startup_or_scene_switch() {
+    let dir = TempDir::new("missing-pack");
+    let extra = dir.path().join("extra");
+    std::fs::create_dir_all(&extra).unwrap();
+    let lstm = fixture_bytes("lstm.nam");
+    let zip = make_zip(&[("01.nam", &lstm), ("02.nam", &lstm)]);
+    let pack = import_nam_pack_zip(
+        &extra,
+        Some("Vanishing.zip"),
+        &zip,
+        MAX_BLOCK,
+        &HashSet::new(),
+    )
+    .unwrap()
+    .pack;
+    let kind = pack.kind();
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: vec![Arc::new(pack)],
+    });
+    let graph_path = dir.path().join("graph.json");
+    let store = GraphStore::load(Some(&graph_path), res, sine_samples(), MAX_BLOCK).unwrap();
+    let node_id = store.add_node(&kind, 100.0, 100.0).unwrap();
+    store
+        .live_op(LiveOp::SceneAdd {
+            patch: "p1".to_string(),
+        })
+        .unwrap();
+    let scene2 = store.live_view()["position"]["scene"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    store.set_param(&node_id, "variant", 1.0).unwrap();
+    store
+        .live_op(LiveOp::GotoScene {
+            scene: "s1".to_string(),
+        })
+        .unwrap();
+    store
+        .live_op(LiveOp::PatchSave {
+            patch: "p1".to_string(),
+        })
+        .unwrap();
+    drop(store);
+
+    // パックが無い状態で起動・シーン切替しても panic しない
+    let empty_res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: vec![],
+    });
+    let store = GraphStore::load(Some(&graph_path), empty_res, sine_samples(), MAX_BLOCK).unwrap();
+    let shared = Arc::new(Shared::new(store));
+    let _engine = Engine::new(shared.clone(), None);
+    shared
+        .graph
+        .live_op(LiveOp::GotoScene { scene: scene2 })
+        .unwrap();
+    let v = shared.graph.view();
+    let n = v["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == node_id)
+        .unwrap();
+    assert_eq!(n["missing"], true);
+}
+
+#[test]
+fn remove_scene_keeps_current_scene_when_neighbor_variant_fails_to_load() {
+    let dir = TempDir::new("remove-scene-fail");
+    let extra = dir.path().join("extra");
+    std::fs::create_dir_all(&extra).unwrap();
+    let lstm = fixture_bytes("lstm.nam");
+    let wn = fixture_bytes("wavenet.nam");
+    let zip = make_zip(&[("01.nam", &lstm), ("02.nam", &wn)]);
+    let pack = import_nam_pack_zip(
+        &extra,
+        Some("DeleteSceneAmp.zip"),
+        &zip,
+        MAX_BLOCK,
+        &HashSet::new(),
+    )
+    .unwrap()
+    .pack;
+    let pack_dir = pack.dir.clone();
+    let kind = pack.kind();
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: vec![Arc::new(pack)],
+    });
+    let graph_path = dir.path().join("graph.json");
+    let store = GraphStore::load(Some(&graph_path), res, sine_samples(), MAX_BLOCK).unwrap();
+    let node_id = store.add_node(&kind, 100.0, 100.0).unwrap();
+    // シーン 1 は variant 1（壊す側）、シーン 2 は variant 0（今いる側）にする
+    store.set_param(&node_id, "variant", 1.0).unwrap();
+    store
+        .live_op(LiveOp::SceneAdd {
+            patch: "p1".to_string(),
+        })
+        .unwrap();
+    let scene2 = store.live_view()["position"]["scene"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    store.set_param(&node_id, "variant", 0.0).unwrap();
+    store
+        .live_op(LiveOp::PatchSave {
+            patch: "p1".to_string(),
+        })
+        .unwrap();
+    drop(store);
+
+    std::fs::write(pack_dir.join("0001.nam"), "{broken").unwrap();
+    let reloaded_res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: load_nam_packs(&extra),
+    });
+    let store =
+        GraphStore::load(Some(&graph_path), reloaded_res, sine_samples(), MAX_BLOCK).unwrap();
+
+    assert!(
+        store
+            .live_op(LiveOp::SceneRemove { id: scene2.clone() })
+            .is_err()
+    );
+    let live = store.live_view();
+    assert_eq!(live["position"]["scene"], scene2);
+    let scenes = live["patches"][0]["scenes"].as_array().unwrap();
+    assert_eq!(scenes.len(), 2, "移動に失敗したらシーンも削除しないべき");
+    assert!(scenes.iter().any(|s| s["id"] == scene2));
+}
+
+#[test]
+fn same_variant_dsp_error_does_not_block_scene_switch() {
+    let dir = TempDir::new("same-err-switch");
+    let extra = dir.path().join("extra");
+    std::fs::create_dir_all(&extra).unwrap();
+    let lstm = fixture_bytes("lstm.nam");
+    let wn = fixture_bytes("wavenet.nam");
+    let zip = make_zip(&[("01.nam", &lstm), ("02.nam", &wn)]);
+    let pack = import_nam_pack_zip(
+        &extra,
+        Some("SameErrAmp.zip"),
+        &zip,
+        MAX_BLOCK,
+        &HashSet::new(),
+    )
+    .unwrap()
+    .pack;
+    let pack_dir = pack.dir.clone();
+    let kind = pack.kind();
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: vec![Arc::new(pack)],
+    });
+    let graph_path = dir.path().join("graph.json");
+    let store = GraphStore::load(Some(&graph_path), res, sine_samples(), MAX_BLOCK).unwrap();
+    let node_id = store.add_node(&kind, 100.0, 100.0).unwrap();
+    store.set_param(&node_id, "variant", 1.0).unwrap();
+    store
+        .live_op(LiveOp::SceneAdd {
+            patch: "p1".to_string(),
+        })
+        .unwrap();
+    let scene2 = store.live_view()["position"]["scene"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    store.set_param(&node_id, "input_db", 4.0).unwrap();
+    store
+        .live_op(LiveOp::GotoScene {
+            scene: "s1".to_string(),
+        })
+        .unwrap();
+    store
+        .live_op(LiveOp::PatchSave {
+            patch: "p1".to_string(),
+        })
+        .unwrap();
+    drop(store);
+
+    // 両シーンとも variant=1 の状態で 0001.nam が壊れていても、シーン 2 へ切り替えられる
+    std::fs::write(pack_dir.join("0001.nam"), "{broken").unwrap();
+    let reloaded_res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: load_nam_packs(&extra),
+    });
+    let store =
+        GraphStore::load(Some(&graph_path), reloaded_res, sine_samples(), MAX_BLOCK).unwrap();
+    let shared = Arc::new(Shared::new(store));
+    let _engine = Engine::new(shared.clone(), None);
+    assert!(shared.graph.has_dsp_error(&node_id));
+
+    shared
+        .graph
+        .live_op(LiveOp::GotoScene {
+            scene: scene2.clone(),
+        })
+        .unwrap();
+    assert_eq!(shared.graph.live_view()["position"]["scene"], scene2);
+    assert_eq!(shared.graph.param_value(&node_id, "input_db"), Some(4.0));
+}
+
+#[test]
+fn build_rig_serializes_concurrent_patch_switch_without_silence() {
+    let dir = TempDir::new("build-rig-race");
+    let extra = dir.path().join("extra");
+    std::fs::create_dir_all(&extra).unwrap();
+    let wn = fixture_bytes("wavenet.nam");
+    let zip = make_zip(&[("01.nam", &wn)]);
+    let pack = import_nam_pack_zip(
+        &extra,
+        Some("HeavyAmp.zip"),
+        &zip,
+        MAX_BLOCK,
+        &HashSet::new(),
+    )
+    .unwrap()
+    .pack;
+    let kind = pack.kind();
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: vec![Arc::new(pack)],
+    });
+    let store = GraphStore::load(None, res, sine_samples(), MAX_BLOCK).unwrap();
+    let p1_amp = store.add_node(&kind, 100.0, 100.0).unwrap();
+    store.connect("n1", &p1_amp).unwrap();
+    store.connect(&p1_amp, "n2").unwrap();
+    store.set_bypass("n1", false).unwrap();
+    store
+        .live_op(LiveOp::PatchSave {
+            patch: "p1".to_string(),
+        })
+        .unwrap();
+
+    // パッチ 2 を作って直結（WAV 入力 -> 出力）にしておく
+    store
+        .live_op(LiveOp::PatchAdd {
+            name: "Patch 2".to_string(),
+            from: None,
+            setlist: None,
+        })
+        .unwrap();
+    let p2_id = store.live_view()["patches"][1]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    store
+        .live_op(LiveOp::GotoPatch {
+            patch: p2_id.clone(),
+        })
+        .unwrap();
+    let p2_nodes = store.view()["nodes"].as_array().unwrap().clone();
+    let p2_in = p2_nodes.iter().find(|n| n["kind"] == "input").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let p2_out = p2_nodes.iter().find(|n| n["kind"] == "output").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    store.connect(&p2_in, &p2_out).unwrap();
+    store.set_bypass(&p2_in, false).unwrap();
+    store
+        .live_op(LiveOp::PatchSave {
+            patch: p2_id.clone(),
+        })
+        .unwrap();
+
+    // パッチ 1 に戻し、build_rig 構築中に別スレッドでパッチ 2 へ切り替えても無音にならない
+    store
+        .live_op(LiveOp::GotoPatch {
+            patch: "p1".to_string(),
+        })
+        .unwrap();
+    let shared = Arc::new(Shared::new(store));
+    for _ in 0..5 {
+        let s1 = shared.clone();
+        let s2 = shared.clone();
+        let target = p2_id.clone();
+        let t_build = std::thread::spawn(move || Engine::new(s1, None));
+        let t_switch = std::thread::spawn(move || {
+            s2.graph
+                .live_op(LiveOp::GotoPatch { patch: target })
+                .unwrap();
+        });
+        let mut engine = t_build.join().unwrap();
+        t_switch.join().unwrap();
+        let out = render_rms(&mut engine, &shared.graph, 12);
+        assert!(
+            rms(&out) > 1e-3,
+            "build_rig 中のパッチ切替が失われて無音になった"
+        );
+        shared
+            .graph
+            .live_op(LiveOp::GotoPatch {
+                patch: "p1".to_string(),
+            })
+            .unwrap();
+    }
+}
+
+#[test]
+fn foot_action_rejects_nampack_variant_param() {
+    use vertfx::control::library::Action;
+
+    let dir = TempDir::new("foot-reject-variant");
+    let extra = dir.path().join("extra");
+    std::fs::create_dir_all(&extra).unwrap();
+    let lstm = fixture_bytes("lstm.nam");
+    let wn = fixture_bytes("wavenet.nam");
+    let zip = make_zip(&[("01.nam", &lstm), ("02.nam", &wn)]);
+    let pack = import_nam_pack_zip(
+        &extra,
+        Some("FootAmp.zip"),
+        &zip,
+        MAX_BLOCK,
+        &HashSet::new(),
+    )
+    .unwrap()
+    .pack;
+    let kind = pack.kind();
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: vec![Arc::new(pack)],
+    });
+    let store = GraphStore::load(None, res, sine_samples(), MAX_BLOCK).unwrap();
+    let node_id = store.add_node(&kind, 100.0, 100.0).unwrap();
+    let err = store
+        .run_action(
+            &Action::Node {
+                node: node_id.clone(),
+                param: "variant".to_string(),
+            },
+            None,
+            std::time::Instant::now(),
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("割り当てられません"), "got: {err}");
+    assert_eq!(store.param_value(&node_id, "variant"), Some(0.0));
+}
