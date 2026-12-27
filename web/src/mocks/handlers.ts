@@ -65,6 +65,59 @@ export function createApiHandlers({
         developer: { ...system.developer, ...patch },
       });
     }),
+    http.post("/api/system/hostname", async ({ request }) => {
+      if (!system.hostname.available) {
+        return HttpResponse.json(
+          { error: system.hostname.unavailable_reason ?? "この環境ではホスト名を変更できません" },
+          { status: 501 },
+        );
+      }
+      const body = (await request.json().catch(() => ({}))) as { hostname?: string };
+      const trimmed = (body.hostname ?? "").trim();
+      if (!trimmed) {
+        return HttpResponse.json({ error: "ホスト名を入力してください" }, { status: 400 });
+      }
+      if (trimmed.includes(".")) {
+        return HttpResponse.json(
+          { error: ".local などのドット（.）は付けず、名前だけを入力してください" },
+          { status: 400 },
+        );
+      }
+      if (trimmed.length > 63) {
+        return HttpResponse.json(
+          { error: "ホスト名は 63 文字以内で入力してください" },
+          { status: 400 },
+        );
+      }
+      if (trimmed.startsWith("-") || trimmed.endsWith("-")) {
+        return HttpResponse.json(
+          { error: "先頭と末尾にハイフン（-）は使えません" },
+          { status: 400 },
+        );
+      }
+      if (!/^[a-z0-9-]+$/.test(trimmed)) {
+        return HttpResponse.json(
+          { error: "英小文字（a-z）・数字（0-9）・ハイフン（-）のみ使えます" },
+          { status: 400 },
+        );
+      }
+      if (trimmed === "localhost") {
+        return HttpResponse.json(
+          { error: "localhost はホスト名として指定できません" },
+          { status: 400 },
+        );
+      }
+      system = {
+        ...system,
+        hostname: {
+          ...system.hostname,
+          configured: trimmed,
+          active: trimmed,
+          error: null,
+        },
+      };
+      return HttpResponse.json({ ok: true, system });
+    }),
     http.post("/api/system/update/check", () => HttpResponse.json(system)),
     http.post("/api/system/update/apply", () =>
       HttpResponse.json({ ok: true, system }),

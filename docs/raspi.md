@@ -1,6 +1,6 @@
 # Raspberry Pi 5 用 SD イメージの使い方
 
-Raspberry Pi 5 に SD カードを刺して電源を入れるだけで、`vertfx serve`（`0.0.0.0:8787`）、本体の DSI タッチ画面へのキオスク表示（`http://localhost:8787`）、Wi-Fi 管理（NetworkManager + Avahi）が立ち上がる。普段は自宅の Wi-Fi や iPhone のテザリングにつないだまま `http://vertfx.local:8787` や本体画面から操作し、つなげる Wi-Fi が無い場所や初回設定時、手動で選んだときに Pi 自身が設定用のアクセスポイント（AP）を出す。
+Raspberry Pi 5 に SD カードを刺して電源を入れるだけで、`vertfx serve`（`0.0.0.0:8787`）、本体の DSI タッチ画面へのキオスク表示（`http://localhost:8787`）、Wi-Fi 管理（NetworkManager + Avahi）が立ち上がる。普段は自宅の Wi-Fi や iPhone のテザリングにつないだまま `http://vertfx.local:8787`（ホスト名変更時は `http://<ホスト名>.local:8787`）や本体画面から操作し、つなげる Wi-Fi が無い場所や初回設定時、手動で選んだときに Pi 自身が設定用のアクセスポイント（AP）を出す。
 
 ## 1. Raspberry Pi 5 用イメージ（1 種類に統一）
 
@@ -35,7 +35,7 @@ Mac から事前に Wi-Fi の接続先を書き込む仕組みは持たない（
 2. スマホから操作する場合は「アクセスポイント（AP）」に表示される QR コードをカメラで読み取る。手入力の場合は SSID `vertfx-XXXX`（`wlan0` の MAC アドレス下 4 桁）と全台共通の公開パスフレーズ **`vertfx-setup`** を使う。接続後、captive portal で設定画面が開く。自動で開かない場合は `http://192.168.4.1:8787/?wifi=1` を開く。
 3. 「Wi-Fi に接続」を選ぶ。選んだだけでは AP は止まらない。接続中の行にはチェックが付く。「マイネットワーク」は保存済みで圏内の接続先、「ほかのネットワーク」は未保存の接続先である。AP 中は開始直前の一覧を使い、再スキャンできない場合がある。一覧から「アクセスポイント（AP）」に戻ると、AP の動作を変えずに QR を再表示する。
 4. 接続先を押す。未保存で鍵の付いた Wi-Fi はパスワードを入力する。ステルス SSID は「その他…」から手入力する。AP 経由で操作中は切断前に案内を確認して「接続」を押す。
-5. 本体では接続先の行に進行状況が出て、成功するとチェックに変わる。スマホは同じ Wi-Fi に戻して **`http://vertfx.local:8787`** を開く。失敗すると AP に戻り、設定画面に理由が出る。
+5. 本体では接続先の行に進行状況が出て、成功するとチェックに変わる。スマホは同じ Wi-Fi に戻して **`http://vertfx.local:8787`**（ホスト名を変更している場合は `http://<ホスト名>.local:8787`）を開く。失敗すると AP に戻り、設定画面に理由が出る。
 
 行の ⓘ から接続中の IP アドレスと URL を確認できる。保存済みの設定は詳細または「編集」から確認後に削除できる。一覧にない保存済み Wi-Fi は「編集」から接続できる。保護付き Wi-Fi への接続に失敗したら、その行を押してパスワードを入力し直せる。失敗表示を閉じた場合も ⓘ から再入力できる。パスワードを空欄で送っても保存済みの認証情報を保持する。パスワードを更新してもステルス設定は変わらない。「その他…」で新たに登録した SSID はステルスとして扱う。
 
@@ -49,7 +49,7 @@ Mac から事前に Wi-Fi の接続先を書き込む仕組みは持たない（
   - 手動 AP 自体の起動に失敗すると、画面に理由を表示する。未接続の間は 30 秒後に再試行する。AP を選び直して「切り替える」を押すと、30 秒を待たずに起動を試みる。保存済み Wi-Fi に戻れたら自動で手動指定を解除し、接続を維持する。
 - **自動 AP の再探索** は自動で起動した AP だけが対象である。どの端末も接続していない状態が **2 分** 続くと、一度 AP を止めて周辺の Wi-Fi を再探索し、保存済み Wi-Fi が見つかれば自動で切り替わる（見つからなければ再び AP に戻る）。
 - **接続中の疎通監視と自動復旧**: Wi-Fi クライアントとして接続している間、30 秒ごとに `wlan0` 側の IPv4 既定ゲートウェイを ARP（近隣テーブル）で確認する（ICMP に答えないルーターや iPhone テザリングで誤切断しないため）。`STALE` は `nud probe`、エントリ無し・`FAILED` は `wlan0` に固定した UDP 1 バイト送信で ARP 解決だけを促し、10 秒後に結果を読む。接続直後から確認を始め、3 回続けて失敗したら `nmcli --wait 25 connection up <プロファイル> ifname wlan0` でつなぎ直す（有効なプロファイルへの `up` だけで再接続でき、自動接続設定も止めない）。直らない場合は再接続の待ち時間を 180 秒（3 分）→ 360 秒（6 分）→ 最大 600 秒（10 分）へ延ばし、疎通が復旧したらリセットする。ゲートウェイが無いときや確認コマンド自体が失敗したときは警告だけを出してつなぎ直さない。有線接続のみ・AP モード中・手動 AP 依頼中・切り替え中は働かない。
-- **有線 LAN（`eth0`）**: NetworkManager の DHCP でアドレスを取得し、同じネットワークから `http://vertfx.local:8787`（SSH 許可時は SSH も可）で到達できる。Wi-Fi が未接続なら AP の待機動作は有線接続の有無にかかわらず動く。
+- **有線 LAN（`eth0`）**: NetworkManager の DHCP でアドレスを取得し、同じネットワークから `http://vertfx.local:8787`（ホスト名を変更している場合は `http://<ホスト名>.local:8787`、SSH 許可時は SSH も可）で到達できる。Wi-Fi が未接続なら AP の待機動作は有線接続の有無にかかわらず動く。
 
 ## 5. Captive Portal の設計と判断理由
 
@@ -73,7 +73,7 @@ Mac から事前に Wi-Fi の接続先を書き込む仕組みは持たない（
 KEY=$(mktemp)
 chmod 600 "$KEY"
 sops -d --extract '["pi_debug_ssh_key"]' secrets/pi-login-key.yaml > "$KEY"
-ssh -i "$KEY" root@vertfx.local
+ssh -i "$KEY" root@vertfx.local # ホスト名を変更している場合は root@<ホスト名>.local
 rm -f "$KEY"
 ```
 
@@ -110,6 +110,7 @@ vertfx devices
 既定の A2 モデル 2 本はイメージの `/run/current-system/sw/share/vertfx/nams/bundled` から直接読む（`/var/lib/vertfx/nams` にはコピーしない）。モデルを足すときは `.nam` ファイル（48kHz）を `/var/lib/vertfx/nams` にコピーし、サービスを再起動すると一覧に現れる。同梱モデルと同じ名前のファイルを置いた場合は同梱モデルを使い、追加側は警告を出して外す。
 
 ```sh
+# ホスト名を変更している場合は <ホスト名>.local に読み替える
 scp MyAmp.nam root@vertfx.local:/var/lib/vertfx/nams/
 ssh root@vertfx.local systemctl restart vertfx
 ```
@@ -236,6 +237,17 @@ UI にログインは無いため、どの端末からでも「開発者設定�
 2. **確認画面と実行（「更新」ボタン）**: 更新対象と再起動の確認画面を挟んで実行すると、`vertfx` が `/var/lib/vertfx/update-request/request.json` を書き出し、root 権限の `vertfx-update.path` / `vertfx-update.service`（`vertfx ota-apply`）が起動する。更新が `running` または `rebooting` のあいだはアプリ全体に最前面のロックオーバーレイを出し、設定画面を閉じても進捗を追跡して他の操作を遮断する。
 3. **起動区画の事前検査**: `vertfx ota-apply` は最初に `/boot/firmware` の automount を発動し、`vfat` としてマウント済みかつ書き込み可能であることを確かめる。付いていなければ何も変えずに失敗させる。
 4. **差分取得と世代切り替え**: `nix-store --realise` で `cache.nixos.org`・`nixos-raspberrypi.cachix.org`・Release `cache` から不足分だけを署名検証付きで取得し、`nix-env -p /nix/var/nix/profiles/system --set <toplevel>` と `<toplevel>/bin/switch-to-configuration boot` で `/boot/firmware/nixos/default` を書き換えたあと、`/var/lib/vertfx-ota/pending.json` を書いて再起動する。途中で失敗した場合は元のまま動き続ける。
+
+### ホスト名と mDNS（DNS-SD）
+
+同じ LAN に複数台を置くときの名前衝突を避けるため、設定画面の「ネットワーク」→「ホスト名」からホスト名を変更できる（既定は `vertfx`）。
+
+- **永続化と特権分離**: `vertfx` ユーザーは特権を持たず、`/var/lib/vertfx/hostname-state/hostname` を書き換えたうえで `/var/lib/vertfx/hostname-request/request` を作るだけである。起動時は `vertfx-hostname-init.service`（`avahi-daemon` 等より前、`--no-restart-avahi`、`RemainAfterExit = true`）、変更時は `vertfx-hostname-sync.path`（`PathExists` で要求ファイルを監視し、処理中に届いた次の変更を落とさないよう root 側が最初に削除）と `vertfx-hostname-sync.service`（root、`StartLimitIntervalSec = 10`・`StartLimitBurst = 50`）が名前を再検証したうえで `/proc/sys/kernel/hostname` と `avahi-daemon`（再起動前に `reset-failed`）を更新する。`nix/hostname.nix` で NetworkManager に `main.hostname-mode = "none"` を設定しており、再起動や再接続時に静的名（`/etc/hostname`）や DHCP 応答で上書きされない。
+- **mDNS とサービス広告**: `services.avahi.hostName` を空にしてカーネルのホスト名へ追従させるため、名前を変えると `<ホスト名>.local` と標準の DNS-SD サービス（`_http._tcp`、ポート `8787`、TXT レコード `path=/`・`app=vertfx`、サービス名 `%h`）が自動で切り替わる。Wi-Fi 案内 URL と `tty2` の QR 表示も有効なホスト名に追従する。5353/udp の応答範囲は同じサブネット内だけに絞らない。
+- **制約（同名衝突）**: 同じ LAN に同じホスト名の台が 2 台あると、avahi が片方を自動で別名（例: `vertfx-2.local`）にする。設定画面は現在有効な URL のみを表示しており、avahi の衝突による自動別名は検知・表示しない。複数台を置くときは台ごとに固有の名前を設定する。
+- **保持と失敗時の扱い**: `/var/lib/vertfx` に保存されるため、再起動・OTA 更新・自動ロールバックの後も残る。不正な名前（英小文字・数字・ハイフン以外、64 文字以上、先頭・末尾のハイフン、`.` を含む名前、`localhost`）は保存せず理由を表示する。root 側の反映失敗時も黙って既定値へ戻さず、エラーと現在有効な URL を表示する。`systemctl` 等の詳細な英語ログは journald に残し、画面には短い日本語の理由と次の行動（再試行・再起動）を出す。`avahi-daemon` の再起動失敗後にサービスが復旧し、カーネル名が設定値と一致している場合はエラー表示を自動で解除する。
+- **変えないもの**: AP の SSID（`vertfx-XXXX`）と本体キオスクの接続先（`http://localhost:8787`）は変わらない。
+- **開発時の確認**: `./scripts/dev.sh --system-fake`（`VERTFX_SYSTEM_FAKE=1`）でメモリ上のホスト名変更を試せる。
 
 ### 電源を切る操作
 

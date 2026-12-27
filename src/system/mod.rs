@@ -26,6 +26,7 @@ pub const DEFAULT_OTA_PRIV_DIR: &str = "/var/lib/vertfx-ota";
 pub const DEFAULT_FIRMWARE_PATH: &str = "/boot/firmware";
 pub const DEFAULT_HEALTH_URL: &str = "http://127.0.0.1:8787/api/state";
 pub const DEFAULT_BOOT_TIMEOUT_SECS: u64 = 180;
+pub const DEFAULT_HOSTNAME: &str = "vertfx";
 pub const DEFAULT_RELEASE_API_URL: &str =
     "https://api.github.com/repos/k-wa-wa/vertfx/releases/tags/cache";
 pub const DEFAULT_SUBSTITUTER: &str = "https://github.com/k-wa-wa/vertfx/releases/download/cache";
@@ -33,6 +34,10 @@ pub const DEFAULT_SUBSTITUTER: &str = "https://github.com/k-wa-wa/vertfx/release
 const SETTINGS_FILE: &str = "system-settings.json";
 const SSH_STATE_DIR: &str = "ssh-state";
 const SSH_ENABLED_FILE: &str = "enabled";
+const HOSTNAME_STATE_DIR: &str = "hostname-state";
+const HOSTNAME_FILE: &str = "hostname";
+const HOSTNAME_REQUEST_DIR: &str = "hostname-request";
+const HOSTNAME_REQUEST_FILE: &str = "request";
 const UPDATE_REQUEST_DIR: &str = "update-request";
 const UPDATE_REQUEST_FILE: &str = "request.json";
 const POWEROFF_REQUEST_DIR: &str = "poweroff-request";
@@ -41,9 +46,12 @@ const OTA_DIR: &str = "ota";
 const ROLLBACK_FILE: &str = "rollback.json";
 const UPDATE_STATUS_FILE: &str = "update-status.json";
 const POWEROFF_STATUS_FILE: &str = "poweroff-status.json";
+const HOSTNAME_STATUS_FILE: &str = "hostname-status.json";
+const AVAHI_HOSTNAME_FILE: &str = "avahi-hostname";
 const PENDING_FILE: &str = "pending.json";
 const UPDATE_REQUEST_TIMEOUT_SECS: u64 = 30;
 const POWEROFF_REQUEST_TIMEOUT_SECS: u64 = 15;
+const HOSTNAME_SYNC_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug)]
 pub struct SystemConfig {
@@ -60,6 +68,7 @@ pub struct SystemConfig {
     pub ota_enabled: bool,
     pub ssh_control_enabled: bool,
     pub poweroff_enabled: bool,
+    pub hostname_control_enabled: bool,
     pub fake: bool,
 }
 
@@ -92,6 +101,7 @@ impl SystemConfig {
         let ota_enabled = env_bool("VERTFX_OTA_ENABLED");
         let ssh_control_enabled = env_bool("VERTFX_SSH_CONTROL_ENABLED");
         let poweroff_enabled = env_bool("VERTFX_POWEROFF_ENABLED");
+        let hostname_control_enabled = env_bool("VERTFX_HOSTNAME_CONTROL_ENABLED");
         let fake = env_str("VERTFX_SYSTEM_FAKE").is_some_and(|raw| parse_fake_flag(&raw));
 
         Self {
@@ -108,12 +118,31 @@ impl SystemConfig {
             ota_enabled,
             ssh_control_enabled,
             poweroff_enabled,
+            hostname_control_enabled,
             fake,
         }
     }
 
     pub fn ssh_enabled_path(&self) -> PathBuf {
         self.state_dir.join(SSH_STATE_DIR).join(SSH_ENABLED_FILE)
+    }
+
+    pub fn hostname_path(&self) -> PathBuf {
+        self.state_dir.join(HOSTNAME_STATE_DIR).join(HOSTNAME_FILE)
+    }
+
+    pub fn hostname_request_path(&self) -> PathBuf {
+        self.state_dir
+            .join(HOSTNAME_REQUEST_DIR)
+            .join(HOSTNAME_REQUEST_FILE)
+    }
+
+    pub fn hostname_status_path(&self) -> PathBuf {
+        self.run_dir.join(HOSTNAME_STATUS_FILE)
+    }
+
+    pub fn avahi_hostname_path(&self) -> PathBuf {
+        self.run_dir.join(AVAHI_HOSTNAME_FILE)
     }
 
     pub fn update_request_path(&self) -> PathBuf {
@@ -297,6 +326,15 @@ pub struct PoweroffState {
     pub state: PoweroffPhaseState,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct HostnameState {
+    pub available: bool,
+    pub unavailable_reason: Option<String>,
+    pub configured: String,
+    pub active: String,
+    pub error: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SystemState {
     pub current_commit: String,
@@ -305,6 +343,7 @@ pub struct SystemState {
     pub ssh: SshState,
     pub update: UpdateState,
     pub poweroff: PoweroffState,
+    pub hostname: HostnameState,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -416,6 +455,19 @@ impl SystemManager {
     }
 
     #[cfg(test)]
+    pub fn for_hostname_test(dir: &Path) -> Arc<Self> {
+        let mut cfg = Self::test_config(dir, false);
+        cfg.hostname_control_enabled = true;
+        Self::load(cfg)
+    }
+
+    #[cfg(test)]
+    pub fn for_fake_hostname_test(dir: &Path) -> Arc<Self> {
+        let cfg = Self::test_config(dir, true);
+        Self::load(cfg)
+    }
+
+    #[cfg(test)]
     pub fn for_fake_test(dir: &Path, step_duration: Duration) -> Arc<Self> {
         let cfg = Self::test_config(dir, true);
         Self::load_with_fake_durations(cfg, step_duration, Duration::from_millis(80))
@@ -458,17 +510,33 @@ impl SystemManager {
             ota_enabled: false,
             ssh_control_enabled: false,
             poweroff_enabled: false,
+            hostname_control_enabled: false,
             fake,
         }
     }
 
-    /// 現在の設定・SSH 状態・更新状態・ロールバック通知・電源オフ状態を組み立てる。
+    /// 現在有効なホスト名（`<名前>.local` の `<名前>` 部分）を返す。
+    /// 静的ファイル配信などの高頻度経路から呼ばれるため、`systemctl` は起動しない。
+    pub fn active_hostname(&self) -> String {
+        if let Some(fake) = &self.fake {
+            return fake.snapshot().4;
+        }
+        if !self.config.hostname_control_enabled {
+            return read_configured_hostname_raw(&self.config)
+                .filter(|s| validate_hostname(s).is_ok())
+                .unwrap_or_else(|| DEFAULT_HOSTNAME.to_string());
+        }
+        read_kernel_hostname()
+    }
+
+    /// 現在の設定・SSH 状態・更新状態・ロールバック通知・電源オフ状態・ホスト名を組み立てる。
     pub fn snapshot(&self) -> SystemState {
         let developer = self.settings.read().unwrap().clone();
         let cache = self.check_cache.read().unwrap();
 
         if let Some(fake) = &self.fake {
-            let (current_commit, current_toplevel, status, poweroff_state) = fake.snapshot();
+            let (current_commit, current_toplevel, status, poweroff_state, hostname) =
+                fake.snapshot();
             return SystemState {
                 current_commit,
                 current_toplevel,
@@ -493,6 +561,13 @@ impl SystemManager {
                     unavailable_reason: None,
                     state: poweroff_state,
                 },
+                hostname: HostnameState {
+                    available: true,
+                    unavailable_reason: None,
+                    configured: hostname.clone(),
+                    active: hostname,
+                    error: None,
+                },
             };
         }
 
@@ -502,6 +577,7 @@ impl SystemManager {
         let status = read_update_status(&self.config);
         let rollback = read_rollback_info(&self.config);
         let poweroff = read_poweroff_state(&self.config);
+        let hostname = read_hostname_state(&self.config);
 
         let (ota_available, ota_reason) = if self.config.ota_enabled {
             (true, None)
@@ -528,6 +604,7 @@ impl SystemManager {
                 rollback,
             },
             poweroff,
+            hostname,
         }
     }
 
@@ -731,6 +808,72 @@ impl SystemManager {
         }
         Ok(self.snapshot())
     }
+
+    /// ホスト名を検証して保存し、実機では root の `vertfx-hostname-sync.service` による反映を待つ。
+    pub fn set_hostname(&self, raw: &str) -> Result<SystemState, (u16, String)> {
+        self.set_hostname_with_timeout(raw, HOSTNAME_SYNC_TIMEOUT)
+    }
+
+    pub(crate) fn set_hostname_with_timeout(
+        &self,
+        raw: &str,
+        timeout: Duration,
+    ) -> Result<SystemState, (u16, String)> {
+        if !self.config.hostname_control_enabled && !self.config.fake {
+            return Err((
+                501,
+                "この環境ではホスト名を変更できません（Raspberry Pi 5 実機専用）".to_string(),
+            ));
+        }
+
+        let validated = validate_hostname(raw).map_err(|msg| (400, msg))?;
+
+        if let Some(fake) = &self.fake {
+            fake.set_hostname(validated);
+            return Ok(self.snapshot());
+        }
+
+        let _guard = self.action_lock.lock().unwrap();
+        let prev_status = read_hostname_status_file(&self.config);
+        write_hostname_desired_state(&self.config, &validated)
+            .map_err(|e| (500, format!("ホスト名の設定を保存できませんでした: {e:#}")))?;
+        write_hostname_sync_request(&self.config)
+            .map_err(|e| (500, format!("ホスト名の反映を要求できませんでした: {e:#}")))?;
+
+        wait_for_hostname_sync(&self.config, &validated, prev_status.as_ref(), timeout)
+            .map_err(|e| (500, format!("{e:#}")))?;
+
+        Ok(self.snapshot())
+    }
+}
+
+/// RFC 1123 に準じた DNS ホスト名ラベル（mDNS `.local` 用）を検証して返す。
+///
+/// 画面へそのまま出せる日本語のエラーメッセージを返す。
+pub fn validate_hostname(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("ホスト名を入力してください".to_string());
+    }
+    if trimmed.contains('.') {
+        return Err(".local などのドット（.）は付けず、名前だけを入力してください".to_string());
+    }
+    if trimmed.len() > 63 {
+        return Err("ホスト名は 63 文字以内で入力してください".to_string());
+    }
+    if trimmed.starts_with('-') || trimmed.ends_with('-') {
+        return Err("先頭と末尾にハイフン（-）は使えません".to_string());
+    }
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err("英小文字（a-z）・数字（0-9）・ハイフン（-）のみ使えます".to_string());
+    }
+    if trimmed == "localhost" {
+        return Err("localhost はホスト名として指定できません".to_string());
+    }
+    Ok(trimmed.to_string())
 }
 
 pub fn is_valid_channel_id(id: &str) -> bool {
@@ -810,6 +953,26 @@ fn write_ssh_desired_state(config: &SystemConfig, enabled: bool) -> Result<()> {
     write_atomic_bytes(&config.state_dir, &config.ssh_enabled_path(), val, 0o644)
 }
 
+fn write_hostname_desired_state(config: &SystemConfig, hostname: &str) -> Result<()> {
+    let body = format!("{hostname}\n");
+    write_atomic_bytes(
+        &config.state_dir,
+        &config.hostname_path(),
+        body.as_bytes(),
+        0o644,
+    )
+}
+
+fn write_hostname_sync_request(config: &SystemConfig) -> Result<()> {
+    let body = format!("{}\n", unix_now());
+    write_atomic_bytes(
+        &config.state_dir,
+        &config.hostname_request_path(),
+        body.as_bytes(),
+        0o644,
+    )
+}
+
 fn write_update_request(config: &SystemConfig, req: &ApplyUpdateRequest) -> Result<()> {
     let body = serde_json::to_vec_pretty(&serde_json::json!({
         "channel": req.channel,
@@ -864,6 +1027,192 @@ pub(crate) struct PoweroffRequestFile {
 struct PoweroffStatusFile {
     state: PoweroffPhaseState,
     updated_at: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HostnameStatusFile {
+    pub configured: String,
+    pub active: String,
+    pub error: Option<String>,
+    #[serde(default)]
+    pub avahi_failed: bool,
+    pub updated_at: u64,
+}
+
+pub(crate) fn write_hostname_status(
+    config: &SystemConfig,
+    configured: &str,
+    active: &str,
+    error: Option<&str>,
+    avahi_failed: bool,
+) -> Result<()> {
+    let body = serde_json::to_vec_pretty(&HostnameStatusFile {
+        configured: configured.to_string(),
+        active: active.to_string(),
+        error: error.map(str::to_string),
+        avahi_failed,
+        updated_at: unix_now(),
+    })?;
+    write_atomic_bytes(
+        &config.run_dir,
+        &config.hostname_status_path(),
+        &body,
+        0o644,
+    )
+}
+
+fn read_hostname_status_file(config: &SystemConfig) -> Option<HostnameStatusFile> {
+    let bytes = fs::read(config.hostname_status_path()).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+pub(crate) fn read_kernel_hostname() -> String {
+    fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_HOSTNAME.to_string())
+}
+
+fn read_configured_hostname_raw(config: &SystemConfig) -> Option<String> {
+    match fs::read_to_string(config.hostname_path()) {
+        Ok(raw) => {
+            let trimmed = raw.trim().to_string();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            }
+        }
+        Err(_) => None,
+    }
+}
+
+pub(crate) fn is_avahi_active() -> bool {
+    Command::new("systemctl")
+        .args(["is-active", "--quiet", "avahi-daemon.service"])
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+fn read_hostname_state(config: &SystemConfig) -> HostnameState {
+    read_hostname_state_with(config, read_kernel_hostname, is_avahi_active)
+}
+
+pub(crate) fn read_hostname_state_with<G, A>(
+    config: &SystemConfig,
+    get_kernel_hostname: G,
+    is_avahi_up: A,
+) -> HostnameState
+where
+    G: FnOnce() -> String,
+    A: FnOnce() -> bool,
+{
+    let configured_file = read_configured_hostname_raw(config);
+    let status = read_hostname_status_file(config);
+
+    if !config.hostname_control_enabled {
+        let active = configured_file
+            .clone()
+            .filter(|s| validate_hostname(s).is_ok())
+            .unwrap_or_else(|| DEFAULT_HOSTNAME.to_string());
+        return HostnameState {
+            available: false,
+            unavailable_reason: Some(
+                "Raspberry Pi 5 実機環境でのみホスト名を変更できます".to_string(),
+            ),
+            configured: configured_file.unwrap_or_else(|| DEFAULT_HOSTNAME.to_string()),
+            active,
+            error: None,
+        };
+    }
+
+    let configured = configured_file
+        .or_else(|| status.as_ref().map(|s| s.configured.clone()))
+        .unwrap_or_else(|| DEFAULT_HOSTNAME.to_string());
+    // 状態ファイルの active を盲信せず、常に実カーネルのホスト名と照合する
+    let kernel_active = get_kernel_hostname();
+
+    let error = if let Some(st) = status {
+        match st.error {
+            // avahi-daemon の再起動失敗後にサービスが復旧していればエラー表示を解除する
+            Some(_)
+                if st.avahi_failed
+                    && st.configured == configured
+                    && kernel_active == configured
+                    && is_avahi_up() =>
+            {
+                None
+            }
+            Some(err) => Some(err),
+            None => {
+                if st.configured != configured {
+                    Some(format!(
+                        "設定されたホスト名「{configured}」がまだ反映されていません（現在: {kernel_active}）。もう一度「変更」を押してください。直らなければ本体を再起動してください"
+                    ))
+                } else if kernel_active != configured {
+                    Some(format!(
+                        "設定されたホスト名「{configured}」が現在のホスト名「{kernel_active}」と一致していません。もう一度「変更」を押してください。直らなければ本体を再起動してください"
+                    ))
+                } else {
+                    None
+                }
+            }
+        }
+    } else if configured != kernel_active {
+        Some(format!(
+            "設定されたホスト名「{configured}」がまだ反映されていません（現在: {kernel_active}）。もう一度「変更」を押してください。直らなければ本体を再起動してください"
+        ))
+    } else {
+        None
+    };
+
+    HostnameState {
+        available: true,
+        unavailable_reason: None,
+        configured,
+        active: kernel_active,
+        error,
+    }
+}
+
+fn wait_for_hostname_sync(
+    config: &SystemConfig,
+    want: &str,
+    prev: Option<&HostnameStatusFile>,
+    timeout: Duration,
+) -> Result<()> {
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(st) = read_hostname_status_file(config) {
+            let changed = prev.is_none_or(|p| p != &st);
+            if st.configured == want && changed {
+                if let Some(err) = st.error {
+                    bail!("ホスト名「{want}」を適用できませんでした: {err}");
+                }
+                if st.active == want {
+                    return Ok(());
+                }
+            }
+        }
+        if start.elapsed() >= timeout {
+            if let Some(st) = read_hostname_status_file(config)
+                && st.configured == want
+            {
+                if let Some(err) = st.error {
+                    bail!("ホスト名「{want}」を適用できませんでした: {err}");
+                }
+                if st.active == want {
+                    return Ok(());
+                }
+            }
+            bail!(
+                "{} 秒以内にホスト名「{want}」の反映を確認できませんでした。少し待ってからもう一度「変更」を押してください。直らなければ本体を再起動してください",
+                timeout.as_secs()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 pub fn write_poweroff_status(config: &SystemConfig, state: PoweroffPhaseState) -> Result<()> {
@@ -1847,6 +2196,179 @@ mod tests {
         let err = mgr.dismiss_rollback().unwrap_err();
         let msg = format!("{err:#}");
         assert!(msg.starts_with("通知を閉じられませんでした（"), "{msg}");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_hostname_accepts_valid_labels_and_explains_invalid_ones() {
+        assert_eq!(validate_hostname("vertfx").unwrap(), "vertfx");
+        assert_eq!(validate_hostname("vertfx-1").unwrap(), "vertfx-1");
+        assert_eq!(
+            validate_hostname("  studio-pi-02  ").unwrap(),
+            "studio-pi-02"
+        );
+        assert_eq!(validate_hostname(&"a".repeat(63)).unwrap().len(), 63);
+
+        assert!(validate_hostname("").unwrap_err().contains("入力"));
+        assert!(validate_hostname("   ").unwrap_err().contains("入力"));
+        assert!(
+            validate_hostname("vertfx.local")
+                .unwrap_err()
+                .contains(".local")
+        );
+        assert!(
+            validate_hostname(&"a".repeat(64))
+                .unwrap_err()
+                .contains("63")
+        );
+        assert!(
+            validate_hostname("-vertfx")
+                .unwrap_err()
+                .contains("ハイフン")
+        );
+        assert!(
+            validate_hostname("vertfx-")
+                .unwrap_err()
+                .contains("ハイフン")
+        );
+        assert!(
+            validate_hostname("Vertfx")
+                .unwrap_err()
+                .contains("英小文字")
+        );
+        assert!(
+            validate_hostname("vertfx_1")
+                .unwrap_err()
+                .contains("英小文字")
+        );
+        assert!(
+            validate_hostname("vertfx 1")
+                .unwrap_err()
+                .contains("英小文字")
+        );
+        assert!(
+            validate_hostname("localhost")
+                .unwrap_err()
+                .contains("localhost")
+        );
+    }
+
+    #[test]
+    fn set_hostname_fake_mode_and_validation() {
+        let dir = std::env::temp_dir().join(format!("vertfx-sys-host-fake-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mgr = SystemManager::for_fake_hostname_test(&dir);
+        assert_eq!(mgr.snapshot().hostname.configured, "vertfx");
+        assert_eq!(mgr.snapshot().hostname.active, "vertfx");
+        assert!(mgr.snapshot().hostname.available);
+
+        let (code, msg) = mgr.set_hostname("Bad_Name").unwrap_err();
+        assert_eq!(code, 400);
+        assert!(msg.contains("英小文字"));
+        assert_eq!(mgr.snapshot().hostname.active, "vertfx");
+
+        let updated = mgr.set_hostname("vertfx-2").unwrap();
+        assert_eq!(updated.hostname.configured, "vertfx-2");
+        assert_eq!(updated.hostname.active, "vertfx-2");
+        assert!(updated.hostname.error.is_none());
+        assert_eq!(mgr.active_hostname(), "vertfx-2");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_hostname_real_mode_rejects_unavailable_invalid_and_surfaces_sync_error() {
+        let dir = std::env::temp_dir().join(format!("vertfx-sys-host-real-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // 非対応環境は 501
+        let unavailable = SystemManager::for_test(&dir);
+        let (code, _) = unavailable.set_hostname("vertfx-1").unwrap_err();
+        assert_eq!(code, 501);
+
+        let mgr = SystemManager::for_hostname_test(&dir);
+        // 不正値はファイルを保存せず 400
+        let (code, _) = mgr.set_hostname("vertfx.local").unwrap_err();
+        assert_eq!(code, 400);
+        assert!(!mgr.config.hostname_path().exists());
+
+        // root 側のエラーをそのまま 500 で返し、既定値へ黙って戻さない
+        write_hostname_status(
+            &mgr.config,
+            "vertfx-3",
+            "vertfx",
+            Some("新しい名前で接続できるようにする処理に失敗しました"),
+            true,
+        )
+        .unwrap();
+        let (code, msg) = mgr
+            .set_hostname_with_timeout("vertfx-3", Duration::from_millis(250))
+            .unwrap_err();
+        assert_eq!(code, 500);
+        assert!(msg.contains("接続できるようにする処理"));
+        assert!(mgr.config.hostname_request_path().is_file());
+        let snap = mgr.snapshot();
+        assert_eq!(snap.hostname.configured, "vertfx-3");
+        assert_eq!(
+            snap.hostname.error.as_deref(),
+            Some("新しい名前で接続できるようにする処理に失敗しました")
+        );
+
+        // avahi 失敗後、カーネル名が一致していても avahi が停止中ならエラーを残す
+        write_hostname_status(
+            &mgr.config,
+            "vertfx-3",
+            "vertfx-3",
+            Some("新しい名前で接続できるようにする処理に失敗しました"),
+            true,
+        )
+        .unwrap();
+        let still_down = read_hostname_state_with(&mgr.config, || "vertfx-3".to_string(), || false);
+        assert!(still_down.error.is_some());
+        // avahi が復旧しカーネル名も一致すればエラー表示を自動で解除する
+        let recovered = read_hostname_state_with(&mgr.config, || "vertfx-3".to_string(), || true);
+        assert_eq!(recovered.configured, "vertfx-3");
+        assert_eq!(recovered.active, "vertfx-3");
+        assert!(recovered.error.is_none());
+        // avahi が稼働中でもカーネル名が一致していなければ解除しない
+        let kernel_mismatch =
+            read_hostname_state_with(&mgr.config, || "vertfx".to_string(), || true);
+        assert!(kernel_mismatch.error.is_some());
+        // avahi 由来でないエラーは avahi が稼働中でも消さない
+        write_hostname_status(
+            &mgr.config,
+            "vertfx-3",
+            "vertfx-3",
+            Some("ホスト名を変更できませんでした"),
+            false,
+        )
+        .unwrap();
+        let non_avahi = read_hostname_state_with(&mgr.config, || "vertfx-3".to_string(), || true);
+        assert!(non_avahi.error.is_some());
+
+        // 状態ファイルが成功（vertfx-1）でも、実カーネル名が vertfx に戻っていれば食い違いを報告する
+        write_atomic_bytes(
+            &mgr.config.state_dir,
+            &mgr.config.hostname_path(),
+            b"vertfx-1\n",
+            0o644,
+        )
+        .unwrap();
+        write_hostname_status(&mgr.config, "vertfx-1", "vertfx-1", None, false).unwrap();
+        let mismatch = read_hostname_state_with(&mgr.config, || "vertfx".to_string(), || true);
+        assert_eq!(mismatch.configured, "vertfx-1");
+        assert_eq!(mismatch.active, "vertfx");
+        assert!(
+            mismatch
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("一致していません") && e.contains("変更")),
+            "{mismatch:?}"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

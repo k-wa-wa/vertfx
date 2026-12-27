@@ -7,7 +7,9 @@
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
-use super::{ApplyUpdateRequest, PoweroffPhaseState, UpdatePhaseState, UpdateStatus};
+use super::{
+    ApplyUpdateRequest, DEFAULT_HOSTNAME, PoweroffPhaseState, UpdatePhaseState, UpdateStatus,
+};
 
 /// 擬似更新の各ステージ間の既定待ち時間。
 pub const DEFAULT_FAKE_STEP_DURATION: Duration = Duration::from_millis(800);
@@ -21,6 +23,7 @@ struct FakeInner {
     current_toplevel: Option<String>,
     status: UpdateStatus,
     poweroff_state: PoweroffPhaseState,
+    hostname: String,
     #[cfg(test)]
     history: Vec<(UpdatePhaseState, Option<String>)>,
     #[cfg(test)]
@@ -61,6 +64,7 @@ impl FakeSystemState {
                 current_toplevel,
                 status: UpdateStatus::default(),
                 poweroff_state: PoweroffPhaseState::Idle,
+                hostname: DEFAULT_HOSTNAME.to_string(),
                 #[cfg(test)]
                 history: Vec::new(),
                 #[cfg(test)]
@@ -83,15 +87,30 @@ impl FakeSystemState {
         }
     }
 
-    /// 現在の擬似版情報・更新状態・電源オフ状態を返す。
-    pub fn snapshot(&self) -> (String, Option<String>, UpdateStatus, PoweroffPhaseState) {
+    /// 現在の擬似版情報・更新状態・電源オフ状態・ホスト名を返す。
+    pub fn snapshot(
+        &self,
+    ) -> (
+        String,
+        Option<String>,
+        UpdateStatus,
+        PoweroffPhaseState,
+        String,
+    ) {
         let guard = self.inner.lock().unwrap();
         (
             guard.current_commit.clone(),
             guard.current_toplevel.clone(),
             guard.status.clone(),
             guard.poweroff_state.clone(),
+            guard.hostname.clone(),
         )
+    }
+
+    /// 擬似ホスト名を更新する。
+    pub fn set_hostname(&self, hostname: String) {
+        let mut guard = self.inner.lock().unwrap();
+        guard.hostname = hostname;
     }
 
     #[cfg(test)]
