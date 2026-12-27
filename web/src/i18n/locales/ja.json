@@ -59,7 +59,6 @@
   "gearBrowser.searchEmpty": "一致する機材がありません",
   "gearBrowser.searchPlaceholder": "名前や種類で検索…",
   "gearBrowser.title": "機材を追加",
-  "hostname.applyErrorDetailText": "設定値: {configured} / 現在有効: {active}",
   "hostname.applyErrorTitle": "ホスト名を反映できませんでした",
   "hostname.current.title": "現在の接続先",
   "hostname.current.urlTitle": "URL",

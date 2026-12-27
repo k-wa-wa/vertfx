@@ -516,11 +516,17 @@ impl SystemManager {
     }
 
     /// 現在有効なホスト名（`<名前>.local` の `<名前>` 部分）を返す。
+    /// 静的ファイル配信などの高頻度経路から呼ばれるため、`systemctl` は起動しない。
     pub fn active_hostname(&self) -> String {
         if let Some(fake) = &self.fake {
             return fake.snapshot().4;
         }
-        read_hostname_state(&self.config).active
+        if !self.config.hostname_control_enabled {
+            return read_configured_hostname_raw(&self.config)
+                .filter(|s| validate_hostname(s).is_ok())
+                .unwrap_or_else(|| DEFAULT_HOSTNAME.to_string());
+        }
+        read_kernel_hostname()
     }
 
     /// 現在の設定・SSH 状態・更新状態・ロールバック通知・電源オフ状態・ホスト名を組み立てる。

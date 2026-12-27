@@ -7,7 +7,7 @@ import { useT, type TFunction } from "./i18n/t";
 interface Props {
   system: SystemState | null;
   systemError: string | null;
-  onRetrySystem: () => void;
+  onRetrySystem: () => void | Promise<SystemState | null>;
   onSystemChange: (s: SystemState) => void;
 }
 
@@ -60,7 +60,7 @@ export function HostnameSettings({
   const [value, setValue] = useState(configured);
   const [busy, setBusy] = useState(false);
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const [error, setError] = useState<{ message: string; fromServerApply: boolean } | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
@@ -72,11 +72,11 @@ export function HostnameSettings({
     if (systemError) {
       return (
         <div className="settings-stack">
-          <Alert tone="warn" title={t("common.systemState.loadErrorTitle")}>
+          <Alert tone="warn">
             <div className="settings-alert-stack">
               <p>{systemError}</p>
               <div>
-                <Button size="sm" variant="secondary" onClick={onRetrySystem}>
+                <Button size="sm" variant="secondary" onClick={() => void onRetrySystem()}>
                   {t("common.action.retry")}
                 </Button>
               </div>
@@ -92,9 +92,7 @@ export function HostnameSettings({
   const activeUrl = formatDeviceUrl(hostname.active);
   const normalized = stripLocalSuffix(value);
   const unchanged = normalized === hostname.configured && !hostname.error;
-  const showInlineError =
-    error !== null &&
-    !(error.fromServerApply && hostname.error && error.message.includes(hostname.error));
+  const showInlineError = error !== null && !hostname.error && !systemError;
 
   const applyInputValue = (nextRaw: string) => {
     const next = nextRaw.replace(/\.local$/i, "");
@@ -137,11 +135,11 @@ export function HostnameSettings({
       if (err instanceof ApiError && err.status === 400) {
         setFieldError(formatApiError(err));
       } else {
-        setError({
-          message: formatApiError(err),
-          fromServerApply: err instanceof ApiError && err.status >= 500,
-        });
-        onRetrySystem();
+        // 再取得を待ってから判定し、hostname.error / systemError との重複警告を防ぐ
+        const latest = await onRetrySystem();
+        if (latest !== null && (latest === undefined || !latest.hostname.error)) {
+          setError(formatApiError(err));
+        }
       }
     } finally {
       setBusy(false);
@@ -151,11 +149,11 @@ export function HostnameSettings({
   return (
     <div className="settings-stack">
       {systemError && (
-        <Alert tone="warn" title={t("common.systemState.loadErrorTitle")}>
+        <Alert tone="warn">
           <div className="settings-alert-stack">
             <p>{systemError}</p>
             <div>
-              <Button size="sm" variant="secondary" onClick={onRetrySystem}>
+              <Button size="sm" variant="secondary" onClick={() => void onRetrySystem()}>
                 {t("common.action.retry")}
               </Button>
             </div>
@@ -171,22 +169,14 @@ export function HostnameSettings({
 
       {hostname.error && (
         <Alert tone="warn" title={t("hostname.applyErrorTitle")}>
-          <div className="settings-alert-stack">
-            <p>{hostname.error}</p>
-            <p>
-              {t("hostname.applyErrorDetailText", {
-                configured: hostname.configured,
-                active: hostname.active,
-              })}
-            </p>
-          </div>
+          {hostname.error}
         </Alert>
       )}
 
       {showInlineError && error && (
         <Alert tone="warn">
           <div className="settings-alert-row">
-            <span>{error.message}</span>
+            <span>{error}</span>
             <IconButton
               label={t("common.action.dismiss")}
               icon={<X size={16} aria-hidden="true" />}
@@ -200,9 +190,10 @@ export function HostnameSettings({
 
       <ListSection title={t("hostname.current.title")}>
         <ListItem
+          className="hostname-url-item"
           title={t("hostname.current.urlTitle")}
           end={
-            <a className="wifi-url-link" href={activeUrl}>
+            <a className="wifi-url-link hostname-url-link" href={activeUrl}>
               {activeUrl}
             </a>
           }

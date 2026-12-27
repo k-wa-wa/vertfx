@@ -2321,6 +2321,45 @@ button.amp-channel:active {
   padding: var(--space-4);
 }
 
+.hostname-url-item .nui-list-item-body {
+  flex: 0 0 auto;
+}
+
+.hostname-url-item .nui-list-item-end {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-end;
+}
+
+.hostname-url-link {
+  text-align: right;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.settings-hostname-item .nui-list-item-body {
+  flex: 0 0 auto;
+}
+
+.settings-hostname-item .nui-list-item-end {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-end;
+  overflow: hidden;
+}
+
+.settings-hostname-summary {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-sidebar .nui-list-item-subtitle {
+  overflow-wrap: anywhere;
+}
+
 .hostname-form-row {
   display: flex;
   align-items: stretch;

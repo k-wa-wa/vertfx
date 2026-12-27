@@ -192,8 +192,9 @@ in
         "systemd-tmpfiles-setup.service"
       ];
       unitConfig = {
-        # 短時間に続けて名前を変更しても start-limit で反映が止まらないようにする
-        StartLimitIntervalSec = 0;
+        # 短時間の連続変更は通し、要求ファイル削除不能などの暴走ループは止める
+        StartLimitIntervalSec = 10;
+        StartLimitBurst = 50;
       };
       path = [
         pkgs.systemd

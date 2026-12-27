@@ -61,7 +61,6 @@ export type MessageArgs = {
 	'gearBrowser.searchEmpty': {}
 	'gearBrowser.searchPlaceholder': {}
 	'gearBrowser.title': {}
-	'hostname.applyErrorDetailText': { active: string; configured: string }
 	'hostname.applyErrorTitle': {}
 	'hostname.current.title': {}
 	'hostname.current.urlTitle': {}

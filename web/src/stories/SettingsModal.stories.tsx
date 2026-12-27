@@ -40,6 +40,7 @@ function SettingsHarness({
   failRollbackDismiss = false,
   failHostnameInvalid = false,
   failHostnameApply = false,
+  failHostnameNetwork = false,
 }: {
   bufferSize?: number;
   initialSystem: SystemState | null;
@@ -53,6 +54,7 @@ function SettingsHarness({
   failRollbackDismiss?: boolean;
   failHostnameInvalid?: boolean;
   failHostnameApply?: boolean;
+  failHostnameNetwork?: boolean;
 }) {
   const [live, setLive] = useState(initialLive);
   const [size, setSize] = useState(bufferSize);
@@ -62,7 +64,8 @@ function SettingsHarness({
     failWifiNetwork ||
     failRollbackDismiss ||
     failHostnameInvalid ||
-    failHostnameApply;
+    failHostnameApply ||
+    failHostnameNetwork;
   const [fetchReady, setFetchReady] = useState(!needsFetchMock);
 
   useEffect(() => {
@@ -96,7 +99,8 @@ function SettingsHarness({
         return Promise.resolve(
           new Response(
             JSON.stringify({
-              error: `ホスト名「vertfx-3」を適用できませんでした: ${SYSTEM_HOSTNAME_ERROR.hostname.error}`,
+              error:
+                "10 秒以内にホスト名「vertfx-3」の反映を確認できませんでした。少し待ってからもう一度「変更」を押してください。直らなければ本体を再起動してください",
             }),
             { status: 500, headers: { "Content-Type": "application/json" } },
           ),
@@ -109,6 +113,30 @@ function SettingsHarness({
             headers: { "Content-Type": "application/json" },
           }),
         );
+      }
+      if (
+        failHostnameNetwork &&
+        url.includes("/api/system/hostname")
+      ) {
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
+      if (
+        failHostnameNetwork &&
+        url.endsWith("/api/system") &&
+        currentSystem
+      ) {
+        // 初期読み込み後の再取得だけを通信断にするため、1 回目は成功させる
+        const res = currentSystem;
+        currentSystem = null;
+        return Promise.resolve(
+          new Response(JSON.stringify(res), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      if (failHostnameNetwork && url.endsWith("/api/system")) {
+        return Promise.reject(new TypeError("Failed to fetch"));
       }
       return origFetch(input, init);
     };
@@ -123,6 +151,7 @@ function SettingsHarness({
     failRollbackDismiss,
     failHostnameInvalid,
     failHostnameApply,
+    failHostnameNetwork,
     initialSystem,
   ]);
 
@@ -988,7 +1017,7 @@ export const HostnameInvalidError: Story = {
 };
 
 export const HostnameApplyServerError: Story = {
-  name: "ホスト名 / 適用失敗（500）で再取得して表示",
+  name: "ホスト名 / 適用失敗（500・別文言）で再取得して 1 つだけ表示",
   args: {
     initialCategory: "hostname",
     initialSystem: SYSTEM_LATEST,
@@ -1011,10 +1040,76 @@ export const HostnameApplyServerError: Story = {
     await userEvent.click(body.getByRole("button", { name: "変更" }));
     await waitFor(() => {
       expect(body.getByText("ホスト名を反映できませんでした")).toBeVisible();
-      expect(body.getByText("設定値: vertfx-3 / 現在有効: vertfx")).toBeVisible();
-      // 再取得で hostname.error が表示されたら、重複する一時エラーは残さない
-      expect(body.queryByText(/ホスト名「vertfx-3」を適用できませんでした/)).toBeNull();
+      // 再取得した hostname.error と別文言の 500 でも、重複する警告を残さない
+      expect(body.queryByText(/10 秒以内/)).toBeNull();
+      // 同じ名前の繰り返し（設定値 / 現在有効）も出さない
+      expect(body.queryByText(/設定値:/)).toBeNull();
+      expect(document.querySelectorAll(".nui-alert")).toHaveLength(1);
     });
+  },
+};
+
+export const HostnameNetworkError: Story = {
+  name: "ホスト名 / 通信断で警告 1 つだけ表示",
+  args: {
+    initialCategory: "hostname",
+    initialSystem: SYSTEM_LATEST,
+    failHostnameNetwork: true,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_CLIENT }),
+    },
+  },
+  play: async () => {
+    const body = within(document.body);
+    const input = await body.findByLabelText("ホスト名");
+    await waitFor(() => expect(input).toBeVisible());
+    await userEvent.click(input);
+    await waitFor(() => expect(input).toHaveFocus());
+    await userEvent.clear(input);
+    await expect(input).toHaveValue("");
+    await userEvent.type(input, "vertfx-4");
+    await userEvent.click(body.getByRole("button", { name: "変更" }));
+    await waitFor(() => {
+      const alerts = document.querySelectorAll(".nui-alert");
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]).toHaveTextContent(/システムの状態を取得できません/);
+      expect(alerts[0]).toHaveTextContent(/Failed to fetch/);
+    });
+  },
+};
+
+const LONG_HOSTNAME = `vertfx-${"a".repeat(56)}`;
+const SYSTEM_HOSTNAME_LONG: SystemState = {
+  ...SYSTEM_LATEST,
+  hostname: {
+    available: true,
+    unavailable_reason: null,
+    configured: LONG_HOSTNAME,
+    active: LONG_HOSTNAME,
+    error: null,
+  },
+};
+
+export const HostnameLong: Story = {
+  name: "ホスト名 / 63 文字の長い名前",
+  args: {
+    initialCategory: "hostname",
+    initialSystem: SYSTEM_HOSTNAME_LONG,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_HOSTNAME_LONG, wifi: WIFI_CLIENT }),
+    },
+  },
+  play: async () => {
+    const body = within(document.body);
+    const link = await body.findByRole("link", { name: `http://${LONG_HOSTNAME}.local:8787` });
+    await waitFor(() => expect(link).toBeVisible());
+    const urlLabel = body.getByText("URL");
+    expect(urlLabel.getBoundingClientRect().width).toBeGreaterThan(20);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
   },
 };
 

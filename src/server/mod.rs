@@ -227,13 +227,15 @@ fn captive_redirect_response(listen_port: u16) -> Response {
 async fn static_handler(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri) -> Response {
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
     let listen_port = app.listen_port();
-    if is_captive_redirect(
-        wifi::is_ap_active(&app.wifi),
-        listen_port,
-        host,
-        uri.path(),
-        &app.system.active_hostname(),
-    ) {
+    if wifi::is_ap_active(&app.wifi)
+        && is_captive_redirect(
+            true,
+            listen_port,
+            host,
+            uri.path(),
+            &app.system.active_hostname(),
+        )
+    {
         return captive_redirect_response(listen_port);
     }
 

@@ -135,12 +135,13 @@ export function SettingsModal({
   const [poweroffBusy, setPoweroffBusy] = useState(false);
   const [poweroffError, setPoweroffError] = useState<string | null>(null);
 
-  const loadSystem = useCallback(() => {
+  const loadSystem = useCallback((): Promise<SystemState | null> => {
     setSystemError(null);
-    fetchSystemState()
+    return fetchSystemState()
       .then((s) => {
         setSystemError(null);
         onSystemChange(s);
+        return s;
       })
       .catch((e) => {
         setSystemError(
@@ -148,6 +149,7 @@ export function SettingsModal({
             detail: formatApiError(e),
           }),
         );
+        return null;
       });
   }, [onSystemChange, t]);
 
@@ -415,8 +417,13 @@ export function SettingsModal({
                     }}
                   />
                   <ListItem
+                    className="settings-hostname-item"
                     title={t("settings.categories.hostnameTitle")}
-                    end={hostnameChip ?? hostnameSummary}
+                    end={
+                      hostnameChip ?? (
+                        <span className="settings-hostname-summary">{hostnameSummary}</span>
+                      )
+                    }
                     chevron
                     onClick={() => {
                       setCategory("hostname");

@@ -99,8 +99,24 @@ where
     R: FnOnce(bool) -> Result<bool>,
 {
     // PathExists と組み合わせ、処理中に届いた次の要求を終了後に確実に再実行させる
-    if consume_request {
-        consume_hostname_request(cfg)?;
+    if consume_request && let Err(e) = consume_hostname_request(cfg) {
+        let current_active = get_kernel_hostname();
+        let configured = fs::read_to_string(cfg.hostname_path())
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| DEFAULT_HOSTNAME.to_string());
+        tracing::error!("ホスト名変更要求ファイルを削除できない: {e:#}");
+        let _ = write_hostname_status(
+            cfg,
+            &configured,
+            &current_active,
+            Some(
+                "ホスト名の変更要求を処理できませんでした。もう一度「変更」を押してください。直らなければ本体を再起動してください",
+            ),
+            false,
+        );
+        return Err(e);
     }
 
     let current_active = get_kernel_hostname();
@@ -1164,6 +1180,26 @@ mod tests {
         assert_eq!(st_ok["active"], "vertfx-1");
         assert!(st_ok["error"].is_null());
         assert_eq!(st_ok["avahi_failed"], false);
+
+        // 5. 要求ファイルを削除できない場合は状態ファイルに理由を記録して失敗する
+        let req_dir = cfg.hostname_request_path();
+        fs::create_dir_all(req_dir.join("nested")).unwrap();
+        let err_consume = run_hostname_sync_with(
+            &cfg,
+            true,
+            || "vertfx-1".to_string(),
+            |_| panic!("要求削除失敗時はカーネル名を変更しない"),
+            |_| panic!("要求削除失敗時は avahi を再起動しない"),
+        )
+        .unwrap_err();
+        assert!(format!("{err_consume:#}").contains("削除できない"));
+        let st_consume_err: serde_json::Value =
+            serde_json::from_slice(&fs::read(cfg.hostname_status_path()).unwrap()).unwrap();
+        assert_eq!(st_consume_err["configured"], "vertfx-1");
+        assert_eq!(st_consume_err["active"], "vertfx-1");
+        let consume_ui_err = st_consume_err["error"].as_str().unwrap();
+        assert!(consume_ui_err.contains("変更要求"), "{consume_ui_err}");
+        assert_eq!(st_consume_err["avahi_failed"], false);
 
         let _ = fs::remove_dir_all(&base);
     }
