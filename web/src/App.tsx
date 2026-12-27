@@ -1078,14 +1078,10 @@ export function FlowWorkspace({
         <DemoPedals
           live={live}
           catalog={state.catalog}
-          looperMeter={
-            live.looper_mode
-              ? (() => {
-                  const lp = graph.nodes.find((n) => n.kind === "looper");
-                  return lp ? status?.node_meters?.[lp.id]?.looper : undefined;
-                })()
-              : undefined
-          }
+          looperMeter={(() => {
+            const lp = graph.nodes.find((n) => n.kind === "looper");
+            return lp ? status?.node_meters?.[lp.id]?.looper : undefined;
+          })()}
           onSend={onSend}
         />
       )}

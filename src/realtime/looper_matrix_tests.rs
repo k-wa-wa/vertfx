@@ -122,15 +122,13 @@ impl Op {
         match self {
             // 自動終了する 2 本目以降の録音中は、ルーパーを抜けても 1 周録り切る
             Self::FinishRec => !matches!(state, InitState::RecTrack | InitState::AutoFinishAlmost),
-            Self::PlayStop
-            | Self::Mute
+            // 2 本目以降の録音中・重ね録り中は、ミュートとトラック選択で録音を切らない
+            Self::Mute
             | Self::TrackMute1
             | Self::TrackMute2
             | Self::NextTrack
-            | Self::PrevTrack
-            | Self::Undo
-            | Self::ClearTrack
-            | Self::ClearAll => true,
+            | Self::PrevTrack => state == InitState::RecFirst,
+            Self::PlayStop | Self::Undo | Self::ClearTrack | Self::ClearAll => true,
             _ => false,
         }
     }

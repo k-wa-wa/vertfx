@@ -64,7 +64,6 @@ const METER_PLAYING: LooperMeter = {
   loop_len: 12.4,
   position: 4.8,
   rec_first_elapsed: 0,
-  rec_first_level: 0,
   rec_pending: false,
   rec_pending_number: null,
   selected: 2,
@@ -101,7 +100,6 @@ const METER_REC_FIRST: LooperMeter = {
   loop_len: 0,
   position: 0,
   rec_first_elapsed: 2.3,
-  rec_first_level: 0.65,
   rec_pending: false,
   rec_pending_number: null,
   selected: 1,
@@ -130,7 +128,6 @@ const METER_EMPTY: LooperMeter = {
   loop_len: 0,
   position: 0,
   rec_first_elapsed: 0,
-  rec_first_level: 0,
   rec_pending: false,
   rec_pending_number: null,
   selected: null,
@@ -636,6 +633,33 @@ export const ModeBarManyTracks: Story = {
       expect(selRect.left).toBeGreaterThanOrEqual(rowRect.left - 1);
       expect(selRect.right).toBeLessThanOrEqual(rowRect.right + 1);
     });
+  },
+};
+
+export const ModeBarPendingRecOrder: Story = {
+  name: "ルーパー円盤バー（録音待ちを番号順の位置に表示）",
+  render: () => {
+    const meter: LooperMeter = {
+      ...METER_PLAYING,
+      rec_pending: true,
+      rec_pending_number: 2,
+      selected: 1,
+      tracks: [
+        { id: 1, number: 1, muted: false, pending_mute: false, selected: true, state: "playing", wave_rev: 1 },
+        { id: 3, number: 3, muted: false, pending_mute: false, selected: false, state: "playing", wave_rev: 1 },
+      ],
+    };
+    return (
+      <div style={{ width: "100%", maxWidth: 960 }}>
+        <LooperBar meter={meter} waves={SAMPLE_WAVES} onOp={fn()} />
+      </div>
+    );
+  },
+  play: async ({ canvasElement }) => {
+    const nums = Array.from(canvasElement.querySelectorAll(".looper-disc-number")).map((el) =>
+      el.textContent?.trim(),
+    );
+    await expect(nums).toEqual(["1", "2", "3"]);
   },
 };
 

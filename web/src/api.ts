@@ -288,7 +288,6 @@ export interface LooperMeter {
   loop_len: number;
   position: number;
   rec_first_elapsed: number;
-  rec_first_level: number;
   rec_pending: boolean;
   rec_pending_number: number | null;
   selected: number | null;

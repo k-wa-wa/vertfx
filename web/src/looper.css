@@ -283,11 +283,11 @@
   align-items: center;
   flex: 1;
   min-width: 0;
-  min-height: 76px;
+  min-height: 78px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
-  padding: 6px;
+  padding: 7px 6px;
 }
 
 .looper-track-row::-webkit-scrollbar {
@@ -297,7 +297,7 @@
 .looper-track-row-inner {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 10px;
   width: max-content;
 }
 
@@ -309,24 +309,30 @@
 }
 
 /* ---------------------------------------------------------------- トラック円盤（タップ的 56px 以上） */
-@keyframes looper-disc-blink {
+@keyframes looper-disc-ring-blink {
   0%,
   100% {
     opacity: 1;
   }
   50% {
-    opacity: 0.35;
+    opacity: 0.25;
   }
 }
 
 .looper-disc {
   --disc-color: var(--scene-gray);
+  --disc-wave-color: var(--disc-color);
+  --disc-size: 64px;
+  --disc-number-size: 16px;
+  --disc-icon-size: 15px;
+  --disc-wait-size: 18px;
+  --disc-wait-icon-size: 11px;
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 64px;
-  height: 64px;
+  width: var(--disc-size);
+  height: var(--disc-size);
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -358,31 +364,39 @@
   --disc-color: var(--scene-gray);
 }
 
-.looper-disc.is-muted {
-  opacity: 0.58;
+.looper-disc.is-muted:not(.is-pending-play) {
+  opacity: 0.65;
 }
 
+/* ミュート待ち: 今鳴っている緑の波形を残し、破線枠・ミュートアイコン・時計バッジで次の切替を示す */
 .looper-disc.is-pending-mute {
   --disc-color: var(--scene-gray);
+  --disc-wave-color: var(--scene-green);
 }
 
+/* 再生待ち: 今止まっているグレーの波形を残し、緑の破線枠・再生アイコン・時計バッジで次の切替を示す */
 .looper-disc.is-pending-play {
   --disc-color: var(--scene-green);
-  opacity: 0.85;
+  --disc-wave-color: var(--scene-gray);
 }
 
-.looper-disc.is-pending {
-  animation: looper-disc-blink 0.9s ease-in-out infinite;
+/* 待ちの破線リングだけ点滅させ、番号・アイコン・時計バッジは点滅の瞬間によらず読みやすく保つ */
+.looper-disc.is-pending::before {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  border-radius: 50%;
+  border: 2.5px dashed var(--disc-color);
+  pointer-events: none;
+  animation: looper-disc-ring-blink 0.9s ease-in-out infinite;
 }
 
-.looper-bar.is-reduced-motion .looper-disc.is-pending {
+.looper-disc.is-pending-mute::before {
+  border-color: var(--fg);
+}
+
+.looper-bar.is-reduced-motion .looper-disc.is-pending::before {
   animation: none;
-}
-
-.looper-bar.is-reduced-motion .looper-disc.is-pending .looper-disc-base {
-  stroke: var(--disc-color);
-  stroke-width: 2.2;
-  stroke-dasharray: 5 4;
 }
 
 .looper-disc.is-selected {
@@ -406,41 +420,46 @@
 
 .looper-disc-base {
   fill: none;
-  stroke: color-mix(in srgb, var(--disc-color) 60%, var(--bg));
-  stroke-width: 1.5;
+  stroke: color-mix(in srgb, var(--disc-wave-color) 58%, var(--bg));
+  stroke-width: 1.8;
+}
+
+.looper-disc.is-pending-rec .looper-disc-base {
+  stroke: color-mix(in srgb, var(--scene-red) 40%, var(--bg));
+  stroke-dasharray: 4 5;
+}
+
+/* ループの頭（0）は波形と同じ色の小さな点で回し、再生位置の白い三角針と区別する */
+.looper-disc-head-dot {
+  fill: var(--disc-wave-color);
 }
 
 .looper-disc-rec-arc {
   fill: none;
   stroke: var(--disc-color);
-  stroke-width: 3;
-  stroke-dasharray: 40 96;
+  stroke-width: 4.5;
+  stroke-dasharray: 62 160;
   stroke-linecap: butt;
-}
-
-.looper-disc-head-tick {
-  stroke: var(--fg);
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  opacity: 0.8;
 }
 
 .looper-disc-wave {
   fill: none;
-  stroke: var(--disc-color);
-  stroke-width: 1.8;
+  stroke: var(--disc-wave-color);
+  stroke-width: 2.4;
   stroke-linecap: round;
 }
 
+/* 再生中の今の位置を示す単一の三角針（通常は 12 時固定、reduced-motion 時は回転） */
 .looper-disc-marker {
   position: absolute;
-  top: 1px;
+  top: 2px;
   left: 50%;
-  width: 4px;
-  height: 7px;
-  margin-left: -2px;
-  border-radius: 1px;
-  background: var(--fg);
+  width: 0;
+  height: 0;
+  margin-left: -4.5px;
+  border-left: 4.5px solid transparent;
+  border-right: 4.5px solid transparent;
+  border-top: 7px solid var(--fg);
 }
 
 .looper-disc-center {
@@ -450,27 +469,30 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
+  gap: 2px;
   pointer-events: none;
 }
 
 .looper-disc-number {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 13px;
+  font-size: var(--disc-number-size);
   font-weight: 800;
   line-height: 1;
+  color: var(--fg);
 }
 
 .looper-disc-icons {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 13px;
+  height: var(--disc-icon-size);
 }
 
 .looper-disc-icon {
   display: none;
+  width: var(--disc-icon-size);
+  height: var(--disc-icon-size);
 }
 
 .looper-disc.is-playing .is-icon-play,
@@ -506,6 +528,38 @@
   display: none;
 }
 
+/* 待ち状態バッジ（点滅の瞬間によらず「次の頭待ち」であることを示す） */
+.looper-disc-wait-badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  z-index: 3;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--disc-wait-size);
+  height: var(--disc-wait-size);
+  border-radius: 50%;
+  background: var(--bg);
+  border: 1.5px solid var(--disc-color);
+  color: var(--disc-color);
+  pointer-events: none;
+}
+
+.looper-disc.is-pending .looper-disc-wait-badge {
+  display: flex;
+}
+
+.looper-disc.is-pending-mute .looper-disc-wait-badge {
+  border-color: var(--fg);
+  color: var(--fg);
+}
+
+.looper-disc-wait-icon {
+  width: var(--disc-wait-icon-size);
+  height: var(--disc-wait-icon-size);
+}
+
 .looper-bar .nui-button {
   flex-shrink: 0;
   border: 0;
@@ -538,6 +592,43 @@
   outline-offset: -3px;
 }
 
+/* タブレット・PC など幅と高さに余裕がある画面では円盤を 96px にして視認性を上げる */
+@media (min-width: 900px) and (min-height: 600px) {
+  .looper-disc {
+    --disc-size: 96px;
+    --disc-number-size: 22px;
+    --disc-icon-size: 20px;
+    --disc-wait-size: 24px;
+    --disc-wait-icon-size: 14px;
+  }
+
+  .looper-disc.is-pending::before {
+    inset: 1.5px;
+    border-width: 3px;
+  }
+
+  .looper-disc-marker {
+    margin-left: -6px;
+    border-left-width: 6px;
+    border-right-width: 6px;
+    border-top-width: 9px;
+  }
+
+  .looper-disc-wait-badge {
+    right: -5px;
+    bottom: -5px;
+  }
+
+  .looper-track-row {
+    min-height: 112px;
+    padding: 8px 10px;
+  }
+
+  .looper-track-row-inner {
+    gap: 14px;
+  }
+}
+
 @media (max-width: 719px) {
   .looper-bar {
     padding-inline: calc(var(--space-2) + var(--safe-left))
@@ -545,11 +636,14 @@
   }
 
   .looper-disc {
-    width: 60px;
-    height: 60px;
+    --disc-size: 60px;
+    --disc-number-size: 15px;
+    --disc-icon-size: 14px;
+    --disc-wait-size: 17px;
+    --disc-wait-icon-size: 10px;
   }
 
   .looper-track-row {
-    min-height: 72px;
+    min-height: 74px;
   }
 }

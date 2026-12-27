@@ -381,7 +381,6 @@ Live:
         "loop_len": 12.4,
         "position": 4.8,
         "rec_first_elapsed": 0.0,                     // 最初の録音中の経過（秒）。それ以外は 0
-        "rec_first_level": 0.0,                       // 最初の録音中の直近ピーク（0..=1）
         "rec_pending": false,                         // 次のループの頭で新トラック録音を始める待ち状態か
         "rec_pending_number": null,                   // 録音待ちのトラック番号（1 始まり）
         "selected": 1,
