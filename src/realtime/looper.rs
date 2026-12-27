@@ -26,6 +26,8 @@ pub const MAX_LOOP_SEC: usize = 300;
 pub const MAX_LOOP_CHUNKS: usize = (48_000 * MAX_LOOP_SEC).div_ceil(CHUNK_SAMPLES);
 /// 1 トラックあたりの粗い波形ピークの点数
 pub const WAVE_BINS: usize = 96;
+/// 最初の録音中に仮の 1 周とする初期長さ（秒）。いっぱいになるたびに倍にし、最長 `MAX_LOOP_SEC` まで広げる
+pub const FIRST_REC_INITIAL_SEC: usize = 8;
 /// 波形イベント 1 回分に載せる点数
 const WAVE_CHUNK_LEN: usize = 16;
 /// 全チャンクが揃ったことを表すビットマスク（`WAVE_BINS / WAVE_CHUNK_LEN = 6`）
@@ -166,6 +168,8 @@ pub struct LooperSnapshot {
     pub position: f64,
     /// 最初の録音中の経過（秒）。それ以外は 0
     pub rec_first_elapsed: f64,
+    /// 最初の録音中の仮の 1 周の長さ（秒。8 → 16 → 32 → ... → 300）。それ以外は 0
+    pub rec_first_window: f64,
     /// 次のループの頭で録音を始める待ち状態かどうか
     pub rec_pending: bool,
     /// 録音待ちのトラック番号（1 始まり）。自動割り当て時は予定の最小空き番号
@@ -255,6 +259,7 @@ pub struct LooperShared {
     loop_len: AtomicU64,
     play_pos: AtomicU64,
     rec_first_elapsed: AtomicU64,
+    rec_first_window: AtomicU64,
     rec_pending: AtomicBool,
     rec_pending_number: AtomicU32,
     selected_id: AtomicU64,
@@ -272,6 +277,7 @@ impl LooperShared {
             loop_len: AtomicU64::new(0),
             play_pos: AtomicU64::new(0),
             rec_first_elapsed: AtomicU64::new(0),
+            rec_first_window: AtomicU64::new(0),
             rec_pending: AtomicBool::new(false),
             rec_pending_number: AtomicU32::new(0),
             selected_id: AtomicU64::new(0),
@@ -495,6 +501,7 @@ impl LooperHandle {
             loop_len: self.shared.loop_len_samples() as f64 / rate,
             position: self.shared.play_pos_samples() as f64 / rate,
             rec_first_elapsed: self.shared.rec_first_elapsed.load(Ordering::Relaxed) as f64 / rate,
+            rec_first_window: self.shared.rec_first_window.load(Ordering::Relaxed) as f64 / rate,
             rec_pending,
             rec_pending_number: (rec_pending && rec_pending_num_raw > 0)
                 .then_some(rec_pending_num_raw),
@@ -786,6 +793,8 @@ pub struct LooperEngine {
     stopping: bool,
 
     rec: ActiveRec,
+    /// 最初の録音中の仮の 1 周の長さ（サンプル数。それ以外は 0）
+    rec_first_win_samples: usize,
     /// 次のループ頭で始める録音待ち
     pending_rec: Option<PendingRec>,
     /// 短押し取り消しで `pending_mute` を戻すための退避領域（事前確保）
@@ -903,6 +912,7 @@ pub fn new_looper(cfg: LooperConfig) -> (LooperEngine, LooperHandle) {
         play_gain: 0.0,
         stopping: false,
         rec: ActiveRec::None,
+        rec_first_win_samples: 0,
         pending_rec: None,
         saved_pending_mutes: Vec::with_capacity(max_chunks),
         rec_env: 0.0,
@@ -1896,6 +1906,60 @@ impl LooperEngine {
         }
     }
 
+    /// 最初の録音中の波形 1 サンプルを仮ウィンドウ長（8s → 16s → ... → 最長）で記録する
+    #[inline]
+    fn update_first_wave_bin(&mut self, slot: u16, pos: usize, abs_val: f64) {
+        if !self.tracks[slot as usize].in_use || self.cfg.max_loop_samples == 0 {
+            return;
+        }
+        if self.rec_first_win_samples == 0 {
+            self.rec_first_win_samples =
+                first_rec_initial_samples(self.cfg.sample_rate, self.cfg.max_loop_samples);
+        }
+        let old_win = self.rec_first_win_samples;
+        if pos >= old_win && old_win < self.cfg.max_loop_samples {
+            let new_win =
+                first_rec_window_for(pos, self.cfg.sample_rate, self.cfg.max_loop_samples);
+            self.rescale_first_wave(slot, old_win, new_win);
+            self.rec_first_win_samples = new_win;
+        }
+        let win = self.rec_first_win_samples;
+        let bin = (pos.saturating_mul(WAVE_BINS) / win).min(WAVE_BINS - 1);
+        let q = (abs_val.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let t = &mut self.tracks[slot as usize];
+        if q > t.wave[bin] {
+            t.wave[bin] = q;
+            t.wave_dirty = true;
+        }
+    }
+
+    /// 最初の録音中に仮ウィンドウが広がったとき、既存ピーク配列を新比率へ max 集約して縮小する
+    fn rescale_first_wave(&mut self, slot: u16, old_win: usize, new_win: usize) {
+        if old_win == 0 || new_win <= old_win {
+            return;
+        }
+        let old = self.tracks[slot as usize].wave;
+        let mut next = [0u8; WAVE_BINS];
+        for (i, &v) in old.iter().enumerate() {
+            if v == 0 {
+                continue;
+            }
+            let b0 = ((i as u128 * old_win as u128) / new_win as u128) as usize;
+            let b1_num = (i + 1) as u128 * old_win as u128;
+            let b1 = (b1_num.saturating_sub(1) / new_win as u128) as usize;
+            for dst in &mut next[b0.min(WAVE_BINS - 1)..=b1.min(WAVE_BINS - 1)] {
+                if v > *dst {
+                    *dst = v;
+                }
+            }
+        }
+        let t = &mut self.tracks[slot as usize];
+        t.wave = next;
+        t.wave_dirty = true;
+        t.wave_force_emit = true;
+        self.dirty_events = true;
+    }
+
     /// トラックの粗い波形ピークを実音からブロック分割で再計算する予約を入れる
     fn schedule_wave_rebuild(&mut self, slot: u16) {
         if slot == NONE || !self.tracks[slot as usize].in_use || self.tracks[slot as usize].is_layer
@@ -2337,9 +2401,11 @@ impl LooperEngine {
             };
             let ok = self.add_sample(slot, self.play_pos, sample);
             if ok {
+                let rec_pos = self.play_pos;
                 let t = &mut self.tracks[slot as usize];
                 t.rec_written += 1;
-                t.last_written = self.play_pos + 1;
+                t.last_written = rec_pos + 1;
+                self.update_first_wave_bin(slot, rec_pos, sample.abs() as f64);
                 self.play_pos += 1;
                 if self.play_pos >= self.cfg.max_loop_samples {
                     self.commit_pending_short();
@@ -2623,6 +2689,7 @@ impl LooperEngine {
         self.order.retain(|&s| s != slot);
         self.free_track_slot(slot);
         self.rec = ActiveRec::None;
+        self.rec_first_win_samples = 0;
         self.selected_id = 0;
         self.play_pos = 0;
         self.playing = false;
@@ -2641,6 +2708,7 @@ impl LooperEngine {
         match rec {
             ActiveRec::None => {}
             ActiveRec::First { slot } => {
+                self.rec_first_win_samples = 0;
                 let len = self.play_pos;
                 if len == 0 {
                     self.abort_empty_first_rec(slot);
@@ -3165,6 +3233,11 @@ impl LooperEngine {
                 self.play_gain = 0.0;
                 self.rec_env = 0.0;
                 self.rec = prev_rec;
+                self.rec_first_win_samples = first_rec_window_for(
+                    self.play_pos,
+                    self.cfg.sample_rate,
+                    self.cfg.max_loop_samples,
+                );
                 self.undo = prev_undo;
                 // 隙間中の入力を書き戻し、途切れ・段差・長さずれを防ぐ
                 if overflow {
@@ -3177,9 +3250,11 @@ impl LooperEngine {
                         }
                         let sample = self.rec_gap_buf[i];
                         if self.write_sample(slot, self.play_pos, sample) {
+                            let rec_pos = self.play_pos;
                             let t = &mut self.tracks[slot as usize];
                             t.rec_written += 1;
-                            t.last_written = self.play_pos + 1;
+                            t.last_written = rec_pos + 1;
+                            self.update_first_wave_bin(slot, rec_pos, sample.abs() as f64);
                             self.play_pos += 1;
                             if self.play_pos >= self.cfg.max_loop_samples {
                                 self.finalize_first_overflow(i + 1, written, true);
@@ -3417,6 +3492,8 @@ impl LooperEngine {
             self.stopping = false;
             self.play_gain = 0.0;
             self.rec_env = 0.0;
+            self.rec_first_win_samples =
+                first_rec_initial_samples(self.cfg.sample_rate, self.cfg.max_loop_samples);
             self.rec = ActiveRec::First { slot };
         } else {
             if !self.playing || self.stopping {
@@ -4141,6 +4218,7 @@ impl LooperEngine {
             }
         }
         self.rec = ActiveRec::None;
+        self.rec_first_win_samples = 0;
         let u = std::mem::replace(&mut self.undo, UndoSlot::None);
         if is_short {
             self.fade_out_undone_only_track(&u);
@@ -4219,16 +4297,19 @@ impl LooperEngine {
         } else {
             self.play_pos as u64
         };
-        let rec_first_elapsed = if matches!(self.rec, ActiveRec::First { .. }) {
-            self.play_pos as u64
+        let (rec_first_elapsed, rec_first_window) = if matches!(self.rec, ActiveRec::First { .. }) {
+            (self.play_pos as u64, self.rec_first_win_samples as u64)
         } else {
-            0
+            (0, 0)
         };
         self.shared.loop_len.store(public_len, Ordering::Relaxed);
         self.shared.play_pos.store(public_pos, Ordering::Relaxed);
         self.shared
             .rec_first_elapsed
             .store(rec_first_elapsed, Ordering::Relaxed);
+        self.shared
+            .rec_first_window
+            .store(rec_first_window, Ordering::Relaxed);
         let pending_num = self.pending_rec_number().unwrap_or(0) as u32;
         self.shared
             .rec_pending
@@ -4301,11 +4382,14 @@ impl LooperEngine {
     /// 変わったトラックの粗い波形ピークだけを送る（録音中は周期的、確定時は即時）
     fn emit_waves(&mut self, periodic: bool) {
         let chunks = WAVE_BINS / WAVE_CHUNK_LEN;
+        let tail_slot = self.first_tail_capture.as_ref().map(|c| c.slot);
         for i in 0..self.order.len() {
             let slot = self.order[i];
+            let pending_final_wave =
+                tail_slot == Some(slot) || self.wave_rebuilds.iter().any(|j| j.slot == slot);
             let should_send = {
                 let t = &self.tracks[slot as usize];
-                t.wave_dirty && (t.wave_force_emit || periodic)
+                t.wave_dirty && (t.wave_force_emit || (periodic && !pending_final_wave))
             };
             if !should_send {
                 continue;
@@ -4347,6 +4431,24 @@ fn step_toward(cur: f64, target: f64, step: f64) -> f64 {
 /// `prev_play_pos` から `elapsed` サンプル進んだ位置をループ長で折り返す
 fn advance_pos(prev_play_pos: usize, elapsed: usize, loop_len: usize) -> usize {
     (prev_play_pos + (elapsed % loop_len)) % loop_len
+}
+
+/// 最初の録音中の初期ウィンドウ長（サンプル数）
+fn first_rec_initial_samples(sample_rate: usize, max_loop_samples: usize) -> usize {
+    sample_rate
+        .saturating_mul(FIRST_REC_INITIAL_SEC)
+        .max(1)
+        .min(max_loop_samples.max(1))
+}
+
+/// 最初の録音中の経過サンプル数に対応する仮ウィンドウ長（8s → 16s → ... → 最長）
+fn first_rec_window_for(elapsed: usize, sample_rate: usize, max_loop_samples: usize) -> usize {
+    let cap = max_loop_samples.max(1);
+    let mut win = first_rec_initial_samples(sample_rate, cap);
+    while elapsed >= win && win < cap {
+        win = win.saturating_mul(2).min(cap);
+    }
+    win
 }
 
 #[cfg(test)]
@@ -6695,6 +6797,167 @@ mod tests {
         assert_eq!(snap.phase, LooperPhase::Stopped);
         assert_eq!(snap.tracks.len(), 2);
         assert!(!snap.tracks[1].pending_mute);
+    }
+
+    #[test]
+    fn first_rec_wave_grows_and_rescales_at_8s_16s_and_max() {
+        // 48kHz で 8 -> 16 -> 32 -> 64 -> 128 -> 256 -> 300 の遷移を確かめる
+        let sr48 = 48_000;
+        let max48 = sr48 * MAX_LOOP_SEC;
+        let cases = [
+            (0, 8),
+            (sr48 * 7 + 47_999, 8),
+            (sr48 * 8, 16),
+            (sr48 * 15 + 47_999, 16),
+            (sr48 * 16, 32),
+            (sr48 * 32, 64),
+            (sr48 * 64, 128),
+            (sr48 * 128, 256),
+            (sr48 * 256, 300),
+            (max48, 300),
+        ];
+        for (elapsed, expected_sec) in cases {
+            assert_eq!(
+                first_rec_window_for(elapsed, sr48, max48),
+                sr48 * expected_sec,
+                "elapsed={elapsed} のウィンドウ秒数が合わない"
+            );
+        }
+
+        // 高速テスト用に 1kHz で実音の録音波形が 8s -> 16s -> 32s と縮み、終了後に 1 周へ広がることを検証
+        let sr = 1_000;
+        let cfg = LooperConfig {
+            sample_rate: sr,
+            max_chunks: 4,
+            reserve_chunks: 2,
+            max_loop_samples: sr * MAX_LOOP_SEC,
+        };
+        let (mut eng, mut h) = new_looper(cfg);
+        send_act(&mut h, LooperAction::Rec);
+
+        // 0〜4s は振幅 0.8、4〜5s は振幅 0.2（合計 5s < 8s）
+        run(&mut eng, &vec![0.8; sr * 4]);
+        run(&mut eng, &vec![0.2; sr]);
+        let s5 = h.snapshot();
+        assert_eq!(s5.phase, LooperPhase::RecFirst);
+        assert_eq!(s5.rec_first_window, 8.0);
+        let tid = s5.tracks[0].id.to_string();
+        let w5 = s5
+            .wave_updates
+            .get(&tid)
+            .expect("1本目録音 5s 時点の波形が無い");
+        assert!(w5.peaks[24] > 180, "前半ピークが低い: {}", w5.peaks[24]); // 2s / 8s = 25%
+        assert!(
+            w5.peaks[54] > 35 && w5.peaks[54] < 80,
+            "4〜5s ピークが想定外: {}",
+            w5.peaks[54]
+        ); // 4.5s / 8s = 56.25%
+        assert_eq!(w5.peaks[70], 0, "5s を超えた位置に波形がある");
+
+        // 途中接続・再接続向けの all_waves() でも同じ途中波形が取得できる
+        let all = h.all_waves();
+        assert_eq!(
+            all.get(&tid).expect("all_waves に途中波形が無い").peaks,
+            w5.peaks
+        );
+
+        // 5〜8s は無音、8〜12s は振幅 0.5（合計 12s → ウィンドウ 16s に拡大し前半が半分に縮む）
+        run(&mut eng, &vec![0.0; sr * 3]);
+        run(&mut eng, &vec![0.5; sr * 4]);
+        let s12 = h.snapshot();
+        assert_eq!(s12.rec_first_window, 16.0);
+        let w12 = s12
+            .wave_updates
+            .get(&tid)
+            .expect("1本目録音 12s 時点の縮小波形が無い");
+        // 0〜4s (0.8) が 0..24 へ、4〜5s (0.2) が 24..30 へ、8〜12s (0.5) が 48..72 へ移る
+        assert!(
+            w12.peaks[12] > 180,
+            "0〜4s が 16s 枠の 12.5% に無い: {}",
+            w12.peaks[12]
+        );
+        assert!(
+            w12.peaks[27] > 35 && w12.peaks[27] < 80,
+            "4〜5s が 16s 枠の 28% に無い: {}",
+            w12.peaks[27]
+        );
+        assert!(
+            w12.peaks[60] > 110 && w12.peaks[60] < 150,
+            "8〜12s が 16s 枠の 62.5% に無い: {}",
+            w12.peaks[60]
+        );
+        assert_eq!(w12.peaks[80], 0, "12s を超えた位置に波形がある");
+
+        // 12〜16s 無音 + 16〜17s に振幅 0.6 → 32s 枠へ縮小
+        run(&mut eng, &vec![0.0; sr * 4]);
+        run(&mut eng, &vec![0.6; sr]);
+        let s17 = h.snapshot();
+        assert_eq!(s17.rec_first_window, 32.0);
+        let w17 = s17
+            .wave_updates
+            .get(&tid)
+            .expect("1本目録音 17s 時点の縮小波形が無い");
+        assert!(
+            w17.peaks[6] > 180,
+            "0〜4s が 32s 枠の 6.25% に無い: {}",
+            w17.peaks[6]
+        );
+        assert!(
+            w17.peaks[50] > 130,
+            "16〜17s が 32s 枠の 51.5% に無い: {}",
+            w17.peaks[50]
+        );
+        assert_eq!(w17.peaks[60], 0, "17s を超えた位置に波形がある");
+
+        // 録音終了後は rec_first_window が 0 になり、波形が 1 周ぴったり（0..95）に再計算される
+        send_act(&mut h, LooperAction::Rec);
+        let mut final_wave = None;
+        for _ in 0..40 {
+            run(&mut eng, &vec![0.0; 1_000]);
+            let s = h.snapshot();
+            if let Some(w) = s.wave_updates.get(&tid) {
+                final_wave = Some(w.clone());
+            }
+            if final_wave.as_ref().is_some_and(|w| w.peaks[93] > 130) {
+                break;
+            }
+        }
+        let s_done = h.snapshot();
+        assert_eq!(s_done.rec_first_window, 0.0);
+        let fw = final_wave.expect("終了後の 1 周ぴったり波形が無い");
+        assert!(
+            fw.peaks[93] > 130,
+            "末尾まで 1 周に広がっていない: {}",
+            fw.peaks[93]
+        );
+    }
+
+    #[test]
+    fn rescale_first_wave_handles_256s_to_300s_cap() {
+        let sr = 100;
+        let cfg = LooperConfig {
+            sample_rate: sr,
+            max_chunks: 2,
+            reserve_chunks: 1,
+            max_loop_samples: sr * MAX_LOOP_SEC,
+        };
+        let (mut eng, mut h) = new_looper(cfg);
+        send_act(&mut h, LooperAction::Rec);
+        run(&mut eng, &[0.0; 1]);
+        let slot = eng.order[0];
+        let mut wave = [0u8; WAVE_BINS];
+        wave[0] = 200;
+        wave[95] = 180;
+        eng.tracks[slot as usize].wave = wave;
+        eng.rescale_first_wave(slot, sr * 256, sr * 300);
+        let next = eng.tracks[slot as usize].wave;
+        assert_eq!(next[0], 200);
+        // 256 / 300 * 96 = 81.92 → 最終ビン 81 に移り、82..96 は 0 のまま
+        assert_eq!(next[81], 180);
+        assert!(
+            next[82..].iter().all(|&v| v == 0),
+            "300s 枠の末尾が空いていない"
+        );
     }
 }
 

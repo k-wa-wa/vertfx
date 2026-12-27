@@ -288,6 +288,8 @@ export interface LooperMeter {
   loop_len: number;
   position: number;
   rec_first_elapsed: number;
+  /** 最初の録音中の仮の 1 周の長さ（秒。8 → 16 → 32 → ... → 300）。それ以外は 0 */
+  rec_first_window: number;
   rec_pending: boolean;
   rec_pending_number: number | null;
   selected: number | null;

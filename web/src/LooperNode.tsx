@@ -59,9 +59,19 @@ function LooperBox({
           : phaseClass(phase);
   const stateLabel =
     phase === "rec_first" || phase === "rec_track"
-      ? t("looper.node.recordingText")
+      ? hasPendingMute
+        ? t("looper.bar.combinedStateText", {
+            primary: t("looper.node.recordingText"),
+            secondary: t("looper.node.pendingMuteText"),
+          })
+        : t("looper.node.recordingText")
       : phase === "overdub"
-        ? t("looper.node.overdubbingText")
+        ? hasPendingMute
+          ? t("looper.bar.combinedStateText", {
+              primary: t("looper.node.overdubbingText"),
+              secondary: t("looper.node.pendingMuteText"),
+            })
+          : t("looper.node.overdubbingText")
         : hasPendingRec
           ? t("looper.node.pendingRecText")
           : hasPendingMute

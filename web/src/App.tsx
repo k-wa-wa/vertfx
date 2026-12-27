@@ -55,7 +55,7 @@ import { useT } from "./i18n/t";
 import { InspectorPanel } from "./InspectorPanel";
 import { LooperBar } from "./LooperBar";
 import { LooperNode } from "./LooperNode";
-import { mergeLooperWaves, type LooperWaveMap } from "./looperWaves";
+import { mergeLooperWaves, replaceLooperWaves, type LooperWaveMap } from "./looperWaves";
 import { ModifyModal } from "./ModifyModal";
 import { DemoPedals } from "./DemoPedals";
 import { SetlistModal } from "./SetlistModal";
@@ -1289,7 +1289,7 @@ function AppContent() {
         setLooperWaves((prev) => (Object.keys(prev).length === 0 ? prev : {}));
       },
       onLooperWaves: (_node, waves) => {
-        setLooperWaves((prev) => mergeLooperWaves(prev, waves));
+        setLooperWaves(replaceLooperWaves(waves));
       },
       onTuner: (reading) => {
         if (tunerVisibleRef.current) tunerStoreRef.current.set(reading);

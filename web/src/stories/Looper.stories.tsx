@@ -6,7 +6,8 @@ import type { Live, LiveOp, LooperMeter, SwitchAction } from "../api";
 import { FlowWorkspace } from "../App";
 import { InspectorPanel } from "../InspectorPanel";
 import { LooperBar } from "../LooperBar";
-import { LooperPreview } from "../LooperNode";
+import { LooperNode, LooperPreview } from "../LooperNode";
+import { NodeLiveContext } from "../PedalNode";
 import type { LooperWaveMap } from "../looperWaves";
 import { findProduct } from "../mocks/catalog";
 import {
@@ -64,6 +65,7 @@ const METER_PLAYING: LooperMeter = {
   loop_len: 12.4,
   position: 4.8,
   rec_first_elapsed: 0,
+  rec_first_window: 0,
   rec_pending: false,
   rec_pending_number: null,
   selected: 2,
@@ -99,7 +101,8 @@ const METER_REC_FIRST: LooperMeter = {
   phase: "rec_first",
   loop_len: 0,
   position: 0,
-  rec_first_elapsed: 2.3,
+  rec_first_elapsed: 5.0,
+  rec_first_window: 8.0,
   rec_pending: false,
   rec_pending_number: null,
   selected: 1,
@@ -128,6 +131,7 @@ const METER_EMPTY: LooperMeter = {
   loop_len: 0,
   position: 0,
   rec_first_elapsed: 0,
+  rec_first_window: 0,
   rec_pending: false,
   rec_pending_number: null,
   selected: null,
@@ -360,7 +364,8 @@ export const PanelNoExitNonReleasing: Story = {
 };
 
 export const ModeBarAllStates: Story = {
-  name: "ルーパー円盤バー（全状態・波形あり）",
+  // 見た目の比較見本（エンジン上では録音中・重ね録り中・録音待ちは同時に起きない）
+  name: "ルーパー円盤バー（全状態の見た目比較見本）",
   args: {
     onOpSpy: fn(),
   },
@@ -546,16 +551,124 @@ export const ModeBarTapDuring10HzUpdates: Story = {
   },
 };
 
+export const ModeBarPositions: Story = {
+  name: "ルーパー円盤バー（位置 0 / 25 / 50 / 75%）",
+  render: () => {
+    const positions = [
+      { label: "0%（6 時・頭）", frac: 0 },
+      { label: "25%（9 時）", frac: 0.25 },
+      { label: "50%（12 時）", frac: 0.5 },
+      { label: "75%（3 時）", frac: 0.75 },
+    ];
+    return (
+      <div style={{ width: "100%", maxWidth: 960, display: "flex", flexDirection: "column", gap: 12 }}>
+        {positions.map(({ label, frac }) => {
+          const meter: LooperMeter = {
+            ...METER_PLAYING,
+            loop_len: 16,
+            position: 16 * frac,
+            tracks: [
+              { id: 1, number: 1, muted: false, pending_mute: false, selected: true, state: "playing", wave_rev: 1 },
+              { id: 2, number: 2, muted: true, pending_mute: false, selected: false, state: "muted", wave_rev: 1 },
+              { id: 3, number: 3, muted: false, pending_mute: true, selected: false, state: "playing", wave_rev: 1 },
+            ],
+          };
+          return (
+            <div key={label} data-position-row={frac} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ fontSize: 12, color: "var(--muted)", paddingInline: 12 }}>{label}</div>
+              <LooperBar meter={meter} waves={SAMPLE_WAVES} onOp={fn()} />
+            </div>
+          );
+        })}
+      </div>
+    );
+  },
+  play: async ({ canvasElement }) => {
+    const checks = [
+      { frac: 0, deg: "0.00", offset: "360.00" },
+      { frac: 0.25, deg: "90.00", offset: "270.00" },
+      { frac: 0.5, deg: "180.00", offset: "180.00" },
+      { frac: 0.75, deg: "270.00", offset: "90.00" },
+    ];
+    for (const c of checks) {
+      const row = canvasElement.querySelector(`[data-position-row="${c.frac}"]`);
+      const needle = row?.querySelector<HTMLElement>(".looper-disc-needle-layer");
+      const maskCircle = row?.querySelector<SVGCircleElement>("mask circle");
+      await expect(needle?.style.transform).toContain(`rotate(`);
+      const degMatch = needle?.style.transform.match(/rotate\(([-\d.]+)deg\)/);
+      const actualDeg = degMatch ? Number(degMatch[1]) : NaN;
+      // rAF の 1 フレーム程度の進みを許容しつつ 6/9/12/3 時付近を指すことを確かめる
+      await expect(Math.abs(actualDeg - Number(c.deg))).toBeLessThan(8);
+      const actualOffset = Number(maskCircle?.style.strokeDashoffset || maskCircle?.getAttribute("stroke-dashoffset"));
+      await expect(Math.abs(actualOffset - Number(c.offset))).toBeLessThan(8);
+    }
+  },
+};
+
 export const ModeBarFirstRec: Story = {
-  name: "ルーパー円盤バー（最初の録音中）",
-  render: () => (
-    <div style={{ width: "100%", maxWidth: 960 }}>
-      <LooperBar meter={METER_REC_FIRST} onOp={fn()} />
-    </div>
-  ),
+  name: "ルーパー円盤バー（最初の録音中・5 秒 / 12 秒）",
+  render: () => {
+    const wave5: LooperWaveMap = {
+      "1": {
+        rev: 1,
+        peaks: Array.from({ length: 96 }, (_, i) => {
+          if (i >= 60) return 0; // 5s / 8s = 62.5%
+          const v = Math.abs(Math.sin(i * 0.35) * Math.cos(i * 0.14));
+          return Math.round(60 + v * 190);
+        }),
+      },
+    };
+    const wave12: LooperWaveMap = {
+      "1": {
+        rev: 2,
+        peaks: Array.from({ length: 96 }, (_, i) => {
+          if (i >= 72) return 0; // 12s / 16s = 75%（前半 0〜5s が 0..30 に縮小）
+          const v = Math.abs(Math.sin((i < 30 ? i * 2 : i) * 0.35) * Math.cos(i * 0.18));
+          return Math.round(60 + v * 190);
+        }),
+      },
+    };
+    const meter5: LooperMeter = {
+      ...METER_REC_FIRST,
+      rec_first_elapsed: 5.0,
+      rec_first_window: 8.0,
+    };
+    const meter12: LooperMeter = {
+      ...METER_REC_FIRST,
+      rec_first_elapsed: 12.0,
+      rec_first_window: 16.0,
+    };
+    return (
+      <div style={{ width: "100%", maxWidth: 960, display: "flex", flexDirection: "column", gap: 12 }}>
+        <div data-first-rec-row="5" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={{ fontSize: 12, color: "var(--muted)", paddingInline: 12 }}>
+            5 秒（仮 1 周 8 秒 → 62.5%）
+          </div>
+          <LooperBar meter={meter5} waves={wave5} onOp={fn()} />
+        </div>
+        <div data-first-rec-row="12" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={{ fontSize: 12, color: "var(--muted)", paddingInline: 12 }}>
+            12 秒（仮 1 周 16 秒に拡大・縮小 → 75%）
+          </div>
+          <LooperBar meter={meter12} waves={wave12} onOp={fn()} />
+        </div>
+      </div>
+    );
+  },
   play: async ({ canvasElement }) => {
     const bar = within(canvasElement);
-    await expect(bar.getByRole("status", { name: "最初のトラックを録音中" })).toBeVisible();
+    const statuses = bar.getAllByRole("status", { name: "最初のトラックを録音中" });
+    await expect(statuses.length).toBe(2);
+    // 5s / 8s = 225deg 付近、12s / 16s = 270deg 付近
+    const degOf = (sel: string) => {
+      const el = canvasElement.querySelector<HTMLElement>(`${sel} .looper-disc-needle-layer`);
+      const m = el?.style.transform.match(/rotate\(([-\d.]+)deg\)/);
+      return m ? Number(m[1]) : NaN;
+    };
+    await expect(Math.abs(degOf('[data-first-rec-row="5"]') - 225)).toBeLessThan(12);
+    await expect(Math.abs(degOf('[data-first-rec-row="12"]') - 270)).toBeLessThan(10);
+    // 位置と無関係の 2 秒周期アークが消えていること
+    await expect(canvasElement.querySelector(".looper-disc-rec-arc")).toBeNull();
   },
 };
 
@@ -636,6 +749,41 @@ export const ModeBarManyTracks: Story = {
   },
 };
 
+export const ModeBarManyTracksAutoRevealRec: Story = {
+  name: "ルーパー円盤バー（24 トラック・選択外の重ね録り中へ自動寄せ）",
+  render: () => {
+    const meter: LooperMeter = {
+      ...METER_PLAYING,
+      phase: "overdub",
+      selected: 1,
+      tracks: Array.from({ length: 24 }, (_, i) => ({
+        id: i + 1,
+        number: i + 1,
+        muted: false,
+        pending_mute: false,
+        selected: i === 0,
+        state: i === 19 ? ("overdubbing" as const) : ("playing" as const),
+        wave_rev: 1,
+      })),
+    };
+    return (
+      <div style={{ width: "100%", maxWidth: 960 }}>
+        <LooperBar meter={meter} waves={MANY_TRACKS_WAVES} locked onOp={fn()} />
+      </div>
+    );
+  },
+  play: async ({ canvasElement }) => {
+    const row = canvasElement.querySelector(".looper-track-row") as HTMLElement;
+    const rec = canvasElement.querySelector('[data-active-rec="true"]') as HTMLElement;
+    await waitFor(() => {
+      const rowRect = row.getBoundingClientRect();
+      const recRect = rec.getBoundingClientRect();
+      expect(recRect.left).toBeGreaterThanOrEqual(rowRect.left - 1);
+      expect(recRect.right).toBeLessThanOrEqual(rowRect.right + 1);
+    });
+  },
+};
+
 export const ModeBarPendingRecOrder: Story = {
   name: "ルーパー円盤バー（録音待ちを番号順の位置に表示）",
   render: () => {
@@ -663,20 +811,51 @@ export const ModeBarPendingRecOrder: Story = {
   },
 };
 
-export const ModeBarRecOverdubMutedAndPending: Story = {
-  name: "ルーパー円盤バー（録音・重ね録り中のミュートと待ち）",
+export const ModeBarRecTrackPendingMute: Story = {
+  name: "ルーパー円盤バー（2 本目録音中・ミュート待ち）",
+  render: () => {
+    const meter: LooperMeter = {
+      ...METER_PLAYING,
+      phase: "rec_track",
+      position: 4.2,
+      selected: 3,
+      tracks: [
+        { id: 1, number: 1, muted: false, pending_mute: false, selected: false, state: "playing", wave_rev: 1 },
+        { id: 2, number: 2, muted: true, pending_mute: false, selected: false, state: "muted", wave_rev: 1 },
+        { id: 3, number: 3, muted: false, pending_mute: true, selected: true, state: "recording", wave_rev: 1 },
+      ],
+    };
+    const waves: LooperWaveMap = {
+      ...SAMPLE_WAVES,
+      "3": {
+        rev: 1,
+        peaks: Array.from({ length: 96 }, (_, i) => (i < 32 ? 150 : 0)),
+      },
+    };
+    return (
+      <div style={{ width: "100%", maxWidth: 960 }}>
+        <LooperBar meter={meter} waves={waves} onOp={fn()} />
+      </div>
+    );
+  },
+  play: async ({ canvasElement }) => {
+    const bar = within(canvasElement);
+    const t3 = bar.getByRole("button", { name: /トラック 3.*録音中・ミュート待ち/ });
+    await expect(t3.getAttribute("data-pending")).toBe("mute");
+  },
+};
+
+export const ModeBarOverdubMutedPendingPlay: Story = {
+  name: "ルーパー円盤バー（重ね録り中・ミュート済みと再生待ち）",
   render: () => {
     const meter: LooperMeter = {
       ...METER_PLAYING,
       phase: "overdub",
+      position: 6.2,
       selected: 2,
-      rec_pending: true,
-      rec_pending_number: 5,
       tracks: [
         { id: 1, number: 1, muted: true, pending_mute: false, selected: false, state: "muted", wave_rev: 1 },
-        { id: 2, number: 2, muted: true, pending_mute: false, selected: true, state: "overdubbing", wave_rev: 1 },
-        { id: 3, number: 3, muted: false, pending_mute: true, selected: false, state: "recording", wave_rev: 1 },
-        { id: 4, number: 4, muted: true, pending_mute: true, selected: false, state: "overdubbing", wave_rev: 1 },
+        { id: 2, number: 2, muted: true, pending_mute: true, selected: true, state: "overdubbing", wave_rev: 1 },
       ],
     };
     return (
@@ -687,19 +866,78 @@ export const ModeBarRecOverdubMutedAndPending: Story = {
   },
   play: async ({ canvasElement }) => {
     const bar = within(canvasElement);
-    // ミュート済みの重ね録りも赤のまま不透明で、単なるミュートと区別できること
     const t1 = bar.getByRole("button", { name: /トラック 1.*ミュート中/ });
-    const t2 = bar.getByRole("button", { name: /トラック 2.*重ね録り・ミュート中/ });
+    const t2 = bar.getByRole("button", { name: /トラック 2.*重ね録り・再生待ち/ });
     await expect(getComputedStyle(t2).opacity).toBe("1");
     await expect(getComputedStyle(t2).backgroundColor).not.toBe(getComputedStyle(t1).backgroundColor);
     await expect(t2.getAttribute("data-visual-state")).toBe("overdubbing");
-    // 録音中・重ね録り中のミュート待ち / 再生待ちが aria-label と data-pending で区別できること
-    const t3 = bar.getByRole("button", { name: /トラック 3.*録音中・ミュート待ち/ });
-    await expect(t3.getAttribute("data-pending")).toBe("mute");
-    const t4 = bar.getByRole("button", { name: /トラック 4.*重ね録り・再生待ち/ });
-    await expect(t4.getAttribute("data-pending")).toBe("play");
-    const t5 = bar.getByRole("status", { name: /トラック 5.*録音待ち/ });
-    await expect(t5.getAttribute("data-pending")).toBe("rec");
+    await expect(t2.getAttribute("data-pending")).toBe("play");
+  },
+};
+
+export const NodeBoxRecPendingMute: Story = {
+  name: "筐体ノード（録音中・重ね録り中の切替待ち表示）",
+  render: () => {
+    const recMeter: LooperMeter = {
+      ...METER_PLAYING,
+      phase: "rec_track",
+      tracks: [
+        { id: 1, number: 1, muted: false, pending_mute: true, selected: true, state: "recording", wave_rev: 1 },
+      ],
+    };
+    const overdubMeter: LooperMeter = {
+      ...METER_PLAYING,
+      phase: "overdub",
+      tracks: [
+        { id: 1, number: 1, muted: true, pending_mute: true, selected: true, state: "overdubbing", wave_rev: 1 },
+      ],
+    };
+    const node = makeNode("lp1", "looper", 0, 0, { params: { level: 0 } });
+    const makeCtx = (meter: LooperMeter) => ({
+      status: {
+        ...STATUS_NORMAL,
+        node_meters: { ...STATUS_NORMAL.node_meters, lp1: { looper: meter } },
+      },
+      iface: "none",
+      devices: [],
+      listeningOutId: null,
+      debug: false,
+    });
+    const nodeProps = {
+      id: node.id,
+      type: "looper",
+      data: { node, product: LOOPER_PRODUCT, onLongPress: () => {} },
+      selected: false,
+      draggable: false,
+      selectable: false,
+      deletable: false,
+      isConnectable: false,
+      zIndex: 0,
+      dragging: false,
+      positionAbsoluteX: 0,
+      positionAbsoluteY: 0,
+    };
+    return (
+      <div style={{ display: "flex", gap: 16, padding: 24, flexWrap: "wrap" }}>
+        <ReactFlowProvider>
+          <NodeLiveContext.Provider value={makeCtx(recMeter)}>
+            <div style={{ position: "relative" }}>
+              <LooperNode {...(nodeProps as Parameters<typeof LooperNode>[0])} />
+            </div>
+          </NodeLiveContext.Provider>
+          <NodeLiveContext.Provider value={makeCtx(overdubMeter)}>
+            <div style={{ position: "relative" }}>
+              <LooperNode {...(nodeProps as Parameters<typeof LooperNode>[0])} />
+            </div>
+          </NodeLiveContext.Provider>
+        </ReactFlowProvider>
+      </div>
+    );
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText("録音中・切替待ち")).toBeVisible();
+    await expect(canvas.getByText("重ね録り・切替待ち")).toBeVisible();
   },
 };
 
