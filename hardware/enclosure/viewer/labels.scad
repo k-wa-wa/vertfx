@@ -13,7 +13,7 @@ label("vents", [px(100.3) + 18, case_d, 37]);
 label("usb", [usb_notch_x, case_d, wall + 5]);
 label("clamp", [clamp_x[0], clamp_y[0], clamp_z - clamp_t]);
 label("dispback", [disp_x + disp_w / 2, disp_y + disp_d / 2, disp_top - disp_edge - disp_parts]);
-label("dsi", [disp_x + disp_w + 9, disp_y + disp_d / 2 + dsi_y, ps_z - 4]);
+label("dsi", [22, dsi_yd, 18]);
 label("tape", [case_w / 2, case_d / 2, 0]);
 label("pisound", [px(40), py(25), ps_top]);
 label("cooler", [px(70), py(4), pi_top + cooler_z + cooler_h]);
