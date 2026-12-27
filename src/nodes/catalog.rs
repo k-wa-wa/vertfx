@@ -28,12 +28,14 @@ use super::impls::{
 };
 use super::params::{
     ACBOOSTER_PARAMS, BBPREAMP_PARAMS, BD2_PARAMS, BIGMUFF_PARAMS, DELAY_PARAMS, DM2_PARAMS,
-    DUMBLOID_PARAMS, INPUT_PARAMS, JANRAY_PARAMS, MONICA_PARAMS, NAM_CHANNEL_PARAMS, NAM_PARAMS,
-    OCTAVIA_PARAMS, OUTPUT_PARAMS, RCBOOSTER_PARAMS, REVERB_PARAMS, SPRING_PARAMS, STELLA_PARAMS,
-    SWITCHER_PARAMS, TS808_PARAMS, ZENDRIVE_PARAMS, bigmuff_unit_scale,
+    DUMBLOID_PARAMS, INPUT_PARAMS, JANRAY_PARAMS, MONICA_PARAMS, NAM_CHANNEL_PARAMS,
+    NAM_PACK_PARAMS, NAM_PARAMS, OCTAVIA_PARAMS, OUTPUT_PARAMS, RCBOOSTER_PARAMS, REVERB_PARAMS,
+    SPRING_PARAMS, STELLA_PARAMS, SWITCHER_PARAMS, TS808_PARAMS, ZENDRIVE_PARAMS,
+    bigmuff_unit_scale,
 };
 use super::presets::{Preset, presets_of};
 use super::{NodeDsp, ParamSpec};
+use crate::assets::nampack::NamPack;
 
 fn nam_params(m: &NamModel) -> &'static [ParamSpec] {
     if m.has_clean_channel() {
@@ -63,16 +65,21 @@ pub struct Product {
     pub preview_size: Option<[u16; 2]>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dk_solver: bool,
+    /// NAM パック内の表示用 `.nam` ファイル名一覧（`params["variant"]` のインデックス順）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variants: Vec<String>,
 }
 
 mod gear_catalog {
     include!(concat!(env!("OUT_DIR"), "/gear_catalog.rs"));
 }
 
-/// ノードの部品を作るのに要る、起動時に読み込んだもの
+/// ノードの部品を作るのに要る、起動時・アップロード時に読み込んだもの
+#[derive(Clone, Default)]
 pub struct Resources {
     pub nams: Vec<NamModel>,
     pub irs: Vec<Arc<Ir>>,
+    pub nam_packs: Vec<Arc<NamPack>>,
 }
 
 impl Resources {
@@ -100,6 +107,7 @@ impl Resources {
                 knob_ticks: None,
                 preview_size: None,
                 dk_solver: false,
+                variants: vec![],
             },
             Product {
                 id: "output".into(),
@@ -114,6 +122,7 @@ impl Resources {
                 knob_ticks: None,
                 preview_size: None,
                 dk_solver: false,
+                variants: vec![],
             },
         ];
 
@@ -135,6 +144,24 @@ impl Resources {
                         knob_ticks: meta.knob_ticks,
                         preview_size: meta.preview_size,
                         dk_solver: meta.dk_solver,
+                        variants: vec![],
+                    });
+                }
+                for pack in &self.nam_packs {
+                    list.push(Product {
+                        id: pack.kind(),
+                        genre: meta.genre,
+                        name: pack.name.clone(),
+                        subtitle: format!("NAM パック（{} ファイル）", pack.variants.len()),
+                        params: NAM_PACK_PARAMS,
+                        presets: vec![],
+                        face_title: meta.face_title,
+                        knob_order: meta.knob_order,
+                        knob_layout: meta.knob_layout,
+                        knob_ticks: meta.knob_ticks,
+                        preview_size: meta.preview_size,
+                        dk_solver: false,
+                        variants: pack.variant_labels(),
                     });
                 }
             } else if meta.id == "ir:*" {
@@ -152,6 +179,7 @@ impl Resources {
                         knob_ticks: meta.knob_ticks,
                         preview_size: meta.preview_size,
                         dk_solver: meta.dk_solver,
+                        variants: vec![],
                     });
                 }
             } else {
@@ -171,6 +199,7 @@ impl Resources {
                     knob_ticks: meta.knob_ticks,
                     preview_size: meta.preview_size,
                     dk_solver: meta.dk_solver,
+                    variants: vec![],
                 });
             }
         }
@@ -188,6 +217,7 @@ impl Resources {
             knob_ticks: None,
             preview_size: Some([380, 196]),
             dk_solver: false,
+            variants: vec![],
         });
         list
     }
@@ -217,6 +247,9 @@ impl Resources {
             k => {
                 if let Some(name) = k.strip_prefix("nam:") {
                     nam_params(self.nams.iter().find(|m| m.name == name)?)
+                } else if let Some(pack_id) = k.strip_prefix("nampack:") {
+                    self.nam_packs.iter().find(|p| p.id == pack_id)?;
+                    NAM_PACK_PARAMS
                 } else {
                     let name = k.strip_prefix("ir:")?;
                     self.irs.iter().find(|ir| ir.name == name)?;
@@ -224,6 +257,35 @@ impl Resources {
                 }
             }
         })
+    }
+
+    /// 製品のパラメータ値を範囲に収める（NAM パックの `variant` は件数に合わせて整数に丸める）
+    pub fn clamp_param(&self, kind: &str, spec: &ParamSpec, v: f64) -> f64 {
+        if let Some(pack_id) = kind.strip_prefix("nampack:")
+            && spec.id == "variant"
+            && let Some(pack) = self.nam_packs.iter().find(|p| p.id == pack_id)
+        {
+            let max = pack.variants.len().saturating_sub(1) as f64;
+            let raw = if v.is_finite() { v.round() } else { 0.0 };
+            return raw.clamp(0.0, max);
+        }
+        spec.clamp(v)
+    }
+
+    /// NAM パックの指定バリアントを読み込んで `NodeDsp` を作る（制御スレッドで呼ぶ）
+    pub fn create_nam_pack(
+        &self,
+        pack_id: &str,
+        variant: usize,
+        max_block: usize,
+    ) -> anyhow::Result<Box<dyn NodeDsp>> {
+        let pack = self
+            .nam_packs
+            .iter()
+            .find(|p| p.id == pack_id)
+            .ok_or_else(|| anyhow::anyhow!("NAM パックが見つかりません: {pack_id}"))?;
+        let model = pack.load_variant(variant, max_block)?;
+        Ok(Box::new(NamNode::new(model, max_block)))
     }
 
     /// 部品を作る（重いものもあるので制御スレッドで呼ぶ）。知らない製品なら None
@@ -388,6 +450,8 @@ impl Resources {
                 if let Some(name) = k.strip_prefix("nam:") {
                     let m = self.nams.iter().find(|m| m.name == name)?;
                     Box::new(NamNode::new(m.clone(), max_block))
+                } else if let Some(pack_id) = k.strip_prefix("nampack:") {
+                    self.create_nam_pack(pack_id, 0, max_block).ok()?
                 } else {
                     let name = k.strip_prefix("ir:")?;
                     let ir = self.irs.iter().find(|ir| ir.name == name)?;

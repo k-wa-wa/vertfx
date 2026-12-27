@@ -315,19 +315,53 @@ impl GraphStore {
 
     /// 位置を移す。restore があれば、行き先のパッチにその下書きを戻す（短押しの取り消し）
     fn go_with(&self, nav: Nav, restore: Option<Box<HeldDraft>>) -> Result<()> {
-        let same_patch = {
-            let mut g = self.inner();
+        let res = self.resources();
+        let same_pending_swaps = {
+            let g = self.inner();
             if !reachable(&g, &nav.pos, restore.as_deref()) {
                 bail!("存在しない場所へは移れません");
             }
-            let same = g.nav.pos.patch == nav.pos.patch;
-            if same {
-                self.apply_scene(&mut g, &nav.pos.scene);
-                g.nav = nav.clone();
+            if g.nav.pos.patch == nav.pos.patch {
+                let mut wants = Vec::new();
+                if let Some(scene) = g.patch().scene(&nav.pos.scene) {
+                    for n in &g.patch().nodes {
+                        if let Some(pack_id) = n.kind.strip_prefix("nampack:") {
+                            let target_v = scene
+                                .nodes
+                                .get(&n.id)
+                                .and_then(|sn| sn.params.get("variant"))
+                                .copied()
+                                .unwrap_or(0.0)
+                                .round()
+                                .max(0.0) as usize;
+                            let cur_v = g.live[&n.id].shared.get(2).round().max(0.0) as usize;
+                            if target_v != cur_v {
+                                wants.push((n.id.clone(), pack_id.to_string(), target_v));
+                            }
+                        }
+                    }
+                }
+                Some(wants)
+            } else {
+                None
             }
-            same
         };
-        if !same_patch {
+        let mut prepared_swaps = Vec::new();
+        if let Some(wants) = same_pending_swaps {
+            for (node_id, pack_id, variant) in wants {
+                match res.create_nam_pack(&pack_id, variant, self.max_block) {
+                    Ok(dsp) => prepared_swaps.push((node_id, dsp)),
+                    Err(e) => {
+                        tracing::warn!(
+                            "シーン切替で NAM パック {pack_id} のバリアント {variant} を開けない: {e:#}"
+                        );
+                    }
+                }
+            }
+            let mut g = self.inner();
+            self.apply_scene(&mut g, &res, &nav.pos.scene, prepared_swaps);
+            g.nav = nav;
+        } else {
             let how = match restore {
                 Some(d) if d.work.id == nav.pos.patch => How::Restore(d),
                 _ => How::Move,
@@ -339,21 +373,29 @@ impl GraphStore {
     }
 
     /// シーンの値を、機材の一覧と走っている音に写す
-    fn apply_scene(&self, g: &mut Inner, scene: &str) {
+    fn apply_scene(
+        &self,
+        g: &mut Inner,
+        res: &crate::nodes::Resources,
+        scene: &str,
+        swaps: Vec<(String, Box<dyn crate::nodes::NodeDsp>)>,
+    ) {
         g.patch_mut().load_scene(scene);
         for n in &g.patch().nodes {
             let shared = &g.live[&n.id].shared;
-            for (i, spec) in self
-                .res
-                .params_of(&n.kind)
-                .unwrap_or(&[])
-                .iter()
-                .enumerate()
-            {
+            for (i, spec) in res.params_of(&n.kind).unwrap_or(&[]).iter().enumerate() {
                 shared.set(i, n.params[spec.id]);
             }
             if has_scene_power(&n.kind) {
                 shared.bypass.store(n.bypass, Ordering::Relaxed);
+            }
+        }
+        for (node_id, dsp) in swaps {
+            if let Some(live) = g.live.get(&node_id) {
+                let slot = live.slot;
+                if let Err(e) = send(g, Cmd::SwapDsp(slot, dsp)) {
+                    tracing::warn!("シーン切替での DSP 差し替えに失敗: {e:#}");
+                }
             }
         }
     }
@@ -401,8 +443,9 @@ impl GraphStore {
 
         let mut parts: Vec<(String, Live, Box<Slot>)> = Vec::new();
         let mut taps = Vec::new();
+        let res = self.resources();
         for (n, wav_pos) in nodes {
-            let shared = Arc::new(make_shared(&self.res, &self.samples, &n));
+            let shared = Arc::new(make_shared(&res, &self.samples, &n));
             if let Some(pos) = wav_pos {
                 shared.wav.seek.store(pos as i64, Ordering::Relaxed);
                 shared.wav.position.store(pos, Ordering::Relaxed);
@@ -836,14 +879,15 @@ impl GraphStore {
 
     /// 今のシーンのつまみを書く（範囲に丸める）。無ければ何もしない
     fn write_param(&self, g: &mut Inner, id: &str, param: &str, v: f64) {
+        let res = self.resources();
         let Some(n) = g.patch_mut().nodes.iter_mut().find(|n| n.id == id) else {
             return;
         };
-        let specs = self.res.params_of(&n.kind).unwrap_or(&[]);
+        let specs = res.params_of(&n.kind).unwrap_or(&[]);
         let Some(i) = specs.iter().position(|s| s.id == param) else {
             return;
         };
-        let v = specs[i].clamp(v);
+        let v = res.clamp_param(&n.kind, &specs[i], v);
         self.begin_draft(g);
         let n = g
             .patch_mut()

@@ -25,6 +25,7 @@ fn store(path: Option<&std::path::Path>) -> GraphStore {
     let res = Arc::new(Resources {
         nams: vec![],
         irs: vec![Arc::new(Ir::from_samples("x", &h, FS).unwrap())],
+        nam_packs: vec![],
     });
     // 0.1V と 0.05V の正弦波（10 秒。テストの間にループの継ぎ目に来ない）
     let samples = [("loud", 0.1), ("soft", 0.05)]

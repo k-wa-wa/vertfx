@@ -189,6 +189,7 @@ mod tests {
         let res = Arc::new(Resources {
             nams: vec![],
             irs: vec![],
+            nam_packs: vec![],
         });
         let samples = ["riff1", "riff3"]
             .iter()

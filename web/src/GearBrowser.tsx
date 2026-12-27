@@ -1,6 +1,13 @@
-import { Card, EmptyState, Grid, Modal, SearchField } from "@nuage/ui";
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Catalog, Product } from "./api";
+import { Alert, Button, Card, EmptyState, Grid, Modal, SearchField, useToast } from "@nuage/ui";
+import { Upload } from "lucide-react";
+import { memo, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import {
+  formatApiError,
+  MAX_NAM_PACK_ZIP_BYTES,
+  uploadNamPack,
+  type Catalog,
+  type Product,
+} from "./api";
 import { getCabSkin, getGearDisplayName, getGearShelfSubtitle } from "./gearLooks";
 import { useT } from "./i18n/t";
 import { PedalPreview } from "./PedalNode";
@@ -93,8 +100,39 @@ function ProductTile({
 
 export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props) {
   const t = useT();
+  const toast = useToast();
   const [query, setQuery] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const searchRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleUploadChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || uploading) return;
+    setUploadError(null);
+    if (file.size > MAX_NAM_PACK_ZIP_BYTES) {
+      setUploadError(t("gearBrowser.upload.tooLargeErrorText"));
+      return;
+    }
+    setUploading(true);
+    try {
+      const res = await uploadNamPack(file);
+      setQuery("");
+      toast(
+        t("gearBrowser.upload.successToast", {
+          name: res.pack.name,
+          count: String(res.pack.variant_count),
+        }),
+        "success",
+      );
+    } catch (err) {
+      setUploadError(formatApiError(err));
+    } finally {
+      setUploading(false);
+    }
+  };
 
   const availableProducts = useMemo(() => {
     return catalog.products.filter((p) => {
@@ -157,12 +195,40 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
     <Modal open size="lg" onClose={onClose} title={t("gearBrowser.title")}>
       <div className="gear-browser-body">
         <div className="gear-browser-search">
-          <SearchField
-            value={query}
-            onChange={setQuery}
-            placeholder={t("gearBrowser.searchPlaceholder")}
+          <div className="gear-browser-search-field">
+            <SearchField
+              value={query}
+              onChange={setQuery}
+              placeholder={t("gearBrowser.searchPlaceholder")}
+            />
+          </div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".zip,application/zip"
+            hidden
+            onChange={(e) => void handleUploadChange(e)}
           />
+          <Button
+            variant="secondary"
+            className="gear-browser-upload-btn"
+            disabled={uploading}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Upload size={16} aria-hidden="true" />
+            {t(
+              uploading
+                ? "gearBrowser.upload.uploadingLabel"
+                : "gearBrowser.upload.buttonLabel",
+            )}
+          </Button>
         </div>
+
+        {uploadError && (
+          <div className="gear-browser-upload-error">
+            <Alert tone="warn">{uploadError}</Alert>
+          </div>
+        )}
 
         {trimmedQuery ? (
           <div className="gear-browser-scroll nui-scroll" ref={searchRef}>

@@ -10,6 +10,7 @@ pub mod protocol;
 mod tuner;
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::time::{Duration, Instant};
@@ -17,7 +18,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use axum::Router;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{delete, get, post};
@@ -29,6 +30,7 @@ use tokio::sync::broadcast;
 
 use self::commands::apply_command;
 use self::protocol::{Command, state_json};
+use crate::assets::nampack;
 use crate::audio_io::{
     AudioManager, AudioPacket, DeviceInfo, FailureRx, alsa_topology_signature, list_devices,
 };
@@ -60,6 +62,10 @@ pub struct App {
     pub foot_tx: midi::Sink,
     /// 状態を読んで配るまでを 1 つずつ行う（古い状態が後から届かないようにする）
     pub publishing: Mutex<()>,
+    /// 追加用 NAM・パックの保存先ディレクトリ
+    pub nams_dir: PathBuf,
+    /// ZIP アップロードの同時実行による ID 衝突を防ぐロック
+    pub nam_upload_lock: tokio::sync::Mutex<()>,
 }
 
 /// 今の状態を作って全クライアントへ配る
@@ -118,6 +124,10 @@ pub async fn serve(
 fn build_router(app: Arc<App>) -> Router {
     Router::new()
         .route("/api/state", get(api_state))
+        .route(
+            "/api/nam-packs",
+            post(api_upload_nam_pack).layer(DefaultBodyLimit::max(nampack::MAX_ZIP_BYTES)),
+        )
         .route("/api/samples/{id}/original", get(api_sample_original))
         .route("/api/wifi", get(api_wifi_state))
         .route("/api/wifi/ap", post(api_wifi_ap).delete(api_wifi_cancel_ap))
@@ -288,6 +298,59 @@ async fn api_sample_original(State(app): State<Arc<App>>, Path(id): Path<usize>)
 async fn api_state(State(app): State<Arc<App>>) -> Json<Value> {
     reconcile_devices(&app, false).await;
     Json(state_json(&app))
+}
+
+#[derive(Deserialize)]
+struct UploadNamPackQuery {
+    #[serde(default)]
+    filename: Option<String>,
+}
+
+async fn api_upload_nam_pack(
+    State(app): State<Arc<App>>,
+    Query(query): Query<UploadNamPackQuery>,
+    body: bytes::Bytes,
+) -> Response {
+    let _upload_guard = app.nam_upload_lock.lock().await;
+    let existing_ids = app
+        .shared
+        .graph
+        .resources()
+        .nam_packs
+        .iter()
+        .map(|p| p.id.clone())
+        .collect();
+    let nams_dir = app.nams_dir.clone();
+    let filename = query.filename;
+    let res = tokio::task::spawn_blocking(move || {
+        nampack::import_nam_pack_zip(
+            &nams_dir,
+            filename.as_deref(),
+            &body,
+            crate::realtime::MAX_BLOCK,
+            &existing_ids,
+        )
+    })
+    .await;
+    match res {
+        Ok(Ok(pack)) => {
+            let summary = json!({
+                "id": pack.id,
+                "kind": pack.kind(),
+                "name": pack.name,
+                "variant_count": pack.variants.len(),
+            });
+            app.shared.graph.add_nam_pack(pack);
+            publish(&app, || state_json(&app));
+            (
+                StatusCode::CREATED,
+                Json(json!({ "ok": true, "pack": summary })),
+            )
+                .into_response()
+        }
+        Ok(Err(e)) => wifi_error_response(StatusCode::BAD_REQUEST, format!("{e:#}")),
+        Err(e) => task_error_response(&e),
+    }
 }
 
 fn wifi_error_response(status: StatusCode, msg: impl Into<String>) -> Response {
@@ -1109,6 +1172,7 @@ mod tests {
         let res = Arc::new(Resources {
             nams: vec![],
             irs: vec![],
+            nam_packs: vec![],
         });
         let samples = Arc::new(vec![Arc::new(Sample {
             name: "s".into(),
@@ -1146,6 +1210,8 @@ mod tests {
             midi: Arc::default(),
             foot_tx: std::sync::mpsc::channel().0,
             publishing: std::sync::Mutex::new(()),
+            nams_dir: test_dir.join("nams"),
+            nam_upload_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -2008,6 +2074,79 @@ mod tests {
                 .as_str()
                 .is_some_and(|s| s.contains("avahi-daemon")),
             "{msg}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn api_upload_nam_pack_registers_catalog_broadcasts_state_and_rejects_bad_zip() {
+        use std::io::{Cursor, Write};
+        use zip::write::SimpleFileOptions;
+
+        use super::{Query, State, StatusCode, UploadNamPackQuery, api_upload_nam_pack};
+
+        let dir =
+            std::env::temp_dir().join(format!("vertfx-api-nampack-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut app = test_app();
+        app.nams_dir = dir.clone();
+        let app = Arc::new(app);
+        let mut rx = app.events_tx.subscribe();
+
+        // 空ボディは 400
+        let bad = api_upload_nam_pack(
+            State(app.clone()),
+            Query(UploadNamPackQuery {
+                filename: Some("empty.zip".into()),
+            }),
+            bytes::Bytes::new(),
+        )
+        .await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+
+        // 正常 ZIP は 201 となり、カタログ更新が WebSocket イベントへ配信される
+        let lstm = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/nam/lstm.nam"),
+        )
+        .unwrap();
+        let wn = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/nam/wavenet.nam"),
+        )
+        .unwrap();
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut buf);
+            let opts = SimpleFileOptions::default();
+            zw.start_file("clean.nam", opts).unwrap();
+            zw.write_all(&lstm).unwrap();
+            zw.start_file("lead.nam", opts).unwrap();
+            zw.write_all(&wn).unwrap();
+            zw.finish().unwrap();
+        }
+        let ok = api_upload_nam_pack(
+            State(app.clone()),
+            Query(UploadNamPackQuery {
+                filename: Some("Tone3000 Amp.zip".into()),
+            }),
+            bytes::Bytes::from(buf.into_inner()),
+        )
+        .await;
+        assert_eq!(ok.status(), StatusCode::CREATED);
+
+        let msg: serde_json::Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+        assert_eq!(msg["t"], "state");
+        let products = msg["catalog"]["products"].as_array().unwrap();
+        let pack = products
+            .iter()
+            .find(|p| p["id"] == "nampack:tone3000-amp")
+            .expect("追加したパックがカタログに出る");
+        assert_eq!(pack["name"], "Tone3000 Amp");
+        assert_eq!(
+            pack["variants"],
+            serde_json::json!(["clean.nam", "lead.nam"])
         );
 
         let _ = std::fs::remove_dir_all(&dir);

@@ -57,6 +57,36 @@ export const DEMO_NAM_PRODUCT: Product = {
   presets: [],
 };
 
+/** TONE3000 ZIP からまとめた NAM パックの見本 */
+export const DEMO_NAM_PACK_PRODUCT: Product = {
+  id: "nampack:demo-twin-pack",
+  genre: "amp",
+  name: "Fender Twin Pack",
+  subtitle: "NAM パック（5 ファイル）",
+  params: [
+    ...DEMO_NAM_PRODUCT.params,
+    {
+      id: "variant",
+      label: "MODEL",
+      unit: "",
+      min: 0,
+      max: 127,
+      default: 0,
+      scale: "linear",
+      display: "value",
+      advanced: true,
+    },
+  ],
+  presets: [],
+  variants: [
+    "Twin_Vol2_B5_M5_T5.nam",
+    "Twin_Vol4_B5_M6_T6.nam",
+    "Twin_Vol6_B4_M6_T7_Bright.nam",
+    "Twin_Vol8_B3_M7_T6.nam",
+    "Twin_Vol10_Full_Drive_Extremely_Long_Capture_Name.nam",
+  ],
+};
+
 /** 同梱 IR はすべて Marshall 風外観になるため、既定のキャビ外観（1 発スピーカー）も見本帳で補完する。 */
 export const DEMO_CAB_PRODUCT: Product = {
   id: "ir:Demo 1x12",
@@ -75,7 +105,7 @@ export const STORYBOOK_CATALOG: Catalog = {
     let insertedCab = false;
     for (const p of BUNDLED_CATALOG.products) {
       if (!insertedNam && p.genre === "cab") {
-        out.push(DEMO_FENDER_NAM_PRODUCT, DEMO_NAM_PRODUCT);
+        out.push(DEMO_FENDER_NAM_PRODUCT, DEMO_NAM_PRODUCT, DEMO_NAM_PACK_PRODUCT);
         insertedNam = true;
       }
       if (!insertedCab && insertedNam && p.genre !== "cab") {
@@ -85,7 +115,7 @@ export const STORYBOOK_CATALOG: Catalog = {
       out.push(p);
     }
     if (!insertedNam) {
-      out.push(DEMO_FENDER_NAM_PRODUCT, DEMO_NAM_PRODUCT);
+      out.push(DEMO_FENDER_NAM_PRODUCT, DEMO_NAM_PRODUCT, DEMO_NAM_PACK_PRODUCT);
     }
     if (!insertedCab) {
       out.push(DEMO_CAB_PRODUCT);

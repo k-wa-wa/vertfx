@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -22,6 +22,7 @@ use super::model::{
 };
 use super::normalize::{devices_in_use, fill_node, initial, normalize_library};
 use super::ports::{in_port, out_port, parse_channel, port_value};
+use crate::assets::nampack::NamPack;
 use crate::assets::wav::Sample;
 use crate::nodes::{Missing, NodeDsp, Resources};
 use crate::realtime::MAX_BUFFER_SIZE;
@@ -112,7 +113,7 @@ pub struct GraphStore {
     /// ノード・ケーブル・パッチ・シーン・曲を変える操作を 1 つずつ行う。
     /// 部品を作る間は `inner` を離すので、その間に別の操作で足場が変わらないようにする
     pub(super) ops: Mutex<()>,
-    pub(super) res: Arc<Resources>,
+    res: RwLock<Arc<Resources>>,
     pub(super) samples: Arc<Vec<Arc<Sample>>>,
     /// ブラウザ出力の受け口（配る係が読む）
     pub(super) taps: Mutex<Vec<Tap>>,
@@ -232,7 +233,7 @@ impl GraphStore {
         Ok(Self {
             inner: Mutex::new(inner),
             ops: Mutex::new(()),
-            res,
+            res: RwLock::new(res),
             samples,
             taps: Mutex::new(Vec::new()),
             boost: Arc::new(AtomicF32::new(1.0)),
@@ -246,8 +247,16 @@ impl GraphStore {
         })
     }
 
-    pub fn resources(&self) -> &Arc<Resources> {
-        &self.res
+    pub fn resources(&self) -> Arc<Resources> {
+        self.res.read().unwrap().clone()
+    }
+
+    /// 実行中にアップロードされた NAM パックをカタログと部品生成へ追加する
+    pub fn add_nam_pack(&self, pack: NamPack) {
+        let mut w = self.res.write().unwrap();
+        let mut next = (**w).clone();
+        next.nam_packs.push(Arc::new(pack));
+        *w = Arc::new(next);
     }
 
     pub fn samples(&self) -> &Arc<Vec<Arc<Sample>>> {
@@ -346,10 +355,20 @@ impl GraphStore {
             }
             SWITCHER => (Slot::switcher(shared, self.max_block), None),
             _ => {
-                let dsp: Box<dyn NodeDsp> = self
-                    .res
-                    .create(kind, self.max_block)
-                    .unwrap_or_else(|| Box::new(Missing));
+                let res = self.resources();
+                let dsp: Box<dyn NodeDsp> = if let Some(pack_id) = kind.strip_prefix("nampack:") {
+                    let variant = shared.get(2).round().max(0.0) as usize;
+                    res.create_nam_pack(pack_id, variant, self.max_block)
+                        .unwrap_or_else(|e| {
+                            tracing::warn!(
+                                "NAM パック {pack_id} のバリアント {variant} を開けない: {e:#}"
+                            );
+                            Box::new(Missing)
+                        })
+                } else {
+                    res.create(kind, self.max_block)
+                        .unwrap_or_else(|| Box::new(Missing))
+                };
                 (Slot::effect(dsp, shared, self.max_block, kind), None)
             }
         }
@@ -420,7 +439,8 @@ impl GraphStore {
         y: f64,
         link: Option<&NodeLink>,
     ) -> Result<String> {
-        if self.res.params_of(kind).is_none() {
+        let res = self.resources();
+        if res.params_of(kind).is_none() {
             bail!("対応していない機材です: {kind}");
         }
         let mut desc = NodeDesc {
@@ -434,8 +454,8 @@ impl GraphStore {
             sample: String::new(),
             missing: false,
         };
-        fill_node(&mut desc, &self.res, &self.samples);
-        let shared = Arc::new(make_shared(&self.res, &self.samples, &desc));
+        fill_node(&mut desc, &res, &self.samples);
+        let shared = Arc::new(make_shared(&res, &self.samples, &desc));
         let _ops = self.ops.lock().unwrap();
         // 部品は重いことがあるので、ロックの外で作る
         let (slot_box, tap) = self.make_slot(kind, "", shared.clone(), 0);
@@ -638,16 +658,60 @@ impl GraphStore {
         r.map(|_| added)
     }
 
-    /// 今のシーンのつまみを変える。範囲に丸めた値を返す（ファイルへは save_if_dirty でまとめて書く）
+    /// 今のシーンのつまみを変える。範囲に丸めた値を返す（ファイルへは save_if_dirty でまとめて書く）。
+    /// NAM パックの `variant` 変更時はモデルを読み込んで音声スレッドへ差し替え、即座に保存する
     pub fn set_param(&self, id: &str, param: &str, v: f64) -> Result<f64> {
+        let res = self.resources();
+        let (kind, i, v, is_variant_change) = {
+            let g = self.inner.lock().unwrap();
+            let n = g
+                .patch()
+                .nodes
+                .iter()
+                .find(|n| n.id == id)
+                .ok_or_else(|| anyhow!("対象の機材が見つかりません: {id}"))?;
+            let specs = res.params_of(&n.kind).unwrap_or(&[]);
+            let i = specs
+                .iter()
+                .position(|s| s.id == param)
+                .ok_or_else(|| anyhow!("{} にパラメータ {param} がありません", n.kind))?;
+            let v = res.clamp_param(&n.kind, &specs[i], v);
+            let is_variant = n.kind.starts_with("nampack:") && param == "variant";
+            (n.kind.clone(), i, v, is_variant)
+        };
+        if is_variant_change {
+            let _ops = self.ops.lock().unwrap();
+            let cur_v = {
+                let g = self.inner.lock().unwrap();
+                let Some(live) = g.live.get(id) else {
+                    bail!("対象の機材が見つかりません: {id}");
+                };
+                live.shared.get(i).round()
+            };
+            if (cur_v - v).abs() < 0.5 {
+                return Ok(v);
+            }
+            let pack_id = kind.strip_prefix("nampack:").expect("確認済み");
+            let dsp = res.create_nam_pack(pack_id, v as usize, self.max_block)?;
+            let mut g = self.inner.lock().unwrap();
+            if node_mut(&mut g, id)?.kind != kind {
+                bail!("対象の機材が変わったため切り替えられませんでした");
+            }
+            self.begin_draft(&mut g);
+            node_mut(&mut g, id)?.params.insert(param.to_string(), v);
+            let slot = g.live[id].slot;
+            g.live[id].shared.set(i, v);
+            g.record(id);
+            let r = send(&mut g, Cmd::SwapDsp(slot, dsp));
+            drop(g);
+            self.save();
+            return r.map(|()| v);
+        }
         let mut g = self.inner.lock().unwrap();
-        let kind = node_mut(&mut g, id)?.kind.clone();
-        let specs = self.res.params_of(&kind).unwrap_or(&[]);
-        let i = specs
-            .iter()
-            .position(|s| s.id == param)
-            .ok_or_else(|| anyhow!("{kind} にパラメータ {param} がありません"))?;
-        let v = specs[i].clamp(v);
+        let n = node_mut(&mut g, id)?;
+        if n.kind != kind {
+            bail!("対象の機材が変わったため変更できませんでした");
+        }
         self.begin_draft(&mut g);
         node_mut(&mut g, id)?.params.insert(param.to_string(), v);
         g.live[id].shared.set(i, v);
@@ -1009,10 +1073,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("graph.json");
 
-        let res = Arc::new(Resources {
+        let res = Resources {
             nams: vec![],
             irs: vec![],
-        });
+            nam_packs: vec![],
+        };
+        let res = Arc::new(res);
         let samples = Arc::new(vec![Arc::new(Sample {
             name: "s".into(),
             path: PathBuf::from("s"),

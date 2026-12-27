@@ -53,11 +53,18 @@ pub(super) fn initial(samples: &[Arc<Sample>]) -> GraphFile {
 }
 
 /// つまみの値を範囲に収め、足りない分を既定値で埋める
-fn fill_params(specs: &[ParamSpec], old: &BTreeMap<String, f64>) -> BTreeMap<String, f64> {
+fn fill_params(
+    kind: &str,
+    specs: &[ParamSpec],
+    old: &BTreeMap<String, f64>,
+    res: &Resources,
+) -> BTreeMap<String, f64> {
     specs
         .iter()
         .map(|s| {
-            let v = old.get(s.id).map_or(s.default, |v| s.clamp(*v));
+            let v = old
+                .get(s.id)
+                .map_or(s.default, |v| res.clamp_param(kind, s, *v));
             (s.id.to_string(), v)
         })
         .collect()
@@ -76,7 +83,7 @@ pub(super) fn fill_node(n: &mut NodeDesc, res: &Resources, samples: &[Arc<Sample
         return;
     };
     let old = std::mem::take(&mut n.params);
-    n.params = fill_params(specs, &old);
+    n.params = fill_params(&n.kind, specs, &old, res);
     match n.kind.as_str() {
         INPUT | OUTPUT => {
             if port_value(&n.kind, &n.port).is_err() {
@@ -206,7 +213,7 @@ pub(super) fn normalize_library(
             for n in &p.nodes {
                 let mut v = old.get(&n.id).cloned().unwrap_or_else(|| scene_node(n));
                 if let Some(specs) = res.params_of(&n.kind) {
-                    v.params = fill_params(specs, &v.params);
+                    v.params = fill_params(&n.kind, specs, &v.params, res);
                 }
                 s.nodes.insert(n.id.clone(), v);
             }

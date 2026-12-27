@@ -173,9 +173,10 @@
         "knob_layout": "tri",        // 筐体のつまみ配置（"tri": 逆三角形。既定は個数に応じた格子）
         "knob_ticks": "dots",        // つまみの目盛り（"none" | "dots" | "numbers"）
         "preview_size": [132, 236],  // 機材一覧の縮小に使う元の描画サイズ [幅, 高さ]
-        "dk_solver": true            // DK 法の未収束カウンタをデバッグバーに出すか
+        "dk_solver": true,           // DK 法の未収束カウンタをデバッグバーに出すか
+        "variants": ["clean.nam", "lead.nam"] // NAM パック（nampack:<id>）内の表示用ファイル名一覧
       }
-      // "nam:<モデル名>", "ir:<IR 名>", "reverb", "delay"
+      // "nam:<モデル名>", "nampack:<パック id>", "ir:<IR 名>", "reverb", "delay"
     ]
   },
   "graph": { /* Graph。下記。今開いているパッチの、今のシーンの値 */ },
@@ -360,6 +361,17 @@ Live:
 { "t": "tuner", "detected": true, "freq": 82.41, "note": "E", "octave": 2, "cents": 0.0 }
 { "t": "tuner", "detected": false }  // 音なし・未検出（切り替わり時に送る）
 ```
+
+## NAM パックのアップロード（HTTP API）
+
+TONE3000 等の ZIP ファイル（複数の `.nam` を含む）を手元で解凍せずアップロードし、1 ZIP を 1 台の機材（`nampack:<id>`、`genre: "amp"`）として追加する。展開先は `VERTFX_NAMS` 配下の `packs/<id>/` とし、各 `.nam` は `0000.nam` 等の連番フラット名で保存し、元の表示用ファイル名との対応は `manifest.json` に持つ。ファイル名からつまみ値は推定しない。
+
+| メソッド・パス | 役割 | 返すもの |
+| :-- | :-- | :-- |
+| `POST /api/nam-packs?filename=<ZIP名>` | 生の ZIP バイト列（上限 64 MiB）を検証・展開して新しい NAM パックとして保存し、`state` を全クライアントへ配信する | `201 Created` `{ ok: true, pack: { id, kind, name, variant_count } }`（検証・上限エラーは 400 / 413 と `{ error }`） |
+
+- 選択中の `.nam` は `params.variant`（0 始まりの整数インデックス、`advanced: true`）に保存するため、パッチ・シーン・下書き・再起動後の復元がそのまま働く（`LIBRARY_VERSION` は変更しない）。
+- 音声スレッドでは、切り替え時のみ 5ms の絞りの間に `Cmd::SwapDsp` で `Box<dyn NodeDsp>` を差し替え、旧 DSP は `Trash::Dsp` 経由で制御スレッドへ返して解放する。
 
 ## Wi-Fi 設定（HTTP API・captive portal）
 

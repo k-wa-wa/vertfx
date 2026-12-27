@@ -67,10 +67,22 @@ fn apply(app: &App, cmd: Command) -> Result<()> {
         Command::NodeParam { id, param, v } => {
             // 書いてから配るまでの間に、シーンの切り替えの知らせを割り込ませない
             let _order = app.publishing.lock().unwrap();
-            let v = sh.graph.set_param(&id, &param, v)?;
-            let _ = app
-                .events_tx
-                .send(json!({"t": "node_param", "id": id, "param": param, "v": v}).to_string());
+            match sh.graph.set_param(&id, &param, v) {
+                Ok(v) => {
+                    let _ = app.events_tx.send(
+                        json!({"t": "node_param", "id": id, "param": param, "v": v}).to_string(),
+                    );
+                }
+                Err(e) => {
+                    if param == "variant" {
+                        // 画面の先行更新を実際の選択状態へ戻す
+                        let _ = app.events_tx.send(
+                            json!({"t": "graph", "graph": app.shared.graph.view()}).to_string(),
+                        );
+                    }
+                    return Err(e);
+                }
+            }
         }
         Command::NodeBypass { id, on } => {
             sh.graph.set_bypass(&id, on)?;

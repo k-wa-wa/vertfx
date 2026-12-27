@@ -133,6 +133,12 @@ export function parseIrName(rawName: string): GearNameParts {
 
 /** 製品のフル表示名・銘板用機種名・副情報を返す。 */
 export function getGearNameParts(product: Product): GearNameParts {
+  if (product.id.startsWith("nampack:")) {
+    return {
+      displayName: product.name,
+      modelName: product.name,
+    };
+  }
   if (product.id.startsWith("nam:")) return parseNamName(product.name);
   if (product.id.startsWith("ir:")) return parseIrName(product.name);
   const { base, paren } = splitParen(product.name);

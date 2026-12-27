@@ -507,6 +507,7 @@ mod tests {
         let res = Arc::new(Resources {
             nams: vec![],
             irs: vec![],
+            nam_packs: vec![],
         });
         let samples = Arc::new(vec![Arc::new(Sample {
             name: "s".into(),
@@ -533,6 +534,7 @@ mod tests {
         let res = Arc::new(Resources {
             nams: vec![],
             irs: vec![],
+            nam_packs: vec![],
         });
         let samples = Arc::new(vec![Arc::new(Sample {
             name: "s".into(),
@@ -565,6 +567,7 @@ mod tests {
             Arc::new(Resources {
                 nams: vec![],
                 irs: vec![],
+                nam_packs: vec![],
             }),
             Arc::new(vec![Arc::new(Sample {
                 name: "s".into(),
@@ -623,6 +626,7 @@ mod tests {
         let res = Arc::new(Resources {
             nams: vec![],
             irs: vec![],
+            nam_packs: vec![],
         });
         let samples = Arc::new(vec![Arc::new(Sample {
             name: "s".into(),

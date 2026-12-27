@@ -283,6 +283,7 @@ fn bundled_nam_node(name: &str) -> Box<dyn vertfx::nodes::NodeDsp> {
         nams: vertfx::assets::load_bundled_nams(&root.join("resources/nams/bundled"), MAX_BLOCK)
             .unwrap(),
         irs: vec![],
+        nam_packs: vec![],
     };
     let kind = format!("nam:{name}");
     let specs = res.params_of(&kind).unwrap();

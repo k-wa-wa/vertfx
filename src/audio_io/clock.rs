@@ -106,6 +106,7 @@ mod tests {
         let res = Arc::new(Resources {
             nams: vec![],
             irs: vec![],
+            nam_packs: vec![],
         });
         let samples = Arc::new(vec![Arc::new(Sample {
             name: "a".into(),

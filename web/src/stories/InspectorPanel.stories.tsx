@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, within } from "storybook/test";
+import { expect, fn, userEvent, within } from "storybook/test";
 import type { GraphNode, ServerState, Status } from "../api";
 import type { PlayerStats } from "../audio";
 import { InspectorPanel } from "../InspectorPanel";
@@ -24,6 +24,7 @@ function InspectorHarness({
   stats = null,
   debug = false,
   sceneName,
+  onChangeParam = noop,
 }: {
   node: GraphNode;
   state: ServerState;
@@ -33,6 +34,7 @@ function InspectorHarness({
   stats?: PlayerStats | null;
   debug?: boolean;
   sceneName?: string;
+  onChangeParam?: (nodeId: string, paramId: string, v: number) => void;
 }) {
   const product = findProduct(node.kind, state.catalog);
 
@@ -49,7 +51,7 @@ function InspectorHarness({
         stats={stats}
         debug={debug}
         onClose={noop}
-        onChangeParam={noop}
+        onChangeParam={onChangeParam}
         onDraggingParam={noop}
         onApplyPreset={noop}
         onToggleBypass={noop}
@@ -117,6 +119,23 @@ export const NamAmp: Story = {
     node: makeNode("amp1", "nam:Demo Fender", 0, 0, {
       params: { input_db: 2, output_db: -1.5 },
     }),
+  },
+};
+
+export const NamPackAmp: Story = {
+  name: "アンプ（NAM パック・ファイル名一覧から選択）",
+  args: {
+    node: makeNode("pack1", "nampack:demo-twin-pack", 0, 0, {
+      params: { input_db: 0, output_db: 0, variant: 1 },
+    }),
+    onChangeParam: fn(),
+  },
+  play: async ({ canvasElement, args }) => {
+    const panel = within(canvasElement);
+    await expect(panel.getByText("モデル（5 件）")).toBeVisible();
+    const target = panel.getByRole("option", { name: "Twin_Vol6_B4_M6_T7_Bright.nam" });
+    await userEvent.click(target);
+    await expect(args.onChangeParam).toHaveBeenCalledWith("pack1", "variant", 2);
   },
 };
 

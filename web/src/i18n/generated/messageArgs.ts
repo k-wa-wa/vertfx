@@ -61,6 +61,10 @@ export type MessageArgs = {
 	'gearBrowser.searchEmpty': {}
 	'gearBrowser.searchPlaceholder': {}
 	'gearBrowser.title': {}
+	'gearBrowser.upload.buttonLabel': {}
+	'gearBrowser.upload.successToast': { count: string; name: string }
+	'gearBrowser.upload.tooLargeErrorText': {}
+	'gearBrowser.upload.uploadingLabel': {}
 	'hostname.applyErrorTitle': {}
 	'hostname.current.title': {}
 	'hostname.current.urlTitle': {}
@@ -77,6 +81,8 @@ export type MessageArgs = {
 	'hostname.validation.lengthText': {}
 	'hostname.validation.localhostText': {}
 	'inspector.closeAriaLabel': {}
+	'inspector.effect.modelsAriaLabel': {}
+	'inspector.effect.modelsTitle': { count: string }
 	'inspector.effect.presetsTitle': {}
 	'inspector.footer.removeEffectAriaLabel': {}
 	'inspector.footer.removeInputAriaLabel': {}

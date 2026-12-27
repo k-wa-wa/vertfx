@@ -18,7 +18,7 @@ pub(super) fn weight(kind: &str) -> usize {
         "stella" => 80,
         "dumbloid" => 55,
         "zendrive" => 35,
-        k if k.starts_with("nam:") => 42,
+        k if k.starts_with("nam:") || k.starts_with("nampack:") => 42,
         "delay" => 2,
         "reverb" | "spring" => 10,
         k if k.starts_with("ir:") => 5,

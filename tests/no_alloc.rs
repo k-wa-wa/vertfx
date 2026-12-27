@@ -118,6 +118,7 @@ fn render_graph(dual: bool) {
             nam("lstm"),
         ],
         irs: vec![ir("x", 0), ir("y", 5)],
+        nam_packs: vec![],
     });
     let samples = Arc::new(vec![
         Arc::new(sample("a", 48000)),
@@ -363,6 +364,7 @@ fn switch_scenes(dual: bool) {
     let res = Arc::new(Resources {
         nams: vec![],
         irs: vec![Arc::new(ir)],
+        nam_packs: vec![],
     });
     let samples = ["riff1", "riff3"].map(|n| Arc::new(sample(n, 48000)));
     let samples = Arc::new(samples.to_vec());
@@ -444,6 +446,7 @@ fn stella_recovery_does_not_allocate() {
     let res = Arc::new(Resources {
         nams: vec![],
         irs: vec![],
+        nam_packs: vec![],
     });
     let graph = GraphStore::load(None, res, samples, MAX_BLOCK).unwrap();
     let (input, out) = ("n1", "n2");

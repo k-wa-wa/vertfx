@@ -43,6 +43,8 @@ export interface Product {
   knob_ticks?: KnobTicks;
   preview_size?: [number, number];
   dk_solver?: boolean;
+  /** NAM パック内の表示用 `.nam` ファイル名一覧（`params.variant` のインデックス順） */
+  variants?: string[];
 }
 
 export interface Catalog {
@@ -507,7 +509,22 @@ export function formatApiError(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+export const MAX_NAM_PACK_ZIP_BYTES = 64 * 1024 * 1024;
+
+export interface UploadNamPackResult {
+  ok: boolean;
+  pack: {
+    id: string;
+    kind: string;
+    name: string;
+    variant_count: number;
+  };
+}
+
 async function readJsonOrThrow<T>(res: Response): Promise<T> {
+  if (res.status === 413) {
+    throw new ApiError(t("gearBrowser.upload.tooLargeErrorText"), res.status);
+  }
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg =
@@ -517,6 +534,17 @@ async function readJsonOrThrow<T>(res: Response): Promise<T> {
     throw new ApiError(msg, res.status);
   }
   return body as T;
+}
+
+export async function uploadNamPack(file: File): Promise<UploadNamPackResult> {
+  const qs = new URLSearchParams({ filename: file.name });
+  return readJsonOrThrow<UploadNamPackResult>(
+    await fetch(`/api/nam-packs?${qs.toString()}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/zip" },
+      body: file,
+    }),
+  );
 }
 
 export async function fetchWifiState(): Promise<WifiState> {

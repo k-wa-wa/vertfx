@@ -39,6 +39,7 @@ fn res() -> Arc<Resources> {
     Arc::new(Resources {
         nams: vec![],
         irs: vec![],
+        nam_packs: vec![],
     })
 }
 
