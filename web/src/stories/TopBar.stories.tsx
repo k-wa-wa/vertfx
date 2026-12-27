@@ -57,6 +57,82 @@ export const DebugWarn: Story = {
   },
 };
 
+const pipeline = {
+  cpu: "3",
+  main_load: 0.45,
+  helper_load: 0.51,
+  wait_misses: 0,
+  error: null,
+  stalled: false,
+};
+
+/** 直近の増分がゼロでも、録音・再生と補助待ちの累計を残す。 */
+export const StreamXruns: Story = {
+  name: "計測バーあり（途切れと補助待ちの累計）",
+  args: {
+    debug: true,
+    state: makeServerState({ interface: "usb-audio", devices: MOCK_DEVICES }),
+    status: {
+      ...STATUS_NORMAL,
+      output_xruns_total: 5,
+      input_xruns_total: 3,
+      pipeline: { ...pipeline, wait_misses: 2 },
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const bar = within(canvasElement);
+    await expect(bar.getByText("再生の途切れ 累計 5 回")).toBeVisible();
+    await expect(bar.getByText("録音の途切れ 累計 3 回")).toBeVisible();
+    await expect(bar.getByText("補助待ちで超過 累計 2 回")).toBeVisible();
+    await expect(bar.getByText("入力の不足 直近 0 サンプル")).toBeVisible();
+  },
+};
+
+export const DualCore: Story = {
+  name: "計測バーあり（2 コア）",
+  args: { debug: true, status: { ...STATUS_NORMAL, dsp_load: 0.53, pipeline } },
+};
+
+export const HelperLate: Story = {
+  name: "計測バーあり（補助待ちで超過）",
+  args: {
+    debug: true,
+    status: { ...STATUS_WARN, dsp_load: 1.05, pipeline: { ...pipeline, helper_load: 1.03, wait_misses: 2 } },
+  },
+};
+
+export const HelperFailed: Story = {
+  name: "計測バーあり（補助の起動失敗）",
+  args: {
+    debug: true,
+    status: {
+      ...STATUS_NORMAL,
+      pipeline: { ...pipeline, helper_load: 0, error: "補助コア 3 に固定できません。" },
+    },
+  },
+};
+
+export const HelperStopped: Story = {
+  name: "計測バーあり（補助の応答停止）",
+  args: { debug: true, status: { ...STATUS_WARN, pipeline: { ...pipeline, stalled: true } } },
+};
+
+export const PlayingHelperStopped: Story = {
+  name: "演奏中（補助の応答停止）",
+  args: { ...HelperStopped.args, debug: false, locked: true },
+};
+
+export const PlayingSingleCore: Story = {
+  name: "演奏中（1 コアで再開）",
+  args: {
+    locked: true,
+    status: {
+      ...STATUS_NORMAL,
+      pipeline: { ...pipeline, helper_load: 0, error: "補助スレッドの応答が途絶えたため、再起動まで補助を停止します。" },
+    },
+  },
+};
+
 export const DebugRtFailed: Story = {
   name: "計測バーあり（RT 優先度無効）",
   args: {

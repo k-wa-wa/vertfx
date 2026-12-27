@@ -180,22 +180,22 @@ export const InputInterfaceUnavailable: Story = {
 };
 
 export const InputUnderruns: Story = {
-  name: "入力（途切れあり・計測表示なし）",
+  name: "入力（不足あり・計測表示なし）",
   args: {
     node: makeNode("in1", "input", 0, 0, { port: "ch:1@usb-audio" }),
     state: makeServerState({ interface: "usb-audio", devices: MOCK_DEVICES }),
     status: { ...STATUS_NORMAL, input_underruns: 12 },
   },
   play: async ({ canvasElement }) => {
-    await expect(within(canvasElement).queryByText(/途切れ/)).toBeNull();
+    await expect(within(canvasElement).queryByText(/入力の不足|途切れ/)).toBeNull();
   },
 };
 
 export const InputUnderrunsMetrics: Story = {
-  name: "入力（途切れあり・計測表示あり）",
+  name: "入力（不足あり・計測表示あり）",
   args: { ...InputUnderruns.args, debug: true },
   play: async ({ canvasElement }) => {
-    await expect(within(canvasElement).getByText("入力の途切れ 12 サンプル")).toBeVisible();
+    await expect(within(canvasElement).getByText("入力の不足 直近 12 サンプル")).toBeVisible();
   },
 };
 

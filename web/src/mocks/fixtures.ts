@@ -225,6 +225,10 @@ export const STATUS_NORMAL: Status = {
   dsp_load: 0.32,
   amp_failures: 0,
   input_underruns: 0,
+  input_xruns: 0,
+  output_xruns: 0,
+  input_xruns_total: 0,
+  output_xruns_total: 0,
   clients: 1,
   audio_rt: {
     state: "active",
@@ -276,6 +280,10 @@ export const STATUS_WARN: Status = {
   dsp_load: 0.86,
   amp_failures: 12,
   input_underruns: 64,
+  input_xruns: 1,
+  output_xruns: 2,
+  input_xruns_total: 1,
+  output_xruns_total: 2,
   clients: 1,
   audio_rt: {
     state: "failed",

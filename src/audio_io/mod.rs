@@ -1,5 +1,9 @@
 //! オーディオ I/O（cpal によるデバイス列挙・録音・再生・時計・バッファサイズ）。
 
+use std::sync::atomic::Ordering;
+
+use crate::realtime::Meters;
+
 pub mod buffer;
 pub mod clock;
 pub mod devices;
@@ -14,12 +18,28 @@ pub use output::{AudioManager, FailureRx};
 
 pub(crate) type FailureTx = tokio::sync::mpsc::Sender<(u64, String)>;
 
+#[derive(Clone, Copy)]
+enum StreamSide {
+    Input,
+    Output,
+}
+
 /// cpal のエラー種別ごとにログ出力と再接続通知を振り分ける。
 ///
 /// Linux では cpal の `realtime` 機能を外し（`audio_thread_priority` に `with_dbus` が入らず
 /// 何もしないスタブになるため）、`crate::realtime::sched::apply_audio_thread_rt` で
 /// `SCHED_FIFO` と CPU 固定を直接設定する。`RealtimeDenied` は将来のバックエンド互換のため残す。
-pub(super) fn report_stream_error(e: &cpal::Error, side: &str, epoch: u64, fail_tx: &FailureTx) {
+fn report_stream_error(
+    e: &cpal::Error,
+    side: StreamSide,
+    meters: &Meters,
+    epoch: u64,
+    fail_tx: &FailureTx,
+) {
+    let (side, xruns) = match side {
+        StreamSide::Input => ("入力", &meters.input_xruns),
+        StreamSide::Output => ("出力", &meters.output_xruns),
+    };
     match e.kind() {
         cpal::ErrorKind::RealtimeDenied => {
             tracing::warn!(
@@ -27,7 +47,8 @@ pub(super) fn report_stream_error(e: &cpal::Error, side: &str, epoch: u64, fail_
             );
         }
         cpal::ErrorKind::Xrun => {
-            tracing::warn!("{side}ストリームのアンダーラン/オーバーラン: {e}");
+            // 音声スレッドでは数えるだけにし、警告は状態配信側でまとめて出す。
+            xruns.fetch_add(1, Ordering::Relaxed);
         }
         cpal::ErrorKind::DeviceChanged => {
             tracing::info!("{side}デバイスの経路が変わった: {e}");

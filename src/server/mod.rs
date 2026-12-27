@@ -784,11 +784,26 @@ fn log_audio_rt_change(snap: &AudioRtSnapshot) {
     }
 }
 
+/// 前回の計測からの増分と累計は同じ読み取り値から求める。
+fn sample_xruns(side: &str, counter: &AtomicU64, previous: &mut u64) -> (u64, u64) {
+    let total = counter.load(Ordering::Relaxed);
+    let count = total.wrapping_sub(*previous);
+    *previous = total;
+    if count > 0 {
+        tracing::warn!(
+            "{side}ストリームのアンダーラン/オーバーラン: {count} 回（累計 {total} 回）"
+        );
+    }
+    (count, total)
+}
+
 /// 計測値を 10Hz で全クライアントに配る
 async fn status_loop(app: Arc<App>) {
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut last_amp_failures = 0u64;
     let mut last_underruns = 0u64;
+    let mut last_input_xruns = 0;
+    let mut last_output_xruns = 0;
     let mut last_rt_gen = 0u64;
     let mut last_input_rt_gen = 0u64;
     let mut tick_count = 0u64;
@@ -811,10 +826,16 @@ async fn status_loop(app: Arc<App>) {
             last_input_rt_gen = input_rt_gen;
             log_audio_rt_change(&sh.audio_input_rt.snapshot(audio_cpus));
         }
-        if app.events_tx.receiver_count() == 0 {
+        let m = &sh.meters;
+        // 計測画面を開いていないときもストリームの警告を残す。
+        let (input_xruns, input_xruns_total) =
+            sample_xruns("入力", &m.input_xruns, &mut last_input_xruns);
+        let (output_xruns, output_xruns_total) =
+            sample_xruns("出力", &m.output_xruns, &mut last_output_xruns);
+        let stalled = m.helper_stalled.load(Ordering::Acquire);
+        if !stalled && app.events_tx.receiver_count() == 0 {
             continue;
         }
-        let m = &sh.meters;
         // 前回の配信からの増分（エンジンが作り直されて累計が減ったときは今の値）
         let fails = m.amp_failures.load(Ordering::Relaxed);
         let amp_failures = fails.checked_sub(last_amp_failures).unwrap_or(fails);
@@ -829,8 +850,20 @@ async fn status_loop(app: Arc<App>) {
         let msg = json!({
             "t": "status",
             "dsp_load": m.dsp_load.take(0.0),
+            "pipeline": sh.rt_config.helper_cpu().map(|cpu| json!({
+                "cpu": cpu,
+                "main_load": m.main_load.take(0.0),
+                "helper_load": m.helper_load.take(0.0),
+                "wait_misses": m.wait_misses.load(Ordering::Relaxed),
+                "error": sh.helper_error.lock().unwrap().clone(),
+                "stalled": stalled,
+            })),
             "amp_failures": amp_failures,
             "input_underruns": input_underruns,
+            "input_xruns": input_xruns,
+            "input_xruns_total": input_xruns_total,
+            "output_xruns": output_xruns,
+            "output_xruns_total": output_xruns_total,
             "node_loads": node_loads,
             "node_meters": node_meters,
             "clients": app.audio_tx.receiver_count(),
@@ -838,6 +871,17 @@ async fn status_loop(app: Arc<App>) {
             "audio_input_rt": audio_input_rt,
         });
         let _ = app.events_tx.send(msg.to_string());
+        // 作り直しに時間がかかる場合も、先に停止理由を表示する。
+        if stalled {
+            tracing::error!("補助が応答しないため、同じ入出力で音声エンジンを作り直す");
+            if let Err(e) = tokio::task::block_in_place(|| app.audio.recover_helper()) {
+                tracing::error!("音声の再開に失敗した: {e:#}");
+                let _ = app
+                    .events_tx
+                    .send(json!({"t":"error","message":e.to_string()}).to_string());
+            }
+            publish(&app, || state_json(&app));
+        }
     }
 }
 
@@ -1016,7 +1060,7 @@ mod tests {
     use crate::system::SystemManager;
     use crate::wifi::WifiConfig;
 
-    fn test_app() -> App {
+    fn test_graph() -> GraphStore {
         let res = Arc::new(Resources {
             nams: vec![],
             irs: vec![],
@@ -1028,12 +1072,19 @@ mod tests {
             source_rate: 48000,
             source_channels: 1,
         })]);
-        test_app_with(GraphStore::load(None, res, samples, MAX_BLOCK).unwrap())
+        GraphStore::load(None, res, samples, MAX_BLOCK).unwrap()
+    }
+
+    fn test_app() -> App {
+        test_app_with(test_graph())
     }
 
     /// 配線を渡して作る（保存はしない）
     pub(super) fn test_app_with(graph: GraphStore) -> App {
-        let shared = Arc::new(Shared::new(graph));
+        test_app_with_shared(Arc::new(Shared::new(graph)))
+    }
+
+    fn test_app_with_shared(shared: Arc<Shared>) -> App {
         let (audio_tx, _) = broadcast::channel(4);
         let (events_tx, _) = broadcast::channel(4);
         let (audio, _fail_rx) = AudioManager::new(shared.clone(), audio_tx.clone(), 128);
@@ -1051,6 +1102,130 @@ mod tests {
             foot_tx: std::sync::mpsc::channel().0,
             publishing: std::sync::Mutex::new(()),
         }
+    }
+
+    fn capture_warnings() -> (
+        tracing::subscriber::DefaultGuard,
+        tokio::sync::mpsc::UnboundedReceiver<String>,
+    ) {
+        use tokio::sync::mpsc;
+
+        struct Log(mpsc::UnboundedSender<String>);
+        impl std::io::Write for Log {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0
+                    .send(String::from_utf8_lossy(buf).into_owned())
+                    .unwrap();
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let (tx, logs) = mpsc::unbounded_channel();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(move || Log(tx.clone()))
+            .finish();
+        (tracing::subscriber::set_default(subscriber), logs)
+    }
+
+    #[tokio::test]
+    async fn status_counts_stream_xruns_separately_and_keeps_totals() {
+        use crate::audio_io::{input, output};
+        use cpal::ErrorKind;
+        use std::time::Duration;
+        use tokio::time::timeout;
+
+        let app = Arc::new(test_app());
+        let (_guard, mut logs) = capture_warnings();
+        assert_eq!(app.events_tx.receiver_count(), 0);
+        let (fail_tx, mut failures) = tokio::sync::mpsc::channel(4);
+        let record = input::error_callback(app.shared.clone(), 1, fail_tx.clone());
+        let play = output::error_callback(app.shared.clone(), 1, fail_tx);
+        record(ErrorKind::Xrun.into());
+        play(ErrorKind::Xrun.into());
+        play(ErrorKind::DeviceChanged.into());
+        play(ErrorKind::Xrun.into());
+        assert!(matches!(
+            failures.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        ));
+
+        assert_eq!(app.shared.meters.input_xruns.load(Ordering::Relaxed), 1);
+        assert_eq!(app.shared.meters.output_xruns.load(Ordering::Relaxed), 2);
+
+        // 画面を閉じている間も入出力の警告を記録する。両方の出力を待ってから購読する。
+        let task = tokio::spawn(super::status_loop(app.clone()));
+        let limit = Duration::from_secs(2);
+        let first = timeout(limit, logs.recv()).await.unwrap().unwrap();
+        let second = timeout(limit, logs.recv()).await.unwrap().unwrap();
+        let warnings = first + &second;
+        assert!(warnings.contains("入力ストリームのアンダーラン/オーバーラン: 1 回"));
+        assert!(warnings.contains("出力ストリームのアンダーラン/オーバーラン: 2 回"));
+
+        // 購読前の通知は累計だけに残り、購読後の通知は次の配信で一度だけ増分に現れる。
+        let mut events = app.events_tx.subscribe();
+        let mut check_status =
+            async |input: u64, output: u64, input_total: u64, output_total: u64| {
+                let msg = timeout(limit, events.recv()).await.unwrap().unwrap();
+                let status: serde_json::Value = serde_json::from_str(&msg).unwrap();
+                assert_eq!(status["t"], "status");
+                assert_eq!(status["input_xruns"], input);
+                assert_eq!(status["output_xruns"], output);
+                assert_eq!(status["input_xruns_total"], input_total);
+                assert_eq!(status["output_xruns_total"], output_total);
+                assert_eq!(status["input_underruns"], 0);
+            };
+        check_status(0, 0, 1, 2).await;
+        record(ErrorKind::Xrun.into());
+        play(ErrorKind::Xrun.into());
+        play(ErrorKind::Xrun.into());
+        check_status(1, 2, 2, 4).await;
+        check_status(0, 0, 2, 4).await;
+        task.abort();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn helper_timeout_recovers_without_status_subscribers() {
+        use crate::control::Engine;
+        use crate::realtime::AudioRtConfig;
+        use std::time::Duration;
+
+        let config = AudioRtConfig::new(None, None, Some("3".into())).unwrap();
+        let shared = Arc::new(Shared::with_rt(test_graph(), config));
+        let app = Arc::new(test_app_with_shared(shared.clone()));
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let mut engine = Engine::with_helper_probe(shared.clone(), move || {
+            let _ = gate.recv();
+        });
+        assert!(engine.render_timed(32, None).stalled);
+        assert!(shared.meters.helper_stalled.load(Ordering::Acquire));
+        drop(release);
+        drop(engine);
+
+        assert_eq!(app.events_tx.receiver_count(), 0);
+        let task = tokio::spawn(super::status_loop(app.clone()));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while shared.audio_rt.generation() == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        task.abort();
+        let _ = task.await;
+        app.audio.stop_for_test();
+        assert!(!shared.meters.helper_stalled.load(Ordering::Acquire));
+        assert!(
+            shared
+                .helper_error
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .contains("応答")
+        );
     }
 
     #[tokio::test]

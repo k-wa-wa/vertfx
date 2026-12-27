@@ -113,13 +113,19 @@ fn parse_cpu_num(s: &str, whole: &str) -> Result<usize> {
 #[derive(Clone, Debug, Default)]
 pub struct AudioRtConfig {
     audio_cpus: Option<CpuSet>,
+    // 補助の指定に誤りがあっても 1 コアで起動できるよう、検証は補助の起動時に行う。
+    helper_cpu: Option<String>,
     other_cpus: Option<CpuSet>,
     #[cfg(target_os = "linux")]
     audio_mask: Option<libc::cpu_set_t>,
 }
 
 impl AudioRtConfig {
-    pub fn new(audio_cpus: Option<CpuSet>, other_cpus: Option<CpuSet>) -> Result<Self> {
+    pub fn new(
+        audio_cpus: Option<CpuSet>,
+        other_cpus: Option<CpuSet>,
+        helper_cpu: Option<String>,
+    ) -> Result<Self> {
         #[cfg(target_os = "linux")]
         let audio_mask = match &audio_cpus {
             Some(set) => Some(set.to_libc()?),
@@ -127,14 +133,55 @@ impl AudioRtConfig {
         };
         Ok(Self {
             audio_cpus,
+            helper_cpu,
             other_cpus,
             #[cfg(target_os = "linux")]
             audio_mask,
         })
     }
 
+    /// 補助スレッド内で、処理の開始前に検証・適用する。
+    pub fn setup_helper(&self, spec: &str) -> Result<(), String> {
+        let cpu = CpuSet::parse(spec).map_err(|e| e.to_string())?;
+        let &[id] = cpu.cpus() else {
+            return Err("補助コアは 1 つだけ指定してください。".into());
+        };
+        if self
+            .audio_cpus
+            .iter()
+            .chain(&self.other_cpus)
+            .any(|c| c.cpus().contains(&id))
+        {
+            return Err(format!("補助コア {id} が他のスレッドと重複しています。"));
+        }
+        let config = Self::new(Some(cpu), None, None).map_err(|e| e.to_string())?;
+        let status = AudioRtStatus::default();
+        apply_audio_thread_rt(&config, &status, RtThreadKind::Helper);
+        let result = status.snapshot(Some(spec));
+        if result.state == RtState::Unsupported {
+            return Err("補助コアの固定には Linux が必要です。".into());
+        }
+        if !result.affinity_ok {
+            return Err(format!(
+                "補助コア {id} に固定できません（{}）。",
+                result.affinity_error.as_deref().unwrap_or("原因不明")
+            ));
+        }
+        if !result.policy_ok {
+            return Err(format!(
+                "補助スレッドの優先度を上げられません（{}）。",
+                result.policy_error.as_deref().unwrap_or("原因不明")
+            ));
+        }
+        Ok(())
+    }
+
     pub fn audio_cpus(&self) -> Option<&CpuSet> {
         self.audio_cpus.as_ref()
+    }
+
+    pub fn helper_cpu(&self) -> Option<&str> {
+        self.helper_cpu.as_deref()
     }
 
     pub fn other_cpus(&self) -> Option<&CpuSet> {
@@ -194,6 +241,7 @@ pub enum RtThreadKind {
     Device = 2,
     Fake = 3,
     Input = 4,
+    Helper = 5,
 }
 
 impl RtThreadKind {
@@ -203,6 +251,7 @@ impl RtThreadKind {
             2 => Self::Device,
             3 => Self::Fake,
             4 => Self::Input,
+            5 => Self::Helper,
             _ => Self::None,
         }
     }
@@ -214,6 +263,7 @@ impl RtThreadKind {
             Self::Device => "device",
             Self::Fake => "fake",
             Self::Input => "input",
+            Self::Helper => "helper",
         }
     }
 }
@@ -433,6 +483,22 @@ mod tests {
     }
 
     #[test]
+    fn rejects_multiple_or_overlapping_helper_cpus() {
+        let config = AudioRtConfig::new(
+            Some(CpuSet::parse("2").unwrap()),
+            Some(CpuSet::parse("0-1").unwrap()),
+            None,
+        )
+        .unwrap();
+        for spec in ["0", "1", "2"] {
+            assert!(config.setup_helper(spec).unwrap_err().contains("重複"));
+        }
+        for spec in ["3,4", "3-4"] {
+            assert!(config.setup_helper(spec).unwrap_err().contains("1 つだけ"));
+        }
+    }
+
+    #[test]
     fn status_records_failure_and_advances_generation() {
         let st = AudioRtStatus::default();
         assert_eq!(st.generation(), 0);
@@ -464,7 +530,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn apply_records_affinity_error_for_nonexistent_cpu() {
-        let cfg = AudioRtConfig::new(Some(CpuSet::parse("1023").unwrap()), None).unwrap();
+        let cfg = AudioRtConfig::new(Some(CpuSet::parse("1023").unwrap()), None, None).unwrap();
         let st = AudioRtStatus::default();
         std::thread::spawn(move || {
             apply_audio_thread_rt(&cfg, &st, RtThreadKind::Device);

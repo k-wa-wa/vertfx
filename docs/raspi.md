@@ -122,7 +122,9 @@ Web UI で組んだ配線・ツマミの値・パッチ・シーン・セット�
 
 Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数つないだときの余裕、128 サンプルバッファでの音切れ有無）は**未計測**である。実機で動かしたあと、次の方法で確かめる。
 
-- 設定画面の「開発者設定」で「計測表示」を有効にするか URL に `?debug` を付けて開き、上部バーの `DSP %`・`計算エラー`・`入力の途切れ` を見る。
+- 設定画面の「開発者設定」で「計測表示」を有効にするか URL に `?debug` を付けて開き、上部バーの `DSP %` と `計算エラー` を見る。
+- 音切れを調べるときは、演奏の前後で `再生の途切れ` と `録音の途切れ` がそれぞれ何回増えたかを確認する。どちらもサービス起動からの xrun 通知の累計である。2 コアでの演奏では `補助待ちで超過` の増加も確認する。
+- `入力の不足` は前回の配信から（通常 100 ms 間）録音用リングバッファで足りなかった量を示す。ここが 0 でも再生側で音が途切れることがある。
 - SSH 上でベンチマークを実行し、実時間の何倍で処理できるか測る。
   ```sh
   VERTFX_IRS=/run/current-system/sw/share/vertfx/irs \
@@ -158,8 +160,24 @@ Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数�
 
 - **音声スレッド（コア 2）**: `vertfx.service` に `VERTFX_AUDIO_CPUS=2` を設定し、音声出力コールバック（cpal、インターフェース未接続時は `audio-clock`）が初回に `libc` で自分を `SCHED_FIFO`・優先度 70（`threadirqs` の 50 より上、`LimitRTPRIO=95` より下）へ上げ、コア 2 へ固定する。録音（入力）コールバックも同様にコア 2・優先度 71（入力リングバッファの欠落を防ぐため出力より 1 上）へ上げ、結果は出力と別に記録する。`cpal` の `realtime` 機能は Linux では `audio_thread_priority` に `with_dbus` が入らず何もしないスタブになるため外しており、rtkit に頼らず直接システムコールを呼ぶ。
 - **その他と割り込み（コア 0・1）**: `vertfx.service` に `VERTFX_OTHER_CPUS=0-1` を設定し、`vertfx serve` が他スレッド作成前にプロセス全体をコア 0・1 へ固定する（tokio・WebSocket・制御・`audio-dist`・デバイス保持スレッドが継承する）。`system.slice`・`user.slice`・`init.scope`（キオスクを含む）にも `AllowedCPUs=0-1` を設定し、カーネル引数 `irqaffinity=0-1`（`threadirqs` と併用）で割り込みもコア 0・1 に寄せる。
-- **補助用（コア 3）**: 将来の音声並列化（補助スレッド）用に空けておく。今回は何も載せないため、`vertfx.slice` の `AllowedCPUs` は `0-2` としている。
+- **補助スレッド（コア 3）**: `VERTFX_HELPER_CPU=3` または `vertfx serve --helper-cpu 3` で指定する。`vertfx.slice` の `AllowedCPUs` は `0-3` とする。`audio-helper` はコア 3 に固定し、優先度 70 の `SCHED_FIFO` で 1 ブロック前の後半を計算する。待機中は休止する。
 - **tick・RCU の隔離**: Pi 5 のカーネル（`linux_rpi-bcm2712-6.18.65-stable_20261127`）が `CONFIG_NO_HZ_FULL=y` と `CONFIG_RCU_NOCB_CPU=y` に対応していることを確認済みのため、カーネル引数に `nohz_full=2-3`・`rcu_nocbs=2-3` を足してタイマーの tick と RCU のコールバックをコア 2・3 から外す。
+
+補助コアを指定した `serve` では、入力と出力の間を 1 か所で分ける。
+有効な機材ごとの重みを合計し、重い側が最も軽くなる位置を選ぶ。ループスイッチャーの段の途中では分けない。
+配線・パッチの切り替えと、シーン変更などで機材の ON / OFF が変わったときにだけ見直す。
+ON / OFF の変更で改善幅が合計の 5% 以下なら位置を保ち、分け直す場合は配線変更と同じく出力を絞って切り替える。
+絞り切ったら旧配線で残った最大 1 ブロックを補助に渡し、次の呼び出しの先頭で回収してから新しい境界を使う。
+
+直結も含めて全経路の遅れが 1 ブロック分増える。32 フレームなら約 0.67 ms である。
+長さはデバイスに指定するフレーム数（上限 512）とし、デバイス任せなら最初の空でない呼び出しで決める。
+バッファサイズやデバイスを替えるとエンジンを作り直す。未指定の開発機や `render`・`bench` は従来の 1 コアで動く。
+
+補助の起動・固定・優先度設定に失敗した場合は遅れを増やさず 1 コアで処理し、ログと通常画面・計測バーに理由を出す。
+計測バーでは主・補助それぞれの負荷と、補助待ちで締め切りを超えた回数（エンジンごとの累計）を確認できる。
+処理開始後に補助が終了するか、1 回の完了待ちが 100 ms に達した場合は、音声をいったん止め、同じ入出力とバッファ設定でエンジンを作り直す。
+プロセス全体の一時停止を補助の故障と誤認しないよう、停止判定では待ちループ 1 周を最大 1 ms として数える。負荷と締め切り超過は中断を含む実時間で計測する。
+サービスの再起動までは 1 コアで処理し、理由をログと画面に残す。デバイスを開き直せなかった場合は、通常の接続失敗と同じく「なし」に戻し、エラーを表示する。
 
 ### メモリ（8GB、`nix/realtime.nix`・`nix/kiosk.nix`）
 
@@ -175,16 +193,16 @@ Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数�
 systemctl status cage-tty1 vertfx vertfx-tty
 
 # vertfx の全スレッドのスケジューリング種別・優先度・実行コア
-# （audio-clock または出力コールバックが FF / 70 / コア 2、ほかは TS / 0・1 であること）
+# （audio-clock または出力コールバックが FF / 70 / コア 2、audio-helper が FF / 70 / コア 3、録音は FF / 71 / コア 2、ほかは TS / 0・1 であること）
 ps -eLo tid,cls,rtprio,psr,comm -p $(systemctl show -p MainPID --value vertfx.service)
 
-# スレッドごとの許可コア（音声スレッドのみ 2、ほかは 0-1 であること）
+# スレッドごとの許可コア（入出力は 2、補助は 3、ほかは 0-1 であること）
 pid=$(systemctl show -p MainPID --value vertfx.service)
 for t in /proc/$pid/task/*; do
   echo "$(basename "$t") $(cat "$t/comm") $(awk '/^Cpus_allowed_list:/ {print $2}' "$t/status")"
 done
 
-# コア割り当ての実効値（vertfx.slice は 0-2、他は 0-1）
+# コア割り当ての実効値（vertfx.slice は 0-3、他は 0-1）
 cat /sys/fs/cgroup/vertfx.slice/cpuset.cpus.effective
 cat /sys/fs/cgroup/system.slice/cpuset.cpus.effective
 cat /sys/fs/cgroup/user.slice/cpuset.cpus.effective
@@ -197,7 +215,7 @@ cat /proc/cmdline
 journalctl -u vertfx | grep '音声スレッド'
 ```
 
-画面やブラウザ上で「開発者設定」の「計測表示」を ON にすると（URL の `?debug` でも有効）、上部バーの `DSP %`・`RT FIFO 70`（失敗時は `RT 無効`）・`計算エラー`・`入力の途切れ` からリアルタイム設定とキオスク表示中・操作中の負荷の余裕を確かめられる。
+画面やブラウザ上で「開発者設定」の「計測表示」を ON にすると（URL の `?debug` でも有効）、上部バーの `DSP %`・`RT FIFO 70`（失敗時は `RT 無効`）・`計算エラー` からリアルタイム設定とキオスク表示中・操作中の負荷の余裕を確かめられる。音切れがあれば `再生の途切れ`・`録音の途切れ`・`入力の不足` を確認する。
 
 ## 9. 端末からの OS 更新と開発者設定
 
@@ -207,7 +225,7 @@ SD カードを Mac から焼き直さずに、Pi 本体のキオスク画面や
 
 UI にログインは無いため、どの端末からでも「開発者設定」と「ソフトウェア更新」の更新チャンネルを操作できる。設定は `/var/lib/vertfx/system-settings.json` 等に保存され、再起動後も残る。
 
-- **計測表示**: 上部バーの `LIM` / `DSP %` / `計算エラー` / `入力の途切れ`、ノードの処理負荷、タップ記録（旧 `?debug` 相当）を切り替える。
+- **計測表示**: 上部バーの `LIM` / `DSP %` / `計算エラー` / `再生の途切れ` / `録音の途切れ` / `入力の不足`、ノードの処理負荷、タップ記録（旧 `?debug` 相当）を切り替える。
 - **SSH を許可**: `vertfx` ユーザーは特権を持たず、`/var/lib/vertfx/ssh-state/enabled` を書き換えるだけである。root 権限の `vertfx-ssh-sync.path` / `vertfx-ssh-sync.service` が変更と起動を検知し、`sshd.service` だけを起動・停止する。
 - **画面の見本**では、[Storybook](https://vertfx-demo.wpcapp.net/storybook/) と [画面ギャラリー](https://vertfx-demo.wpcapp.net/gallery/) の公開版を新しいタブで開く。Pi 本体のキオスクにはタブを切り替える操作がなく、元の画面に戻れなくなるおそれがあるため、この項目を表示しない。
 - **更新チャンネル**: 既定は `master` である。「ソフトウェア更新」画面で「更新を確認」を押したあと、開いている PR を `PR #番号: タイトル` の選択肢から選べる。

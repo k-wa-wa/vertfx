@@ -130,5 +130,17 @@ pub(super) fn compile(
             break;
         }
     }
+    // 入力には上流がなく、出力には下流がない。入出力を両端に寄せても依存順は変わらない。
+    let mut rank = [1; crate::realtime::SLOTS];
+    for n in nodes {
+        if let Some(i) = slot(&n.id) {
+            rank[i as usize] = match n.kind.as_str() {
+                INPUT => 0,
+                OUTPUT => 2,
+                _ => 1,
+            };
+        }
+    }
+    topo.steps.sort_by_key(|s| rank[s.slot as usize]);
     topo
 }

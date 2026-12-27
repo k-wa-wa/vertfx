@@ -271,10 +271,27 @@ export interface AudioRtStatus {
 export interface Status {
   t: "status";
   dsp_load: number;
+  /** 補助コアの指定があるときの処理時間と起動結果 */
+  pipeline?: {
+    cpu: string;
+    main_load: number;
+    helper_load: number;
+    /** 現在のエンジンで補助待ちにより締め切りを超えた累計 */
+    wait_misses: number;
+    error: string | null;
+    /** 補助が停止し、1 コアで再開するまでの間は真 */
+    stalled: boolean;
+  } | null;
   /** 前回の配信からの、アンプの回路の解が収束しなかった回数 */
   amp_failures: number;
   /** インターフェースの入力が足りなかったサンプル数（直近 100ms） */
   input_underruns?: number;
+  /** 前回の計測からの録音・再生ストリームの xrun 通知回数 */
+  input_xruns: number;
+  output_xruns: number;
+  /** サービス起動からの xrun 通知回数 */
+  input_xruns_total: number;
+  output_xruns_total: number;
   clients: number;
   /** 各ノードの処理時間の、実時間に対する比（直近 100ms の最大） */
   node_loads?: Record<string, number>;

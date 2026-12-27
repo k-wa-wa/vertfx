@@ -10,6 +10,10 @@
 //! ループスイッチャーは、ループごとの SEND から出た音が外のペダルを通って RETURN に戻るので、
 //! 1 回では計算できない。段（stage）に分け、外のペダルと交互に計算する（`Step`）。
 
+mod pipeline;
+mod worker;
+
+use pipeline::{History, Pipeline};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
@@ -175,8 +179,12 @@ pub struct Slot {
     body: Body,
     shared: Arc<NodeShared>,
     applied: Vec<f64>,
+    weight: usize,
+    history: History,
     /// 0 = 効いている、1 = バイパス
     bypass_mix: f64,
+    /// バイパスのフェードが途中で終わっても、元のブロック末尾まで内部状態を進める。
+    finish_block: bool,
     out: Vec<f64>,
 }
 
@@ -189,18 +197,28 @@ impl Slot {
         };
         let applied = vec![f64::NAN; shared.len()];
         let mut s = Box::new(Self {
+            weight: 0,
+            history: History::new(shared.len(), max_block),
             body,
             shared,
             applied,
             bypass_mix,
+            finish_block: false,
             out: vec![0.0; max_block],
         });
-        s.apply_params();
+        s.apply_params(None);
         s
     }
 
-    pub fn effect(dsp: Box<dyn NodeDsp>, shared: Arc<NodeShared>, max_block: usize) -> Box<Self> {
-        Self::with(Body::Effect(dsp), shared, max_block)
+    pub fn effect(
+        dsp: Box<dyn NodeDsp>,
+        shared: Arc<NodeShared>,
+        max_block: usize,
+        kind: &str,
+    ) -> Box<Self> {
+        let mut slot = Self::with(Body::Effect(dsp), shared, max_block);
+        slot.weight = pipeline::weight(kind);
+        slot
     }
 
     pub fn input(shared: Arc<NodeShared>, max_block: usize) -> Box<Self> {
@@ -262,12 +280,12 @@ impl Slot {
         )
     }
 
-    fn apply_params(&mut self) {
+    fn apply_params(&mut self, at: Option<usize>) {
         let Body::Effect(dsp) = &mut self.body else {
             return;
         };
         for i in 0..self.applied.len() {
-            let v = self.shared.get(i);
+            let v = self.history.get(&self.shared, at, i);
             if self.applied[i] != v {
                 self.applied[i] = v;
                 dsp.set_param(i, v);
@@ -340,9 +358,14 @@ pub struct TunerSink {
 pub struct RigMeters {
     pub amp_failures: u64,
     pub input_underruns: u64,
+    pub wake_time: std::time::Duration,
+    pub helper_time: std::time::Duration,
+    pub wait_time: std::time::Duration,
+    pub stalled: bool,
 }
 
 pub struct Rig {
+    pipeline: Option<Pipeline>,
     slots: Vec<Option<Box<Slot>>>,
     topo: Box<Topo>,
     pending: Option<Box<Topo>>,
@@ -372,11 +395,8 @@ pub struct Rig {
     max_block: usize,
     duck: f64,
     duck_step: f64,
-    ramp_step: f64,
     play_fade_step: f64,
     play_fade_len: usize,
-    master_coef: f64,
-    release: f64,
 }
 
 impl Rig {
@@ -400,6 +420,7 @@ impl Rig {
             1.0
         };
         let rig = Self {
+            pipeline: None,
             slots,
             topo,
             pending: None,
@@ -424,11 +445,8 @@ impl Rig {
             max_block,
             duck: 1.0,
             duck_step: 1.0 / (DUCK_SEC * fs),
-            ramp_step: 1.0 / (XFADE_SEC * fs),
             play_fade_step: 1.0 / (PLAY_FADE_SEC * fs),
             play_fade_len: (PLAY_FADE_SEC * fs) as usize,
-            master_coef: (-1.0 / (0.02 * fs)).exp(),
-            release: (-1.0 / (LIMIT_RELEASE_SEC * fs)).exp(),
         };
         (
             rig,
@@ -437,6 +455,20 @@ impl Rig {
                 trash: trash_rx,
             },
         )
+    }
+
+    pub(crate) fn enable_pipeline(
+        &mut self,
+        block: usize,
+        init: impl FnOnce() -> Result<(), String> + Send + 'static,
+    ) -> Result<(), String> {
+        self.pipeline = Some(Pipeline::new(self, block, init)?);
+        Ok(())
+    }
+
+    pub(crate) fn block_limit(&mut self, n: usize) -> usize {
+        let n = n.min(self.max_block);
+        self.pipeline.as_mut().map_or(n, |p| p.limit(n))
     }
 
     pub fn max_block(&self) -> usize {
@@ -475,32 +507,86 @@ impl Rig {
         }
     }
 
-    /// 音を作っていない間に、たまった命令を絞りを待たずに反映する。
-    /// 呼ばないと、聴いている人がいない間の配線やパッチの切り替えで命令の列が詰まる
-    pub fn settle(&mut self) {
-        loop {
-            self.take_commands();
-            let Some(t) = self.pending.take() else { break };
+    fn apply_change(&mut self) {
+        if let Some(t) = self.pending.take() {
             let old = std::mem::replace(&mut self.topo, t);
             self.throw(Trash::Topo(old));
+        }
+        if let Some(p) = self.pipeline.as_mut() {
+            p.reset(&self.topo, &self.slots);
+        }
+    }
+
+    fn collect_change(&mut self, m: &mut RigMeters) {
+        if let Some(mut pipeline) = self.pipeline.take() {
+            let change = pipeline.collect_change(self, m);
+            self.pipeline = Some(pipeline);
+            if change {
+                self.apply_change();
+            }
+        }
+    }
+
+    /// 音を作っていない間に、たまった命令を絞りを待たずに反映する。
+    /// 呼ばないと、聴いている人がいない間の配線やパッチの切り替えで命令の列が詰まる
+    pub fn settle(&mut self) -> bool {
+        let mut m = RigMeters::default();
+        self.collect_change(&mut m);
+        if m.stalled {
+            return false;
+        }
+        loop {
+            self.take_commands();
+            if self.pending.is_none() {
+                return true;
+            }
+            self.apply_change();
         }
     }
 
     /// n フレームを処理する。dev_out はインターフェースへ出す音（フレームごとにチャンネルが並ぶ）で、
     /// 出力ノードの音を足し込む（呼ぶ側で 0 にしておく）。ヒープを確保しない
     pub fn process(&mut self, n: usize, dev_out: Option<(&mut [f32], usize)>) -> RigMeters {
+        self.process_part(n, dev_out, true)
+    }
+
+    /// 2 コアの遅延バッファの端で分割しても、1 コアと同じ位置でブロックを終える。
+    pub(crate) fn process_part(
+        &mut self,
+        n: usize,
+        dev_out: Option<(&mut [f32], usize)>,
+        last: bool,
+    ) -> RigMeters {
         assert!(n <= self.max_block);
+        let mut m = RigMeters::default();
+        self.collect_change(&mut m);
+        if m.stalled {
+            return m;
+        }
         self.take_commands();
-        let mut m = RigMeters {
-            input_underruns: self.read_capture(n),
-            ..Default::default()
-        };
+        m.input_underruns = self.read_capture(n);
 
         // 配線の切り替えで絞る量
-        let duck_target = if self.pending.is_some() { 0.0 } else { 1.0 };
+        let mut pipeline = self.pipeline.take();
+        let repartition = pipeline
+            .as_mut()
+            .is_some_and(|p| p.reconsider(&self.topo, &self.slots));
+        let duck_target = if self.pending.is_some() || repartition {
+            0.0
+        } else if pipeline.as_ref().is_some_and(Pipeline::priming) {
+            // 新しい境界に音をためている間は、無音のまま絞りを戻さない。
+            self.duck
+        } else {
+            1.0
+        };
         for d in &mut self.duck_buf[..n] {
             self.duck = step_toward(self.duck, duck_target, self.duck_step);
             *d = self.duck;
+        }
+        let mut dev_out = dev_out;
+        let channels = dev_out.as_ref().map_or(0, |(_, ch)| *ch);
+        if let Some(p) = pipeline.as_mut() {
+            p.start(self, n, channels);
         }
         // チューナーで絞る量（開閉時はノイズを防ぐためフェードする）
         let tuner_open = self.tuner.load(Ordering::Relaxed);
@@ -512,8 +598,6 @@ impl Rig {
         let mut tuner_best_energy = -1.0f64;
         let mut tuner_best_slot: Option<u16> = None;
 
-        let fs = BASE_RATE as f64;
-        let mut dev_out = dev_out;
         for k in 0..self.topo.steps.len() {
             let step = &self.topo.steps[k];
             let slot_id = step.slot;
@@ -522,45 +606,6 @@ impl Rig {
             let Some(slot) = self.slots[i].as_mut() else {
                 continue;
             };
-            if let Body::Switcher(sw) = &mut slot.body {
-                run_switcher(
-                    sw,
-                    &slot.shared,
-                    step.stage as usize,
-                    &self.sum[..n],
-                    &mut slot.out[..n],
-                    self.ramp_step,
-                );
-                continue;
-            }
-            if matches!(slot.body, Body::Effect(_)) {
-                slot.apply_params();
-                let target = if slot.shared.bypass.load(Ordering::Relaxed) {
-                    1.0
-                } else {
-                    0.0
-                };
-                if slot.bypass_mix >= 1.0 && target >= 1.0 {
-                    // OFF の間は計算しない
-                    slot.out[..n].copy_from_slice(&self.sum[..n]);
-                    continue;
-                }
-                let Body::Effect(dsp) = &mut slot.body else {
-                    unreachable!()
-                };
-                let t0 = Instant::now();
-                dsp.process(&self.sum[..n], &mut slot.out[..n]);
-                let load = t0.elapsed().as_secs_f64() * fs / n.max(1) as f64;
-                slot.shared.load.fetch_max(load as f32);
-                if slot.bypass_mix > 0.0 || target > 0.0 {
-                    for j in 0..n {
-                        slot.bypass_mix = step_toward(slot.bypass_mix, target, self.ramp_step);
-                        slot.out[j] =
-                            slot.out[j] * (1.0 - slot.bypass_mix) + self.sum[j] * slot.bypass_mix;
-                    }
-                }
-                continue;
-            }
             match &mut slot.body {
                 Body::Input(rt) => {
                     let port = slot.shared.port.load(Ordering::Relaxed);
@@ -616,52 +661,33 @@ impl Rig {
                         }
                     }
                 }
-                Body::Output(rt) => {
-                    let port = slot.shared.port.load(Ordering::Relaxed);
-                    let master_target =
-                        db_to_lin(slot.shared.get(0)) * f64::from(self.boost.load());
-                    let on_target = power_target(&slot.shared);
-                    let mut peak = 0f32;
-                    let mut lim = 1f32;
-                    for j in 0..n {
-                        rt.master = master_target + (rt.master - master_target) * self.master_coef;
-                        rt.on_gain = step_toward(rt.on_gain, on_target, self.play_fade_step);
-                        let x = self.sum[j] * rt.master * rt.on_gain;
-                        // ピークのエンベロープ（即座に上がり、ゆっくり下がる）でゲインを決める
-                        rt.env = x.abs().max(rt.env * self.release);
-                        let g = if rt.env > LIMIT { LIMIT / rt.env } else { 1.0 };
-                        let y = (x * g * self.duck_buf[j] * self.tuner_buf[j]).clamp(-1.0, 1.0);
-                        lim = lim.min(g as f32);
-                        peak = peak.max(y.abs() as f32);
-                        slot.out[j] = y;
-                    }
-                    slot.shared.peak.fetch_max(peak);
-                    if lim < slot.shared.limiter.load() {
-                        slot.shared.limiter.store(lim);
-                    }
-                    if port < 0 {
-                        // ブラウザへ。配る係が遅れていっぱいなら捨てる
-                        let k = n.min(rt.browser.slots());
-                        if let Ok(mut c) = rt.browser.write_chunk(k) {
-                            let (a, b) = c.as_mut_slices();
-                            for (d, s) in a.iter_mut().chain(b.iter_mut()).zip(&slot.out[..k]) {
-                                *d = *s as f32;
-                            }
-                            c.commit_all();
-                        }
-                    } else if let Some((buf, ch)) = dev_out.as_mut()
-                        && (port as usize) < *ch
-                    {
-                        let ch = *ch;
-                        for j in 0..n {
-                            let d = &mut buf[j * ch + port as usize];
-                            *d = (*d + slot.out[j] as f32).clamp(-1.0, 1.0);
-                        }
-                    }
+                Body::Output(_) => {
+                    emit(
+                        slot,
+                        &self.sum[..n],
+                        None,
+                        &mut dev_out,
+                        &OutputBlock {
+                            duck: &self.duck_buf[..n],
+                            tuner: &self.tuner_buf[..n],
+                            boost: self.boost.load(),
+                            discard: false,
+                            prime: false,
+                        },
+                    );
                 }
-                Body::Effect(_) | Body::Switcher(_) => unreachable!(),
+                _ => run_effect(slot, step.stage, &self.sum[..n], None, last),
             }
         }
+        if let Some(p) = pipeline.as_mut() {
+            let change = last && self.duck <= 0.0 && (self.pending.is_some() || repartition);
+            p.finish(self, dev_out, &mut m, change, last);
+            if m.stalled {
+                self.pipeline = pipeline;
+                return m;
+            }
+        }
+        self.pipeline = pipeline;
         for s in self.slots.iter().flatten() {
             if let Body::Effect(dsp) = &s.body {
                 m.amp_failures += dsp.failures();
@@ -685,11 +711,8 @@ impl Rig {
         }
 
         // 絞りきったら順番を差し替える（次のブロックから戻していく）
-        if self.duck <= 0.0
-            && let Some(t) = self.pending.take()
-        {
-            let old = std::mem::replace(&mut self.topo, t);
-            self.throw(Trash::Topo(old));
+        if self.pipeline.is_none() && last && self.duck <= 0.0 && self.pending.is_some() {
+            self.apply_change();
         }
         m
     }
@@ -737,6 +760,131 @@ impl Rig {
         }
         self.dev_in[k..want].fill(0.0);
         ((want - k) / ch) as u64
+    }
+}
+
+fn run_effect(slot: &mut Slot, stage: u8, sum: &[f64], at: Option<usize>, last: bool) {
+    let n = sum.len();
+    let fs = BASE_RATE as f64;
+    let ramp_step = 1.0 / (XFADE_SEC * fs);
+    if let Body::Switcher(sw) = &mut slot.body {
+        run_switcher(
+            sw,
+            &slot.history,
+            &slot.shared,
+            at,
+            stage as usize,
+            sum,
+            &mut slot.out[..n],
+        );
+        return;
+    }
+    if matches!(slot.body, Body::Effect(_)) {
+        slot.apply_params(at);
+        let target = if slot.history.bypass(&slot.shared, at) {
+            1.0
+        } else {
+            0.0
+        };
+        if !slot.finish_block && slot.bypass_mix >= 1.0 && target >= 1.0 {
+            // OFF の間は計算しない
+            slot.out[..n].copy_from_slice(sum);
+            return;
+        }
+        let Body::Effect(dsp) = &mut slot.body else {
+            unreachable!()
+        };
+        slot.finish_block = !last;
+        let t0 = Instant::now();
+        dsp.process(sum, &mut slot.out[..n]);
+        let load = t0.elapsed().as_secs_f64() * fs / n.max(1) as f64;
+        slot.shared.load.fetch_max(load as f32);
+        if slot.bypass_mix > 0.0 || target > 0.0 {
+            for (j, &x) in sum.iter().enumerate() {
+                slot.bypass_mix = step_toward(slot.bypass_mix, target, ramp_step);
+                slot.out[j] = slot.out[j] * (1.0 - slot.bypass_mix) + x * slot.bypass_mix;
+            }
+        }
+    }
+}
+
+struct OutputBlock<'a> {
+    duck: &'a [f64],
+    tuner: &'a [f64],
+    boost: f32,
+    discard: bool,
+    prime: bool,
+}
+
+fn emit(
+    slot: &mut Slot,
+    sum: &[f64],
+    at: Option<usize>,
+    dev_out: &mut Option<(&mut [f32], usize)>,
+    block: &OutputBlock<'_>,
+) {
+    let n = sum.len();
+    let fs = BASE_RATE as f64;
+    let master_coef = (-1.0 / (0.02 * fs)).exp();
+    let release = (-1.0 / (LIMIT_RELEASE_SEC * fs)).exp();
+    let fade_step = 1.0 / (PLAY_FADE_SEC * fs);
+    let Body::Output(rt) = &mut slot.body else {
+        unreachable!()
+    };
+    let port = at.map_or_else(
+        || slot.shared.port.load(Ordering::Relaxed),
+        |i| slot.history.ports[i],
+    );
+    if block.prime {
+        slot.out[..n].fill(0.0);
+    } else {
+        let master_target =
+            db_to_lin(slot.history.get(&slot.shared, at, 0)) * f64::from(block.boost);
+        let on_target = if slot.history.bypass(&slot.shared, at) {
+            0.0
+        } else {
+            1.0
+        };
+        let mut peak = 0f32;
+        let mut lim = 1f32;
+        for (j, &input) in sum.iter().enumerate() {
+            rt.master = master_target + (rt.master - master_target) * master_coef;
+            rt.on_gain = step_toward(rt.on_gain, on_target, fade_step);
+            let x = input * rt.master * rt.on_gain;
+            // ピークのエンベロープ（即座に上がり、ゆっくり下がる）でゲインを決める
+            rt.env = x.abs().max(rt.env * release);
+            let g = if rt.env > LIMIT { LIMIT / rt.env } else { 1.0 };
+            let y = (x * g * block.duck[j] * block.tuner[j]).clamp(-1.0, 1.0);
+            lim = lim.min(g as f32);
+            peak = peak.max(y.abs() as f32);
+            slot.out[j] = y;
+        }
+        slot.shared.peak.fetch_max(peak);
+        if lim < slot.shared.limiter.load() {
+            slot.shared.limiter.store(lim);
+        }
+    }
+    if block.discard {
+        return;
+    }
+    if port < 0 {
+        // ブラウザへ。配る係が遅れていっぱいなら捨てる
+        let k = n.min(rt.browser.slots());
+        if let Ok(mut c) = rt.browser.write_chunk(k) {
+            let (a, b) = c.as_mut_slices();
+            for (d, s) in a.iter_mut().chain(b.iter_mut()).zip(&slot.out[..k]) {
+                *d = *s as f32;
+            }
+            c.commit_all();
+        }
+    } else if let Some((buf, ch)) = dev_out.as_mut()
+        && (port as usize) < *ch
+    {
+        let ch = *ch;
+        for j in 0..n {
+            let d = &mut buf[j * ch + port as usize];
+            *d = (*d + slot.out[j] as f32).clamp(-1.0, 1.0);
+        }
     }
 }
 
@@ -808,13 +956,15 @@ fn sum_into(sum: &mut [f64], from: &[(u16, u8)], slots: &[Option<Box<Slot>>]) {
 /// ループスイッチャーの段 stage を計算する（SwitcherRt の説明のとおり）。input はその段に入る音
 fn run_switcher(
     sw: &mut SwitcherRt,
+    history: &History,
     shared: &NodeShared,
+    at: Option<usize>,
     stage: usize,
     input: &[f64],
     out: &mut [f64],
-    ramp_step: f64,
 ) {
     let n = input.len();
+    let ramp_step = 1.0 / (XFADE_SEC * BASE_RATE as f64);
     if stage == 0 {
         sw.chain[..n].copy_from_slice(input);
     } else {
@@ -826,7 +976,11 @@ fn run_switcher(
     }
     if stage < LOOPS {
         // ループ stage + 1 の SEND
-        let target = if shared.get(stage) >= 0.5 { 1.0 } else { 0.0 };
+        let target = if history.get(shared, at, stage) >= 0.5 {
+            1.0
+        } else {
+            0.0
+        };
         let mut m = sw.mix[stage];
         for j in 0..n {
             m = step_toward(m, target, ramp_step);

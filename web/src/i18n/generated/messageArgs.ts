@@ -255,7 +255,13 @@ export type MessageArgs = {
 	'topBar.metrics.ampFailuresText': { count: string }
 	'topBar.metrics.ariaLabel': {}
 	'topBar.metrics.dspText': { pct: string }
+	'topBar.metrics.helperFailedText': { reason: string }
+	'topBar.metrics.helperLoadText': { cpu: string; pct: string }
+	'topBar.metrics.helperStalledText': {}
 	'topBar.metrics.inputRtText': { status: string }
+	'topBar.metrics.inputXrunsText': { count: string }
+	'topBar.metrics.mainLoadText': { cpu: string; pct: string }
+	'topBar.metrics.outputXrunsText': { count: string }
 	'topBar.metrics.rtActiveText': { priority: string }
 	'topBar.metrics.rtAffinityFailedText': { priority: string }
 	'topBar.metrics.rtFailedText': {}
@@ -265,6 +271,7 @@ export type MessageArgs = {
 	'topBar.metrics.rtUnknownText': {}
 	'topBar.metrics.rtUnsupportedText': {}
 	'topBar.metrics.underrunsText': { count: string }
+	'topBar.metrics.waitMissesText': { count: string }
 	'topBar.patch.ariaLabel': {}
 	'topBar.patch.draftLabel': {}
 	'topBar.playingLabel': {}
