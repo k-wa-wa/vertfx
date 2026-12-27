@@ -63,16 +63,20 @@ export type MessageArgs = {
 	'gearBrowser.title': {}
 	'hostname.applyErrorDetailText': { active: string; configured: string }
 	'hostname.applyErrorTitle': {}
-	'hostname.current.nameTitle': {}
 	'hostname.current.title': {}
 	'hostname.current.urlTitle': {}
 	'hostname.edit.label': {}
-	'hostname.edit.note': {}
 	'hostname.edit.placeholder': {}
 	'hostname.edit.submitLabel': {}
 	'hostname.edit.title': {}
-	'hostname.savedText': { url: string }
+	'hostname.savedText': {}
 	'hostname.unavailableText': {}
+	'hostname.validation.charsText': {}
+	'hostname.validation.dotText': {}
+	'hostname.validation.edgeHyphenText': {}
+	'hostname.validation.emptyText': {}
+	'hostname.validation.lengthText': {}
+	'hostname.validation.localhostText': {}
 	'inspector.closeAriaLabel': {}
 	'inspector.effect.presetsTitle': {}
 	'inspector.footer.removeEffectAriaLabel': {}

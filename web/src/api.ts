@@ -472,6 +472,16 @@ export interface WifiConnectResult {
   switching: boolean;
 }
 
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 /** 通信失敗や例外を画面表示向けの日本語メッセージに整える（原文の詳細は後ろに残す）。 */
 export function formatApiError(e: unknown): string {
   if (e instanceof TypeError) {
@@ -487,7 +497,7 @@ async function readJsonOrThrow<T>(res: Response): Promise<T> {
       typeof body?.error === "string"
         ? body.error
         : t("common.httpErrorText", { status: String(res.status) });
-    throw new Error(msg);
+    throw new ApiError(msg, res.status);
   }
   return body as T;
 }

@@ -86,7 +86,7 @@ function SettingsHarness({
       if (failHostnameInvalid && url.includes("/api/system/hostname")) {
         return Promise.resolve(
           new Response(
-            JSON.stringify({ error: ".local などのドット（.）は付けず、名前だけを入力してください" }),
+            JSON.stringify({ error: "この名前は使用できません" }),
             { status: 400, headers: { "Content-Type": "application/json" } },
           ),
         );
@@ -880,6 +880,19 @@ export const PoweroffConfirmUnavailable: Story = {
   },
 };
 
+export const HostnameDefault: Story = {
+  name: "ホスト名 / 初期表示",
+  args: {
+    initialCategory: "hostname",
+    initialSystem: SYSTEM_LATEST,
+  },
+  parameters: {
+    msw: {
+      handlers: createApiHandlers({ system: SYSTEM_LATEST, wifi: WIFI_CLIENT }),
+    },
+  },
+};
+
 export const HostnameChangeAndWifiUrl: Story = {
   name: "ホスト名 / 変更して Wi-Fi 案内 URL に反映",
   args: {
@@ -893,20 +906,27 @@ export const HostnameChangeAndWifiUrl: Story = {
   },
   play: async () => {
     const body = within(document.body);
-    const input = await body.findByLabelText("ホスト名（.local は不要）");
+    const input = await body.findByLabelText("ホスト名");
     await waitFor(() => expect(input).toBeVisible());
     await expect(input).toHaveValue("vertfx");
 
-    // 正常な名前へ変更（モーダル初期フォーカスの割り込みを避けてからクリアする）
+    // 制約の事前説明が出ないこと、固定の .local が入力欄の後ろにあること
+    await expect(body.queryByText(/英小文字（a-z）/)).toBeNull();
+    await expect(body.queryByText(/現在の名前/)).toBeNull();
+    await expect(body.getByText(".local", { selector: ".hostname-suffix" })).toBeVisible();
+
+    // .local 付きで入力しても .local が取り除かれる
     await userEvent.click(input);
     await waitFor(() => expect(input).toHaveFocus());
     await userEvent.clear(input);
     await expect(input).toHaveValue("");
-    await userEvent.type(input, "vertfx-1");
+    await userEvent.type(input, "vertfx-1.local");
+    await expect(input).toHaveValue("vertfx-1");
     await userEvent.click(body.getByRole("button", { name: "変更" }));
-    await waitFor(() =>
-      expect(body.getByText(/http:\/\/vertfx-1\.local:8787 で開けます/)).toBeVisible(),
-    );
+    await waitFor(() => {
+      expect(body.getByText("ホスト名を変更しました")).toBeVisible();
+      expect(body.getByRole("link", { name: "http://vertfx-1.local:8787" })).toBeVisible();
+    });
 
     // 狭い画面幅（mobile / kiosk）では詳細画面だけが出るため、先に一覧へ戻る
     const back = body.queryByRole("button", { name: "戻る" });
@@ -937,17 +957,33 @@ export const HostnameInvalidError: Story = {
   },
   play: async () => {
     const body = within(document.body);
-    const input = await body.findByLabelText("ホスト名（.local は不要）");
+    const input = await body.findByLabelText("ホスト名");
     await waitFor(() => expect(input).toBeVisible());
+
+    // 初期状態ではエラーも制約説明も出ない
+    await expect(body.queryByText(/英小文字（a-z）/)).toBeNull();
+    await expect(body.queryByRole("alert")).toBeNull();
+
+    // 不正な入力をすると欄のエラーとして表示される
     await userEvent.click(input);
     await waitFor(() => expect(input).toHaveFocus());
     await userEvent.clear(input);
     await expect(input).toHaveValue("");
-    await userEvent.type(input, "vertfx.local");
+    await userEvent.type(input, "vertfx.example");
+    await waitFor(() => {
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(body.getByRole("alert")).toHaveTextContent("ドット（.）は使えません");
+    });
+
+    // サーバーからの 400 も欄のエラーとして表示される
+    await userEvent.clear(input);
+    await userEvent.type(input, "vertfx-bad");
+    await waitFor(() => expect(body.queryByRole("alert")).toBeNull());
     await userEvent.click(body.getByRole("button", { name: "変更" }));
-    await waitFor(() =>
-      expect(body.getByText(/ドット（\.）は付けず/)).toBeVisible(),
-    );
+    await waitFor(() => {
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(body.getByRole("alert")).toHaveTextContent("この名前は使用できません");
+    });
   },
 };
 
@@ -965,7 +1001,7 @@ export const HostnameApplyServerError: Story = {
   },
   play: async () => {
     const body = within(document.body);
-    const input = await body.findByLabelText("ホスト名（.local は不要）");
+    const input = await body.findByLabelText("ホスト名");
     await waitFor(() => expect(input).toBeVisible());
     await userEvent.click(input);
     await waitFor(() => expect(input).toHaveFocus());
@@ -973,12 +1009,11 @@ export const HostnameApplyServerError: Story = {
     await expect(input).toHaveValue("");
     await userEvent.type(input, "vertfx-3");
     await userEvent.click(body.getByRole("button", { name: "変更" }));
-    await waitFor(() =>
-      expect(body.getByText(/ホスト名「vertfx-3」を適用できませんでした/)).toBeVisible(),
-    );
     await waitFor(() => {
       expect(body.getByText("ホスト名を反映できませんでした")).toBeVisible();
       expect(body.getByText("設定値: vertfx-3 / 現在有効: vertfx")).toBeVisible();
+      // 再取得で hostname.error が表示されたら、重複する一時エラーは残さない
+      expect(body.queryByText(/ホスト名「vertfx-3」を適用できませんでした/)).toBeNull();
     });
   },
 };
