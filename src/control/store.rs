@@ -20,7 +20,7 @@ use super::model::{
     BROWSER, Cable, CableSpec, GraphFile, GraphView, INPUT, NodeDesc, NodeLink, OUTPUT, SWITCHER,
     Tap, WAV,
 };
-use super::normalize::{devices_in_use, fill_node, initial, normalize_library};
+use super::normalize::{devices_in_use, fill_node, fill_params, initial, normalize_library};
 use super::ports::{in_port, out_port, parse_channel, port_value};
 use crate::assets::nampack::{MAX_CACHE_MODELS, NamPack};
 use crate::assets::wav::Sample;
@@ -266,12 +266,99 @@ impl GraphStore {
         self.res.read().unwrap().clone()
     }
 
-    /// 実行中にアップロードされた NAM パックをカタログと部品生成へ追加する
+    /// 実行中にアップロードされた NAM パックをカタログと部品生成へ追加する。
+    /// 同じ `kind` の欠落ノード（起動時にパックが無く `missing` だったもの等）が保存済みパッチや
+    /// 今のパッチにあれば、値・`missing`・`shared`・音声部品も合わせて作り直す
     pub fn add_nam_pack(&self, pack: NamPack) {
-        let mut w = self.res.write().unwrap();
-        let mut next = (**w).clone();
-        next.nam_packs.push(Arc::new(pack));
-        *w = Arc::new(next);
+        let _ops = self.ops.lock().unwrap();
+        let kind = pack.kind();
+        let res = {
+            let mut w = self.res.write().unwrap();
+            let mut next = (**w).clone();
+            if let Some(pos) = next.nam_packs.iter().position(|p| p.id == pack.id) {
+                next.nam_packs[pos] = Arc::new(pack);
+            } else {
+                next.nam_packs.push(Arc::new(pack));
+            }
+            let next = Arc::new(next);
+            *w = next.clone();
+            next
+        };
+
+        let specs = res.params_of(&kind).unwrap_or(&[]);
+        let repair_nodes = {
+            let mut g = self.inner.lock().unwrap();
+            let repair_patch = |p: &mut Patch| {
+                let mut matched_ids = Vec::new();
+                for n in &mut p.nodes {
+                    if n.kind == kind {
+                        n.missing = false;
+                        fill_node(n, &res, &self.samples);
+                        matched_ids.push(n.id.clone());
+                    }
+                }
+                for id in &matched_ids {
+                    for s in &mut p.scenes {
+                        if let Some(sn) = s.nodes.get_mut(id) {
+                            let old = std::mem::take(&mut sn.params);
+                            sn.params = fill_params(&kind, specs, &old, &res);
+                        }
+                    }
+                }
+            };
+            let Inner { lib, saved, .. } = &mut *g;
+            for p in lib.patches.iter_mut().chain(saved.iter_mut()) {
+                repair_patch(p);
+            }
+            g.patch()
+                .nodes
+                .iter()
+                .filter(|n| n.kind == kind)
+                .map(|n| (n.id.clone(), n.clone()))
+                .collect::<Vec<_>>()
+        };
+        if repair_nodes.is_empty() {
+            return;
+        }
+
+        let mut rebuilt = Vec::with_capacity(repair_nodes.len());
+        for (id, desc) in repair_nodes {
+            let shared = Arc::new(make_shared(&res, &self.samples, &desc));
+            let (slot_box, _tap, dsp_error) = self.make_slot(&desc.kind, &id, shared.clone(), 0);
+            rebuilt.push((id, shared, slot_box, dsp_error));
+        }
+
+        let mut g = self.inner.lock().unwrap();
+        let mut installs = Vec::with_capacity(rebuilt.len());
+        let mut old_slots = Vec::with_capacity(rebuilt.len());
+        for (id, shared, slot_box, dsp_error) in rebuilt {
+            let Some(live) = g.live.get(&id) else {
+                continue;
+            };
+            let old_slot = live.slot;
+            let new_slot = g.free.pop().expect("新旧の空きスロットがある");
+            if let Some(live) = g.live.get_mut(&id) {
+                live.slot = new_slot;
+                live.shared = shared;
+                live.dsp_error = dsp_error;
+            }
+            installs.push(Cmd::Install(new_slot, slot_box));
+            old_slots.push(old_slot);
+        }
+        if installs.is_empty() {
+            return;
+        }
+        let topo = Cmd::Topo(Box::new(g.topo()));
+        g.free.extend(&old_slots);
+        for c in installs
+            .into_iter()
+            .chain([topo])
+            .chain(old_slots.into_iter().map(Cmd::Remove))
+        {
+            if let Err(e) = send(&mut g, c) {
+                tracing::warn!("NAM パック再追加後の部品差し替えに失敗: {e:#}");
+            }
+        }
     }
 
     pub fn samples(&self) -> &Arc<Vec<Arc<Sample>>> {
@@ -813,6 +900,9 @@ impl GraphStore {
                 let Some(live) = g.live.get(id) else {
                     bail!("対象の機材が見つかりません: {id}");
                 };
+                if live.shared.len() <= i {
+                    bail!("対象の機材を再読み込み中です。もう一度お試しください");
+                }
                 (live.shared.get(i).round(), live.dsp_error.is_some())
             };
             if (cur_v - v).abs() < 0.5 && !failed_dsp {
@@ -840,6 +930,9 @@ impl GraphStore {
         let n = node_mut(&mut g, id)?;
         if n.kind != kind {
             bail!("対象の機材が変わったため変更できませんでした");
+        }
+        if g.live[id].shared.len() <= i {
+            bail!("対象の機材を再読み込み中です。もう一度お試しください");
         }
         self.begin_draft(&mut g);
         node_mut(&mut g, id)?.params.insert(param.to_string(), v);

@@ -417,7 +417,11 @@ impl GraphStore {
         for n in &g.patch().nodes {
             let shared = &g.live[&n.id].shared;
             for (i, spec) in res.params_of(&n.kind).unwrap_or(&[]).iter().enumerate() {
-                shared.set(i, n.params[spec.id]);
+                if i < shared.len()
+                    && let Some(v) = n.params.get(spec.id)
+                {
+                    shared.set(i, *v);
+                }
             }
             if has_scene_power(&n.kind) {
                 shared.bypass.store(n.bypass, Ordering::Relaxed);

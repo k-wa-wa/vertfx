@@ -53,7 +53,7 @@ pub(super) fn initial(samples: &[Arc<Sample>]) -> GraphFile {
 }
 
 /// つまみの値を範囲に収め、足りない分を既定値で埋める
-fn fill_params(
+pub(super) fn fill_params(
     kind: &str,
     specs: &[ParamSpec],
     old: &BTreeMap<String, f64>,

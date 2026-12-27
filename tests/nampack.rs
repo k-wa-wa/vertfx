@@ -953,3 +953,124 @@ fn foot_action_rejects_nampack_variant_param() {
     assert!(err.to_string().contains("割り当てられません"), "got: {err}");
     assert_eq!(store.param_value(&node_id, "variant"), Some(0.0));
 }
+
+#[test]
+fn readding_missing_nam_pack_repairs_nodes_and_avoids_panic_on_scene_and_params() {
+    let dir = TempDir::new("readd-missing-pack");
+    let extra = dir.path().join("extra");
+    std::fs::create_dir_all(&extra).unwrap();
+    let lstm = fixture_bytes("lstm.nam");
+    let wn = fixture_bytes("wavenet.nam");
+    let zip = make_zip(&[("01.nam", &lstm), ("02.nam", &wn)]);
+    let pack = import_nam_pack_zip(
+        &extra,
+        Some("Vanishing.zip"),
+        &zip,
+        MAX_BLOCK,
+        &HashSet::new(),
+    )
+    .unwrap()
+    .pack;
+    let kind = pack.kind();
+    let pack_dir = pack.dir.clone();
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: vec![Arc::new(pack)],
+    });
+    let graph_path = dir.path().join("graph.json");
+    let store = GraphStore::load(Some(&graph_path), res, sine_samples(), MAX_BLOCK).unwrap();
+    let node_id = store.add_node(&kind, 100.0, 100.0).unwrap();
+    store.connect("n1", &node_id).unwrap();
+    store.connect(&node_id, "n2").unwrap();
+    store.set_bypass("n1", false).unwrap();
+    store
+        .live_op(LiveOp::SceneAdd {
+            patch: "p1".to_string(),
+        })
+        .unwrap();
+    let scene2 = store.live_view()["position"]["scene"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    store.set_param(&node_id, "variant", 1.0).unwrap();
+    store
+        .live_op(LiveOp::GotoScene {
+            scene: "s1".to_string(),
+        })
+        .unwrap();
+    store
+        .live_op(LiveOp::PatchSave {
+            patch: "p1".to_string(),
+        })
+        .unwrap();
+    drop(store);
+
+    // ディレクトリごと消して欠落状態で起動する（missing=true、shared.len()==0）
+    std::fs::remove_dir_all(&pack_dir).unwrap();
+    let empty_res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: vec![],
+    });
+    let store = GraphStore::load(Some(&graph_path), empty_res, sine_samples(), MAX_BLOCK).unwrap();
+    let shared = Arc::new(Shared::new(store));
+    let mut engine = Engine::new(shared.clone(), None);
+    let g = &shared.graph;
+    let silent = render_rms(&mut engine, g, 8);
+    assert!(rms(&silent) < 1e-6, "欠落中は無音のはず");
+
+    // 同じ名前・同じ ID の ZIP を再追加しても panic せず、ノード・シーン・音声が復旧する
+    let readded = import_nam_pack_zip(
+        &extra,
+        Some("Vanishing.zip"),
+        &zip,
+        MAX_BLOCK,
+        &HashSet::new(),
+    )
+    .unwrap()
+    .pack;
+    assert_eq!(readded.kind(), kind);
+    g.add_nam_pack(readded);
+
+    let v = g.view();
+    let n = v["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == node_id)
+        .unwrap();
+    assert_ne!(n["missing"], true, "再追加後は missing が解除されるべき");
+    let _ = render_rms(&mut engine, g, 8);
+    let recovered = render_rms(&mut engine, g, 12);
+    assert!(rms(&recovered) > 1e-4, "再追加後は音が出るべき");
+
+    // シーン切替・variant 変更・input_db 変更のどれも panic せず反映される
+    g.live_op(LiveOp::GotoScene { scene: scene2 }).unwrap();
+    assert_eq!(g.param_value(&node_id, "variant"), Some(1.0));
+    assert_eq!(g.set_param(&node_id, "variant", 0.0).unwrap(), 0.0);
+    assert_eq!(g.set_param(&node_id, "input_db", 2.0).unwrap(), 2.0);
+    let _ = render_rms(&mut engine, g, 8);
+    let after_switch = render_rms(&mut engine, g, 12);
+    assert!(rms(&after_switch) > 1e-4);
+
+    // 少ない件数の ZIP で同 ID を差し替えても、保存済み variant が範囲内へ丸められて panic しない
+    let zip1 = make_zip(&[("only.nam", &lstm)]);
+    std::fs::remove_dir_all(&pack_dir).unwrap();
+    let smaller = import_nam_pack_zip(
+        &extra,
+        Some("Vanishing.zip"),
+        &zip1,
+        MAX_BLOCK,
+        &HashSet::new(),
+    )
+    .unwrap()
+    .pack;
+    assert_eq!(smaller.kind(), kind);
+    g.add_nam_pack(smaller);
+    g.live_op(LiveOp::GotoScene {
+        scene: "s1".to_string(),
+    })
+    .unwrap();
+    assert_eq!(g.param_value(&node_id, "variant"), Some(0.0));
+}
