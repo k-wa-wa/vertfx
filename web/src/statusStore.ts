@@ -1,33 +1,8 @@
 import { useRef, useSyncExternalStore } from "react";
 import type { Status } from "./api";
+import type { StatusStore } from "./statusSelectors";
 
-/**
- * 10Hz で届く計測値（status）を React のルート state から切り離して配信するストア。
- * 必要な要素だけが useStatusSelector で自分の描画に効く値が変わったときだけ再描画する。
- */
-export interface StatusStore {
-  get: () => Status | null;
-  set: (next: Status | null) => void;
-  subscribe: (listener: () => void) => () => void;
-}
-
-export function createStatusStore(initial: Status | null = null): StatusStore {
-  let current = initial;
-  const listeners = new Set<() => void>();
-  return {
-    get: () => current,
-    set: (next) => {
-      current = next;
-      for (const listener of listeners) listener();
-    },
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
-}
+export { createStatusStore, type StatusStore } from "./statusSelectors";
 
 const NOOP_SUBSCRIBE = () => () => {};
 

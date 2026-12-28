@@ -5,6 +5,7 @@ import { useT } from "./i18n/t";
 import { formatSec } from "./live";
 import { ConnectGuideContext, NodeLiveContext, type PedalFlowNode, type PedalNodeData } from "./PedalNode";
 import { useStatusSelector } from "./statusStore";
+import { sameLooperMeter } from "./statusSelectors";
 import { useLongPress } from "./useLongPress";
 import "./looper.css";
 
@@ -170,40 +171,6 @@ export const LooperPreview = memo(function LooperPreview({ product }: { product:
   };
   return <LooperBox node={node} preview />;
 });
-
-function sameLooperMeter(a: LooperMeter | undefined, b: LooperMeter | undefined): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  if (
-    a.phase !== b.phase ||
-    a.loop_len !== b.loop_len ||
-    a.position !== b.position ||
-    a.rec_first_elapsed !== b.rec_first_elapsed ||
-    a.rec_first_window !== b.rec_first_window ||
-    a.selected !== b.selected ||
-    a.rec_pending !== b.rec_pending ||
-    a.rec_pending_number !== b.rec_pending_number ||
-    a.memory_full !== b.memory_full ||
-    a.tracks.length !== b.tracks.length
-  ) {
-    return false;
-  }
-  for (let i = 0; i < a.tracks.length; i++) {
-    const ta = a.tracks[i];
-    const tb = b.tracks[i];
-    if (
-      ta.id !== tb.id ||
-      ta.number !== tb.number ||
-      ta.muted !== tb.muted ||
-      ta.pending_mute !== tb.pending_mute ||
-      ta.selected !== tb.selected ||
-      ta.state !== tb.state
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
 
 /** キャンバス上のルーパーノード */
 export const LooperNode = memo(function LooperNode({ data, selected }: NodeProps<PedalFlowNode>) {

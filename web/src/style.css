@@ -418,7 +418,6 @@
 
 .pedal-node.is-debug .pedal-node-load {
   display: inline-block;
-  will-change: transform;
 }
 
 .pedal-node-load.warn {

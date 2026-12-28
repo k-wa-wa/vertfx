@@ -86,6 +86,7 @@ import { SystemOverlay, resolveSystemOverlayMode } from "./SystemOverlay";
 import { TunerOverlay } from "./TunerOverlay";
 import { createTunerStore } from "./tunerStore";
 import { createStatusStore, useStatusSelector, type StatusStore } from "./statusStore";
+import { sameLooperMeter, sameTopBarStatus } from "./statusSelectors";
 import {
   createTapDebug,
   hasDebugQueryParam,
@@ -161,77 +162,6 @@ export interface WorkspaceProps {
   onChangeBufferMs: (ms: number) => void;
 }
 
-function sameRtStatus(
-  a: Status["audio_rt"],
-  b: Status["audio_rt"],
-): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return (
-    a.state === b.state &&
-    a.priority === b.priority &&
-    a.policy_ok === b.policy_ok &&
-    a.affinity_configured === b.affinity_configured &&
-    a.affinity_ok === b.affinity_ok &&
-    a.policy_error === b.policy_error &&
-    a.affinity_error === b.affinity_error &&
-    a.cpus === b.cpus
-  );
-}
-
-function topBarLimiterKey(status: Status | null, graph: Graph): string {
-  if (!status?.node_meters) return "0";
-  let limiterMin: number | undefined;
-  for (const n of graph.nodes) {
-    if (n.kind !== "output") continue;
-    const m = status.node_meters[n.id];
-    if (m?.limiter_db !== undefined && Number.isFinite(m.limiter_db)) {
-      limiterMin = limiterMin === undefined ? m.limiter_db : Math.min(limiterMin, m.limiter_db);
-    }
-  }
-  return limiterMin !== undefined && limiterMin < -0.1 ? limiterMin.toFixed(1) : "0";
-}
-
-function sameTopBarStatus(
-  a: Status | null,
-  b: Status | null,
-  graph: Graph,
-  debug: boolean,
-): boolean {
-  if (a === b) return true;
-  const ap = a?.pipeline;
-  const bp = b?.pipeline;
-  if (!debug) {
-    return (
-      Boolean(ap?.stalled) === Boolean(bp?.stalled) &&
-      (ap?.error ?? null) === (bp?.error ?? null)
-    );
-  }
-  if (!a || !b) return false;
-  if (
-    Math.round(a.dsp_load * 100) !== Math.round(b.dsp_load * 100) ||
-    topBarLimiterKey(a, graph) !== topBarLimiterKey(b, graph) ||
-    (a.output_xruns_total ?? 0) !== (b.output_xruns_total ?? 0) ||
-    (a.input_xruns_total ?? 0) !== (b.input_xruns_total ?? 0) ||
-    (a.amp_failures ?? 0) !== (b.amp_failures ?? 0) ||
-    (a.input_underruns ?? 0) !== (b.input_underruns ?? 0) ||
-    !sameRtStatus(a.audio_rt, b.audio_rt) ||
-    !sameRtStatus(a.audio_input_rt, b.audio_input_rt)
-  ) {
-    return false;
-  }
-  if (ap === bp) return true;
-  if (!ap || !bp) return false;
-  return (
-    ap.cpu === bp.cpu &&
-    Math.round(ap.main_load * 100) === Math.round(bp.main_load * 100) &&
-    Math.round(ap.helper_load * 100) === Math.round(bp.helper_load * 100) &&
-    ap.wait_misses === bp.wait_misses &&
-    (ap.error ?? null) === (bp.error ?? null) &&
-    Boolean(ap.stalled) === Boolean(bp.stalled)
-  );
-}
-
 /** TopBar.tsx を変更せずに 10Hz 更新の表示差分だけを通す薄いラッパー */
 function TopBarSlot({
   statusStore,
@@ -272,8 +202,11 @@ function LooperBarSlot({
   fallbackStatus: Status | null;
   looperNodeId?: string;
 }) {
-  const meter = useStatusSelector(statusStore, fallbackStatus, (s) =>
-    looperNodeId ? s?.node_meters?.[looperNodeId]?.looper : undefined,
+  const meter = useStatusSelector(
+    statusStore,
+    fallbackStatus,
+    (s) => (looperNodeId ? s?.node_meters?.[looperNodeId]?.looper : undefined),
+    sameLooperMeter,
   );
   return <LooperBar {...props} meter={meter} />;
 }
@@ -288,8 +221,11 @@ function DemoPedalsSlot({
   fallbackStatus: Status | null;
   looperNodeId?: string;
 }) {
-  const looperMeter = useStatusSelector(statusStore, fallbackStatus, (s) =>
-    looperNodeId ? s?.node_meters?.[looperNodeId]?.looper : undefined,
+  const looperMeter = useStatusSelector(
+    statusStore,
+    fallbackStatus,
+    (s) => (looperNodeId ? s?.node_meters?.[looperNodeId]?.looper : undefined),
+    sameLooperMeter,
   );
   return <DemoPedals {...props} looperMeter={looperMeter} />;
 }
