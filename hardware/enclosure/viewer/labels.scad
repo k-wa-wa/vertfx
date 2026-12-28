@@ -11,6 +11,7 @@ label("usbc", [px(26.35), case_d, 14]);
 label("screw", [back_screw[0], case_d, back_screw[1] + 3]);
 label("vents", [px(100.3) + 18, case_d, 37]);
 label("usb", [usb_notch_x, case_d, wall + 5]);
+label("usbfront", [usb_front_x, 0, wall + 5]);
 label("clamp", [clamp_x[0], clamp_y[0], clamp_z - clamp_t]);
 label("dispback", [disp_x + disp_w / 2, disp_y + disp_d / 2, disp_top - disp_edge - disp_parts]);
 label("dsi", [22, dsi_yd, 18]);

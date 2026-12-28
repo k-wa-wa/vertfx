@@ -88,6 +88,7 @@ module shell() difference() {
   usb_c_opening();
   // USB ケーブルの通し口
   u_back(usb_notch_x, wall + 2.5, 5);
+  translate([0, case_d, 0]) mirror([0, 1, 0]) u_back(usb_front_x, wall + 2.5, 5);  // 手前の壁
   vents_front();
   vents_back();
 }
@@ -134,8 +135,8 @@ module floor_plate() difference() {
       cube([8, 9, back_screw[1] + 4]);
       translate([4, 10, back_screw[1]]) rotate([90, 0, 0]) cylinder(d = insert_d, h = 8);
     }
-    // USB ケーブルを横に沿わせ、結束バンドで留める柱
-    translate([usb_notch_x + 2.8, case_d - 16, wall]) difference() {
+    // USB ケーブルを横に沿わせ、結束バンドで留める柱（奥と手前）
+    for (p = [[usb_notch_x, case_d - 16], [usb_front_x, 12]]) translate([p[0] + 2.8, p[1], wall]) difference() {
       cube([8, 4, 8]); translate([-1, 1, 3]) cube([10, 2, 3]);
     }
   }

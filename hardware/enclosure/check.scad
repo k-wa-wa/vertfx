@@ -29,7 +29,8 @@ if (t == "power-plug") intersection() { power_plug(); union() { shell(); floor_p
 if (t == "jack-plugs") intersection() { jack_plugs(); union() { shell(); floor_plate(); power_plug(); } }
 if (t == "midi-plug") intersection() { midi_plug(19); union() { shell(); floor_plate(); } }
 if (t == "usb-cable") intersection() { usb_cable(); union() { shell(); floor_plate(); clamps(); display(); boards_all(); nano_board(); } }
-if (t == "dsi-cable") intersection() { dsi_cable(); union() { shell(); floor_plate(); clamps(); display(); boards_all(); cooler(); usb_cable(); } }
+if (t == "usb-front-cable") intersection() { usb_front_cable(); union() { shell(); floor_plate(); clamps(); display(); boards_all(); cooler(); nano_board(); velcro(); choco_body(); choco_sw(); usb_cable(); } }
+if (t == "dsi-cable") intersection() { dsi_cable(); union() { shell(); floor_plate(); clamps(); display(); boards_all(); cooler(); usb_cable(); usb_front_cable(); } }
 // 天面が表示部を隠さない
 if (t == "window") intersection() { shell(); translate([0, 0, -1]) linear_extrude(case_h + 2) projection() screen(); }
 

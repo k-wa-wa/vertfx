@@ -90,6 +90,21 @@ module usb_cable() {
   translate([x, py(20), z - 4]) cube([usb_plug - 0.01, 14, 8]);
   path([[x + 1, py(27), z], [x - 7, py(30), z - 1], [x - 7, case_d - 20, 12], [x, case_d - 15, 9], [usb_notch_x, case_d - 12, wall + 2.6], [usb_notch_x, case_d + 8, wall + 2.6], [usb_notch_x - 8, case_d + 16, 0], [-10, case_d + 14, 4], [-12, case_d, 4], [-12, -30, 4], [6, -40, 4]], usb_d);
 }
+// 手前の通し口から Chocolate Plus へつなぐ USB ケーブル。Pi の手前側の端子に挿し、余りを画面の下で 1 周させる
+module usb_front_cable() {
+  z = pi_top + 12;
+  x = px(103.7) - usb_plug;
+  function arc(cx, cy, r, a, b, z0, z1) = [for (i = [0:8]) let (t = i / 8, g = a + (b - a) * t) [cx + r * cos(g), cy + r * sin(g), z0 + (z1 - z0) * t]];
+  translate([x, py(2), z - 4]) cube([usb_plug - 0.01, 14, 8]);
+  path(concat([[x + 1, py(9), z], [x - 7, py(9), z - 2]],
+              arc(66, py(9) + 10, 10, -90, -270, 13, 6), arc(usb_front_x - 10, py(9) + 10, 10, 90, 0, 6, wall + 2.6),
+              [[usb_front_x, -1, wall + 2.6]], arc(usb_front_x - 12, -1.5, 12, 0, -90, wall + 2.6, 6), [[bx + 12 + choco_usb + 23, -13.5, 6]]), usb_d);
+  // Chocolate Plus 側の L 字プラグ。大きさは商品写真からの推定
+  translate([bx + 12 + choco_usb, by + 6 + choco[1], 6]) {
+    translate([-5, 0.02, -2.6]) cube([10, 7, 5.2]);
+    translate([-6, 7, 0]) rotate([0, 90, 0]) cylinder(d = 9, h = 30);
+  }
+}
 module power_plug() translate([px(26.35) - 5.5, case_d - 4, 7]) cube([11, 22, 6]);
 module jack_plugs() {
   z = ps_z - jack_drop;
