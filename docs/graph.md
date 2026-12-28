@@ -103,12 +103,11 @@
 - `patch_save` は、ファイルに書けなければ下書きのまま残してエラーにする（保存ボタンは押せるまま残る）。
 - 保存したことも、移って捨てたことも、トーストなどでは知らせない。保存ボタンが押せなくなることで分かる。
 
-保存: `--graph` / `VERTFX_GRAPH`（既定 `graph.json`）の拡張子を `.patches.json` に替えたファイル（既定 `graph.patches.json`）に、全体を 1 つの JSON で書く。
+保存: 状態ディレクトリ（`VERTFX_STATE_DIR` / `--state-dir`、既定 `.vertfx-state`）の `library.json` に、全体を 1 つの JSON で書く。全体の保存先一覧は [storage.md](storage.md) にある。
 
 ```jsonc
 {
   "version": 3,                     // 知らない版は読まずにエラーにする（黙って捨てない）
-  "buffer_size": 128,               // 省略可
   "next_id": 60,                    // id の番号は全体で重ならない（接頭辞は種類: p パッチ / s シーン / l セットリスト / n 機材 / c ケーブル / w スイッチ）
   "patches": [
     { "id": "p1", "name": "パッチ 1",
@@ -428,7 +427,7 @@ Live:
 
 ## NAM パックのアップロード（HTTP API）
 
-TONE3000 等の ZIP ファイル（複数の `.nam` を含む）を手元で解凍せずアップロードし、1 ZIP を 1 台の機材（`nampack:<id>`、`genre: "amp"`）として追加する。展開先は `VERTFX_NAMS` 配下の `packs/<id>/` とし、各 `.nam` は `0000.nam` 等の連番フラット名で保存し、元の表示用ファイル名との対応は `manifest.json` に持つ。ファイル名からつまみ値は推定しない。
+TONE3000 等の ZIP ファイル（複数の `.nam` を含む）を手元で解凍せずアップロードし、1 ZIP を 1 台の機材（`nampack:<id>`、`genre: "amp"`）として追加する。展開先は `VERTFX_STATE_DIR/nams/packs/<id>/` とし、各 `.nam` は `0000.nam` 等の連番フラット名で保存し、元の表示用ファイル名との対応は `manifest.json` に持つ。ファイル名からつまみ値は推定しない。
 
 | メソッド・パス | 役割 | 返すもの |
 | :-- | :-- | :-- |
@@ -468,12 +467,13 @@ AP 動作中（`/run/vertfx-wifi/ap-active` が存在するとき）および各
 
 ## システム更新・開発者設定・ホスト名・電源制御（HTTP API・WebSocket 通知）
 
-設定画面の「ホスト名」「開発者設定」「ソフトウェア更新」「電源を切る」から `src/system/` 経由で、ホスト名変更・開発者設定・SSH 制御・OS（toplevel）更新・ロールバック確認・電源オフを行う。設定は `/var/lib/vertfx/system-settings.json` や `/var/lib/vertfx/hostname-state/hostname` 等に保存され、再起動・OTA 更新・ロールバック後も残る。
+設定画面の「ホスト名」「開発者設定」「ソフトウェア更新」「電源を切る」から `src/system/` 経由で、ホスト名変更・開発者設定・SSH 制御・OS（toplevel）更新・ロールバック確認・電源オフを行う。設定の保存先と破損時の扱いは [storage.md](storage.md) を参照する。
 
 | メソッド・パス | 役割 | 返すもの |
 | :-- | :-- | :-- |
-| `GET /api/system` | 現在の commit・開発者設定・SSH 稼働状態・チャンネル一覧・更新進捗・自動ロールバック通知・電源オフ状態（`poweroff`）・ホスト名状態（`hostname`）を返す | `SystemState` JSON |
-| `POST /api/system/settings` | `{ metrics?, ssh_enabled?, channel?, foot_demo? }` を更新して保存し、`ssh_enabled` は systemd の path ユニット経由で `sshd.service` に反映する | `SystemState` JSON（SSH 制御非対応環境で `ssh_enabled` を変えようとした場合は HTTP 501 `{ error }`） |
+| `GET /api/system` | 現在の commit・開発者設定・SSH 稼働状態・チャンネル一覧・更新進捗・自動ロールバック通知・電源オフ状態（`poweroff`）・ホスト名状態（`hostname`）・設定破損通知（`settings_error`）を返す | `SystemState` JSON |
+| `POST /api/system/settings` | `{ metrics?, ssh_enabled?, channel?, foot_demo? }` を更新して保存する（`ssh_enabled` は `ssh-state/enabled` にのみ書き、systemd の path ユニット経由で `sshd.service` に反映する） | `SystemState` JSON（SSH 制御非対応環境で `ssh_enabled` を変えようとした場合は HTTP 501 `{ error }`） |
+| `POST /api/system/settings-error/dismiss` | 起動時の `settings.json` 破損・退避通知を閉じる | `{ ok: true, system }` |
 | `POST /api/system/hostname` | `{ hostname }` を検証（RFC 1123 ラベル: 英小文字・数字・ハイフン、1〜63 文字、先頭・末尾のハイフン不可、`.` 不可、`localhost` 不可）して保存し、root 権限の `vertfx-hostname-sync.service`（`vertfx system-hostname-sync`）でカーネルホスト名と `avahi-daemon` に反映する。擬似モード（`VERTFX_SYSTEM_FAKE=1`）時はメモリ上で更新する | `{ ok: true, system }`（非対応環境は 501、不正な名前は保存せず 400、反映失敗は黙って戻さず 500。500 時も最新状態を全クライアントへ配信する） |
 | `POST /api/system/update/check` | 公開 Release API から `channel-master-*.json` / `channel-pr-<番号>-*.json` 一覧を取得して最新の版を返す | `SystemState` JSON（取得失敗時は HTTP 502 `{ error }`） |
 | `POST /api/system/update/apply` | `{ channel, commit, toplevel }` の更新要求を書き出し、root 権限の `vertfx-update.service`（`/boot/firmware` 確認・署名付き取得・`switch-to-configuration boot`・再起動）を起動する | `{ ok: true, system }`（非対応環境は 501、実行中は 409） |

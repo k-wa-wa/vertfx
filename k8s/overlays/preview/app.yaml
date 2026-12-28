@@ -42,13 +42,8 @@ spec:
           env:
             - name: VERTFX_LISTEN
               value: "0.0.0.0:8787"
-            - name: VERTFX_GRAPH
-              value: "/tmp/graph.json"
             - name: VERTFX_STATE_DIR
-              value: "/tmp/vertfx-state"
-            # プレビューで TONE3000 ZIP を取り込めるよう、同梱 NAM とは別に書込可能な一時領域を使う
-            - name: VERTFX_NAMS
-              value: "/var/lib/vertfx/nams"
+              value: "/var/lib/vertfx"
             - name: VERTFX_WIFI_FAKE
               value: "ap"
             - name: VERTFX_SYSTEM_FAKE
@@ -88,14 +83,14 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
-            - name: nams
-              mountPath: /var/lib/vertfx/nams
+            - name: state
+              mountPath: /var/lib/vertfx
       volumes:
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
         # 1 パックの展開上限が 128Mi であるため、複数パック・展開時の余裕を含めて 256Mi を確保する
-        - name: nams
+        - name: state
           emptyDir:
             sizeLimit: 256Mi
 ---

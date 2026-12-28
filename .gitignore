@@ -15,9 +15,7 @@
 !/resources/irs/04-greenback-e606.wav
 /resources/nams/*.nam
 /resources/nams/packs/
-/graph.json
-/graph.patches.json
-/live-demo.patches.json
-/system-settings.json
+/.vertfx-state/
+/live-demo-state/
 __pycache__/
 *.pyc

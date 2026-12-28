@@ -14,18 +14,11 @@ Raspberry Pi 5 に SD カードを刺して電源を入れるだけで、`vertfx
 
 初回導入時だけ Mac から SD カードへイメージを焼く。2 回目以降は本体画面（キオスク）や iPad の UI から OS ごと更新できる（「9. 端末からの OS 更新と開発者設定」を参照）。
 
-Mac で焼くときのコマンドの並びは [sd-flash.md](sd-flash.md) にある。
+Mac で SD カードに焼くときは `./scripts/flash_sd.sh` を使う。詳細な手順は [sd-flash.md](sd-flash.md) にある。
 
-x86_64 環境（atelier）および M1 Mac では `aarch64-linux` の SD イメージをそのままビルドできないため、GitHub Actions の `ubuntu-24.04-arm` ランナーでビルドする。
+x86_64 環境（atelier）および M1 Mac では `aarch64-linux` の SD イメージをそのままビルドできないため、GitHub Actions の `ubuntu-24.04-arm` ランナーでビルドする（`master` への push、`nix/**`・`flake.nix`・`flake.lock`・`.github/workflows/sd-image.yml` を変更した PR、または手動実行 `workflow_dispatch` で起動する）。
 
-1. GitHub リポジトリの Actions タブから **sd-image** ワークフローを開く（`master` へのマージ前は、`nix/**`・`flake.nix`・`flake.lock`・`.github/workflows/sd-image.yml` を変更した PR で自動実行されるか、Actions タブから手動実行（`workflow_dispatch`）で取得する）。
-2. Artifacts から `vertfx-raspi5-sd-image` をダウンロードし、zstd で展開する。
-   ```sh
-   zstd -d vertfx-raspi5-*.img.zst
-   ```
-3. Raspberry Pi Imager（「カスタムイメージを使う」、**OS カスタマイズ設定は使わない**）または `dd` で SD カードへ書き込む。
-
-Mac から事前に Wi-Fi の接続先を書き込む仕組みは持たない（FAT 区画への書き込みによる起動区画の破損を防ぐため、Wi-Fi 設定はルート区画 `/etc/NetworkManager/system-connections/` にのみ保存する）。
+Mac からの書き込みスクリプトでは、起動区画（FAT）の破損を避けるため FAT 区画には一切書かず、ext4 区画へ `debugfs` で Wi-Fi 設定（`/etc/NetworkManager/system-connections/`）とホスト名（`/var/lib/vertfx/hostname-state/hostname`）を直接書き込んで `e2fsck -fn` で検証してから焼く。
 
 ## 3. 初回の設定の流れ（画面の QR から Wi-Fi をつなぐ）
 
@@ -117,7 +110,7 @@ ssh root@vertfx.local systemctl restart vertfx
 
 ### 配線の保存場所
 
-Web UI で組んだ配線・ツマミの値・パッチ・シーン・セットリストは `/var/lib/vertfx/graph.patches.json` に保存される（前の形式の `graph.json` は、初回にパッチ 1 つとして読み込み、書き換えない）（`fsync` + `rename` で電源断に備えている）。
+Web UI で組んだ配線・ツマミの値・パッチ・シーン・セットリストは `/var/lib/vertfx/library.json` に保存される（`fsync` + `rename` + 親ディレクトリ `fsync` で電源断に備えている）。全ファイルの保存先と壊れたときの扱いは [storage.md](storage.md) を参照する。
 
 ## 7. Pi 5 での処理負荷（未計測）
 
@@ -130,7 +123,7 @@ Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数�
   ```sh
   VERTFX_IRS=/run/current-system/sw/share/vertfx/irs \
   VERTFX_BUNDLED_NAMS=/run/current-system/sw/share/vertfx/nams/bundled \
-  VERTFX_NAMS=/var/lib/vertfx/nams \
+  VERTFX_STATE_DIR=/var/lib/vertfx \
   vertfx bench
   ```
 
@@ -224,7 +217,7 @@ SD カードを Mac から焼き直さずに、Pi 本体のキオスク画面や
 
 ### 開発者設定
 
-UI にログインは無いため、どの端末からでも「開発者設定」と「ソフトウェア更新」の更新チャンネルを操作できる。設定は `/var/lib/vertfx/system-settings.json` 等に保存され、再起動後も残る。
+UI にログインは無いため、どの端末からでも「開発者設定」と「ソフトウェア更新」の更新チャンネルを操作できる。設定は `/var/lib/vertfx/settings.json`（SSH の希望値は `/var/lib/vertfx/ssh-state/enabled` のみ）に保存され、再起動後も残る。詳細は [storage.md](storage.md) を参照する。
 
 - **計測表示**: 上部バーの `LIM` / `DSP %` / `計算エラー` / `再生の途切れ` / `録音の途切れ` / `入力の不足`、ノードの処理負荷、タップ記録（旧 `?debug` 相当）を切り替える。
 - **SSH を許可**: `vertfx` ユーザーは特権を持たず、`/var/lib/vertfx/ssh-state/enabled` を書き換えるだけである。root 権限の `vertfx-ssh-sync.path` / `vertfx-ssh-sync.service` が変更と起動を検知し、`sshd.service` だけを起動・停止する。

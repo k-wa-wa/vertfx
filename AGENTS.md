@@ -119,7 +119,7 @@ sync.rs          AtomicF32（どの層からも使う下回り）
   タップの前後に届いたイベントと画面の変化がサーバーのログ（`タップ:`）に出る。
 - パッチ・シーン・セットリスト・足元のスイッチは `src/control/library.rs`（保存形式と位置の動き）・`live.rs`（適用）・`foot.rs`（短押し・長押し）に置く。
   MIDI の受け取りと割り当ての実行は `src/server/foot.rs` のスレッドで行い、音声スレッドでは扱わない。保存形式を変えたら `LIBRARY_VERSION` と `docs/graph.md` を合わせて直す。
-  前の形式の `graph.json` を読めなくしない（`tests/live.rs`）。
+  保存先の一覧と壊れたときの扱いは `docs/storage.md` にまとめる。
 - `src/offline/chain.rs` と `src/offline/params.rs` は、`vertfx render` / `bench` と `tests/dsp.rs` が使う固定の連結である。サーバーは使わない。
 - 回路の定数や近似を変えたら、`resources/gear/<モデル>/model.md`（例: `resources/gear/bd2/model.md`・`resources/gear/ts808/model.md`・`resources/gear/dm2/model.md`）を合わせて直す。参照した資料と、近似した理由を必ず残す。
 - 回路図からペダルを足すときは、スキル `.agents/skills/pedal-add/SKILL.md` の手順に従う。参照回路（`resources/gear/<モデル>/<id>.cir`）との突き合わせのテストを通すまでを一つの仕事とする。
@@ -134,4 +134,4 @@ sync.rs          AtomicF32（どの層からも使う下回り）
 - 機材・つまみ定義（`src/nodes/params.rs`）・プリセット（`src/nodes/presets.rs`）・ジャンル（`GENRES`）を追加・変更したときは、`./scripts/gen_catalog.sh` で `web/src/stories/catalog.generated.json` を再生成する。
 - ケースの寸法は `hardware/enclosure/dimensions.scad` だけに書き、値ごとに出どころの区分（公式・有志・販売店・仮・設計）を付ける。形や寸法を変えたら `./scripts/build_enclosure.sh` を通し、`hardware/enclosure/README.md` を合わせて直す。
 - lint の設定はルート `Cargo.toml` の `[workspace.lints]` にある。警告を残さない（CI で `-D warnings` にしている）。
-- 未リリースなので、後方互換のためのコード（旧形式の読み込み・別名・移行期間）は足さない。ただし、テスト機（Raspberry Pi）は OTA で更新して使い続ける。更新で起動しなくなる変更や、`/var/lib/vertfx` の配線・追加した NAM、Wi-Fi 設定を失う変更はしない。避けられないときは、作業の前に人間に確かめる。
+- 未リリースなので、後方互換のためのコード（旧形式の読み込み・別名・移行期間）は足さない。ただし、テスト機（Raspberry Pi）は OTA で更新して使い続ける。更新で起動しなくなる変更や、`/var/lib/vertfx` の `library.json`・`settings.json`・追加した NAM・`ssh-state/`・`hostname-state/`、Wi-Fi 設定を失う変更はしない。避けられないときは、作業の前に人間に確かめる。

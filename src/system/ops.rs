@@ -958,7 +958,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     fn test_cfg(base: &Path) -> SystemConfig {
-        let mut cfg = SystemConfig::from_env(None);
+        let mut cfg = SystemConfig::from_env();
         cfg.state_dir = base.join("state");
         cfg.run_dir = base.join("run");
         cfg.poweroff_enabled = true;

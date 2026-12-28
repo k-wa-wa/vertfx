@@ -12,24 +12,37 @@ import { launchResolvedChromium } from "./lib.mjs";
 
 async function startServer(t, extraNodes = []) {
   const dir = await mkdtemp(join(tmpdir(), "vertfx-canvas-"));
-  const graph = join(dir, "graph.json");
+  const libraryPath = join(dir, "library.json");
   const node = (id, kind, x, port, params) => ({
     id, kind, x, y: 240, port, params, bypass: false, sample: kind === "input" ? "riff1" : "",
   });
-  await writeFile(graph, JSON.stringify({
-    nodes: [
-      node("n1", "input", 40, "wav", { input_db: 0 }),
-      node("n2", "output", 420, "browser", { master_db: 0 }),
-      node("n3", "ts808", 255, "", { drive: 0.5, level: 0.7, tone: 0.5 }),
-      { ...node("n4", "switcher", 150, "", { loop1: 0, loop2: 0, loop3: 0, loop4: 0 }), y: 520 },
-      ...extraNodes,
-    ],
-    cables: [],
+  const nodes = [
+    node("n1", "input", 40, "wav", { input_db: 0 }),
+    node("n2", "output", 420, "browser", { master_db: 0 }),
+    node("n3", "ts808", 255, "", { drive: 0.5, level: 0.7, tone: 0.5 }),
+    { ...node("n4", "switcher", 150, "", { loop1: 0, loop2: 0, loop3: 0, loop4: 0 }), y: 520 },
+    ...extraNodes,
+  ];
+  await writeFile(libraryPath, JSON.stringify({
+    version: 3,
     next_id: 4,
+    position: { patch: "p1", scene: "s1" },
+    patches: [{
+      id: "p1",
+      name: "パッチ 1",
+      nodes,
+      cables: [],
+      scenes: [{
+        id: "s1",
+        name: "シーン 1",
+        color: "blue",
+        nodes: Object.fromEntries(nodes.map((n) => [n.id, { bypass: n.bypass, params: n.params }])),
+      }],
+    }],
   }));
 
   const bin = join(process.env.CARGO_TARGET_DIR ?? "target", "release", "vertfx");
-  const server = spawn(bin, ["serve", "--listen", "127.0.0.1:0", "--graph", graph], {
+  const server = spawn(bin, ["serve", "--listen", "127.0.0.1:0", "--state-dir", dir], {
     env: { ...process.env, VERTFX_WIFI_FAKE: "client", VERTFX_SYSTEM_FAKE: "1", NO_COLOR: "1" },
     stdio: ["ignore", "pipe", "inherit"],
   });

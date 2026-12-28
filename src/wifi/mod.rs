@@ -256,17 +256,9 @@ pub fn friendly_connect_error(raw: &str) -> String {
 }
 
 fn write_atomic_json<T: Serialize>(dir: &Path, file: &str, value: &T) -> Result<()> {
-    fs::create_dir_all(dir)?;
     let path = dir.join(file);
-    let tmp = dir.join(format!(".{file}.{}.tmp", std::process::id()));
     let body = serde_json::to_vec_pretty(value)?;
-    fs::write(&tmp, body)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o664));
-    }
-    fs::rename(&tmp, &path)?;
+    crate::storage::write_atomic_with(dir, &path, &body, 0o664)?;
     Ok(())
 }
 

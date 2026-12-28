@@ -406,7 +406,7 @@ fn switcher_rejects_cycles_and_unknown_ports() {
 fn saves_and_loads() {
     let dir = std::env::temp_dir().join(format!("vertfx-graph-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("graph.json");
+    let path = dir.join("library.json");
     let _ = std::fs::remove_file(&path);
     {
         let g = store(Some(&path));
@@ -418,7 +418,6 @@ fn saves_and_loads() {
         g.move_node(OUT, 700.0, 90.0).unwrap();
         g.set_sample(IN, 1).unwrap();
         g.set_port(OUT, "ch:2@device:x").unwrap();
-        g.set_buffer_size(64);
         let sw = g.add_node("switcher", 0.0, 0.0).unwrap();
         // つまみの値はまとめて書くので、配線（すぐ書く）より先に変える
         g.set_param(&sw, "loop2", 1.0).unwrap();
@@ -447,7 +446,6 @@ fn saves_and_loads() {
     // 普通のケーブルは端子を書かない（前の形のファイルと同じ）
     assert!(cables.iter().any(|c| c.get("from_port").is_none()));
     assert_eq!(g.required_device().as_deref(), Some("device:x"));
-    assert_eq!(g.buffer_size(), Some(64));
     // 新しく置くノードの id が、読み込んだものと重ならない
     let b = g.add_node("ir:x", 0.0, 0.0).unwrap();
     assert!(nodes.iter().all(|n| n["id"] != b.as_str()));
@@ -641,7 +639,7 @@ fn bypass_of(g: &GraphStore, id: &str) -> bool {
 fn input_power_follows_the_kind_of_port() {
     let dir = std::env::temp_dir().join(format!("vertfx-input-power-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("graph.json");
+    let path = dir.join("library.json");
     let _ = std::fs::remove_file(&path);
 
     let g = store(Some(&path));
@@ -786,7 +784,7 @@ fn interface_output_turns_silent_without_a_jump() {
 fn output_power_is_kept_but_cleared_for_the_browser() {
     let dir = std::env::temp_dir().join(format!("vertfx-output-power-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("graph.json");
+    let path = dir.join("library.json");
     let _ = std::fs::remove_file(&path);
 
     let g = store(Some(&path));
@@ -811,22 +809,43 @@ fn missing_product_node_loads_and_preserves_other_nodes_and_cables() {
     let dir = std::env::temp_dir().join(format!("vertfx-missing-node-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("graph.json");
+    let path = dir.join("library.json");
 
     // 削除された製品（deluxe）を含む配線を読み込む
     let json = r#"{
-  "nodes": [
-    { "id": "n1", "kind": "input", "x": 40, "y": 140, "bypass": false, "params": { "input_db": 0 }, "port": "wav", "sample": "loud" },
-    { "id": "n2", "kind": "bd2", "x": 220, "y": 140, "bypass": false, "params": { "gain": 0.5, "tone": 0.5, "level": 0.5 } },
-    { "id": "n3", "kind": "deluxe", "x": 400, "y": 140, "bypass": false, "params": { "volume": 0.4, "treble": 0.6, "bass": 0.4 } },
-    { "id": "n4", "kind": "output", "x": 580, "y": 140, "bypass": false, "params": { "master_db": 0 }, "port": "browser" }
-  ],
-  "cables": [
-    { "id": "c1", "from": "n1", "to": "n2" },
-    { "id": "c2", "from": "n2", "to": "n3" },
-    { "id": "c3", "from": "n3", "to": "n4" }
-  ],
-  "next_id": 4
+  "version": 3,
+  "next_id": 4,
+  "position": { "patch": "p1", "scene": "s1" },
+  "patches": [
+    {
+      "id": "p1",
+      "name": "パッチ 1",
+      "nodes": [
+        { "id": "n1", "kind": "input", "x": 40, "y": 140, "bypass": false, "params": { "input_db": 0 }, "port": "wav", "sample": "loud" },
+        { "id": "n2", "kind": "bd2", "x": 220, "y": 140, "bypass": false, "params": { "gain": 0.5, "tone": 0.5, "level": 0.5 } },
+        { "id": "n3", "kind": "deluxe", "x": 400, "y": 140, "bypass": false, "params": { "volume": 0.4, "treble": 0.6, "bass": 0.4 } },
+        { "id": "n4", "kind": "output", "x": 580, "y": 140, "bypass": false, "params": { "master_db": 0 }, "port": "browser" }
+      ],
+      "cables": [
+        { "id": "c1", "from": "n1", "to": "n2" },
+        { "id": "c2", "from": "n2", "to": "n3" },
+        { "id": "c3", "from": "n3", "to": "n4" }
+      ],
+      "scenes": [
+        {
+          "id": "s1",
+          "name": "シーン 1",
+          "color": "blue",
+          "nodes": {
+            "n1": { "bypass": false, "params": { "input_db": 0 } },
+            "n2": { "bypass": false, "params": { "gain": 0.5, "tone": 0.5, "level": 0.5 } },
+            "n3": { "bypass": false, "params": { "volume": 0.4, "treble": 0.6, "bass": 0.4 } },
+            "n4": { "bypass": false, "params": { "master_db": 0 } }
+          }
+        }
+      ]
+    }
+  ]
 }"#;
     std::fs::write(&path, json).unwrap();
 

@@ -3543,6 +3543,17 @@ button.amp-channel:active {
   }
 }
 
+/* 保存失敗や設定破損の通知帯（キャンバス上端、計測値とは独立） */
+.storage-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-canvas, #12161c);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  z-index: 20;
+}
+
 /* Pi 本体キオスクの iframe 内ではマウスカーソルを表示しない */
 html.is-kiosk,
 html.is-kiosk * {

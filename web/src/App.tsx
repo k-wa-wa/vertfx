@@ -1,5 +1,7 @@
 import { Hand, Plus, Scan, Trash2 } from "lucide-react";
 import {
+  Alert,
+  Button,
   IconButton,
   LoadingState,
   NuageUIProvider,
@@ -27,6 +29,7 @@ import {
 
 import {
   Connection,
+  dismissSettingsError,
   fetchSystemState,
   normalizeSystemState,
   type Graph,
@@ -140,6 +143,7 @@ export interface WorkspaceProps {
   status: Status | null;
   looperWaves?: LooperWaveMap;
   system: SystemState | null;
+  saveError?: string | null;
   connected: boolean;
   listeningOutId: string | null;
   bufferMs: number;
@@ -147,6 +151,7 @@ export interface WorkspaceProps {
   draggingNodeIdsRef: React.MutableRefObject<Set<string>>;
   onSend: (cmd: Parameters<Connection["send"]>[0]) => void;
   onSystemChange: (s: SystemState) => void;
+  onDismissSettingsError?: () => void;
   onChangeParam: (nodeId: string, paramId: string, v: number) => void;
   onDraggingParam: (nodeId: string, paramId: string, dragging: boolean) => void;
   onApplyPreset: (nodeId: string, values: Record<string, number>) => void;
@@ -163,6 +168,7 @@ export function FlowWorkspace({
   status,
   looperWaves,
   system,
+  saveError = null,
   connected,
   listeningOutId,
   bufferMs,
@@ -170,6 +176,7 @@ export function FlowWorkspace({
   draggingNodeIdsRef,
   onSend,
   onSystemChange,
+  onDismissSettingsError,
   onChangeParam,
   onDraggingParam,
   onApplyPreset,
@@ -891,6 +898,28 @@ export function FlowWorkspace({
         }}
       />
 
+      {(saveError || system?.settings_error) && (
+        <div className="storage-alerts" role="status" aria-live="polite">
+          {saveError && (
+            <Alert tone="warn" title={t("storage.saveErrorTitle")}>
+              {t("storage.saveErrorSubtitle", { detail: saveError })}
+            </Alert>
+          )}
+          {system?.settings_error && (
+            <Alert tone="warn" title={t("storage.settingsErrorTitle")}>
+              <div className="settings-alert-row">
+                <span>{system.settings_error}</span>
+                {onDismissSettingsError && (
+                  <Button size="sm" variant="ghost" onClick={onDismissSettingsError}>
+                    {t("common.action.dismiss")}
+                  </Button>
+                )}
+              </div>
+            </Alert>
+          )}
+        </div>
+      )}
+
       <div className="canvas-wrap" ref={canvasWrapRef}>
         <NodeLiveContext.Provider value={nodeLive}>
           {/* 固定している間は、キャンバスに触れない（踏むのは足元スイッチ） */}
@@ -1192,6 +1221,7 @@ function AppContent() {
   const [status, setStatus] = useState<Status | null>(null);
   const [looperWaves, setLooperWaves] = useState<LooperWaveMap>({});
   const [systemState, setSystemState] = useState<SystemState | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [synced, setSynced] = useState(false);
   const [shuttingDown, setShuttingDown] = useState(false);
@@ -1240,6 +1270,7 @@ function AppContent() {
         headerBytesRef.current = s.audio?.header_bytes ?? 4;
         setState(s);
         setLive(s.live);
+        setSaveError(s.save_error ?? null);
         setGraph((prev) =>
           mergeGraphWithDraggingParams(s.graph, prev, draggingParamsRef.current),
         );
@@ -1295,6 +1326,7 @@ function AppContent() {
         if (tunerVisibleRef.current) tunerStoreRef.current.set(reading);
       },
       onSystem: applySystemState,
+      onSaveError: setSaveError,
       onAudio: (buf) => player.current.push(buf, headerBytesRef.current),
       onError: showError,
       onConnection: (isConnected) => {
@@ -1511,6 +1543,12 @@ function AppContent() {
     prevShowTunerRef.current = showTuner;
   }, [showTuner]);
 
+  const handleDismissSettingsError = useCallback(() => {
+    dismissSettingsError()
+      .then((res) => applySystemState(res.system))
+      .catch((e) => showError(e instanceof Error ? e.message : String(e)));
+  }, [applySystemState, showError]);
+
   const overlayLocked = systemLocked || showTuner;
 
   return (
@@ -1532,6 +1570,7 @@ function AppContent() {
               status={status}
               looperWaves={looperWaves}
               system={systemState}
+              saveError={saveError}
               connected={connected}
               listeningOutId={listeningOutId}
               bufferMs={bufferMs}
@@ -1539,6 +1578,7 @@ function AppContent() {
               draggingNodeIdsRef={draggingNodeIdsRef}
               onSend={send}
               onSystemChange={applySystemState}
+              onDismissSettingsError={handleDismissSettingsError}
               onChangeParam={handleChangeParam}
               onDraggingParam={handleDraggingParam}
               onApplyPreset={handleApplyPreset}

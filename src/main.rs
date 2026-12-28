@@ -9,6 +9,7 @@ use vertfx::app;
 use vertfx::audio_io::list_devices;
 use vertfx::offline::params::PARAMS;
 use vertfx::realtime::{AudioRtConfig, CpuSet, MAX_BUFFER_SIZE};
+use vertfx::storage::{DEFAULT_DEV_STATE_DIR, nams_dir};
 use vertfx::system::{SystemConfig, ops};
 use vertfx::wifi::{DEFAULT_IFACE, DEFAULT_RUN_DIR, watch};
 
@@ -39,13 +40,14 @@ enum Cmd {
             default_value = "resources/nams/bundled"
         )]
         bundled_nams: PathBuf,
-        /// 追加の NAM モデル（.nam）を置いたディレクトリ
-        #[arg(long, env = "VERTFX_NAMS", default_value = "resources/nams")]
-        nams: PathBuf,
-        /// 配線を保存するファイル（無ければ WAV の入力とブラウザの出力だけから始める）
-        #[arg(long, env = "VERTFX_GRAPH", default_value = "graph.json")]
-        graph: PathBuf,
-        /// オーディオインターフェースのバッファサイズ（サンプル数。0 でデバイスの既定値、未指定時は配線ファイルの値または 128）
+        /// 状態ファイル（library.json・settings.json・nams/ 等）を置くディレクトリ
+        #[arg(
+            long,
+            env = "VERTFX_STATE_DIR",
+            default_value = DEFAULT_DEV_STATE_DIR
+        )]
+        state_dir: PathBuf,
+        /// オーディオインターフェースのバッファサイズ（サンプル数。0 でデバイスの既定値、未指定時は設定ファイルの値または 128）
         #[arg(
             long,
             env = "VERTFX_BUFFER_SIZE",
@@ -74,8 +76,12 @@ enum Cmd {
             default_value = "resources/nams/bundled"
         )]
         bundled_nams: PathBuf,
-        #[arg(long, env = "VERTFX_NAMS", default_value = "resources/nams")]
-        nams: PathBuf,
+        #[arg(
+            long,
+            env = "VERTFX_STATE_DIR",
+            default_value = DEFAULT_DEV_STATE_DIR
+        )]
+        state_dir: PathBuf,
         /// パラメータを id=値 で指定する（複数可）。id は `vertfx params` で見る
         #[arg(long = "set", value_name = "ID=VALUE")]
         sets: Vec<String>,
@@ -93,8 +99,12 @@ enum Cmd {
             default_value = "resources/nams/bundled"
         )]
         bundled_nams: PathBuf,
-        #[arg(long, env = "VERTFX_NAMS", default_value = "resources/nams")]
-        nams: PathBuf,
+        #[arg(
+            long,
+            env = "VERTFX_STATE_DIR",
+            default_value = DEFAULT_DEV_STATE_DIR
+        )]
+        state_dir: PathBuf,
         #[arg(long = "set", value_name = "ID=VALUE")]
         sets: Vec<String>,
     },
@@ -162,8 +172,7 @@ fn main() -> Result<()> {
             samples,
             irs,
             bundled_nams,
-            nams,
-            graph,
+            state_dir,
             buffer_size,
             audio_cpus,
             other_cpus,
@@ -180,9 +189,8 @@ fn main() -> Result<()> {
                     samples: &samples,
                     irs: &irs,
                     bundled_nams: &bundled_nams,
-                    nams: &nams,
                 },
-                &graph,
+                &state_dir,
                 buffer_size,
                 rt_config,
             )
@@ -192,16 +200,23 @@ fn main() -> Result<()> {
             output,
             irs,
             bundled_nams,
-            nams,
+            state_dir,
             sets,
-        } => app::render(&input, &output, &irs, &bundled_nams, &nams, &sets),
+        } => app::render(
+            &input,
+            &output,
+            &irs,
+            &bundled_nams,
+            &nams_dir(&state_dir),
+            &sets,
+        ),
         Cmd::Bench {
             seconds,
             irs,
             bundled_nams,
-            nams,
+            state_dir,
             sets,
-        } => app::bench(seconds, &irs, &bundled_nams, &nams, &sets),
+        } => app::bench(seconds, &irs, &bundled_nams, &nams_dir(&state_dir), &sets),
         Cmd::Devices => {
             for d in list_devices(None) {
                 println!(
@@ -240,13 +255,13 @@ fn main() -> Result<()> {
             poll_interval: Duration::from_secs(poll_secs.max(1)),
             gw_probe_interval: Duration::from_secs(gw_probe_secs.max(1)),
         }),
-        Cmd::SystemSshSync => ops::run_ssh_sync(&SystemConfig::from_env(None)),
+        Cmd::SystemSshSync => ops::run_ssh_sync(&SystemConfig::from_env()),
         Cmd::SystemHostnameSync { no_restart_avahi } => {
-            ops::run_hostname_sync(&SystemConfig::from_env(None), !no_restart_avahi)
+            ops::run_hostname_sync(&SystemConfig::from_env(), !no_restart_avahi)
         }
-        Cmd::SystemPoweroff => ops::run_poweroff(&SystemConfig::from_env(None)),
-        Cmd::OtaApply => ops::run_ota_apply(&SystemConfig::from_env(None)),
-        Cmd::OtaBootGuard => ops::run_ota_boot_guard(&SystemConfig::from_env(None)),
+        Cmd::SystemPoweroff => ops::run_poweroff(&SystemConfig::from_env()),
+        Cmd::OtaApply => ops::run_ota_apply(&SystemConfig::from_env()),
+        Cmd::OtaBootGuard => ops::run_ota_boot_guard(&SystemConfig::from_env()),
         Cmd::Catalog { irs } => {
             print!("{}", app::catalog_json(&irs)?);
             Ok(())

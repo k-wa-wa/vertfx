@@ -131,6 +131,7 @@ pub(super) fn state_json(app: &App) -> Value {
         "interface": app.audio.current(),
         "interface_error": app.audio.last_error(),
         "buffer_size": app.audio.buffer_size(),
+        "save_error": sh.graph.save_error(),
         "audio": { "sample_rate": BASE_RATE, "channels": 1, "frame_samples": FRAME_SAMPLES, "format": "s16le", "header_bytes": 4 },
     })
 }

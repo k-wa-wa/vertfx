@@ -127,7 +127,7 @@ fn apply(app: &App, cmd: Command) -> Result<()> {
                     "バッファサイズは 0〜{MAX_BUFFER_SIZE} の範囲で指定してください（指定値: {size}）"
                 );
             }
-            let size = sh.graph.set_buffer_size(size);
+            let size = app.system.set_buffer_size(size)?;
             let r = app.audio.set_buffer_size(size);
             publish(app, || state_json(app));
             r?;

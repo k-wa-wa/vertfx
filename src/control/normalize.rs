@@ -11,7 +11,6 @@ use super::model::{BROWSER, Cable, GraphFile, INPUT, NodeDesc, OUTPUT, SWITCHER,
 use super::ports::{in_port, out_port, parse_channel, port_value};
 use crate::assets::wav::Sample;
 use crate::nodes::{ParamSpec, Resources};
-use crate::realtime::MAX_BUFFER_SIZE;
 use crate::realtime::rig::MAX_NODES;
 
 /// 入出力の箱が使っているデバイス（except の箱を除く）
@@ -184,7 +183,6 @@ pub(super) fn normalize_library(
     if lib.patches.is_empty() {
         bail!("パッチが 1 つも無い");
     }
-    lib.buffer_size = lib.buffer_size.map(|v| v.min(MAX_BUFFER_SIZE));
     for p in &mut lib.patches {
         normalize(&mut p.nodes, &mut p.cables, res, samples);
     }

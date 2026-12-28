@@ -147,6 +147,10 @@ fn build_router(app: Arc<App>) -> Router {
             "/api/system/rollback/dismiss",
             post(api_system_rollback_dismiss),
         )
+        .route(
+            "/api/system/settings-error/dismiss",
+            post(api_system_settings_error_dismiss),
+        )
         .route("/api/system/poweroff", post(api_system_poweroff))
         .route("/ws", get(ws_handler))
         .fallback(static_handler)
@@ -633,6 +637,12 @@ async fn api_system_rollback_dismiss(State(app): State<Arc<App>>) -> Response {
     }
 }
 
+async fn api_system_settings_error_dismiss(State(app): State<Arc<App>>) -> Response {
+    let state = app.system.dismiss_settings_error();
+    broadcast_system(&app, &state);
+    Json(json!({ "ok": true, "system": state })).into_response()
+}
+
 #[derive(Deserialize)]
 struct HostnameRequest {
     hostname: String,
@@ -1006,6 +1016,9 @@ async fn status_loop(app: Arc<App>) {
         // `build_rig` で NAM パックの読み込み失敗状態が変わったら、接続中の画面へ知らせる
         if sh.graph.take_dsp_errors_changed() {
             publish(&app, || json!({"t": "graph", "graph": sh.graph.view()}));
+        }
+        if let Some(save_error) = sh.graph.take_save_error_changed() {
+            publish(&app, || json!({"t": "save_error", "error": save_error}));
         }
         if mem_full {
             let _ = app.events_tx.send(
@@ -2459,8 +2472,8 @@ mod tests {
         let saved_samples = base_app.shared.graph.samples().clone();
         drop(base_app);
 
-        // graph.json に保存してから 0001.nam を壊して起動し、dsp_error が付いた状態にする
-        let graph_file = dir.join("graph.json");
+        // library.json に保存してから 0001.nam を壊して起動し、dsp_error が付いた状態にする
+        let graph_file = dir.join("library.json");
         let saved_res = Arc::new(crate::nodes::Resources {
             nams: vec![],
             irs: vec![],

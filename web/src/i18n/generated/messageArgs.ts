@@ -323,6 +323,9 @@ export type MessageArgs = {
 	'sort.handleAriaLabel': { name: string }
 	'stage.lastPatchText': {}
 	'stage.nextPatchLabel': {}
+	'storage.saveErrorSubtitle': { detail: string }
+	'storage.saveErrorTitle': {}
+	'storage.settingsErrorTitle': {}
 	'switcher.handle.inAriaLabel': {}
 	'switcher.handle.outAriaLabel': {}
 	'switcher.handle.returnAriaLabel': { index: string }

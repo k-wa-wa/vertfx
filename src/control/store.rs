@@ -17,15 +17,14 @@ use vertfx_dsp::core::BASE_RATE;
 use super::compile::{compile, edges, reaches};
 use super::library::{FootAction, Library, Nav, Patch, has_scene_power, scene_node};
 use super::model::{
-    BROWSER, Cable, CableSpec, GraphFile, GraphView, INPUT, LOOPER, NodeDesc, NodeLink, OUTPUT,
-    SWITCHER, Tap, WAV,
+    BROWSER, Cable, CableSpec, GraphView, INPUT, LOOPER, NodeDesc, NodeLink, OUTPUT, SWITCHER, Tap,
+    WAV,
 };
 use super::normalize::{devices_in_use, fill_node, fill_params, initial, normalize_library};
 use super::ports::{in_port, out_port, parse_channel, port_value};
 use crate::assets::nampack::{MAX_CACHE_MODELS, NamPack};
 use crate::assets::wav::Sample;
 use crate::nodes::{Missing, NAM_PACK_VARIANT_IDX, NodeDsp, Resources};
-use crate::realtime::MAX_BUFFER_SIZE;
 use crate::realtime::looper::{LooperConfig, LooperHandle, new_looper};
 use crate::realtime::rig::{
     BROWSER_RING, Capture, Cmd, Link, MAX_NODES, NodeShared, PORT_DEFAULT, Rig, SLOTS, Slot,
@@ -148,6 +147,10 @@ pub struct GraphStore {
     path: Option<PathBuf>,
     saving: Mutex<()>,
     dirty: AtomicBool,
+    /// 直近の保存失敗メッセージ（回復すると `None` に戻る）
+    save_error: Mutex<Option<String>>,
+    /// `save_error` の変化を画面へ配る待ちフラグ
+    save_error_changed: AtomicBool,
     /// 下書きを始めた（画面へ知らせる）
     draft_started: AtomicBool,
     /// `build_rig` で `dsp_error` が変化した（画面へ `graph` を配る）
@@ -157,23 +160,10 @@ pub struct GraphStore {
     pub(super) max_block: usize,
 }
 
-/// パッチ・シーン・曲を保存するファイル（`graph.json` に対して `graph.patches.json`）
-fn library_path(graph: &Path) -> PathBuf {
-    graph.with_extension("patches.json")
-}
-
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
-    let text = std::fs::read_to_string(path)
-        .with_context(|| format!("ファイルを読めない: {}", path.display()))?;
-    serde_json::from_str(&text)
-        .with_context(|| format!("ファイルを解釈できない: {}", path.display()))
-}
-
 impl GraphStore {
-    /// path の隣の `*.patches.json` があれば読み込む。無ければ path（1 枚の配線だけの前の形式）を、
-    /// パッチ 1 つ・シーン 1 つとして引き継ぐ。前の形式のファイルは書き換えない。
-    /// どちらも無ければ WAV の入力 1 つとブラウザの出力 1 つから始める。
-    /// path が None なら保存しない（テスト用）
+    /// `path`（`library.json`）があれば読み込む。無ければ WAV の入力 1 つとブラウザの出力 1 つから始める。
+    /// 壊れている・読めない・知らない版のときはエラーにする。
+    /// `path` が `None` なら保存しない（テスト用）
     pub fn load(
         path: Option<&Path>,
         res: Arc<Resources>,
@@ -184,7 +174,7 @@ impl GraphStore {
         Self::load_or(path, res, samples, max_block, first)
     }
 
-    /// 保存したファイルが無いとき、first から始める
+    /// 保存したファイルが無いとき、`first` から始める
     pub fn load_or(
         path: Option<&Path>,
         res: Arc<Resources>,
@@ -192,14 +182,16 @@ impl GraphStore {
         max_block: usize,
         first: Library,
     ) -> Result<Self> {
-        let lib_path = path.map(library_path);
-        let mut lib = match (&lib_path, path) {
-            (Some(p), _) if p.exists() => read_json::<Library>(p)?,
-            (_, Some(p)) if p.exists() => {
-                tracing::info!("前の形式の配線を引き継ぐ: {}", p.display());
-                Library::from_graph(read_json::<GraphFile>(p)?)
-            }
-            _ => first,
+        let mut lib = match path {
+            Some(p) => match std::fs::read_to_string(p) {
+                Ok(text) => serde_json::from_str::<Library>(&text)
+                    .with_context(|| format!("ファイルを解釈できない: {}", p.display()))?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => first,
+                Err(e) => {
+                    return Err(e).with_context(|| format!("ファイルを読めない: {}", p.display()));
+                }
+            },
+            None => first,
         };
         // 下書きは、保存したときに開いていたパッチのものだけを使う
         let mut saved = None;
@@ -210,7 +202,7 @@ impl GraphStore {
             saved = Some(std::mem::replace(p, draft));
         }
         let context = || {
-            let p = lib_path.as_deref().unwrap_or(Path::new("（保存先なし）"));
+            let p = path.unwrap_or(Path::new("（保存先なし）"));
             format!("ファイルを使えない: {}", p.display())
         };
         normalize_library(&mut lib, &res, &samples).with_context(context)?;
@@ -276,9 +268,11 @@ impl GraphStore {
             boost: Arc::new(AtomicF32::new(1.0)),
             tuner: Arc::new(AtomicBool::new(false)),
             tuner_rx: Mutex::new(None),
-            path: lib_path,
+            path: path.map(Path::to_path_buf),
             saving: Mutex::new(()),
             dirty: AtomicBool::new(false),
+            save_error: Mutex::new(None),
+            save_error_changed: AtomicBool::new(false),
             draft_started: AtomicBool::new(false),
             dsp_errors_changed: AtomicBool::new(false),
             preload_gen: Arc::new(AtomicU64::new(0)),
@@ -646,19 +640,6 @@ impl GraphStore {
         std::iter::once(g.patch())
             .chain(&g.lib.patches)
             .find_map(|p| devices_in_use(&p.nodes, None).into_iter().next())
-    }
-
-    /// 保存されているバッファサイズ（サンプル数）
-    pub fn buffer_size(&self) -> Option<u32> {
-        self.inner.lock().unwrap().lib.buffer_size
-    }
-
-    /// バッファサイズを保存する（0..=MAX_BUFFER_SIZE に収める）
-    pub fn set_buffer_size(&self, size: u32) -> u32 {
-        let size = size.min(MAX_BUFFER_SIZE);
-        self.inner.lock().unwrap().lib.buffer_size = Some(size);
-        self.save();
-        size
     }
 
     /// ブラウザ出力のノードの id（置いた順）
@@ -1231,13 +1212,25 @@ impl GraphStore {
         self.dirty.store(true, Ordering::Relaxed);
     }
 
-    pub(super) fn save(&self) {
-        if let Err(e) = self.try_save() {
-            tracing::warn!("{e:#}");
+    /// 現在の保存失敗メッセージ（正常時は `None`）
+    pub fn save_error(&self) -> Option<String> {
+        self.save_error.lock().unwrap().clone()
+    }
+
+    /// 保存失敗状態が変化していれば `Some(新しい値)`（回復時は `Some(None)`）を 1 回だけ返す
+    pub fn take_save_error_changed(&self) -> Option<Option<String>> {
+        if self.save_error_changed.swap(false, Ordering::AcqRel) {
+            Some(self.save_error.lock().unwrap().clone())
+        } else {
+            None
         }
     }
 
-    /// ファイルに書く。書けなければエラーを返す
+    pub(super) fn save(&self) {
+        let _ = self.try_save();
+    }
+
+    /// ファイルに書く。書けなければ `dirty` を戻し、変化時のみログと通知フラグを立ててエラーを返す
     pub(super) fn try_save(&self) -> Result<()> {
         let Some(path) = &self.path else {
             return Ok(());
@@ -1259,29 +1252,31 @@ impl GraphStore {
             }
             text
         };
-        write_atomic(path, &text)
-            .with_context(|| format!("配線を保存できない（{}）", path.display()))
+        let res = crate::storage::write_atomic(path, text.as_bytes())
+            .with_context(|| format!("配線を保存できませんでした（{}）", path.display()));
+        match &res {
+            Ok(()) => {
+                let mut err = self.save_error.lock().unwrap();
+                if err.is_some() {
+                    *err = None;
+                    self.save_error_changed.store(true, Ordering::Release);
+                    tracing::info!("配線の保存が復旧した: {}", path.display());
+                }
+            }
+            Err(e) => {
+                // 次の周期（save_if_dirty）で再試行する
+                self.dirty.store(true, Ordering::Relaxed);
+                let msg = format!("{e:#}");
+                let mut err = self.save_error.lock().unwrap();
+                if err.as_deref() != Some(&msg) {
+                    *err = Some(msg.clone());
+                    self.save_error_changed.store(true, Ordering::Release);
+                    tracing::warn!("{msg}");
+                }
+            }
+        }
+        res
     }
-}
-
-fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    let tmp = path.with_extension("json.tmp");
-    {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(text.as_bytes())?;
-        f.sync_all()?;
-    }
-    std::fs::rename(&tmp, path)?;
-    #[cfg(unix)]
-    {
-        let dir = match path.parent() {
-            Some(p) if !p.as_os_str().is_empty() => p,
-            _ => Path::new("."),
-        };
-        std::fs::File::open(dir)?.sync_all()?;
-    }
-    Ok(())
 }
 
 pub(super) fn make_shared(res: &Resources, samples: &[Arc<Sample>], n: &NodeDesc) -> NodeShared {
@@ -1459,19 +1454,12 @@ pub(super) fn send(g: &mut Inner, c: Cmd) -> Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn save_writes_atomically_and_reloads() {
-        let dir = std::env::temp_dir().join(format!("vertfx-store-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("graph.json");
-
-        let res = Resources {
+    fn test_resources() -> (Arc<Resources>, Arc<Vec<Arc<Sample>>>) {
+        let res = Arc::new(Resources {
             nams: vec![],
             irs: vec![],
             nam_packs: vec![],
-        };
-        let res = Arc::new(res);
+        });
         let samples = Arc::new(vec![Arc::new(Sample {
             name: "s".into(),
             path: PathBuf::from("s"),
@@ -1479,14 +1467,81 @@ mod tests {
             source_rate: 48000,
             source_channels: 1,
         })]);
+        (res, samples)
+    }
+
+    #[test]
+    fn save_writes_atomically_and_reloads() {
+        let dir = std::env::temp_dir().join(format!("vertfx-store-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = crate::storage::library_path(&dir);
+        let (res, samples) = test_resources();
 
         let store = GraphStore::load(Some(&path), res.clone(), samples.clone(), 512).unwrap();
-        store.set_buffer_size(256);
-        assert!(library_path(&path).exists());
-        assert!(!library_path(&path).with_extension("json.tmp").exists());
+        store.add_node("ts808", 100.0, 200.0).unwrap();
+        assert!(path.exists());
+        assert!(
+            std::fs::read_dir(&dir)
+                .unwrap()
+                .filter_map(Result::ok)
+                .all(|e| !e.file_name().to_string_lossy().ends_with(".tmp"))
+        );
 
         let reloaded = GraphStore::load(Some(&path), res, samples, 512).unwrap();
-        assert_eq!(reloaded.buffer_size(), Some(256));
+        assert_eq!(reloaded.view()["nodes"].as_array().unwrap().len(), 3);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_library_fails_load() {
+        let dir = std::env::temp_dir().join(format!("vertfx-store-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = crate::storage::library_path(&dir);
+        std::fs::write(&path, "{broken json").unwrap();
+        let (res, samples) = test_resources();
+
+        assert!(GraphStore::load(Some(&path), res, samples, 512).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn autosave_failure_notifies_once_retries_and_clears_on_recovery() {
+        let dir = std::env::temp_dir().join(format!("vertfx-store-retry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = crate::storage::library_path(&dir);
+        let (res, samples) = test_resources();
+
+        let store = GraphStore::load(Some(&path), res.clone(), samples.clone(), 512).unwrap();
+        // library.json の場所にディレクトリを置いて rename を失敗させる
+        std::fs::create_dir_all(&path).unwrap();
+
+        store.mark_dirty();
+        store.save_if_dirty();
+
+        // 1 回目の失敗で通知フラグが立つ
+        let err1 = store.take_save_error_changed().expect("失敗通知が出るべき");
+        assert!(err1.is_some());
+        assert!(store.save_error().is_some());
+        // dirty が戻っているので再試行される
+        assert!(store.dirty.load(Ordering::Relaxed));
+
+        // 2 回目の同じ失敗では通知を繰り返さない
+        store.save_if_dirty();
+        assert!(store.take_save_error_changed().is_none());
+        assert!(store.dirty.load(Ordering::Relaxed));
+
+        // 障害を取り除くと次の save_if_dirty で自動再試行して成功し、エラーが消える
+        std::fs::remove_dir(&path).unwrap();
+        store.save_if_dirty();
+        assert!(!store.dirty.load(Ordering::Relaxed));
+        assert_eq!(store.take_save_error_changed(), Some(None));
+        assert!(store.save_error().is_none());
+        assert!(path.is_file());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

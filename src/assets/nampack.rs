@@ -6,7 +6,7 @@
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
@@ -181,26 +181,14 @@ impl Drop for StagingDir {
 }
 
 fn sync_dir(dir: &Path) {
-    #[cfg(unix)]
-    {
-        if let Ok(f) = std::fs::File::open(dir) {
-            let _ = f.sync_all();
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = dir;
+    if let Err(e) = crate::storage::sync_dir(dir) {
+        tracing::warn!("ディレクトリを同期できなかった（{}）: {e}", dir.display());
     }
 }
 
 fn write_synced(path: &Path, bytes: &[u8]) -> Result<()> {
-    let mut f = std::fs::File::create(path)
-        .with_context(|| format!("ファイルを作れませんでした: {}", path.display()))?;
-    f.write_all(bytes)
-        .with_context(|| format!("ファイルを書けませんでした: {}", path.display()))?;
-    f.sync_all()
-        .with_context(|| format!("ファイルを保存できませんでした: {}", path.display()))?;
-    Ok(())
+    crate::storage::write_synced(path, bytes)
+        .with_context(|| format!("ファイルを保存できませんでした: {}", path.display()))
 }
 
 /// 表示名（ZIP ファイル名から拡張子を除いたもの）を整える
@@ -631,11 +619,9 @@ pub fn import_nam_pack_zip(
     };
     let manifest_json = serde_json::to_vec_pretty(&manifest)
         .context("パックの定義ファイルを生成できませんでした")?;
-    let manifest_tmp = staging.path().join("manifest.json.tmp");
-    write_synced(&manifest_tmp, &manifest_json)?;
-    std::fs::rename(&manifest_tmp, staging.path().join(MANIFEST_FILE))
+    let manifest_path = staging.path().join(MANIFEST_FILE);
+    crate::storage::write_atomic(&manifest_path, &manifest_json)
         .context("パックの定義ファイルを配置できませんでした")?;
-    sync_dir(staging.path());
 
     std::fs::rename(staging.path(), &final_dir)
         .with_context(|| format!("パックを保存できませんでした: {}", final_dir.display()))?;
@@ -774,6 +760,7 @@ pub fn load_nam_packs(extra_nams_dir: &Path) -> Vec<Arc<NamPack>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     use zip::write::SimpleFileOptions;
 
     const MAX_BLOCK: usize = 512;
