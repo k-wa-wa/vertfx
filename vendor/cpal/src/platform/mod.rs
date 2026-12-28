@@ -853,6 +853,25 @@ mod platform_impl {
         crate::host::alsa::set_requested_periods(periods);
     }
 
+    /// vertfx patch: ALSA の要求 buffer_size（period の倍数）を計算する（テスト用公開）。
+    pub fn alsa_target_buffer_size(
+        period_size: u32,
+        requested_periods: u32,
+        max_buffer: Option<u32>,
+    ) -> Option<u32> {
+        crate::host::alsa::target_buffer_size(
+            period_size as _,
+            requested_periods as _,
+            max_buffer.map(|m| m as _),
+        )
+        .map(|n| n as u32)
+    }
+
+    /// vertfx patch: ALSA の再生開始 `start_threshold`（period の倍数）を計算する（テスト用公開）。
+    pub fn alsa_playback_start_threshold(buffer_size: u32, period_size: u32) -> u32 {
+        crate::host::alsa::playback_start_threshold(buffer_size as _, period_size as _) as u32
+    }
+
     impl Stream {
         /// vertfx patch: 実際に ALSA が確保したバッファ全体（フレーム数）を返す。
         pub fn alsa_buffer_size(&self) -> Option<crate::FrameCount> {

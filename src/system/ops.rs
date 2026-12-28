@@ -63,6 +63,13 @@ fn read_hostname_file_safe(path: &Path) -> Result<Option<String>> {
     Ok(Some(text))
 }
 
+/// `/dev/vcio` から `get_throttled` の値だけを読み、`cfg.run_dir/throttled` へ書き出す（root 用）。
+pub fn run_throttled_sync(cfg: &SystemConfig) -> Result<()> {
+    let target = cfg.run_dir.join("throttled");
+    let _ = super::thermal::sync_throttled_to(&target)?;
+    Ok(())
+}
+
 /// `/var/lib/vertfx/ssh-state/enabled` を読み、`sshd.service` を起動または停止する。
 pub fn run_ssh_sync(cfg: &SystemConfig) -> Result<()> {
     let want_enabled = match fs::read_to_string(cfg.ssh_enabled_path()) {

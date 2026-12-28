@@ -1616,6 +1616,54 @@ fn sample_format_to_alsa_format(
     ))
 }
 
+/// vertfx patch: 要求する buffer_size（フレーム数）を period の倍数に揃えて決める。
+///
+/// 機器の `max_buffer` を超える場合、`DEFAULT_PERIODS * period_size <= max_buffer` であれば
+/// エラーにせず `max_buffer` 以下の最大の period 倍数へ切り下げる。下限未満なら `None`。
+pub(crate) fn target_buffer_size(
+    period_size: alsa::pcm::Frames,
+    requested_periods: alsa::pcm::Frames,
+    max_buffer: Option<alsa::pcm::Frames>,
+) -> Option<alsa::pcm::Frames> {
+    if period_size <= 0 {
+        return None;
+    }
+    let min_buffer = DEFAULT_PERIODS.saturating_mul(period_size);
+    let max_buf = max_buffer.filter(|&m| m > 0);
+    if let Some(max) = max_buf {
+        if min_buffer > max {
+            return None;
+        }
+    }
+    let desired = requested_periods
+        .max(DEFAULT_PERIODS)
+        .saturating_mul(period_size);
+    Some(match max_buf {
+        Some(max) if desired > max => (max / period_size) * period_size,
+        _ => desired,
+    })
+}
+
+/// vertfx patch: 再生開始の `start_threshold` を決める。
+///
+/// 再生スレッドは 1 period ずつ書き込み、`avail < period` の間は `Poll::Pending` で待つ。
+/// 確定した `buffer_size` が `period_size` の倍数でない場合に `buffer_size` をそのまま渡すと、
+/// 端数の分だけ永久に閾値に届かず無音になるため、period の倍数へ切り下げる。
+pub(crate) fn playback_start_threshold(
+    buffer_size: alsa::pcm::Frames,
+    period_size: alsa::pcm::Frames,
+) -> alsa::pcm::Frames {
+    if period_size <= 0 || buffer_size <= 0 {
+        return 0;
+    }
+    let aligned = (buffer_size / period_size) * period_size;
+    if aligned == 0 {
+        buffer_size
+    } else {
+        aligned
+    }
+}
+
 fn set_hw_params_from_format(
     pcm_handle: &alsa::pcm::PCM,
     config: StreamConfig,
@@ -1642,23 +1690,15 @@ fn set_hw_params_from_format(
             }
         }
 
-        let requested = requested_periods();
-        let mut buffer_size = requested.saturating_mul(period_size);
-        if let Ok(max_buffer) = hw_params.get_buffer_size_max() {
-            if max_buffer > 0 && buffer_size > max_buffer {
-                let min_buffer = DEFAULT_PERIODS.saturating_mul(period_size);
-                if min_buffer > max_buffer {
-                    let effective_max = max_buffer / DEFAULT_PERIODS;
-                    return Err(Error::with_message(
-                        ErrorKind::UnsupportedConfig,
-                        format!("Buffer size {period_size} exceeds the maximum supported value of {effective_max}"),
-                    ));
-                }
-                // vertfx patch: 望む回数だけ上限を超えるときは開ける範囲で最大まで確保し、
-                // 実際に使われた値は呼び出し側のログに出す。
-                buffer_size = max_buffer;
-            }
-        }
+        let max_buffer = hw_params.get_buffer_size_max().ok().filter(|&m| m > 0);
+        let Some(buffer_size) = target_buffer_size(period_size, requested_periods(), max_buffer)
+        else {
+            let effective_max = max_buffer.unwrap_or(0) / DEFAULT_PERIODS;
+            return Err(Error::with_message(
+                ErrorKind::UnsupportedConfig,
+                format!("Buffer size {period_size} exceeds the maximum supported value of {effective_max}"),
+            ));
+        };
 
         hw_params.set_buffer_size_near(buffer_size)?;
         hw_params.set_period_size_near(period_size, alsa::ValueOr::Nearest)?;
@@ -1699,7 +1739,8 @@ fn set_sw_params_from_format(
     let start_threshold = match stream_type {
         alsa::Direction::Playback => {
             // vertfx patch: 溜め全体を満たしてから再生を始める（途中開始や xrun 復帰後も同じ溜めに戻す）。
-            buffer_size
+            // 確定した buffer が period の倍数でないときに無音にならないよう、period 倍数へ切り下げる。
+            playback_start_threshold(buffer_size, period_size)
         }
         alsa::Direction::Capture => 1,
     };

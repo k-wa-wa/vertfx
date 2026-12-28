@@ -215,7 +215,7 @@ journalctl -u vertfx | grep '音声スレッド'
 
 計測表示では、音声スレッドの外（ステータス配信ループ）から 2 秒ごとに `/sys/class/thermal/thermal_zone*/temp`（`cpu-thermal` を優先）を読み、CPU の温度を表示する。読めない環境（Mac 等）や 0℃ 以下の異常値では表示しない。
 
-Raspberry Pi 5 の温度制限状態（`vcgencmd get_throttled` 相当）は、`/dev/vcio`（VideoCore mailbox）の `IOCTL_MBOX_PROPERTY`（タグ `0x00030046`）で読む。bit 3 を「今、温度制限中」（警告色で表示）、bit 19 を「起動後に一度でも温度制限があった」として扱う。一般ユーザー `vertfx` が最小権限で読めるよう、`nix/raspi5.nix` で専用の `vcio` グループと udev ルール（`KERNEL=="vcio", GROUP="vcio", MODE="0660"`）を設定している。`/dev/vcio` を読めない環境では制限状態を推測せず、温度のみを表示する。
+Raspberry Pi 5 の温度制限状態（`vcgencmd get_throttled` 相当）は、`/dev/vcio`（VideoCore mailbox）の `IOCTL_MBOX_PROPERTY`（タグ `0x00030046`）で取得する。`/dev/vcio` は OTP 書き込みや再起動設定などファームウェアの全タグを受け付けるため、常駐の `vertfx` ユーザーには渡さない。代わりに `nix/raspi5.nix` で root の `vertfx-throttled-sync.timer`（2 秒間隔）を動かし、`get_throttled` の値だけを `/run/vertfx-system/throttled`（`0644`）へ原子的に書き出す。`vertfx` はこのファイルが 30 秒以内に更新されている場合だけ読み、bit 3 を「今、温度制限中」（警告色で表示）、bit 19 を「起動後に一度でも温度制限があった」として扱う。ファイルが無い・古い環境では制限状態を推測せず、温度のみを表示する。
 
 ### ALSA の溜め方（periods）と USB オーディオの余裕
 
@@ -223,12 +223,18 @@ USB オーディオ（Pi 5 + XSONIC XTONE、USB 2.0 High Speed、48 kHz）で途
 
 `cpal` 0.18.2 は `BufferSize::Fixed(n)` でバッファ全体を `2 × n`・`start_threshold` を `2 × n` に固定しており、回数を変える API が無い。そのため `vendor/cpal` に最小差分のパッチを当てて（詳細は `vendor/cpal/VERTFX_PATCH.md`）、選んだバッファサイズ（`period`）に応じて「溜め全体が `period + 160` フレーム以上になる最小の回数（下限 2）」を自動で設定する。
 
-- 32 フレーム → 6 回（192 フレーム）
-- 64 フレーム → 4 回（256 フレーム）
-- 128 フレーム → 3 回（384 フレーム）
-- 256 フレーム → 2 回（512 フレーム）
+| period（フレーム） | 回数（2 回 → 新） | 再生の溜め全体（2 回 → 新） |
+| :-- | :-- | :-- |
+| 32 | 2 → 6 | 1.3 ms（64） → 4.0 ms（192） |
+| 64 | 2 → 4 | 2.7 ms（128） → 5.3 ms（256） |
+| 128 | 2 → 3 | 5.3 ms（256） → 8.0 ms（384） |
+| 256 | 2 → 2 | 10.7 ms（512） → 10.7 ms（512） |
 
-再生側は溜め全体（`start_threshold = buffer_size`）を満たしてから開始し、xrun 復帰後も同じ溜めに戻る。また XTONE は Implicit Feedback を使うため、`snd-usb-audio` が先に開いた録音側の period・回数に再生側を合わせさせる。再生側だけ回数を増やすとエラーにならず 2 回に戻ってしまうので、録音側と再生側で必ず同じ回数を要求する。機器が望む回数を受け付けなかった場合は黙って続けず、起動ログに実際の `period`・`buffer` と警告を出す。
+余裕を増やした引き換えとして再生の溜めは 32・64・128 のいずれも約 +2.7 ms 増え、32 と 64 の差は約 1.3 ms に縮む。バッファサイズを選ぶときはこの遅延と途切れにくさの釣り合いを見て決める。
+
+再生側は確定した溜めを `period` の倍数に切り下げた値（`start_threshold = (buffer_size / period_size) * period_size`）まで満たしてから開始し、xrun 復帰後も同じ溜めに戻る。`buffer_size` が `period_size` の倍数でない機器でも端数のせいで再生が永久に始まらず無音になることを防ぐ。また XTONE は Implicit Feedback を使うため、`snd-usb-audio` が先に開いた録音側の period・回数に再生側を合わせさせる。再生側だけ回数を増やすとエラーにならず 2 回に戻ってしまうので、録音・再生それぞれの `BufferSize` を先に解決し、大きい方の回数を両側に要求する。機器が望む回数を受け付けなかった場合や、録音と再生で実際の `period` が食い違った場合は黙って続けず、起動ログに実際の `period`・`buffer` と警告を出す。
+
+開始時と途切れ後の復帰時は、溜めを満たすために `render` が 3〜6 回続けて呼ばれる。`src/realtime/rig.rs` の `read_capture` は録音リングの残りを「1 ブロック + `n.clamp(64, 256)`」に切る仕様（今回は変更していない）のため、64×4 で最大 128、32×6 で最大 96、128×3 で最大 128 フレームが 0 埋めになり、「入力の不足」として数えられる。これは起動・復帰時の挙動であり、定常演奏中の不足とは区別して見る。
 
 実機（Pi 5 + XSONIC XTONE、48 kHz）で書き込む直前に残っていたフレーム数の実測は次のとおりである。
 

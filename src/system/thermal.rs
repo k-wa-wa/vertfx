@@ -5,10 +5,17 @@
 
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, SystemTime};
 
+use anyhow::{Context, Result};
 use serde::Serialize;
 
 pub const DEFAULT_THERMAL_DIR: &str = "/sys/class/thermal";
+/// root の systemd timer（`vertfx system-throttled-sync`）が `get_throttled` の値だけを書き出すファイル。
+/// 一般ユーザーで動く `vertfx` はこのファイルを読むだけで、`/dev/vcio` には触れない。
+pub const DEFAULT_THROTTLED_PATH: &str = "/run/vertfx-system/throttled";
+/// 書き出しファイルがこれより古ければ無効として扱う（timer 停止時に古い状態を出し続けない）。
+pub const THROTTLED_MAX_AGE: Duration = Duration::from_secs(30);
 #[cfg(target_os = "linux")]
 pub const DEFAULT_VCIO_PATH: &str = "/dev/vcio";
 
@@ -27,9 +34,9 @@ const MAX_VALID_MILLIDEG: i64 = 150_000;
 pub struct ThermalReading {
     /// CPU 温度（℃、小数第 1 位丸め）。
     pub temp_c: f32,
-    /// 今、温度制限中か（`/dev/vcio` を読めない環境では `None`）。
+    /// 今、温度制限中か（制限状態を読めない環境では `None`）。
     pub throttled: Option<bool>,
-    /// 起動後に一度でも温度制限があったか（`/dev/vcio` を読めない環境では `None`）。
+    /// 起動後に一度でも温度制限があったか（制限状態を読めない環境では `None`）。
     pub throttled_occurred: Option<bool>,
 }
 
@@ -88,6 +95,33 @@ pub fn parse_throttled_mask(mask: u32) -> (bool, bool) {
         (mask & THROTTLED_SOFT_TEMP_ACTIVE) != 0,
         (mask & THROTTLED_SOFT_TEMP_OCCURRED) != 0,
     )
+}
+
+/// 書き出しファイルの内容（`0x00000008` など）を `u32` に解釈する。
+pub fn parse_throttled_file(raw: &str) -> Option<u32> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(hex) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        u32::from_str_radix(hex, 16).ok()
+    } else {
+        trimmed.parse::<u32>().ok()
+    }
+}
+
+/// `path` から `get_throttled` の値を読む。更新時刻が `max_age` より古ければ `None`。
+pub fn read_throttled_from(path: &Path, max_age: Duration) -> Option<u32> {
+    let meta = fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    if SystemTime::now().duration_since(modified).ok()? > max_age {
+        return None;
+    }
+    let raw = fs::read_to_string(path).ok()?;
+    parse_throttled_file(&raw)
 }
 
 #[cfg(target_os = "linux")]
@@ -167,16 +201,32 @@ fn read_vcio_throttled() -> Option<u32> {
     None
 }
 
+/// root の systemd timer から呼び、`/dev/vcio` の `get_throttled` 値だけを `path` へ原子的に書き出す。
+///
+/// `/dev/vcio` は全ファームウェアタグを受け付けるため、常駐の `vertfx` ユーザーには渡さず
+/// この特権 oneshot だけが開く。
+pub fn sync_throttled_to(path: &Path) -> Result<Option<u32>> {
+    let Some(mask) = read_vcio_throttled() else {
+        return Ok(None);
+    };
+    let body = format!("0x{mask:08x}\n");
+    crate::storage::write_atomic(path, body.as_bytes())
+        .with_context(|| format!("温度制限状態を {} へ書き出せない", path.display()))?;
+    Ok(Some(mask))
+}
+
 /// 現在の CPU 温度と温度制限状態を読む。温度が読めなければ `None` を返す。
+/// 制限状態は root の timer が書いた `DEFAULT_THROTTLED_PATH` のみを読む。
 pub fn read_thermal() -> Option<ThermalReading> {
     let temp_c = read_cpu_temp_from(Path::new(DEFAULT_THERMAL_DIR))?;
-    let (throttled, throttled_occurred) = match read_vcio_throttled() {
-        Some(mask) => {
-            let (active, occurred) = parse_throttled_mask(mask);
-            (Some(active), Some(occurred))
-        }
-        None => (None, None),
-    };
+    let (throttled, throttled_occurred) =
+        match read_throttled_from(Path::new(DEFAULT_THROTTLED_PATH), THROTTLED_MAX_AGE) {
+            Some(mask) => {
+                let (active, occurred) = parse_throttled_mask(mask);
+                (Some(active), Some(occurred))
+            }
+            None => (None, None),
+        };
     Some(ThermalReading {
         temp_c,
         throttled,
@@ -188,8 +238,11 @@ pub fn read_thermal() -> Option<ThermalReading> {
 mod tests {
     use std::fs;
     use std::path::Path;
+    use std::time::Duration;
 
-    use super::{parse_throttled_mask, read_cpu_temp_from};
+    use super::{
+        parse_throttled_file, parse_throttled_mask, read_cpu_temp_from, read_throttled_from,
+    };
 
     fn write_zone(base: &Path, name: &str, zone_type: &str, temp: &str) {
         let dir = base.join(name);
@@ -243,6 +296,30 @@ mod tests {
         assert_eq!(parse_throttled_mask(0x0008_0000), (false, true));
         // 両方
         assert_eq!(parse_throttled_mask(0x0008_0008), (true, true));
+    }
+
+    #[test]
+    fn parse_and_read_throttled_file_handles_freshness() {
+        assert_eq!(parse_throttled_file("0x00000000\n"), Some(0));
+        assert_eq!(parse_throttled_file("0x00080008\n"), Some(0x0008_0008));
+        assert_eq!(parse_throttled_file("0X8"), Some(8));
+        assert_eq!(parse_throttled_file("8"), Some(8));
+        assert_eq!(parse_throttled_file(""), None);
+        assert_eq!(parse_throttled_file("invalid"), None);
+
+        let path = std::env::temp_dir().join(format!("vertfx-throttled-{}", std::process::id()));
+        let _ = fs::remove_file(&path);
+        assert_eq!(read_throttled_from(&path, Duration::from_secs(30)), None);
+
+        fs::write(&path, "0x00080008\n").unwrap();
+        assert_eq!(
+            read_throttled_from(&path, Duration::from_secs(30)),
+            Some(0x0008_0008)
+        );
+        // 鮮度上限 0 秒なら古いとみなして捨てる
+        std::thread::sleep(Duration::from_millis(10));
+        assert_eq!(read_throttled_from(&path, Duration::ZERO), None);
+        let _ = fs::remove_file(&path);
     }
 
     #[cfg(all(target_os = "linux", target_pointer_width = "64"))]

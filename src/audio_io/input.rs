@@ -12,7 +12,7 @@ use cpal::{FromSample, SizedSample};
 
 use vertfx_dsp::core::BASE_RATE;
 
-use super::buffer::{log_stream_buffer, periods_for_resolved, resolve_buffer_size};
+use super::buffer::{log_stream_buffer, resolve_buffer_size};
 use super::devices::{device_id, direct_id, openable};
 use super::{FailureTx, StreamSide, report_stream_error};
 use crate::control::engine::Shared;
@@ -60,24 +60,38 @@ pub fn input_channels(dev_id: &str) -> usize {
         .map_or(0, |c| (c.channels() as usize).min(MAX_CHANNELS))
 }
 
-/// 録音を始める。ストリーム、Rig へ渡す受け口、要求したバッファ回数（periods）を返す
+/// 入力デバイスで解決される `BufferSize`（入力を持たなければ `None`）
+pub fn resolve_input_buffer_size(dev_id: &str, buffer_size: u32) -> Option<cpal::BufferSize> {
+    let default = find_input(dev_id)?.default_input_config().ok()?;
+    Some(resolve_buffer_size(default.buffer_size(), buffer_size))
+}
+
+/// 録音を始める。ストリーム、Rig へ渡す受け口、実際の period（取得できた場合）を返す
 pub fn start_capture(
     shared: Arc<Shared>,
     dev_id: &str,
     buffer_size: u32,
+    requested_periods: u32,
     epoch: u64,
     fail_tx: FailureTx,
-) -> Result<(CaptureStream, Capture, u32)> {
+) -> Result<(CaptureStream, Capture, Option<u32>)> {
     let dev_id = dev_id.to_string();
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
-    let (ready_tx, ready_rx) = mpsc::channel::<Result<(Capture, u32)>>();
+    let (ready_tx, ready_rx) = mpsc::channel::<Result<(Capture, Option<u32>)>>();
     // cpal の Stream は Send でない環境があるので、専用スレッドで持ち続ける
     let join = std::thread::Builder::new()
         .name("audio-input".into())
-        .spawn(
-            move || match open_stream(shared, &dev_id, buffer_size, epoch, fail_tx) {
-                Ok((stream, cap, periods)) => {
-                    let _ = ready_tx.send(Ok((cap, periods)));
+        .spawn(move || {
+            match open_stream(
+                shared,
+                &dev_id,
+                buffer_size,
+                requested_periods,
+                epoch,
+                fail_tx,
+            ) {
+                Ok((stream, cap, actual_period)) => {
+                    let _ = ready_tx.send(Ok((cap, actual_period)));
                     // 送り手が落ちる（CaptureStream が落ちる）まで待つ
                     let _ = stop_rx.recv();
                     drop(stream);
@@ -85,16 +99,16 @@ pub fn start_capture(
                 Err(e) => {
                     let _ = ready_tx.send(Err(e));
                 }
-            },
-        )?;
+            }
+        })?;
     match ready_rx.recv() {
-        Ok(Ok((cap, periods))) => Ok((
+        Ok(Ok((cap, actual_period))) => Ok((
             CaptureStream {
                 stop: Some(stop_tx),
                 join: Some(join),
             },
             cap,
-            periods,
+            actual_period,
         )),
         Ok(Err(e)) => {
             let _ = join.join();
@@ -108,9 +122,10 @@ fn open_stream(
     shared: Arc<Shared>,
     dev_id: &str,
     buffer_size: u32,
+    requested_periods: u32,
     epoch: u64,
     fail_tx: FailureTx,
-) -> Result<(cpal::Stream, Capture, u32)> {
+) -> Result<(cpal::Stream, Capture, Option<u32>)> {
     let device =
         find_input(dev_id).ok_or_else(|| anyhow!("入力デバイスが見つかりません: {dev_id}"))?;
     let default = device
@@ -121,7 +136,6 @@ fn open_stream(
         bail!("入力のチャンネル数（{channels}）は 1〜{MAX_CHANNELS} までしか対応していません");
     }
     let resolved_buf = resolve_buffer_size(default.buffer_size(), buffer_size);
-    let requested_periods = periods_for_resolved(resolved_buf);
     #[cfg(target_os = "linux")]
     cpal::platform::set_alsa_periods(requested_periods);
     let config = cpal::StreamConfig {
@@ -166,7 +180,7 @@ fn open_stream(
             ring: cons,
             channels,
         },
-        requested_periods,
+        actual_period,
     ))
 }
 

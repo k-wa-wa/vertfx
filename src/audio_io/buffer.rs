@@ -32,6 +32,29 @@ pub fn periods_for_resolved(buf: cpal::BufferSize) -> u32 {
     }
 }
 
+/// 録音と再生の `BufferSize` から、両側で共通に使う要求バッファ回数（periods）を決める。
+/// 片方だけ `Default`（範囲不明等）や大きい `period` に丸められた場合でも、
+/// もう片方の余裕が足りなくならないよう大きい方の回数を採る。
+pub fn shared_periods_for_pair(
+    input_buf: Option<cpal::BufferSize>,
+    output_buf: cpal::BufferSize,
+) -> u32 {
+    let out_periods = periods_for_resolved(output_buf);
+    match input_buf {
+        Some(in_buf) => periods_for_resolved(in_buf).max(out_periods),
+        None => out_periods,
+    }
+}
+
+/// 録音と再生で実際に使われた `period` が異なるとき、`(input, output)` を返す。
+pub fn check_pair_period_mismatch(
+    input_period: Option<u32>,
+    output_period: Option<u32>,
+) -> Option<(u32, u32)> {
+    let (in_p, out_p) = (input_period?, output_period?);
+    (in_p != out_p).then_some((in_p, out_p))
+}
+
 /// 要求した回数と実際の period・buffer に食い違いがあるとき、期待していた buffer フレーム数を返す。
 pub fn check_buffer_mismatch(
     requested_periods: u32,
@@ -106,7 +129,10 @@ pub fn resolve_buffer_size(supported: &cpal::SupportedBufferSize, target: u32) -
 
 #[cfg(test)]
 mod tests {
-    use super::{check_buffer_mismatch, periods_for_buffer_size, resolve_buffer_size};
+    use super::{
+        check_buffer_mismatch, check_pair_period_mismatch, periods_for_buffer_size,
+        resolve_buffer_size, shared_periods_for_pair,
+    };
 
     #[test]
     fn resolve_buffer_size_respects_range_and_zero() {
@@ -144,11 +170,82 @@ mod tests {
     }
 
     #[test]
+    fn shared_periods_for_pair_uses_larger_period_count() {
+        // 同じサイズならそのまま
+        assert_eq!(
+            shared_periods_for_pair(
+                Some(cpal::BufferSize::Fixed(64)),
+                cpal::BufferSize::Fixed(64)
+            ),
+            4
+        );
+        // 録音側が大きく丸められても、再生側 64 の余裕（4 回）を削らない
+        assert_eq!(
+            shared_periods_for_pair(
+                Some(cpal::BufferSize::Fixed(256)),
+                cpal::BufferSize::Fixed(64)
+            ),
+            4
+        );
+        // 録音側が Default でも、再生側 64 の余裕（4 回）を保つ
+        assert_eq!(
+            shared_periods_for_pair(Some(cpal::BufferSize::Default), cpal::BufferSize::Fixed(64)),
+            4
+        );
+        // 録音側の方が小さい場合は大きい方（6 回）にそろえる
+        assert_eq!(
+            shared_periods_for_pair(
+                Some(cpal::BufferSize::Fixed(32)),
+                cpal::BufferSize::Fixed(64)
+            ),
+            6
+        );
+        // 出力専用
+        assert_eq!(
+            shared_periods_for_pair(None, cpal::BufferSize::Fixed(128)),
+            3
+        );
+        assert_eq!(check_pair_period_mismatch(Some(64), Some(64)), None);
+        assert_eq!(
+            check_pair_period_mismatch(Some(256), Some(64)),
+            Some((256, 64))
+        );
+        assert_eq!(check_pair_period_mismatch(None, Some(64)), None);
+    }
+
+    #[test]
     fn check_buffer_mismatch_detects_driver_fallback() {
         assert_eq!(check_buffer_mismatch(4, Some(64), Some(256)), None);
         assert_eq!(check_buffer_mismatch(4, Some(64), Some(128)), Some(256));
         assert_eq!(check_buffer_mismatch(6, Some(32), Some(160)), Some(192));
         assert_eq!(check_buffer_mismatch(4, Some(64), None), None);
         assert_eq!(check_buffer_mismatch(4, None, Some(256)), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn alsa_target_buffer_and_start_threshold_stay_period_aligned() {
+        use cpal::platform::{alsa_playback_start_threshold, alsa_target_buffer_size};
+
+        assert_eq!(alsa_target_buffer_size(64, 4, None), Some(256));
+        assert_eq!(alsa_target_buffer_size(32, 6, Some(256)), Some(192));
+        // 上限が period の倍数でないときは、下位の period 倍数へ切り下げる
+        assert_eq!(alsa_target_buffer_size(64, 4, Some(200)), Some(192));
+        assert_eq!(alsa_target_buffer_size(64, 4, Some(128)), Some(128));
+        // 下限（2 period）未満の上限では開けない
+        assert_eq!(alsa_target_buffer_size(64, 4, Some(100)), None);
+        assert_eq!(alsa_target_buffer_size(0, 4, None), None);
+        assert_eq!(alsa_target_buffer_size(64, 1, None), Some(128));
+
+        // 溜め全体を満たして開始する（2 period の 128 ではない）
+        assert_eq!(alsa_playback_start_threshold(256, 64), 256);
+        assert_eq!(alsa_playback_start_threshold(192, 32), 192);
+        // 確定した buffer が period の倍数でない場合は period 倍数へ切り下げて無音を防ぐ
+        assert_eq!(alsa_playback_start_threshold(256, 48), 240);
+        assert_eq!(alsa_playback_start_threshold(200, 64), 192);
+        // 異常値（buffer < period）でも buffer を超えない
+        assert_eq!(alsa_playback_start_threshold(32, 64), 32);
+        assert_eq!(alsa_playback_start_threshold(0, 64), 0);
+        assert_eq!(alsa_playback_start_threshold(256, 0), 0);
     }
 }
