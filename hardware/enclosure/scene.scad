@@ -1,6 +1,7 @@
 // 部品を 1 つずつ書き出す入口。例: openscad -D 'part="shell"' -o shell.stl scene.scad
 // 色は見分けるためのもので、STL には入らない。ブラウザーの 3D ビュー（scripts/view_enclosure.py）もこの色を読む
 include <parts.scad>
+use <stand.scad>
 part = "all";
 module show(n, c, all = true) if (part == n || (part == "all" && all)) color(c) children();
 show("shell", "#26272a") shell();
@@ -35,3 +36,11 @@ show("tunerscreen", "#0a0a0c") tuner_screen();
 // つまみの軸を切った場合の部品。普段の全体図には出さない
 show("shaftscut", "#c9ccd1", all = false) shafts(pot_cut);
 show("caps", "#2b2c30", all = false) caps();
+// Audio IF なし版の台
+show("standplate", "#34363a", all = false) stand_plate();
+show("standlegs", "#d9a520", all = false) stand_legs();
+show("standscrews", "#8d9196", all = false) stand_screws();
+show("standposts", "#c9ccd1", all = false) stand_posts();
+show("standdisp", "#24508f", all = false) stand_display();
+show("standpi", "#1f7a4a", all = false) stand_pi();
+show("standpiparts", "#c9ccd1", all = false) stand_pi_parts();

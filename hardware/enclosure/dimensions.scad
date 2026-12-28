@@ -98,3 +98,16 @@ case_d = max(disp_d + 2 * disp_y_min, ps_front + ps_d + jack_back + wall);
 disp_y = (case_d - disp_d) / 2;
 ps_y = case_d - wall - jack_back - ps_d;
 case_h = ps_top + pot_body + pot_gap + wall;
+
+// Audio IF なし版の台（stand.scad）
+stand_pitch = [99, 61];   // [実測] 足の間隔。足の外側どうし（103.2 と 65.2）から太さを引いた
+stand_leg_d = 4.2;        // [実測] 足の太さ
+stand_leg_h = 30;         // [仮] 足の長さ。変わっても底板の形は変わらない
+stand_size = [112, 74];   // [設計] 画面より一回り大きくする
+stand_t = 4;              // [設計] 底板の厚み
+stand_r = 6;              // [設計] 角の丸み
+stand_hole = 3.2;         // [設計] M2.5 のネジが通る穴。足の位置のずれを吸収し、ネジの頭は抜けない大きさ
+stand_head = [6.6, 2.2];  // [設計] ネジの頭を沈めるくぼみ（直径・深さ）
+stand_screw = [2.5, 5, 2.1, 6];  // [公式] M2.5 x 6 のなべ小ネジの規格の寸法（太さ・頭の直径・頭の高さ・長さ）
+stand_pi_gap = 6;         // [仮] 画面の基板から Pi の基板まで
+stand_pi_h = 16.8;        // [有志] Pi の基板から USB 端子の先まで。一番高い部品である

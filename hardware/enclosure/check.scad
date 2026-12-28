@@ -1,5 +1,6 @@
 // 部品どうしの重なりを調べる。結果が空なら重なりは無い（scripts/build_enclosure.sh が使う）
 include <parts.scad>
+use <stand.scad>
 t = "";
 e = 0.01;  // 接しているだけの面を重なりと数えないためのずれ
 module down() translate([0, 0, -e]) children();
@@ -49,3 +50,9 @@ if (t == "cooler-others") intersection() { cooler(); union() { boards(); metal()
 
 // この検査が重なりを見つけられることの確認。必ず重なる
 if (t == "selftest") intersection() { upper(); translate([2, 2, 0]) lower(); }
+
+// Audio IF なし版の台。足の位置が 1 本あたり前後左右に 0.2mm ずれてもネジが通り、ほかの部品は底板に当たらない
+if (t == "stand-screws") intersection() { stand_plate(); for (x = [-0.2, 0.2], y = [-0.2, 0.2]) translate([0, 0, -e]) stand_screws([x, y]); }
+if (t == "stand-parts") intersection() { translate([0, 0, 2]) stand_plate(); union() { stand_pi(); stand_pi_parts(); stand_display(); } }
+// ネジの頭が底から出ず、マジックテープを平らに貼れる
+if (t == "stand-flush") intersection() { translate([-100, -100, -10]) cube([200, 200, 10]); stand_screws(); }
