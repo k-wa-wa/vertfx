@@ -14,9 +14,11 @@ import { Check, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Catalog, FootSwitch, Live, LiveOp, PatchInfo, Press, SwitchAction, Trigger } from "./api";
 import { t as staticT, useT, type NoArgMessageId, type TFunction } from "./i18n/t";
-import { actionLabel, COMMON_ACTIONS, gearName, triggerLabel } from "./live";
+import { actionLabel, COMMON_ACTIONS, gearName, LOOPER_ACTION_GROUPS, PRESSES, triggerLabel } from "./live";
+import { TrackNumberInput } from "./LooperAssignSection";
 import { LOOPS } from "./SwitcherNode";
 import "./live.css";
+import "./looper.css";
 
 export interface MidiSignal {
   trigger: Trigger;
@@ -33,9 +35,9 @@ interface Props {
 
 const PRESS_LABEL_IDS = {
   short: "midi.press.shortLabel",
+  double: "midi.press.doubleLabel",
   long: "midi.press.longLabel",
 } as const satisfies Record<Press, NoArgMessageId>;
-const PRESSES: Press[] = ["short", "long"];
 
 /** 機器の一覧に添える短い状態 */
 export function summarizeMidi(live: Live, t: TFunction = staticT): string {
@@ -66,18 +68,27 @@ export function MidiSettings({ live, catalog, signal, onOp }: Props) {
   );
 
   const number = (sw: FootSwitch) => String(live.switches.indexOf(sw) + 1);
-  /** 行に出す割り当て。パッチの割り当てで共通のままのものは薄くする */
+  /** 行に出す割り当て。2 回踏みは割り当てがあるときだけ出す。パッチの割り当てで共通のままのものは薄くする */
   const summary = (sw: FootSwitch) =>
-    PRESSES.flatMap((press, i) => {
+    PRESSES.flatMap((press) => {
       const own = patch?.assigns[sw.id]?.[press];
-      const action = own ?? sw[press];
+      const action = own ?? sw[press] ?? { do: "none" as const };
+      if (press === "double" && action.do === "none" && !own) {
+        return [];
+      }
       const label = actionLabel(action, patch ?? here, catalog);
+      const text =
+        press === "long"
+          ? t("midi.switch.longText", { action: label })
+          : press === "double"
+            ? t("midi.switch.doubleText", { action: label })
+            : label;
       const part = (
         <span key={press} className={patch ? (own ? "midi-own" : "midi-inherited") : undefined}>
-          {press === "long" ? t("midi.switch.longText", { action: label }) : label}
+          {text}
         </span>
       );
-      return i === 0 ? [part] : [" · ", part];
+      return press === "short" ? [part] : [" · ", part];
     });
   const open = live.switches.find((s) => s.id === editing);
 
@@ -189,53 +200,123 @@ function SwitchEditor({
   const select = (press: Press) => {
     const own = patch?.assigns[sw.id]?.[press];
     const value = patch ? own : sw[press];
+    const isTrackAction =
+      value?.do === "looper_track_rec" || value?.do === "looper_track_mute";
+    const selectVal = !value
+      ? ""
+      : isTrackAction
+        ? JSON.stringify({ do: value.do, track: 1 })
+        : JSON.stringify(value);
     return (
-      <SelectField
-        key={press}
-        label={t(PRESS_LABEL_IDS[press])}
-        className={patch && !own ? "midi-inherited" : undefined}
-        value={value ? JSON.stringify(value) : ""}
-        onChange={(e) =>
-          onOp({
-            op: "switch_assign",
-            id: sw.id,
-            press,
-            patch: patch?.id,
-            action: e.target.value === "" ? undefined : JSON.parse(e.target.value),
-          })
-        }
-      >
-        {patch && (
-          <optgroup label={t("midi.assign.commonGroupLabel")}>
-            <option value="">{actionLabel(sw[press], patch, catalog)}</option>
-          </optgroup>
-        )}
-        <ActionOptions actions={COMMON_ACTIONS} />
-        {patch && (
-          <>
-            <optgroup label={t("midi.assign.scenesGroupLabel")}>
-              <ActionOptions
-                actions={patch.scenes.map((s) => ({
-                  action: { do: "scene", scene: s.id },
-                  label: s.name,
-                }))}
-              />
+      <div key={press} className="looper-assign-row">
+        <SelectField
+          label={t(PRESS_LABEL_IDS[press])}
+          className={patch && !own ? "midi-inherited" : undefined}
+          value={selectVal}
+          onChange={(e) => {
+            if (e.target.value === "") {
+              onOp({
+                op: "switch_assign",
+                id: sw.id,
+                press,
+                patch: patch?.id,
+                action: undefined,
+              });
+              return;
+            }
+            const parsed: SwitchAction = JSON.parse(e.target.value);
+            onOp({
+              op: "switch_assign",
+              id: sw.id,
+              press,
+              patch: patch?.id,
+              action:
+                parsed.do === "looper_track_rec" || parsed.do === "looper_track_mute"
+                  ? {
+                      do: parsed.do,
+                      track: isTrackAction ? value.track : parsed.track,
+                    }
+                  : parsed,
+            });
+          }}
+        >
+          {patch && (
+            <optgroup label={t("midi.assign.commonGroupLabel")}>
+              <option value="">{actionLabel(sw[press], patch, catalog)}</option>
             </optgroup>
-            <optgroup label={t("midi.assign.gearGroupLabel")}>
-              <ActionOptions
-                actions={patch.nodes.flatMap((n) =>
-                  n.kind === "switcher"
-                    ? Array.from({ length: LOOPS }, (_, i) => ({
-                        action: { do: "node" as const, node: n.id, param: `loop${i + 1}` },
-                        label: t("midi.assign.switcherLoopLabel", { number: String(i + 1) }),
-                      }))
-                    : [{ action: { do: "node" as const, node: n.id }, label: gearName(catalog, n.kind) }],
-                )}
-              />
-            </optgroup>
-          </>
+          )}
+          <ActionOptions actions={COMMON_ACTIONS} />
+          {LOOPER_ACTION_GROUPS.map((g) => ({
+            label: g.label,
+            actions: g.actions
+              .filter(
+                (a) =>
+                  a.action.do !== "looper_exit" &&
+                  ((a.action.do !== "looper_track_rec" &&
+                    a.action.do !== "looper_track_mute") ||
+                    a.action.track === 1),
+              )
+              .map((a) =>
+                a.action.do === "looper_track_rec"
+                  ? { ...a, label: t("live.action.looperTrackRecAnyLabel") }
+                  : a.action.do === "looper_track_mute"
+                    ? { ...a, label: t("live.action.looperTrackMuteAnyLabel") }
+                    : a,
+              ),
+          }))
+            .filter((g) => g.actions.length > 0)
+            .map((g) => (
+              <optgroup key={g.label} label={g.label}>
+                <ActionOptions actions={g.actions} />
+              </optgroup>
+            ))}
+          {patch && (
+            <>
+              <optgroup label={t("midi.assign.scenesGroupLabel")}>
+                <ActionOptions
+                  actions={patch.scenes.map((s) => ({
+                    action: { do: "scene", scene: s.id },
+                    label: s.name,
+                  }))}
+                />
+              </optgroup>
+              <optgroup label={t("midi.assign.gearGroupLabel")}>
+                <ActionOptions
+                  actions={patch.nodes.flatMap((n) =>
+                    n.kind === "switcher"
+                      ? Array.from({ length: LOOPS }, (_, i) => ({
+                          action: { do: "node" as const, node: n.id, param: `loop${i + 1}` },
+                          label: t("midi.assign.switcherLoopLabel", { number: String(i + 1) }),
+                        }))
+                      : [
+                          {
+                            action: { do: "node" as const, node: n.id },
+                            label: gearName(catalog, n.kind),
+                          },
+                        ],
+                  )}
+                />
+              </optgroup>
+            </>
+          )}
+        </SelectField>
+        {isTrackAction && (
+          <TrackNumberInput
+            value={value.track}
+            label={t("looper.assign.trackNumberLabel")}
+            ariaLabel={t("looper.assign.trackNumberAriaLabel")}
+            onCommit={(n) =>
+              onOp({
+                op: "switch_assign",
+                id: sw.id,
+                press,
+                patch: patch?.id,
+                action: { do: value.do, track: n },
+              })
+            }
+          />
         )}
-      </SelectField>
+      </div>
     );
   };
 

@@ -12,6 +12,7 @@ import {
 } from "./api";
 import { getCabSkin, getGearDisplayName, getGearShelfSubtitle } from "./gearLooks";
 import { useT } from "./i18n/t";
+import { LooperPreview } from "./LooperNode";
 import { PedalPreview } from "./PedalNode";
 import { SwitcherPreview } from "./SwitcherNode";
 
@@ -68,6 +69,8 @@ export const GearPreview = memo(function GearPreview({
       <div className="gear-preview-scaler" style={scalerStyle}>
         {product.id === "switcher" ? (
           <SwitcherPreview product={product} />
+        ) : product.id === "looper" ? (
+          <LooperPreview product={product} />
         ) : (
           <PedalPreview product={product} />
         )}

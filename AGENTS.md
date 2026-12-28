@@ -19,6 +19,9 @@ vertfx で作業するエージェント向けのルールである。
 | スプリングリバーブの速さ | `cargo test --release -p vertfx-dsp --lib bench_spring -- --ignored --nocapture` |
 | monica と SPICE の突き合わせ | `cargo test --release -p vertfx-dsp --test spice_monica -- --nocapture` |
 | monica の速さ | `cargo test --release -p vertfx-dsp --lib bench_monica -- --ignored --nocapture` |
+| Stella と SPICE の突き合わせ（表を出す） | `cargo test --release -p vertfx-dsp --test spice_stella -- --nocapture` |
+| Stella の速さ | `cargo test --release -p vertfx-dsp --lib bench_stella -- --ignored --nocapture` |
+| 実機を録った NAM と回路の比較（stella・monica・ts808） | `cargo run --release -p vertfx-dsp --example nam_compare -- <id> <モデル.nam>` |
 | Zendrive と SPICE の突き合わせ（表を出す） | `cargo test --release -p vertfx-dsp --test spice_zendrive -- --nocapture` |
 | Zendrive の速さ | `cargo test --release -p vertfx-dsp --lib bench_zendrive -- --ignored --nocapture` |
 | DM-2 と SPICE の突き合わせ（表を出す） | `cargo test --release -p vertfx-dsp --test spice_dm2 -- --nocapture` |
@@ -29,6 +32,7 @@ vertfx で作業するエージェント向けのルールである。
 | Dumbloid の速さ | `cargo test --release -p vertfx-dsp --lib bench_dumbloid -- --ignored --nocapture` |
 | Big Muff と SPICE の突き合わせ（表を出す） | `cargo test --release -p vertfx-dsp --test spice_bigmuff -- --nocapture` |
 | Big Muff の速さ | `cargo test --release -p vertfx-dsp --lib bench_bigmuff -- --ignored --nocapture` |
+| ルーパーの速さ（多トラック） | `cargo test --release --lib bench_looper -- --ignored --nocapture` |
 | LTspice の回路図から接続を読み起こす | `python3 scripts/asc_netlist.py <回路図.asc>` |
 | 全体のビルド | `./scripts/build.sh` |
 | Web UI だけビルド | `npm --prefix web run build` |

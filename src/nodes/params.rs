@@ -11,6 +11,8 @@ pub const SWITCHER_PARAMS: &[ParamSpec] = &[
     switch("loop3", "LOOP 3"),
     switch("loop4", "LOOP 4"),
 ];
+/// ルーパーのつまみ（ループの音量だけ。realtime のルーパーが 0 番から読む）
+pub const LOOPER_PARAMS: &[ParamSpec] = &[db("level", "レベル", -40.0, 6.0)];
 
 /// BD-2 のつまみと改造。並びは Bd2Node::set_param の番号と合わせる
 pub const BD2_PARAMS: &[ParamSpec] = &[
@@ -127,8 +129,8 @@ pub const BBPREAMP_PARAMS: &[ParamSpec] = &xotic_params(0.5);
 
 /// Virtues Stella（推定）のつまみ。並びは StellaNode::set_param の番号と合わせる（実機表記・左上から時計/行順）
 pub const STELLA_PARAMS: &[ParamSpec] = &[
-    dial("volume", "Volume", 0.35),
-    dial("gain", "Gain", 0.5),
+    dial("volume", "Volume", 0.5),
+    dial("gain", "Gain", 0.65),
     dial("treble", "Treble", 0.5),
     dial("bass", "Bass", 0.5),
 ];
@@ -142,7 +144,7 @@ pub const SPRING_PARAMS: &[ParamSpec] = &[
 
 /// Virtues monica（推定）のつまみと上面トリム。並びは MonicaNode::set_param の番号と合わせる
 pub const MONICA_PARAMS: &[ParamSpec] = &[
-    dial("volume", "Volume", 0.55),
+    dial("volume", "Volume", 0.5),
     dial("tone", "Tone", 0.5),
     dial("gain", "Gain", 0.5),
     spec(

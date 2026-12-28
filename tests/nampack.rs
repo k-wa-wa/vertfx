@@ -915,7 +915,7 @@ fn build_rig_serializes_concurrent_patch_switch_without_silence() {
 
 #[test]
 fn foot_action_rejects_nampack_variant_param() {
-    use vertfx::control::library::Action;
+    use vertfx::control::library::FootAction;
 
     let dir = TempDir::new("foot-reject-variant");
     let extra = dir.path().join("extra");
@@ -942,7 +942,7 @@ fn foot_action_rejects_nampack_variant_param() {
     let node_id = store.add_node(&kind, 100.0, 100.0).unwrap();
     let err = store
         .run_action(
-            &Action::Node {
+            &FootAction::Node {
                 node: node_id.clone(),
                 param: "variant".to_string(),
             },

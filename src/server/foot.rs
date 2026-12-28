@@ -9,15 +9,23 @@ use serde_json::json;
 use super::protocol::live_json;
 use super::{App, publish};
 use crate::control::foot::{Msg, Out, Registered, Switchboard};
-use crate::control::library::{Action, Press, TriggerKind};
+use crate::control::library::{FootAction, Press, TriggerKind};
 use crate::control::live::{Learned, Undo};
 use crate::midi::Input;
+
+/// 踏み始めた時点のモードとパッチで解決した 2 回踏み・長押しの操作を短押しの undo と一緒に持つ
+#[derive(Clone, Debug)]
+struct Pending {
+    undo: Option<Undo>,
+    double: FootAction,
+    long: FootAction,
+}
 
 /// 何も届かなくても、覚える待ち時間の終わりに気づけるように起きる間隔
 const IDLE: Duration = Duration::from_secs(1);
 
 pub(super) fn run(app: &Arc<App>, rx: &Receiver<Input>) {
-    let mut board: Switchboard<Undo> = Switchboard::default();
+    let mut board: Switchboard<Pending> = Switchboard::default();
     loop {
         let wait = board.next_due().map_or(IDLE, |t| {
             t.saturating_duration_since(Instant::now()).min(IDLE)
@@ -41,7 +49,7 @@ pub(super) fn run(app: &Arc<App>, rx: &Receiver<Input>) {
     }
 }
 
-fn message(app: &App, board: &mut Switchboard<Undo>, source: u64, msg: Msg, at: Instant) {
+fn message(app: &App, board: &mut Switchboard<Pending>, source: u64, msg: Msg, at: Instant) {
     let graph = &app.shared.graph;
     let _ = app
         .events_tx
@@ -60,6 +68,7 @@ fn message(app: &App, board: &mut Switchboard<Undo>, source: u64, msg: Msg, at: 
         (tuner_open && !unregistered_cc).then(|| Registered {
             id: String::new(),
             releases: false,
+            has_double: false,
         })
     });
     let out = board.message(source, msg, at, reg);
@@ -75,9 +84,20 @@ fn message(app: &App, board: &mut Switchboard<Undo>, source: u64, msg: Msg, at: 
     }
     if tuner_open {
         let mut pressed = unregistered_cc && prev == 0 && msg.value == 127;
+        let mut double_from_tuner = None;
         for o in out {
             match o {
                 Out::Short { .. } => pressed = true,
+                Out::Double { undo, .. } => {
+                    if let Some(p) = undo
+                        && matches!(p.undo, Some(Undo::Tuner(_)))
+                        && p.double != FootAction::None
+                    {
+                        double_from_tuner = Some(p);
+                    } else {
+                        pressed = true;
+                    }
+                }
                 Out::Releases { switch, on } if !switch.is_empty() => {
                     graph.set_releases(&switch, on);
                     send_live(app);
@@ -85,6 +105,14 @@ fn message(app: &App, board: &mut Switchboard<Undo>, source: u64, msg: Msg, at: 
                 Out::Releases { .. } => {}
                 Out::Long { .. } => unreachable!("due だけが返す"),
             }
+        }
+        if let Some(p) = double_from_tuner {
+            let was_open = graph.tuner_open();
+            act(app, &p.double, p.undo, at);
+            if !was_open && graph.tuner_open() {
+                board.cancel_all();
+            }
+            return;
         }
         if pressed {
             // 閉じた踏みでは本来の動作も長押しも起こさない
@@ -98,13 +126,32 @@ fn message(app: &App, board: &mut Switchboard<Undo>, source: u64, msg: Msg, at: 
         match o {
             Out::Short { switch } => {
                 let was_open = graph.tuner_open();
-                let action = graph.resolve(&switch, Press::Short);
-                let undo = act(app, &action, None, at);
+                // 踏み始めた時点のモードとパッチで 3 つとも解決しておく
+                let short = graph.resolve(&switch, Press::Short);
+                let double = graph.resolve(&switch, Press::Double);
+                let long = graph.resolve(&switch, Press::Long);
+                // 2 回踏みも長押しも未割り当てなら取り消し不要（全消去で領域を即解放できる）
+                let undo = if double == FootAction::None && long == FootAction::None {
+                    act(app, &short, None, at)
+                } else {
+                    act_short(app, &short, at)
+                };
                 if !was_open && graph.tuner_open() {
                     // 短押しで開いた本人の長押し待ちは残し、他スイッチだけ取り消す
                     board.cancel_except(source, msg.trigger);
                 }
-                board.set_undo(source, msg.trigger, undo);
+                board.set_undo(source, msg.trigger, Some(Pending { undo, double, long }));
+            }
+            Out::Double { undo, .. } => {
+                if let Some(p) = undo
+                    && p.double != FootAction::None
+                {
+                    let was_open = graph.tuner_open();
+                    act(app, &p.double, p.undo, at);
+                    if !was_open && graph.tuner_open() {
+                        board.cancel_all();
+                    }
+                }
             }
             Out::Releases { switch, on } => {
                 graph.set_releases(&switch, on);
@@ -115,21 +162,23 @@ fn message(app: &App, board: &mut Switchboard<Undo>, source: u64, msg: Msg, at: 
     }
 }
 
-fn long_presses(app: &App, board: &mut Switchboard<Undo>, now: Instant) {
+fn long_presses(app: &App, board: &mut Switchboard<Pending>, now: Instant) {
     let graph = &app.shared.graph;
     for o in board.due(now) {
-        let Out::Long { switch, undo } = o else {
+        let Out::Long { undo, .. } = o else {
             continue;
         };
-        let from_tuner_short = matches!(undo, Some(Undo::Tuner(_)));
+        let Some(p) = undo else {
+            continue;
+        };
+        let from_tuner_short = matches!(p.undo, Some(Undo::Tuner(_)));
         if graph.tuner_open() && !from_tuner_short {
             continue;
         }
-        let action = graph.resolve(&switch, Press::Long);
         // 長押しに何も無ければ、短押しのままにする
-        if action != Action::None {
+        if p.long != FootAction::None {
             let was_open = graph.tuner_open();
-            act(app, &action, undo, now);
+            act(app, &p.long, p.undo, now);
             if !was_open && graph.tuner_open() {
                 board.cancel_all();
             }
@@ -137,8 +186,20 @@ fn long_presses(app: &App, board: &mut Switchboard<Undo>, now: Instant) {
     }
 }
 
-fn act(app: &App, action: &Action, undo: Option<Undo>, at: Instant) -> Option<Undo> {
-    if *action == Action::None && undo.is_none() {
+fn act_short(app: &App, action: &FootAction, at: Instant) -> Option<Undo> {
+    if *action == FootAction::None {
+        return None;
+    }
+    let r = app.shared.graph.run_short_action(action, at);
+    send_live(app);
+    r.unwrap_or_else(|e| {
+        send_error(app, &e.to_string());
+        None
+    })
+}
+
+fn act(app: &App, action: &FootAction, undo: Option<Undo>, at: Instant) -> Option<Undo> {
+    if *action == FootAction::None && undo.is_none() {
         return None;
     }
     let r = app.shared.graph.run_action(action, undo, at);
@@ -323,6 +384,92 @@ mod tests {
         assert_eq!(place(&app), (json!(0), json!("s21")));
     }
 
+    #[test]
+    fn double_tap_reverts_the_short_press_and_applies_the_double_action() {
+        let app = app();
+        op(
+            &app,
+            json!({"op": "switch_assign", "id": "w2", "press": "double", "action": {"do": "boost"}}),
+        );
+        let t0 = Instant::now().checked_sub(Duration::from_secs(5)).unwrap();
+        play(&app, |tx| {
+            tx.send(cc(21, 127, t0)).unwrap();
+            tx.send(cc(21, 0, t0 + Duration::from_millis(80))).unwrap();
+            tx.send(cc(21, 127, t0 + Duration::from_millis(200)))
+                .unwrap();
+            tx.send(cc(21, 0, t0 + Duration::from_millis(280))).unwrap();
+        });
+        assert_eq!(place(&app), (json!(0), json!("s21")));
+        assert_eq!(app.shared.graph.live_view()["boost"], json!(true));
+    }
+
+    #[test]
+    fn double_tap_without_assignment_acts_as_two_short_presses() {
+        let app = app();
+        let t0 = Instant::now().checked_sub(Duration::from_secs(5)).unwrap();
+        play(&app, |tx| {
+            tx.send(cc(21, 127, t0)).unwrap();
+            tx.send(cc(21, 0, t0 + Duration::from_millis(80))).unwrap();
+            tx.send(cc(21, 127, t0 + Duration::from_millis(200)))
+                .unwrap();
+            tx.send(cc(21, 0, t0 + Duration::from_millis(280))).unwrap();
+        });
+        assert_eq!(place(&app), (json!(0), json!("s23")));
+    }
+
+    #[test]
+    fn long_and_double_resolve_in_the_mode_where_press_started() {
+        let app = app();
+        app.shared.graph.add_node("looper", 0.0, 0.0).unwrap();
+        op(
+            &app,
+            json!({"op": "switch_assign", "id": "w4", "press": "short", "action": {"do": "looper"}}),
+        );
+        op(
+            &app,
+            json!({"op": "switch_assign", "id": "w4", "press": "double", "action": {"do": "boost"}}),
+        );
+        op(
+            &app,
+            json!({"op": "switch_assign", "id": "w4", "press": "long", "action": {"do": "boost"}}),
+        );
+
+        let t0 = Instant::now().checked_sub(Duration::from_secs(5)).unwrap();
+        play(&app, |tx| {
+            tx.send(cc(23, 127, t0)).unwrap();
+            tx.send(cc(23, 0, t0 + Duration::from_millis(80))).unwrap();
+            tx.send(cc(23, 127, t0 + Duration::from_millis(200)))
+                .unwrap();
+            tx.send(cc(23, 0, t0 + Duration::from_millis(280))).unwrap();
+        });
+        assert_eq!(app.shared.graph.live_view()["boost"], json!(true));
+        assert_eq!(app.shared.graph.live_view()["looper_mode"], json!(false));
+
+        play(&app, |tx| {
+            tx.send(cc(23, 127, t0 + Duration::from_secs(2))).unwrap();
+            tx.send(cc(23, 0, t0 + Duration::from_secs(3))).unwrap();
+        });
+        assert_eq!(app.shared.graph.live_view()["boost"], json!(false));
+        assert_eq!(app.shared.graph.live_view()["looper_mode"], json!(false));
+    }
+
+    #[test]
+    fn relearning_after_deleting_switch_one_restores_record_defaults() {
+        let app = app();
+        op(&app, json!({"op": "switch_remove", "id": "w1"}));
+        op(&app, json!({"op": "learn", "on": true}));
+        let t0 = Instant::now().checked_sub(Duration::from_secs(5)).unwrap();
+        play(&app, |tx| {
+            tx.send(cc(40, 127, t0)).unwrap();
+            tx.send(cc(40, 0, t0 + Duration::from_millis(80))).unwrap();
+        });
+        let live = app.shared.graph.live_view();
+        let added = live["switches"].as_array().unwrap().last().unwrap();
+        assert_eq!(added["looper"]["short"], json!({"do": "looper_rec"}));
+        assert_eq!(added["looper"]["double"], json!({"do": "looper_overdub"}));
+        assert_eq!(added["looper"]["long"], json!({"do": "looper_undo"}));
+    }
+
     fn pc(number: u8, at: Instant) -> Input {
         Input::Message {
             source: 1,
@@ -407,6 +554,30 @@ mod tests {
         // 長押し（次のパッチ）が成立し、短押しで開いたチューナーは取り消される
         assert!(!app.shared.graph.tuner_open());
         assert_eq!(place(&app), (json!(1), json!("s25")));
+    }
+
+    #[test]
+    fn short_press_tuner_still_cancels_into_its_own_double_tap() {
+        let app = app();
+        op(
+            &app,
+            json!({"op": "switch_assign", "id": "w2", "press": "short", "action": {"do": "tuner"}}),
+        );
+        op(
+            &app,
+            json!({"op": "switch_assign", "id": "w2", "press": "double", "action": {"do": "boost"}}),
+        );
+        let t0 = Instant::now().checked_sub(Duration::from_secs(5)).unwrap();
+        play(&app, |tx| {
+            tx.send(cc(21, 127, t0)).unwrap();
+            tx.send(cc(21, 0, t0 + Duration::from_millis(80))).unwrap();
+            tx.send(cc(21, 127, t0 + Duration::from_millis(200)))
+                .unwrap();
+            tx.send(cc(21, 0, t0 + Duration::from_millis(280))).unwrap();
+        });
+        // 短押しで開いたチューナーは取り消され、2 回踏み（ブースト）が効く
+        assert!(!app.shared.graph.tuner_open());
+        assert_eq!(app.shared.graph.live_view()["boost"], json!(true));
     }
 
     #[test]
