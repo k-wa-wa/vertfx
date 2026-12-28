@@ -33,6 +33,7 @@ vertfx で作業するエージェント向けのルールである。
 | Big Muff と SPICE の突き合わせ（表を出す） | `cargo test --release -p vertfx-dsp --test spice_bigmuff -- --nocapture` |
 | Big Muff の速さ | `cargo test --release -p vertfx-dsp --lib bench_bigmuff -- --ignored --nocapture` |
 | ルーパーの速さ（多トラック） | `cargo test --release --lib bench_looper -- --ignored --nocapture` |
+| 全機材を 32 フレームで実測（2 コア分割の重み表用） | `./target/release/vertfx measure-weights`（`--only bd2,ts808` で絞り込み、`--cpu 2` でコア固定） |
 | LTspice の回路図から接続を読み起こす | `python3 scripts/asc_netlist.py <回路図.asc>` |
 | 全体のビルド | `./scripts/build.sh` |
 | Web UI だけビルド | `npm --prefix web run build` |

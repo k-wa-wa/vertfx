@@ -126,6 +126,14 @@ Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数�
   VERTFX_STATE_DIR=/var/lib/vertfx \
   vertfx bench
   ```
+- 2 コア分割の重み表（`src/realtime/rig/weights.rs`）を更新するときは、全機材を 1 つずつ 32 フレームで実測する `vertfx measure-weights` を使う（`--only bd2,ts808` で絞り込み、`--cpu 2` で音声コア固定も可）。表へ写す値は「推奨%」（既定・重い側の p95 の大きい方を切り上げた整数 %）である。モデルが無くて未計測になった NAM 種別は末尾に表示される。
+  ```sh
+  VERTFX_SAMPLES=/run/current-system/sw/share/vertfx/samples \
+  VERTFX_IRS=/run/current-system/sw/share/vertfx/irs \
+  VERTFX_BUNDLED_NAMS=/run/current-system/sw/share/vertfx/nams/bundled \
+  VERTFX_STATE_DIR=/var/lib/vertfx \
+  vertfx measure-weights --cpu 2
+  ```
 
 ## 8. 画面（キオスク）・tty2 の QR・コア分け・メモリ設定
 
@@ -159,7 +167,10 @@ Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数�
 
 補助コアを指定した `serve` では、入力と出力の間を 1 か所で分ける。
 有効な機材ごとの重みを合計し、重い側が最も軽くなる位置を選ぶ。ループスイッチャーの段の途中では分けない。
-配線・パッチの切り替えと、シーン変更などで機材の ON / OFF が変わったときにだけ見直す。
+土台の重みは `src/realtime/rig/weights.rs` に全機材（NAM はアーキテクチャ・規模の種別ごと）を列挙して置く（仮の既定値は置かない）。
+起動中は、ON で定常処理しているブロックの処理時間（作成・差し替え直後とバイパス遷移・16 フレーム未満の端数を除く）を機材ごと（NAM・NAM パックはファイルごと）に 1% 刻みヒストグラムで集め、256 ブロック以上溜まったら **p95（95 パーセンタイル）** で表の値を上書きする。平均では無音・弱打区間で軽く見積もり、最大では 1 回の割り込みで跳ね上がるため p95 を使う。
+覚えた重みはプロセスの中だけで保持し、ファイルには保存しない（電源を切ると消え、起動直後は表の値を使う）。
+配線・パッチの切り替えと、シーン変更などで機材の ON / OFF が変わったときにだけ見直す。測った値が変わっただけでは演奏中に分け直さない。
 ON / OFF の変更で改善幅が合計の 5% 以下なら位置を保ち、分け直す場合は配線変更と同じく出力を絞って切り替える。
 絞り切ったら旧配線で残った最大 1 ブロックを補助に渡し、次の呼び出しの先頭で回収してから新しい境界を使う。
 

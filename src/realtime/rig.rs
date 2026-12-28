@@ -11,12 +11,14 @@
 //! 1 回では計算できない。段（stage）に分け、外のペダルと交互に計算する（`Step`）。
 
 mod pipeline;
+pub mod weights;
 mod worker;
 
 use pipeline::{History, Pipeline};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
+use weights::{LoadStats, MIN_MEASURE_FRAMES, WARMUP_BLOCKS};
 
 use vertfx_dsp::core::BASE_RATE;
 
@@ -182,6 +184,8 @@ pub struct Slot {
     shared: Arc<NodeShared>,
     applied: Vec<f64>,
     weight: usize,
+    load_stats: Option<Arc<LoadStats>>,
+    warmup_blocks: u16,
     history: History,
     /// 0 = 効いている、1 = バイパス
     bypass_mix: f64,
@@ -200,6 +204,8 @@ impl Slot {
         let applied = vec![f64::NAN; shared.len()];
         let mut s = Box::new(Self {
             weight: 0,
+            load_stats: None,
+            warmup_blocks: WARMUP_BLOCKS,
             history: History::new(shared.len(), max_block),
             body,
             shared,
@@ -216,11 +222,20 @@ impl Slot {
         dsp: Box<dyn NodeDsp>,
         shared: Arc<NodeShared>,
         max_block: usize,
-        kind: &str,
+        base_weight: usize,
+        load_stats: Option<Arc<LoadStats>>,
     ) -> Box<Self> {
         let mut slot = Self::with(Body::Effect(dsp), shared, max_block);
-        slot.weight = pipeline::weight(kind);
+        slot.weight = base_weight;
+        slot.load_stats = load_stats;
         slot
+    }
+
+    /// 境界計算で参照する現在の重み（実測器があれば最新値、無ければ作成時の値）
+    pub(super) fn current_weight(&self) -> usize {
+        self.load_stats
+            .as_ref()
+            .map_or(self.weight, |stats| stats.weight())
     }
 
     pub fn input(shared: Arc<NodeShared>, max_block: usize) -> Box<Self> {
@@ -328,14 +343,15 @@ pub enum Cmd {
     Remove(u16),
     /// 処理の順番を差し替える（出力を一度絞ってから）
     Topo(Box<Topo>),
-    /// 番号の場所の部品（DSP）だけを差し替える（出力を一度絞ってから）
-    SwapDsp(u16, Box<dyn NodeDsp>),
+    /// 番号の場所の部品（DSP）と重み計測先を差し替える（出力を一度絞ってから）
+    SwapDsp(u16, Box<dyn NodeDsp>, usize, Option<Arc<LoadStats>>),
 }
 
 pub enum Trash {
     Slot(Box<Slot>),
     Topo(Box<Topo>),
     Dsp(Box<dyn NodeDsp>),
+    LoadStats(Arc<LoadStats>),
 }
 
 /// 制御スレッドが持つ、走っている Rig への口
@@ -374,12 +390,19 @@ pub struct RigMeters {
     pub stalled: bool,
 }
 
+struct PendingSwap {
+    slot: u16,
+    dsp: Box<dyn NodeDsp>,
+    base_weight: usize,
+    load_stats: Option<Arc<LoadStats>>,
+}
+
 pub struct Rig {
     pipeline: Option<Pipeline>,
     slots: Vec<Option<Box<Slot>>>,
     topo: Box<Topo>,
     pending: Option<Box<Topo>>,
-    pending_swap: Option<(u16, Box<dyn NodeDsp>)>,
+    pending_swap: Option<PendingSwap>,
     cmd: rtrb::Consumer<Cmd>,
     trash: rtrb::Producer<Trash>,
     samples: Arc<Vec<Arc<Sample>>>,
@@ -519,30 +542,43 @@ impl Rig {
                     }
                 }
                 Cmd::Topo(t) => self.pending = Some(t),
-                Cmd::SwapDsp(i, dsp) => self.pending_swap = Some((i, dsp)),
+                Cmd::SwapDsp(i, dsp, base_weight, load_stats) => {
+                    self.pending_swap = Some(PendingSwap {
+                        slot: i,
+                        dsp,
+                        base_weight,
+                        load_stats,
+                    });
+                }
             }
         }
     }
 
     fn apply_change(&mut self) {
-        if let Some((slot_idx, new_dsp)) = self.pending_swap.take() {
-            let discarded = match self
+        if let Some(swap) = self.pending_swap.take() {
+            let (discarded, discarded_stats) = match self
                 .slots
-                .get_mut(slot_idx as usize)
+                .get_mut(swap.slot as usize)
                 .and_then(Option::as_mut)
             {
                 Some(slot) => {
                     let old = match &mut slot.body {
-                        Body::Effect(old_dsp) => std::mem::replace(old_dsp, new_dsp),
-                        _ => new_dsp,
+                        Body::Effect(old_dsp) => std::mem::replace(old_dsp, swap.dsp),
+                        _ => swap.dsp,
                     };
+                    slot.weight = swap.base_weight;
+                    let old_stats = std::mem::replace(&mut slot.load_stats, swap.load_stats);
+                    slot.warmup_blocks = WARMUP_BLOCKS;
                     slot.applied.fill(f64::NAN);
                     slot.apply_params(None);
-                    old
+                    (old, old_stats)
                 }
-                None => new_dsp,
+                None => (swap.dsp, swap.load_stats),
             };
             self.throw(Trash::Dsp(discarded));
+            if let Some(stats) = discarded_stats {
+                self.throw(Trash::LoadStats(stats));
+            }
         }
         if let Some(t) = self.pending.take() {
             let old = std::mem::replace(&mut self.topo, t);
@@ -836,10 +872,19 @@ fn run_effect(slot: &mut Slot, stage: u8, sum: &[f64], at: Option<usize>, last: 
             unreachable!()
         };
         slot.finish_block = !last;
+        // バイパス遷移中や端数ブロック・作成直後は実測上書きの統計を汚さないよう記録しない。
+        let steady_on = slot.bypass_mix <= 0.0 && target <= 0.0 && n >= MIN_MEASURE_FRAMES;
         let t0 = Instant::now();
         dsp.process(sum, &mut slot.out[..n]);
         let load = t0.elapsed().as_secs_f64() * fs / n.max(1) as f64;
         slot.shared.load.fetch_max(load as f32);
+        if steady_on {
+            if slot.warmup_blocks > 0 {
+                slot.warmup_blocks -= 1;
+            } else if let Some(stats) = &slot.load_stats {
+                stats.record(load);
+            }
+        }
         if slot.bypass_mix > 0.0 || target > 0.0 {
             for (j, &x) in sum.iter().enumerate() {
                 slot.bypass_mix = step_toward(slot.bypass_mix, target, ramp_step);

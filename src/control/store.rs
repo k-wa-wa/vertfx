@@ -26,6 +26,9 @@ use crate::assets::nampack::{MAX_CACHE_MODELS, NamPack};
 use crate::assets::wav::Sample;
 use crate::nodes::{Missing, NAM_PACK_VARIANT_IDX, NodeDsp, Resources};
 use crate::realtime::looper::{LooperConfig, LooperHandle, new_looper};
+use crate::realtime::rig::weights::{
+    LoadStats, WeightBook, WeightStatus, base_weight, nam_pack_weight_key, nam_profile_weight,
+};
 use crate::realtime::rig::{
     BROWSER_RING, Capture, Cmd, Link, MAX_NODES, NodeShared, PORT_DEFAULT, Rig, SLOTS, Slot,
     TUNER_RING, Topo, TunerSample, TunerSink,
@@ -157,6 +160,8 @@ pub struct GraphStore {
     dsp_errors_changed: AtomicBool,
     /// バックグラウンド先読みの世代（新しいパッチ切替や `build_rig` で古い先読みを止める）
     preload_gen: Arc<AtomicU64>,
+    /// 機材（NAM はファイル）ごとの実測重み（プロセス中だけ保持し、ファイルに保存しない）
+    weights: Mutex<WeightBook>,
     pub(super) max_block: usize,
 }
 
@@ -276,6 +281,7 @@ impl GraphStore {
             draft_started: AtomicBool::new(false),
             dsp_errors_changed: AtomicBool::new(false),
             preload_gen: Arc::new(AtomicU64::new(0)),
+            weights: Mutex::new(WeightBook::default()),
             max_block,
         })
     }
@@ -509,6 +515,21 @@ impl GraphStore {
             });
     }
 
+    pub(super) fn stats_for(&self, key: &str, base_weight: usize) -> Arc<LoadStats> {
+        self.weights.lock().unwrap().stats_for(key, base_weight)
+    }
+
+    /// 音声スレッドが記録した負荷ヒストグラムを吸い上げ、閾値以上の機材の重みを更新する。
+    pub fn poll_weights(&self) {
+        self.weights.lock().unwrap().poll();
+    }
+
+    /// 指定キー（固定機材は `kind`、単体 NAM は `nam:<name>`、NAM パックは `nampack:<id>:<file>`）の
+    /// 現在の重み状態（テスト・調査用）。
+    pub fn weight_status(&self, key: &str) -> Option<WeightStatus> {
+        self.weights.lock().unwrap().status(key)
+    }
+
     /// ノードの部品を作る（重いこともある）。出力ならブラウザへ配る受け口、ルーパーなら制御ハンドルも返す
     /// NAM パックの読み込み失敗時にはエラー理由も返す。
     pub(super) fn make_slot(
@@ -548,32 +569,65 @@ impl GraphStore {
             _ => {
                 let res = self.resources();
                 let mut dsp_error = None;
-                let dsp: Box<dyn NodeDsp> = if let Some(pack_id) = kind.strip_prefix("nampack:") {
+                let (dsp, weight_info): (Box<dyn NodeDsp>, Option<(String, usize)>) = if let Some(
+                    pack_id,
+                ) =
+                    kind.strip_prefix("nampack:")
+                {
                     // パック自体が読めず一覧に無い場合は `make_shared` の値が空になるため、
                     // `Missing` へ落として panic を防ぐ（missing 警告は正規化側で付ける）
                     if !res.nam_packs.iter().any(|p| p.id == pack_id)
                         || shared.len() <= NAM_PACK_VARIANT_IDX
                     {
-                        Box::new(Missing)
+                        (Box::new(Missing), None)
                     } else {
                         let variant = shared.get(NAM_PACK_VARIANT_IDX).round().max(0.0) as usize;
-                        res.create_nam_pack(pack_id, variant, self.max_block)
-                            .unwrap_or_else(|e| {
+                        match res.create_nam_pack_with_profile(pack_id, variant, self.max_block) {
+                            Ok((dsp, profile)) => {
+                                let file = res.nam_pack_variant_file(pack_id, variant).expect(
+                                    "読み込みに成功した NAM パックバリアントのファイル名がある",
+                                );
+                                let key = nam_pack_weight_key(pack_id, file);
+                                let w = nam_profile_weight(profile).weight;
+                                (dsp, Some((key, w)))
+                            }
+                            Err(e) => {
                                 let msg = format!(
                                     "NAM パック「{pack_id}」のモデル（{} 番目）を読み込めませんでした: {e:#}",
                                     variant + 1
                                 );
                                 tracing::warn!("{msg}");
                                 dsp_error = Some(msg);
-                                Box::new(Missing)
-                            })
+                                (Box::new(Missing), None)
+                            }
+                        }
                     }
                 } else {
-                    res.create(kind, self.max_block)
-                        .unwrap_or_else(|| Box::new(Missing))
+                    match res.create(kind, self.max_block) {
+                        Some(dsp) => {
+                            let info = if let Some(name) = kind.strip_prefix("nam:") {
+                                let model = res
+                                    .nam_model(name)
+                                    .expect("create が成功した単体 NAM が一覧にある");
+                                Some((kind.to_string(), nam_profile_weight(model.profile()).weight))
+                            } else {
+                                let w = base_weight(kind).unwrap_or_else(|| {
+                                        panic!("重み表に無い機材: {kind}（src/realtime/rig/weights.rs に追加する）")
+                                    });
+                                Some((kind.to_string(), w))
+                            };
+                            (dsp, info)
+                        }
+                        None => (Box::new(Missing), None),
+                    }
+                };
+                let (w, stats) = match weight_info {
+                    Some((key, w)) => (w, Some(self.stats_for(&key, w))),
+                    // 読み込み失敗・欠落ノードは Missing（無音）なので、実測統計を汚さない
+                    None => (1, None),
                 };
                 (
-                    Slot::effect(dsp, shared, self.max_block, kind),
+                    Slot::effect(dsp, shared, self.max_block, w, stats),
                     None,
                     None,
                     dsp_error,
@@ -951,7 +1005,15 @@ impl GraphStore {
                 return Ok(v);
             }
             let pack_id = kind.strip_prefix("nampack:").expect("確認済み");
-            let dsp = res.create_nam_pack(pack_id, v as usize, self.max_block)?;
+            let variant = v as usize;
+            let (dsp, profile) =
+                res.create_nam_pack_with_profile(pack_id, variant, self.max_block)?;
+            let file = res
+                .nam_pack_variant_file(pack_id, variant)
+                .expect("読み込みに成功した NAM パックバリアントのファイル名がある");
+            let key = nam_pack_weight_key(pack_id, file);
+            let w = nam_profile_weight(profile).weight;
+            let stats = self.stats_for(&key, w);
             let mut g = self.inner.lock().unwrap();
             if node_mut(&mut g, id)?.kind != kind {
                 bail!("対象の機材が変わったため切り替えられませんでした");
@@ -963,7 +1025,7 @@ impl GraphStore {
             live.dsp_error = None;
             live.shared.set(i, v);
             g.record(id);
-            let r = send(&mut g, Cmd::SwapDsp(slot, dsp));
+            let r = send(&mut g, Cmd::SwapDsp(slot, dsp, w, Some(stats)));
             drop(g);
             self.save();
             return r.map(|()| v);
@@ -1119,19 +1181,24 @@ impl GraphStore {
         Ok(g.live[id].shared.clone())
     }
 
-    /// 各ノードの処理の重さ（直近の最大）を読んで 0 に戻す。0 のものは載せない
+    /// 各ノードの処理の重さ（直近の最大）を読んで 0 に戻す。0 のものは載せない。
+    /// あわせて実測ヒストグラムを吸い上げ、閾値以上の機材の重みを更新する。
     pub fn take_loads(&self) -> BTreeMap<String, f32> {
-        let mut g = self.inner.lock().unwrap();
-        if let Some(l) = g.link.as_mut() {
-            l.drain();
-        }
-        g.live
-            .iter()
-            .filter_map(|(id, l)| {
-                let v = l.shared.load.take(0.0);
-                (v > 0.0).then(|| (id.clone(), v))
-            })
-            .collect()
+        let loads = {
+            let mut g = self.inner.lock().unwrap();
+            if let Some(l) = g.link.as_mut() {
+                l.drain();
+            }
+            g.live
+                .iter()
+                .filter_map(|(id, l)| {
+                    let v = l.shared.load.take(0.0);
+                    (v > 0.0).then(|| (id.clone(), v))
+                })
+                .collect()
+        };
+        self.poll_weights();
+        loads
     }
 
     /// 入出力の計測値（ピーク・リミッター・WAV の再生位置）とルーパーの状態を読んで戻す

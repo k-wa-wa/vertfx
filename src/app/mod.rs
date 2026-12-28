@@ -1,4 +1,8 @@
-//! CLI サブコマンド（serve / render / bench）の組み立て。
+//! CLI サブコマンド（serve / render / bench / measure-weights）の組み立て。
+
+mod measure;
+
+pub use measure::{MeasureOptions, measure_weights};
 
 use std::net::SocketAddr;
 use std::path::Path;

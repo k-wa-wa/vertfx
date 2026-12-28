@@ -108,6 +108,41 @@ enum Cmd {
         #[arg(long = "set", value_name = "ID=VALUE")]
         sets: Vec<String>,
     },
+    /// 各機材を 1 つずつ実測し、2 コア分割の重み表へ写す負荷率（%）を出す
+    MeasureWeights {
+        /// WAV を置いたディレクトリ
+        #[arg(long, env = "VERTFX_SAMPLES", default_value = "resources/samples")]
+        samples: PathBuf,
+        #[arg(long, env = "VERTFX_IRS", default_value = "resources/irs")]
+        irs: PathBuf,
+        #[arg(
+            long,
+            env = "VERTFX_BUNDLED_NAMS",
+            default_value = "resources/nams/bundled"
+        )]
+        bundled_nams: PathBuf,
+        #[arg(
+            long,
+            env = "VERTFX_STATE_DIR",
+            default_value = DEFAULT_DEV_STATE_DIR
+        )]
+        state_dir: PathBuf,
+        /// 各設定（既定 / 重い側）を測る長さ（秒）
+        #[arg(long, default_value_t = 1.5)]
+        seconds: f64,
+        /// 計測前のウォームアップ長（秒）
+        #[arg(long, default_value_t = 0.3)]
+        warmup_seconds: f64,
+        /// 処理ブロック長（フレーム数。serve の標準と同じ 32）
+        #[arg(long, default_value_t = 32)]
+        block: usize,
+        /// 測る機材を絞る（複数指定・カンマ区切り可。例: --only bd2,ts808 --only nam:wavenet_a2）
+        #[arg(long)]
+        only: Vec<String>,
+        /// 測定スレッドを固定する CPU コア（例: 2）
+        #[arg(long)]
+        cpu: Option<String>,
+    },
     /// オーディオインターフェースの一覧を表示する
     Devices,
     /// パラメータの一覧を表示する
@@ -217,6 +252,27 @@ fn main() -> Result<()> {
             state_dir,
             sets,
         } => app::bench(seconds, &irs, &bundled_nams, &nams_dir(&state_dir), &sets),
+        Cmd::MeasureWeights {
+            samples,
+            irs,
+            bundled_nams,
+            state_dir,
+            seconds,
+            warmup_seconds,
+            block,
+            only,
+            cpu,
+        } => app::measure_weights(&app::MeasureOptions {
+            samples_dir: &samples,
+            irs_dir: &irs,
+            bundled_nams_dir: &bundled_nams,
+            user_nams_dir: &nams_dir(&state_dir),
+            seconds,
+            warmup_seconds,
+            block,
+            only: &only,
+            cpu: cpu.as_deref(),
+        }),
         Cmd::Devices => {
             for d in list_devices(None) {
                 println!(
