@@ -115,6 +115,17 @@ class TestSdImageConfig(unittest.TestCase):
         self.assertNotIn("[wifi-security]", open_data.decode("utf-8"))
         self.assertNotIn("hidden=true", open_data.decode("utf-8"))
 
+    def test_flash_script_braces_variables_before_non_ascii(self) -> None:
+        """macOS の bash 3.2 は `$VAR（` の全角文字まで変数名として読み、未定義変数で止まる。"""
+        script = Path(__file__).with_name("flash_sd.sh").read_text(encoding="utf-8")
+        bad = [
+            line
+            for line in script.splitlines()
+            if not line.lstrip().startswith("#")
+            and re.search(r"\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7f]", line)
+        ]
+        self.assertEqual(bad, [])
+
     def test_diskutil_filter_excludes_internal_and_virtual_disks(self) -> None:
         list_plist = plistlib.dumps(
             {"WholeDisks": ["disk0", "disk1", "disk2", "disk4", "disk4s1", "disk5"]}

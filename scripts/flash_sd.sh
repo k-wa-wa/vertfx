@@ -2,6 +2,7 @@
 # Mac で Raspberry Pi 5 用 SD イメージへ Wi-Fi・ホスト名を設定して書き込む。
 # 前提: Mac に Nix と sops の鍵（nuage-cluster を復号できるもの）があること。
 # bash 3.2 と BSD 系コマンドで動作する。
+# macOS の bash 3.2 は変数名の直後の全角文字まで変数名として読むため、全角文字が続くところは ${VAR} と書く。
 
 set -euo pipefail
 umask 077
@@ -82,8 +83,14 @@ if ! command -v nix >/dev/null 2>&1; then
   exit 1
 fi
 
+# コマンドラインツールが無い Mac の /usr/bin/python3 は案内を出すだけなので、実際に動くかで選ぶ
+if python3 -c '' >/dev/null 2>&1; then
+  USE_SYSTEM_PYTHON=1
+else
+  USE_SYSTEM_PYTHON=0
+fi
 run_py() {
-  if command -v python3 >/dev/null 2>&1; then
+  if [ "$USE_SYSTEM_PYTHON" = 1 ]; then
     python3 "$@"
   else
     nix shell nixpkgs#python3 -c python3 "$@"
@@ -93,10 +100,25 @@ run_py() {
 # 一時作業ディレクトリ（中断時もパスワード入りイメージごと確実に消す）
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/vertfx-flash.XXXXXX")"
 chmod 700 "$WORKDIR"
+FINISHED=0
+SUDO_KEEPALIVE_PID=""
 cleanup() {
+  if [ -n "$SUDO_KEEPALIVE_PID" ]; then
+    kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
+    SUDO_KEEPALIVE_PID=""
+  fi
   rm -rf "$WORKDIR"
 }
-trap cleanup EXIT
+# bash 3.2 は未定義変数などで止まると $? が 0 のまま EXIT に来るので、最後まで進んだかで判断する
+on_exit() {
+  status=$?
+  cleanup
+  if [ "$FINISHED" != 1 ] && [ "$status" -eq 0 ]; then
+    status=1
+  fi
+  exit "$status"
+}
+trap on_exit EXIT
 trap 'cleanup; exit 130' INT
 trap 'cleanup; exit 143' TERM
 trap 'cleanup; exit 129' HUP
@@ -304,7 +326,11 @@ echo "=== 確認 ==="
 echo "  消去して書き込むディスク: /dev/$DISK_DESC"
 echo "  ホスト名: $DEVICE_HOSTNAME"
 if [ -n "$WIFI_SSID" ]; then
-  echo "  Wi-Fi SSID: $WIFI_SSID（隠し SSID: $WIFI_HIDDEN）"
+  if [ "$WIFI_HIDDEN" = 1 ]; then
+    echo "  Wi-Fi SSID: ${WIFI_SSID}（隠し SSID）"
+  else
+    echo "  Wi-Fi SSID: $WIFI_SSID"
+  fi
 else
   echo "  Wi-Fi 設定: なし"
 fi
@@ -319,9 +345,16 @@ case "$confirm" in
   y|Y|yes|YES) ;;
   *)
     echo "中止しました"
+    FINISHED=1
     exit 0
     ;;
 esac
+
+# 書き込みに使う sudo もここで済ませ、ダウンロードの間に期限が切れないように保つ
+echo "SD カードへの書き込みに管理者権限を使います（Mac のパスワード）"
+sudo -v
+while kill -0 $$ 2>/dev/null && sudo -n -v 2>/dev/null; do sleep 60; done &
+SUDO_KEEPALIVE_PID=$!
 
 # 5. イメージの取得（または手元イメージの展開）
 IMG_PATH="$WORKDIR/sd.img"
@@ -358,12 +391,14 @@ else
     exit 1
   fi
   chmod 600 "$IMG_PATH"
+  # 展開後のイメージは大きいので、元のファイルは先に消して空きを確保する
+  rm -rf "$ZIP_PATH" "$WORKDIR/extracted"
 fi
 
 # 6. ext4 区画へホスト名・Wi-Fi 設定を書き込み、読み返しと e2fsck -fn で検証する
 echo "イメージにホスト名・Wi-Fi 設定を書き込み、検証しています..."
 printf '%s\0%s\0%s\0%s' "$DEVICE_HOSTNAME" "$WIFI_SSID" "$WIFI_PASS" "$WIFI_HIDDEN" | \
-  nix shell nixpkgs#e2fsprogs -c env _=1 bash -c 'if command -v python3 >/dev/null 2>&1; then exec python3 "$@"; else exec nix shell nixpkgs#python3 -c python3 "$@"; fi' _ "$HELPER" inject --image "$IMG_PATH" --tmp-dir "$WORKDIR"
+  nix shell nixpkgs#e2fsprogs -c bash -c 'if python3 -c "" >/dev/null 2>&1; then exec python3 "$@"; else exec nix shell nixpkgs#python3 -c python3 "$@"; fi' _ "$HELPER" inject --image "$IMG_PATH" --tmp-dir "$WORKDIR"
 unset WIFI_PASS
 
 # 7. 書き込み直前にディスクが選択時と同一であることを再確認する
@@ -376,3 +411,4 @@ sudo /bin/dd if="$IMG_PATH" of="/dev/r$DISK" bs=4194304
 sync
 diskutil eject "/dev/$DISK"
 echo "完了しました。SD カードを取り外せます。"
+FINISHED=1
