@@ -21,6 +21,7 @@ echo "Web UI の i18n 検査と型検査を実行する..."
 npm --prefix web run i18n:verify
 npm --prefix web run typecheck
 node --test web/src/looperWaves.test.mjs
+node --test web/src/thermal.test.mjs
 
 echo "Storybook ギャラリーツールのテストを実行する..."
 npm --prefix tools/storybook-gallery ci

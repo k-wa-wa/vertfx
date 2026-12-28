@@ -12,7 +12,7 @@ use cpal::{FromSample, SizedSample};
 
 use vertfx_dsp::core::BASE_RATE;
 
-use super::buffer::resolve_buffer_size;
+use super::buffer::{log_stream_buffer, resolve_buffer_size};
 use super::devices::{device_id, direct_id, openable};
 use super::{FailureTx, StreamSide, report_stream_error};
 use crate::control::engine::Shared;
@@ -60,24 +60,38 @@ pub fn input_channels(dev_id: &str) -> usize {
         .map_or(0, |c| (c.channels() as usize).min(MAX_CHANNELS))
 }
 
-/// 録音を始める。ストリームと、Rig へ渡す受け口を返す
+/// 入力デバイスで解決される `BufferSize`（入力を持たなければ `None`）
+pub fn resolve_input_buffer_size(dev_id: &str, buffer_size: u32) -> Option<cpal::BufferSize> {
+    let default = find_input(dev_id)?.default_input_config().ok()?;
+    Some(resolve_buffer_size(default.buffer_size(), buffer_size))
+}
+
+/// 録音を始める。ストリーム、Rig へ渡す受け口、実際の period（取得できた場合）を返す
 pub fn start_capture(
     shared: Arc<Shared>,
     dev_id: &str,
     buffer_size: u32,
+    requested_periods: u32,
     epoch: u64,
     fail_tx: FailureTx,
-) -> Result<(CaptureStream, Capture)> {
+) -> Result<(CaptureStream, Capture, Option<u32>)> {
     let dev_id = dev_id.to_string();
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
-    let (ready_tx, ready_rx) = mpsc::channel::<Result<Capture>>();
+    let (ready_tx, ready_rx) = mpsc::channel::<Result<(Capture, Option<u32>)>>();
     // cpal の Stream は Send でない環境があるので、専用スレッドで持ち続ける
     let join = std::thread::Builder::new()
         .name("audio-input".into())
-        .spawn(
-            move || match open_stream(shared, &dev_id, buffer_size, epoch, fail_tx) {
-                Ok((stream, cap)) => {
-                    let _ = ready_tx.send(Ok(cap));
+        .spawn(move || {
+            match open_stream(
+                shared,
+                &dev_id,
+                buffer_size,
+                requested_periods,
+                epoch,
+                fail_tx,
+            ) {
+                Ok((stream, cap, actual_period)) => {
+                    let _ = ready_tx.send(Ok((cap, actual_period)));
                     // 送り手が落ちる（CaptureStream が落ちる）まで待つ
                     let _ = stop_rx.recv();
                     drop(stream);
@@ -85,15 +99,16 @@ pub fn start_capture(
                 Err(e) => {
                     let _ = ready_tx.send(Err(e));
                 }
-            },
-        )?;
+            }
+        })?;
     match ready_rx.recv() {
-        Ok(Ok(cap)) => Ok((
+        Ok(Ok((cap, actual_period))) => Ok((
             CaptureStream {
                 stop: Some(stop_tx),
                 join: Some(join),
             },
             cap,
+            actual_period,
         )),
         Ok(Err(e)) => {
             let _ = join.join();
@@ -107,9 +122,10 @@ fn open_stream(
     shared: Arc<Shared>,
     dev_id: &str,
     buffer_size: u32,
+    requested_periods: u32,
     epoch: u64,
     fail_tx: FailureTx,
-) -> Result<(cpal::Stream, Capture)> {
+) -> Result<(cpal::Stream, Capture, Option<u32>)> {
     let device =
         find_input(dev_id).ok_or_else(|| anyhow!("入力デバイスが見つかりません: {dev_id}"))?;
     let default = device
@@ -120,6 +136,8 @@ fn open_stream(
         bail!("入力のチャンネル数（{channels}）は 1〜{MAX_CHANNELS} までしか対応していません");
     }
     let resolved_buf = resolve_buffer_size(default.buffer_size(), buffer_size);
+    #[cfg(target_os = "linux")]
+    cpal::platform::set_alsa_periods(requested_periods);
     let config = cpal::StreamConfig {
         channels: default.channels(),
         sample_rate: BASE_RATE,
@@ -140,11 +158,21 @@ fn open_stream(
         other => bail!("この入力デバイスの音声形式（{other}）には対応していません"),
     };
     stream.play()?;
-    tracing::info!(
-        "入力ストリーム: {}, {}Hz, {channels}ch, {:?}, buffer_size={resolved_buf:?}",
+    let actual_period = stream.buffer_size().ok();
+    #[cfg(target_os = "linux")]
+    let actual_buffer = stream.alsa_buffer_size();
+    #[cfg(not(target_os = "linux"))]
+    let actual_buffer = None;
+    log_stream_buffer(
+        "入力",
         device_id(&device).as_deref().unwrap_or(dev_id),
         BASE_RATE,
-        default.sample_format()
+        channels,
+        default.sample_format(),
+        resolved_buf,
+        requested_periods,
+        actual_period,
+        actual_buffer,
     );
     Ok((
         stream,
@@ -152,6 +180,7 @@ fn open_stream(
             ring: cons,
             channels,
         },
+        actual_period,
     ))
 }
 

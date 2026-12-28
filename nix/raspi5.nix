@@ -54,6 +54,8 @@ let
         postInstall = "";
         postFixup = builtins.replaceStrings [ "$opencl/lib/libRusticlOpenCL.so" ] [ "" ] old.postFixup;
       });
+  # OS と同じ nixpkgs（nixos-raspberrypi 側）で vertfx をビルドし、glibc 等の二重持ちを防ぐ
+  vertfx = pkgs.callPackage ./package.nix { };
 in
 {
   # sd-image-raspberrypi.nix が読む profiles/base.nix はインストール CD 用のツール（vim 等）と
@@ -68,8 +70,7 @@ in
     ./ota.nix
   ];
 
-  # OS と同じ nixpkgs（nixos-raspberrypi 側）で vertfx をビルドし、glibc 等の二重持ちを防ぐ
-  _module.args.vertfx = pkgs.callPackage ./package.nix { };
+  _module.args.vertfx = vertfx;
 
   image.baseName = lib.mkForce "vertfx-raspi5";
 
@@ -150,6 +151,32 @@ in
           outputsToInstall = [ "out" ];
         };
       });
+
+  # /dev/vcio は全ファームウェアタグを受け付けるため常駐の vertfx ユーザーには渡さず、
+  # root の timer が get_throttled の値だけを /run/vertfx-system/throttled へ書き出す。
+  systemd.services.vertfx-throttled-sync = {
+    description = "Write Raspberry Pi throttled flag for vertfx";
+    unitConfig = {
+      ConditionPathExists = "/dev/vcio";
+      # 定期起動が既定の上限（10 秒に 5 回）に掛かって止まらないようにする
+      StartLimitIntervalSec = 0;
+    };
+    serviceConfig = {
+      Type = "oneshot";
+      # 起動・終了の通知を SD カードのジャーナルに溜めない（失敗の警告は残る）
+      LogLevelMax = "notice";
+      ExecStart = "${vertfx}/bin/vertfx system-throttled-sync";
+      Environment = "VERTFX_SYSTEM_RUN_DIR=/run/vertfx-system";
+    };
+  };
+  systemd.timers.vertfx-throttled-sync = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "2s";
+      OnUnitActiveSec = "5s";
+      AccuracySec = "500ms";
+    };
+  };
 
   # パスワードログイン・自動ログインは無効にし、OpenSSH の公開鍵認証だけを設定する。
   # "!" は OpenSSH の allowed_user() がロック済みアカウントとして公開鍵認証まで拒むため "*" を使う。

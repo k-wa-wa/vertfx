@@ -149,6 +149,9 @@ enum Cmd {
     /// 終了要求を処理し、状態を書き出してから電源を切る（systemd 用）
     #[command(hide = true)]
     SystemPoweroff,
+    /// /dev/vcio の get_throttled 値だけを /run/vertfx-system/throttled へ書き出す（systemd 用）
+    #[command(hide = true)]
+    SystemThrottledSync,
     /// OTA 更新要求を処理し、新しい世代へ切り替えて再起動する（systemd 用）
     #[command(hide = true)]
     OtaApply,
@@ -260,6 +263,7 @@ fn main() -> Result<()> {
             ops::run_hostname_sync(&SystemConfig::from_env(), !no_restart_avahi)
         }
         Cmd::SystemPoweroff => ops::run_poweroff(&SystemConfig::from_env()),
+        Cmd::SystemThrottledSync => ops::run_throttled_sync(&SystemConfig::from_env()),
         Cmd::OtaApply => ops::run_ota_apply(&SystemConfig::from_env()),
         Cmd::OtaBootGuard => ops::run_ota_boot_guard(&SystemConfig::from_env()),
         Cmd::Catalog { irs } => {

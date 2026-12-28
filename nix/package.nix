@@ -54,6 +54,7 @@ let
       ../rustfmt.toml
       ../src
       ../crates
+      ../vendor
       ../dsp
       ../resources/gear
       ../resources/samples/README.md

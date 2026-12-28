@@ -18,7 +18,10 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 use vertfx_dsp::core::BASE_RATE;
 
-use super::buffer::resolve_buffer_size;
+use super::buffer::{
+    check_pair_period_mismatch, log_stream_buffer, periods_for_resolved, resolve_buffer_size,
+    shared_periods_for_pair,
+};
 use super::clock::{AudioTx, clock_loop, distribute};
 use super::devices::{DEVICE_PREFIX, device_id, direct_id, openable};
 use super::fake;
@@ -282,19 +285,32 @@ impl AudioManager {
             let f = fake::start(self.shared.clone(), dev_id, buffer_size)?;
             return Ok((self.run_device(f.stop, f.join, None)?, f.inputs, f.outputs));
         }
-        // 入力を持つデバイスなら録音を先に始める
-        let (capture, ch_in) = if input::input_channels(dev_id) > 0 {
-            let (stream, cap) = input::start_capture(
+        // 録音・再生それぞれの BufferSize を先に解決し、大きい方の periods を両側でそろえて使う。
+        // 片方だけ Default や大きい period に丸められても、もう片方の余裕が削られないようにする。
+        let has_input = input::input_channels(dev_id) > 0;
+        let in_buf = has_input
+            .then(|| input::resolve_input_buffer_size(dev_id, buffer_size))
+            .flatten();
+        let out_buf = resolve_output_buffer_size(dev_id, buffer_size);
+        let shared_periods = out_buf.map(|ob| shared_periods_for_pair(in_buf, ob));
+
+        // 入力を持つデバイスなら録音を先に始める。
+        let (capture, ch_in, input_period) = if has_input {
+            let req_periods = shared_periods
+                .or_else(|| in_buf.map(periods_for_resolved))
+                .unwrap_or_else(|| periods_for_resolved(cpal::BufferSize::Fixed(buffer_size)));
+            let (stream, cap, act_period) = input::start_capture(
                 self.shared.clone(),
                 dev_id,
                 buffer_size,
+                req_periods,
                 epoch,
                 self.fail_tx.clone(),
             )?;
             let ch = cap.channels;
-            (Some((stream, cap)), ch)
+            (Some((stream, cap)), ch, act_period)
         } else {
-            (None, 0)
+            (None, 0, None)
         };
         let (capture_stream, cap) = match capture {
             Some((s, c)) => (Some(s), Some(c)),
@@ -304,30 +320,43 @@ impl AudioManager {
         let dev = dev_id.to_string();
         let fail_tx = self.fail_tx.clone();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
-        let (ready_tx, ready_rx) = mpsc::channel::<Result<usize>>();
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<(usize, Option<u32>)>>();
         // cpal の Stream は Send でない環境があるので、専用スレッドで持ち続ける
         let join = std::thread::Builder::new()
             .name("audio-device".into())
-            .spawn(
-                move || match open_output(shared, &dev, cap, buffer_size, epoch, fail_tx) {
-                    Ok((stream, ch_out)) => {
-                        let _ = ready_tx.send(Ok(ch_out));
+            .spawn(move || {
+                match open_output(
+                    shared,
+                    &dev,
+                    cap,
+                    buffer_size,
+                    shared_periods,
+                    epoch,
+                    fail_tx,
+                ) {
+                    Ok((stream, ch_out, out_period)) => {
+                        let _ = ready_tx.send(Ok((ch_out, out_period)));
                         let _ = stop_rx.recv();
                         drop(stream);
                     }
                     Err(e) => {
                         let _ = ready_tx.send(Err(e));
                     }
-                },
-            )?;
-        let ch_out = match ready_rx.recv() {
-            Ok(Ok(ch)) => ch,
+                }
+            })?;
+        let (ch_out, output_period) = match ready_rx.recv() {
+            Ok(Ok(res)) => res,
             Ok(Err(e)) => {
                 let _ = join.join();
                 return Err(e);
             }
             Err(_) => bail!("出力デバイスが応答していません"),
         };
+        if let Some((in_p, out_p)) = check_pair_period_mismatch(input_period, output_period) {
+            tracing::warn!(
+                "録音と再生で実際の period が異なる（入力 {in_p} フレーム・出力 {out_p} フレーム）"
+            );
+        }
         Ok((
             self.run_device(stop_tx, join, capture_stream)?,
             ch_in,
@@ -383,14 +412,21 @@ fn find_output(dev_id: &str) -> Result<Option<cpal::Device>> {
     exact(dev_id)
 }
 
+/// 出力デバイスで解決される `BufferSize`（取得できなければ `None`）
+fn resolve_output_buffer_size(dev_id: &str, buffer_size: u32) -> Option<cpal::BufferSize> {
+    let default = find_output(dev_id).ok()??.default_output_config().ok()?;
+    Some(resolve_buffer_size(default.buffer_size(), buffer_size))
+}
+
 fn open_output(
     shared: Arc<Shared>,
     dev_id: &str,
     capture: Option<Capture>,
     buffer_size: u32,
+    forced_periods: Option<u32>,
     epoch: u64,
     fail_tx: FailureTx,
-) -> Result<(cpal::Stream, usize)> {
+) -> Result<(cpal::Stream, usize, Option<u32>)> {
     let device =
         find_output(dev_id)?.ok_or_else(|| anyhow!("出力デバイスが見つかりません: {dev_id}"))?;
     let default = device
@@ -401,6 +437,9 @@ fn open_output(
         bail!("出力のチャンネル数（{channels}）は 1〜{MAX_CHANNELS} までしか対応していません");
     }
     let resolved_buf = resolve_buffer_size(default.buffer_size(), buffer_size);
+    let requested_periods = forced_periods.unwrap_or_else(|| periods_for_resolved(resolved_buf));
+    #[cfg(target_os = "linux")]
+    cpal::platform::set_alsa_periods(requested_periods);
     let config = cpal::StreamConfig {
         channels: default.channels(),
         sample_rate: BASE_RATE,
@@ -424,13 +463,23 @@ fn open_output(
         other => bail!("この出力デバイスの音声形式（{other}）には対応していません"),
     };
     stream.play()?;
-    tracing::info!(
-        "出力ストリーム: {}, {}Hz, {channels}ch, {:?}, buffer_size={resolved_buf:?}",
+    let actual_period = stream.buffer_size().ok();
+    #[cfg(target_os = "linux")]
+    let actual_buffer = stream.alsa_buffer_size();
+    #[cfg(not(target_os = "linux"))]
+    let actual_buffer = None;
+    log_stream_buffer(
+        "出力",
         device_id(&device).as_deref().unwrap_or(dev_id),
         BASE_RATE,
-        default.sample_format()
+        channels,
+        default.sample_format(),
+        resolved_buf,
+        requested_periods,
+        actual_period,
+        actual_buffer,
     );
-    Ok((stream, channels))
+    Ok((stream, channels, actual_period))
 }
 
 pub(crate) fn error_callback(

@@ -340,6 +340,9 @@ export type MessageArgs = {
 	'topBar.connection.connectingAriaLabel': {}
 	'topBar.metrics.ampFailuresText': { count: string }
 	'topBar.metrics.ariaLabel': {}
+	'topBar.metrics.cpuTempOccurredTitle': {}
+	'topBar.metrics.cpuTempText': { temp: string }
+	'topBar.metrics.cpuTempThrottledText': { temp: string }
 	'topBar.metrics.dspText': { pct: string }
 	'topBar.metrics.helperFailedText': { reason: string }
 	'topBar.metrics.helperLoadText': { cpu: string; pct: string }

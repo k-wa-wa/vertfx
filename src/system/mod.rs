@@ -8,6 +8,7 @@
 
 pub mod fake;
 pub mod ops;
+pub mod thermal;
 
 use std::collections::BTreeMap;
 use std::fs;

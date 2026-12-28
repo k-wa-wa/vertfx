@@ -38,6 +38,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock build.rs rustfmt.toml ./
 COPY src ./src
 COPY crates ./crates
+COPY vendor ./vendor
 COPY dsp ./dsp
 COPY resources/gear ./resources/gear
 COPY --from=web-builder /src/web/dist ./web/dist

@@ -4,6 +4,7 @@ import type { AudioRtStatus, Graph, Live, ServerState, Status } from "./api";
 import { useT } from "./i18n/t";
 import { patchOf, patchPositionOf } from "./live";
 import { LockButton } from "./LockButton";
+import { describeThermal } from "./thermal";
 import "./live.css";
 
 interface Props {
@@ -107,6 +108,7 @@ export function TopBar({
   const limiting = limiterMin !== undefined && limiterMin < -0.1;
   const outRt = describeRt(status?.audio_rt);
   const inRt = describeRt(status?.audio_input_rt);
+  const thermal = describeThermal(status?.thermal);
 
   const { number: patchNumber, setlist } = patchPositionOf(live);
   const patch = patchOf(live);
@@ -251,6 +253,17 @@ export function TopBar({
             <Chip tone={underruns > 0 ? "warn" : "neutral"} className="debug-chip">
               {t("topBar.metrics.underrunsText", { count: String(underruns) })}
             </Chip>
+          )}
+          {thermal && (
+            <span
+              title={thermal.occurred ? t("topBar.metrics.cpuTempOccurredTitle") : undefined}
+            >
+              <Chip tone={thermal.tone} className="debug-chip">
+                {thermal.throttled
+                  ? t("topBar.metrics.cpuTempThrottledText", { temp: thermal.tempText })
+                  : t("topBar.metrics.cpuTempText", { temp: thermal.tempText })}
+              </Chip>
+            </span>
           )}
         </div>
       )}
