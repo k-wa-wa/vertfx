@@ -1,0 +1,115 @@
+/* ---------------------------------------------------------------- 上の細いバー */
+.topbar {
+  position: relative;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  min-height: calc(var(--toolbar-height) + var(--safe-top));
+  padding: calc(6px + var(--safe-top)) calc(12px + var(--safe-right)) 6px
+    calc(12px + var(--safe-left));
+  background: #1c1d1f;
+  border-bottom: 1px solid #ffffff12;
+  z-index: 30;
+  flex-shrink: 0;
+}
+
+.topbar-left,
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.topbar-right {
+  margin-left: auto;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #666;
+  flex-shrink: 0;
+}
+
+.dot.on {
+  background: var(--success);
+  box-shadow: 0 0 8px rgba(52, 199, 89, 0.6);
+}
+
+.topbar-brand {
+  font-size: 14px;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.topbar-settings-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.topbar-settings-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--blocked);
+  box-shadow: 0 0 0 2px var(--bg);
+  pointer-events: none;
+}
+
+.audio-warning {
+  padding: 6px 12px;
+  color: #ffda91;
+  background: #372815;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+/* デバッグモードの計測値の行。1 行のまま、はみ出したら横に送る */
+.debug-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 6px calc(12px + var(--safe-right)) 6px calc(12px + var(--safe-left));
+  background: rgba(18, 23, 29, 0.96);
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+  z-index: 30;
+  scrollbar-width: none;
+}
+
+.debug-chip {
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+/* ---------------------------------------------------------------- キャンバス */
+.canvas-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: radial-gradient(ellipse, #1b1c1e 20%, #141516);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.canvas-wrap .react-flow {
+  --xy-background-color: transparent;
+}
+

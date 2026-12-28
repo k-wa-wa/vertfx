@@ -1,0 +1,112 @@
+:root {
+  --bg: #0f1318;
+  --fg: #e8edf2;
+  --card: #1d242d;
+  --line: #2c3642;
+  --muted: #8c99a6;
+  --accent: #3fa7ff;
+  --warn: #ff6961;
+  --success: #34c759;
+  --blocked: #ff9f0a;
+  --on-accent: var(--bg);
+  --font-sans: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+
+  --accent-subtle: rgba(63, 167, 255, 0.08);
+  --accent-emphasis: rgba(63, 167, 255, 0.16);
+  --accent-border: rgba(63, 167, 255, 0.25);
+
+  --warn-subtle: rgba(255, 105, 97, 0.08);
+  --warn-emphasis: rgba(255, 105, 97, 0.16);
+  --warn-border: rgba(255, 105, 97, 0.25);
+
+  --muted-subtle: rgba(140, 153, 166, 0.08);
+  --muted-emphasis: rgba(140, 153, 166, 0.16);
+  --muted-border: rgba(140, 153, 166, 0.25);
+
+  --success-subtle: rgba(52, 199, 89, 0.08);
+  --success-emphasis: rgba(52, 199, 89, 0.16);
+  --success-border: rgba(52, 199, 89, 0.25);
+
+  --blocked-subtle: rgba(255, 159, 10, 0.08);
+  --blocked-emphasis: rgba(255, 159, 10, 0.16);
+  --blocked-border: rgba(255, 159, 10, 0.25);
+
+  --bg-glass: rgba(15, 19, 24, 0.82);
+  --card-translucent: rgba(29, 36, 45, 0.85);
+  --hero-scrim-gradient: linear-gradient(
+    to top,
+    rgba(15, 19, 24, 0.95) 0%,
+    rgba(15, 19, 24, 0.3) 50%,
+    transparent 100%
+  );
+
+  /* ノードエディタ専用変数（欠損・削除対象・キャンバス補助用） */
+  --surface: #171d24;
+  --danger: #ff453a;
+}
+
+#root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* ノードエディタ・機材棚・実機見本・回路図・専用操作部品は従来の継承値を維持する */
+.canvas-wrap,
+.gear-showcase,
+.gear-floor-corner,
+.gear-preview-stage,
+.schem-svg,
+.mod-sliders,
+.inspector .knobs-grid,
+.inspector .footswitch,
+.inspector .slider {
+  font-size: 16px;
+  line-height: normal;
+  -webkit-font-smoothing: auto;
+}
+
+/* 操作 UI・回路図・機材棚・上部バー等での長押しテキスト選択・コールアウトを抑止する */
+.topbar,
+.debug-bar,
+.canvas-wrap,
+.inspector,
+.settings-overlay,
+.settings-split,
+.system-overlay,
+.tuner-overlay,
+.gear-browser-body,
+.gear-showcase,
+.gear-floor-corner,
+.mod-schematic-pane,
+.mod-detail-pane,
+.schem-svg,
+.mod-sliders {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+:is(
+    .topbar,
+    .debug-bar,
+    .canvas-wrap,
+    .inspector,
+    .settings-overlay,
+    .settings-split,
+    .gear-browser-body,
+    .mod-schematic-pane,
+    .mod-detail-pane
+  )
+  :is(input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea, select) {
+  -webkit-touch-callout: default;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.inspector {
+  font-size: var(--text-md);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+

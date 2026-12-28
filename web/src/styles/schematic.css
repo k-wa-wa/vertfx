@@ -1,0 +1,393 @@
+/* ---------------------------------------------------------------- 回路図（改造）画面 */
+@media (min-width: 769px) {
+  .nui-modal:has(.mod-schematic-pane) {
+    width: min(980px, 95vw);
+    max-height: min(90dvh, 780px);
+  }
+}
+
+.mod-modal-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.mod-schematic-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.mod-schematic-layout:has(.mod-detail-pane) {
+  grid-template-columns: minmax(0, 1.35fr) 340px;
+}
+
+.mod-schematic-pane {
+  background: #10151b;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mod-legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 11px;
+  color: var(--muted);
+  padding: 0 4px;
+}
+
+.mod-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mod-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.mod-legend-dot.stock {
+  background: #5cb8ff;
+  box-shadow: 0 0 6px rgba(63, 167, 255, 0.8);
+}
+
+.mod-legend-dot.changed {
+  background: var(--blocked);
+  box-shadow: 0 0 6px rgba(255, 159, 10, 0.85);
+}
+
+.mod-legend-dot.prov-rat {
+  background: #64b5f6;
+  box-shadow: 0 0 6px rgba(100, 181, 246, 0.8);
+}
+
+.mod-legend-dot.prov-inferred {
+  background: #ffb74d;
+  box-shadow: 0 0 6px rgba(255, 183, 77, 0.85);
+}
+
+.mod-legend-dot.prov-photo {
+  background: #52d69a;
+  box-shadow: 0 0 6px rgba(82, 214, 154, 0.85);
+}
+
+.mod-detail-pane {
+  min-width: 0;
+}
+
+.mod-part-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.mod-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.mod-part-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mod-part-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.mod-part-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.mod-part-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 回路図の上の「回路ごと替える」（年代違いの定数など、複数のパーツをまとめて替えるプリセット） */
+.mod-group-presets {
+  padding: 2px 4px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.mod-part-footer {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+/* 回路図 SVG */
+.schem-svg {
+  width: 100%;
+  height: auto;
+  /* PC のモーダルでは、見出し・凡例・余白を除いた高さに収めて、スクロールせずに全体を見せる */
+  max-height: calc(min(90dvh, 780px) - 150px);
+  display: block;
+}
+
+.schem-stages rect {
+  fill: rgba(255, 255, 255, 0.02);
+  stroke: rgba(140, 153, 166, 0.22);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.schem-stages text {
+  fill: rgba(164, 179, 194, 0.82);
+  stroke: none;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.schem-fixed {
+  stroke: rgba(176, 192, 208, 0.5);
+  color: rgba(176, 192, 208, 0.5);
+  stroke-linecap: round;
+}
+
+.schem-dot {
+  fill: rgba(176, 192, 208, 0.7);
+  stroke: none;
+}
+
+.schem-term {
+  fill: #202a34;
+  stroke: rgba(200, 214, 228, 0.78);
+  stroke-width: 1.5;
+}
+
+.schem-term-label {
+  fill: var(--fg);
+  stroke: none;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.schem-val {
+  fill: rgba(202, 216, 230, 0.78);
+  stroke: none;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.schem-tiny {
+  fill: rgba(168, 184, 200, 0.72);
+  stroke: none;
+  font-size: 12px;
+}
+
+.schem-wrap {
+  stroke: rgba(140, 153, 166, 0.36);
+  stroke-width: 1.3;
+  stroke-dasharray: 5 3;
+}
+
+.schem-arrow {
+  fill: rgba(176, 192, 208, 0.55);
+  stroke: none;
+}
+
+.schem-part {
+  cursor: pointer;
+  color: #5cb8ff;
+  stroke: #5cb8ff;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 5px rgba(63, 167, 255, 0.42));
+  transition: filter var(--duration-press) var(--ease-snappy);
+}
+
+.schem-part:focus-visible {
+  outline: none;
+}
+
+.schem-hit {
+  fill: rgba(63, 167, 255, 0.1);
+  stroke: rgba(63, 167, 255, 0.65);
+  stroke-width: 1.4;
+}
+
+.schem-part-wire {
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.schem-part-dot {
+  fill: currentColor;
+  stroke: none;
+}
+
+.schem-part-ref {
+  fill: #9ed4ff;
+  stroke: none;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.schem-part-badge {
+  fill: #e2f3ff;
+  stroke: none;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.schem-part.is-mod {
+  color: #ffab2e;
+  stroke: #ffab2e;
+  filter: drop-shadow(0 0 6px rgba(255, 159, 10, 0.52));
+}
+
+.schem-part.is-mod .schem-hit {
+  fill: rgba(255, 159, 10, 0.14);
+  stroke: rgba(255, 159, 10, 0.85);
+}
+
+.schem-part.is-mod .schem-part-ref {
+  fill: #ffd28a;
+}
+
+.schem-part.is-mod .schem-part-badge {
+  fill: #fff1d6;
+}
+
+.schem-part.is-sel .schem-hit {
+  fill: rgba(63, 167, 255, 0.22);
+  stroke: #ffffff;
+  stroke-width: 2;
+}
+
+.schem-part.is-mod.is-sel .schem-hit {
+  fill: rgba(255, 159, 10, 0.24);
+  stroke: #ffffff;
+  stroke-width: 2;
+}
+
+.schem-part.is-sel {
+  filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.35));
+}
+
+/* 出どころ別の 3 色塗り分け（表示専用回路図） */
+.schem-part.is-prov-rat {
+  color: #64b5f6;
+  stroke: #64b5f6;
+  filter: drop-shadow(0 0 4px rgba(100, 181, 246, 0.35));
+}
+
+.schem-part.is-prov-rat .schem-hit {
+  fill: rgba(100, 181, 246, 0.09);
+  stroke: rgba(100, 181, 246, 0.55);
+}
+
+.schem-part.is-prov-rat .schem-part-ref {
+  fill: #a8d8ff;
+}
+
+.schem-part.is-prov-rat .schem-part-badge {
+  fill: #e3f3ff;
+}
+
+.schem-part.is-prov-inferred {
+  color: #ffb74d;
+  stroke: #ffb74d;
+  filter: drop-shadow(0 0 4px rgba(255, 183, 77, 0.35));
+}
+
+.schem-part.is-prov-inferred .schem-hit {
+  fill: rgba(255, 183, 77, 0.09);
+  stroke: rgba(255, 183, 77, 0.58);
+}
+
+.schem-part.is-prov-inferred .schem-part-ref {
+  fill: #ffdca1;
+}
+
+.schem-part.is-prov-inferred .schem-part-badge {
+  fill: #fff1d6;
+}
+
+.schem-part.is-prov-photo {
+  color: #52d69a;
+  stroke: #52d69a;
+  filter: drop-shadow(0 0 4px rgba(82, 214, 154, 0.4));
+}
+
+.schem-part.is-prov-photo .schem-hit {
+  fill: rgba(82, 214, 154, 0.11);
+  stroke: rgba(82, 214, 154, 0.65);
+}
+
+.schem-part.is-prov-photo .schem-part-ref {
+  fill: #a3f0cc;
+}
+
+.schem-part.is-prov-photo .schem-part-badge {
+  fill: #e2fff1;
+}
+
+.schem-part.is-prov-rat.is-sel .schem-hit {
+  fill: rgba(100, 181, 246, 0.2);
+  stroke: #ffffff;
+  stroke-width: 2;
+}
+
+.schem-part.is-prov-inferred.is-sel .schem-hit {
+  fill: rgba(255, 183, 77, 0.2);
+  stroke: #ffffff;
+  stroke-width: 2;
+}
+
+.schem-part.is-prov-photo.is-sel .schem-hit {
+  fill: rgba(82, 214, 154, 0.22);
+  stroke: #ffffff;
+  stroke-width: 2;
+}
+
+@media (max-width: 767px) {
+  .mod-schematic-layout,
+  .mod-schematic-layout:has(.mod-detail-pane) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .mod-schematic-pane {
+    padding: 6px 4px;
+  }
+
+  .schem-svg {
+    max-height: none;
+  }
+}
+
+/* 保存失敗や設定破損の通知帯（キャンバス上端、計測値とは独立） */
+.storage-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-canvas, #12161c);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  z-index: 20;
+}
+
+/* Pi 本体キオスクの iframe 内ではマウスカーソルを表示しない */
+html.is-kiosk,
+html.is-kiosk * {
+  cursor: none !important;
+}
