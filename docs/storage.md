@@ -10,7 +10,7 @@ Raspberry Pi 5 では `/var/lib/vertfx`、開発時は既定で `.vertfx-state`�
 | パス | 中身 | 書き手 | 権限 | 壊れている・読めないときの扱い |
 | :-- | :-- | :-- | :-- | :-- |
 | `library.json` | パッチ・シーン・セットリスト・スイッチ・現在位置・下書き | `vertfx serve`（`src/control/store.rs`） | `0644` | 起動をエラーで止める（元ファイルは上書きしない）。自動保存（`save` / `save_if_dirty`）に失敗したときは画面上部に警告を出し、1 秒周期で再試行して回復したら警告を消す |
-| `settings.json` | バッファサイズ（`buffer_size`）・計測表示（`metrics`）・更新チャンネル（`channel`）・足元スイッチ試用（`foot_demo`） | `vertfx serve`（`src/system/mod.rs`） | `0644` | ファイルが無いときだけ既定値で起動する。読めない・解釈できないときは `settings.json.corrupt-<unix_now>` へ退避し、画面で知らせたうえで既定値で起動を続ける |
+| `settings.json` | バッファサイズ（`buffer_size`）・計測表示（`metrics`）・更新チャンネル（`channel`）・足元スイッチ試用（`foot_demo`） | `vertfx serve`（`src/system/settings.rs`） | `0644` | ファイルが無いときだけ既定値で起動する。読めない・解釈できないときは `settings.json.corrupt-<unix_now>` へ退避し、画面で知らせたうえで既定値で起動を続ける |
 | `nams/`（`packs/` を含む） | 追加した NAM モデルおよび TONE3000 ZIP 展開パック | `vertfx serve`（`POST /api/nam-packs`）または `scp` | `0755` / `0644` | 壊れたパックやバリアントは該当ノードに `dsp_error` を添えて表示し、他の配線は保つ |
 | `ssh-state/enabled` | SSH 有効化の希望値（`1` / `0`）。唯一の正本であり `settings.json` には持たない | `vertfx serve`（`POST /api/system/settings`） | `0644` | `vertfx-ssh-sync.path` / `vertfx-ssh-sync.service` が監視して `sshd.service` を切り替える。読めない・値が不正なら root 側がエラーをログに残し、サーバー側は `false` として扱う |
 | `hostname-state/hostname` | ホスト名の希望値（RFC 1123 ラベル） | `vertfx serve`（`POST /api/system/hostname`）または `scripts/flash_sd.sh` | `0644` | 起動時に `vertfx-hostname-init.service` が読む。不正な値は反映せずエラーを表示する |

@@ -37,13 +37,13 @@ UI 側（`web/`）の TypeScript や共通 CSS を触らず、`resources/gear/<i
    - LED の色（消灯色・点灯色）と位置
    - つまみの並び・数、フットスイッチやトグルスイッチの形
 2. **出典を残す:** 色やつまみ配置の参照元にした記事・URL は、`resources/gear/<id>/model.md` の「参照した資料」に書いて残す（例: `resources/gear/stella/model.md` の島村楽器記事の注記）。
-3. **CSS 変数で筐体色を塗る:** `.pedal-node.is-pedal`（`web/src/style.css`）は次の 5 つの変数を使って立体グラデーション・影・文字色を描く。
+3. **CSS 変数で筐体色を塗る:** `.pedal-node.is-pedal`（`web/src/styles/pedal.css`）は次の 5 つの変数を使って立体グラデーション・影・文字色を描く。
    - `--c`: 筐体の地色（中央色）
    - `--hi`: 左上からのハイライト色（`linear-gradient(165deg, var(--hi), var(--c) 40%, var(--lo))` の開始色）
    - `--lo`: 右下側の暗い影色（グラデーション終端色）
    - `--side`: 箱の厚みを見せる下側の側面色（`box-shadow` の立体の縁）
    - `--ink`: 文字色（`.pedal-node-title`・`.pedal-node-body`・つまみラベル・トグル表記）
-4. **よく調整する下位セレクタ（`web/src/style.css` の既定を上書きする）:**
+4. **よく調整する下位セレクタ（`web/src/styles/pedal.css` の既定を上書きする）:**
    - `.pedal-node-title`・`.pedal-node-head`: 既定は `text-transform: uppercase; letter-spacing: 0.14em; font-size: 11px;` かつ `overflow: hidden;`。大文字小文字を実機に合わせるときは `text-transform: none;`，明るい筐体で文字影がうるさいときは `text-shadow: none;` にする。`.pedal-node-head` には `position: relative` が付いていないため、タイトルを左下などへ `position: absolute` で移すときは `.pedal-node` が基準になる。この場合、`.pedal-node-head` を `height: 0; margin: 0;` にして `.pedal-node-load` も `position: absolute` で右上などへ固定しないと、デバッグ表示の ON/OFF でつまみの縦位置が動く。また `.pedal-node-title::after` 等で銘板の外側に副ラベルを出すときは `overflow: visible;` が必要である。
    - `.node-led` / `.node-led.on`: 既定は赤 LED でタイトル横並び。筐体中央（`position: absolute; left: 50%; top: 37px〜40px; transform: translateX(-50%);`）や右寄り中段に移し、緑・青・青白・琥珀・透明などの `radial-gradient` と `box-shadow` を指定する。
    - `.pedal-knobs`・`.pedal-face`: `.pedal-knobs` は既定では `.pedal-knobs-2` 等で列数が決まる。4 つまみ横一列にしたいときは製品セレクタ配下の `.pedal-knobs` に `grid-template-columns: repeat(4, 1fr);` を指定して上書きする（`dumbloid`）。

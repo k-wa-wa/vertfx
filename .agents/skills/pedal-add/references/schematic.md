@@ -30,11 +30,11 @@
 
 ## 3. 出どころの塗り分け（`PartProvenance`）
 
-`web/src/schematics/types.ts` と `web/src/style.css` の現状に注意する。
+`web/src/schematics/types.ts` と `web/src/styles/schematic.css` の現状に注意する。
 
 - 現在 `PartProvenance` は `"rat" | "inferred" | "photo"` の 3 つであり、Stella（ProCo RAT を骨格とした推定回路）向けの名前になっている。
-- `web/src/style.css` の塗り分けスタイル（`.mod-legend-dot.prov-*`・`.mod-part-ref.prov-*`・`.mod-prov-tag.prov-*`・`.schem-part.is-prov-*`）も、この 3 種類だけが定義されている（`rat`: 青、`inferred`: 橙、`photo`: 緑）。
-- **骨格が RAT でない別のペダルで出どころを塗り分けるとき**は、`PartProvenance` の型と `web/src/style.css` の `prov-*` クラスを広げる（または汎用区分を追加する）必要がある。不要な範囲に手を出さないため、型と CSS を広げるかどうかは対象ペダルの作業の中で判断する。
+- `web/src/styles/schematic.css` の塗り分けスタイル（`.mod-legend-dot.prov-*`・`.mod-part-ref.prov-*`・`.mod-prov-tag.prov-*`・`.schem-part.is-prov-*`）も、この 3 種類だけが定義されている（`rat`: 青、`inferred`: 橙、`photo`: 緑）。
+- **骨格が RAT でない別のペダルで出どころを塗り分けるとき**は、`PartProvenance` の型と `web/src/styles/schematic.css` の `prov-*` クラスを広げる（または汎用区分を追加する）必要がある。不要な範囲に手を出さないため、型と CSS を広げるかどうかは対象ペダルの作業の中で判断する。
 
 ## 4. タップ操作・`basis`・`model.md` との整合
 
@@ -43,7 +43,7 @@
 
 ## 5. スマホ幅（390px）と UI ルール
 
-- **スマホ幅からはみ出さない:** `.schem-svg`（`web/src/style.css`）は `width: 100%; height: auto;` で描画される。既存の回路図は `viewBox="0 0 480 660"`（`monica`）、`"0 -4 480 592"`（`stella`）、`"0 0 480 572"`（`bd2`）のように幅 480 を 2 列の段ボックスで使っている。
+- **スマホ幅からはみ出さない:** `.schem-svg`（`web/src/styles/schematic.css`）は `width: 100%; height: auto;` で描画される。既存の回路図は `viewBox="0 0 480 660"`（`monica`）、`"0 -4 480 592"`（`stella`）、`"0 0 480 572"`（`bd2`）のように幅 480 を 2 列の段ボックスで使っている。
   - 幅を広げすぎると 390px 幅のスマホ画面で文字やシンボルが潰れて読めなくなる。
   - テキストや線が `viewBox` の外にはみ出さないようにし、PC モーダルの高さ制限（`max-height: calc(min(90dvh, 780px) - 150px)`）でも見やすい縦横比に収める。
 - **AGENTS.md の UI ルールを守る:** 1 秒に 10 回変わる計測値（`Status`・`node_meters`・`node_loads`）を React Flow のノード・ケーブルのデータに入れない。回路図コンポーネントも `SchematicProps` 経由の静的な値・設定値だけを描画し、計測値による高頻度再描画を持ち込まない。

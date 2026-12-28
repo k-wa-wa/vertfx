@@ -1,26 +1,16 @@
-import { Alert, Button, Chip, IconButton, Modal, Segmented, SelectField } from "@nuage/ui";
-import { Check, Power, Trash2, X } from "lucide-react";
+import { Alert, Button, Chip, IconButton, Modal } from "@nuage/ui";
+import { Power, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import type { DeviceInfo, GraphNode, Live, LiveOp, ParamSpec, Product, ServerState, Status } from "./api";
+import type { GraphNode, Live, LiveOp, ParamSpec, Product, ServerState, Status } from "./api";
 import type { PlayerStats } from "./audio";
 import { getGearDisplayName } from "./gearLooks";
 import { useT } from "./i18n/t";
+import { EffectSection } from "./inspector/EffectSection";
+import { InputSection } from "./inspector/InputSection";
+import { OutputSection } from "./inspector/OutputSection";
 import { Knob } from "./Knob";
-import { LooperAssignSection } from "./LooperAssignSection";
-import {
-  fmtParamValue,
-  formatInputPort,
-  formatOutputPort,
-  fromNorm,
-  parsePort,
-  partitionPresets,
-  presetMatches,
-  toNorm,
-} from "./params";
+import { fmtParamValue, fromNorm, parsePort, partitionPresets, toNorm } from "./params";
 import { countModifiedParts, getSchematic } from "./schematics";
-import { SeekBar } from "./SeekBar";
-
-const BUFFERS = [80, 150, 300, 600];
 
 interface Props {
   node: GraphNode;
@@ -51,68 +41,6 @@ interface Props {
   /** ルーパー面板で足元の操作・モード切り替えを行うときに渡す */
   live?: Live;
   onLiveOp?: (op: LiveOp) => void;
-}
-
-/** 入出力のポートの選択欄。既定（WAV・ブラウザ）と、インターフェースごとのチャンネルを並べる */
-function PortSelect({
-  kind,
-  port,
-  devices,
-  onChange,
-}: {
-  kind: "input" | "output";
-  port: string;
-  devices: DeviceInfo[];
-  onChange: (port: string) => void;
-}) {
-  const t = useT();
-  const isIn = kind === "input";
-  const usable = devices.filter((d) => (isIn ? d.inputs : d.outputs) > 0);
-  const known =
-    port === (isIn ? "wav" : "browser") ||
-    usable.some((d) => {
-      const p = parsePort(port);
-      return p !== null && p.dev === d.id && p.ch <= (isIn ? d.inputs : d.outputs);
-    });
-  return (
-    <SelectField
-      label={t(isIn ? "inspector.port.inputLabel" : "inspector.port.outputLabel")}
-      value={port}
-      onChange={(e) => onChange(e.target.value)}
-    >
-      <option value={isIn ? "wav" : "browser"}>
-        {t(isIn ? "inspector.port.wavOptionLabel" : "common.browser")}
-      </option>
-      {usable.map((d) => (
-        <optgroup key={d.id} label={d.label}>
-          {Array.from({ length: isIn ? d.inputs : d.outputs }, (_, i) => i + 1).map((ch) => (
-            <option key={ch} value={`ch:${ch}@${d.id}`}>
-              {t(
-                isIn
-                  ? "common.port.interfaceInText"
-                  : "common.port.interfaceOutText",
-                { device: d.label, channel: String(ch) },
-              )}
-            </option>
-          ))}
-        </optgroup>
-      ))}
-      {!known && (
-        <option value={port} disabled>
-          {t("inspector.port.unavailableOptionLabel", {
-            portLabel: isIn
-              ? formatInputPort(port, undefined, devices)
-              : formatOutputPort(port, devices),
-          })}
-        </option>
-      )}
-      {usable.length === 0 && (
-        <option value="" disabled>
-          {t("inspector.port.noInterfaceOptionLabel")}
-        </option>
-      )}
-    </SelectField>
-  );
 }
 
 export function InspectorPanel({
@@ -201,29 +129,10 @@ export function InspectorPanel({
     );
   };
 
-  const meter = status?.node_meters?.[node.id];
-  const noInterface = state.interface === "none";
-  const underruns = status?.input_underruns ?? 0;
-  const ampFailures = status?.amp_failures ?? 0;
-  const outputWarnings: string[] = [];
-  if (meter?.limiter_db !== undefined && meter.limiter_db < -0.1) {
-    outputWarnings.push(
-      t("inspector.output.limiterWarningText", { db: meter.limiter_db.toFixed(1) }),
-    );
-  }
-  if (ampFailures > 0) {
-    outputWarnings.push(
-      t("inspector.output.ampFailuresWarningText", { count: String(ampFailures) }),
-    );
-  }
-  const isWav = node.port === "wav";
   const isBrowserOut = node.port === "browser";
   const listeningThis = listeningOutId === node.id;
   const listenToggles = isOutput && isBrowserOut;
   const powerOn = listenToggles ? listeningThis : !node.bypass;
-
-  const sample = state.samples.find((s) => s.name === node.sample);
-  const position = meter?.position ?? 0;
 
   const devPort = parsePort(node.port);
   // 選んだインターフェースを開けていない（見つからない・開けない）
@@ -295,264 +204,56 @@ export function InspectorPanel({
           <Alert tone="warn">{t("inspector.missingEffectNote")}</Alert>
         )}
 
-        {/* 入力ノード固有の操作 */}
         {isInput && (
-          <>
-            <section className="inspector-section">
-              <PortSelect
-                kind="input"
-                port={node.port}
-                devices={state.devices}
-                onChange={(port) => onSelectPort(node.id, port)}
-              />
-
-              {devUnavailable && (
-                <p className="note">
-                  {state.interface_error
-                    ? t("inspector.port.unavailableWithReasonNote", {
-                        reason: state.interface_error,
-                      })
-                    : t("inspector.port.unavailableNote")}
-                </p>
-              )}
-              {!isWav && debug && !noInterface && underruns > 0 && (
-                <div className="meters">
-                  {t("inspector.input.underrunsText", { count: String(underruns) })}
-                </div>
-              )}
-            </section>
-
-            <section className="inspector-section">
-              {isWav && (
-                <div className="wav-controls">
-                  <SelectField
-                    inline
-                    label={t("inspector.input.sampleLabel")}
-                    value={sample ? String(sample.id) : ""}
-                    onChange={(e) => onSelectSample(node.id, Number(e.target.value))}
-                  >
-                    {!sample && (
-                      <option value="" disabled>
-                        {t("inspector.input.samplePlaceholder")}
-                      </option>
-                    )}
-                    {state.samples.map((s) => (
-                      <option key={s.id} value={String(s.id)}>
-                        {t("inspector.input.sampleOptionLabel", {
-                          name: s.name,
-                          duration: s.duration.toFixed(1),
-                        })}
-                      </option>
-                    ))}
-                  </SelectField>
-
-                  {sample && sample.duration > 0 && (
-                    <SeekBar
-                      position={position}
-                      duration={sample.duration}
-                      onSeek={(pos) => onSeek(node.id, pos)}
-                    />
-                  )}
-                </div>
-              )}
-
-              {normalParams.length > 0 && (
-                <div className="knobs-grid">{normalParams.map(renderKnob)}</div>
-              )}
-
-              {isWav && sample && sample.duration > 0 && (
-                <details className="original">
-                  <summary>{t("inspector.input.originalWavLabel")}</summary>
-                  <audio controls preload="none" src={`/api/samples/${sample.id}/original`} />
-                </details>
-              )}
-            </section>
-          </>
+          <InputSection
+            node={node}
+            state={state}
+            status={status}
+            normalParams={normalParams}
+            debug={debug}
+            devUnavailable={devUnavailable}
+            renderKnob={renderKnob}
+            onSelectPort={onSelectPort}
+            onSelectSample={onSelectSample}
+            onSeek={onSeek}
+          />
         )}
 
-        {/* 出力ノード固有の操作 */}
         {isOutput && (
-          <>
-            <section className="inspector-section">
-              <PortSelect
-                kind="output"
-                port={node.port}
-                devices={state.devices}
-                onChange={(port) => onSelectPort(node.id, port)}
-              />
-
-              {devUnavailable && (
-                <p className="note">
-                  {state.interface_error
-                    ? t("inspector.port.unavailableWithReasonNote", {
-                        reason: state.interface_error,
-                      })
-                    : t("inspector.port.unavailableNote")}
-                </p>
-              )}
-            </section>
-
-            <section className="inspector-section">
-              {isBrowserOut && (
-                <div className="browser-audio-box">
-                  <SelectField
-                    inline
-                    label={t("inspector.output.bufferLabel")}
-                    value={String(bufferMs)}
-                    onChange={(e) => onChangeBufferMs(Number(e.target.value))}
-                  >
-                    {BUFFERS.map((b) => (
-                      <option key={b} value={b}>
-                        {t("common.unit.ms", { value: String(b) })}
-                      </option>
-                    ))}
-                  </SelectField>
-                  {debug && listeningThis && stats && (
-                    <div className="meters">
-                      {t(
-                        stats.buffering
-                          ? "inspector.output.bufferStatsBufferingText"
-                          : "inspector.output.bufferStatsText",
-                        {
-                          bufferMs: stats.bufferMs.toFixed(0),
-                          underruns: String(stats.underruns),
-                        },
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {normalParams.length > 0 && (
-                <div className="knobs-grid">{normalParams.map(renderKnob)}</div>
-              )}
-
-              {outputWarnings.length > 0 && (
-                <div className="meters">{outputWarnings.join(" · ")}</div>
-              )}
-            </section>
-          </>
+          <OutputSection
+            node={node}
+            state={state}
+            status={status}
+            normalParams={normalParams}
+            listeningThis={listeningThis}
+            bufferMs={bufferMs}
+            stats={stats}
+            debug={debug}
+            devUnavailable={devUnavailable}
+            renderKnob={renderKnob}
+            onSelectPort={onSelectPort}
+            onChangeBufferMs={onChangeBufferMs}
+          />
         )}
 
-        {/* エフェクトノードのつまみ・通常プリセット・スイッチ */}
         {isEffect && (
-          <>
-            {!node.missing && (
-              <>
-                {node.dsp_error && (
-                  <Alert tone="warn">{node.dsp_error}</Alert>
-                )}
-
-                {variants.length > 0 && (
-                  <section className="inspector-section">
-                    <div className="section-caption">
-                      {t("inspector.effect.modelsTitle", { count: String(variants.length) })}
-                    </div>
-                    <div
-                      className="nam-variant-list nui-scroll"
-                      role="listbox"
-                      aria-label={t("inspector.effect.modelsAriaLabel")}
-                    >
-                      {variants.map((label, idx) => {
-                        const selected = idx === selectedVariant;
-                        return (
-                          <button
-                            key={`${idx}:${label}`}
-                            type="button"
-                            role="option"
-                            aria-selected={selected}
-                            className={`nam-variant-item nui-pressable ${selected ? "selected" : ""}`}
-                            onClick={() => onChangeParam(node.id, "variant", idx)}
-                          >
-                            <span className="nam-variant-name">{label}</span>
-                            {selected && (
-                              <Check size={16} aria-hidden="true" className="nam-variant-check" />
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </section>
-                )}
-
-                {normalParams.length > 0 && (
-                  <section className="inspector-section">
-                    <div className="knobs-grid">{normalParams.map(renderKnob)}</div>
-                  </section>
-                )}
-
-                {normalPresets.length > 0 && (
-                  <section className="inspector-section">
-                    <div className="section-caption">{t("inspector.effect.presetsTitle")}</div>
-                    <div className="inspector-chips">
-                      {normalPresets.map((preset) => (
-                        <Button
-                          key={preset.label}
-                          size="sm"
-                          variant={
-                            presetMatches(preset, { ...node.params, ...paramValues }, specMap)
-                              ? "primary"
-                              : "secondary"
-                          }
-                          onClick={() => onApplyPreset(node.id, preset.values)}
-                        >
-                          {preset.label}
-                        </Button>
-                      ))}
-                    </div>
-                  </section>
-                )}
-
-                {switchParams.length > 0 && (
-                  <section className="inspector-section switch-grid">
-                    {switchParams.map((p) => {
-                      const on = valOf(p) >= 0.5;
-                      if (p.ends) {
-                        return (
-                          <Segmented
-                            key={p.id}
-                            className="switch-ends"
-                            label={p.label}
-                            options={p.ends.map((label, i) => ({ value: String(i), label }))}
-                            value={on ? "1" : "0"}
-                            onChange={(v) => onChangeParam(node.id, p.id, Number(v))}
-                          />
-                        );
-                      }
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          className={`footswitch nui-pressable ${on ? "on" : "off"}`}
-                          onClick={() => onChangeParam(node.id, p.id, on ? 0 : 1)}
-                        >
-                          <span className={`led ${on ? "lit" : ""}`} />
-                          {p.label}
-                        </button>
-                      );
-                    })}
-                  </section>
-                )}
-              </>
-            )}
-          </>
-        )}
-
-        {isEffect && node.kind === "looper" && live && onLiveOp && (
-          <>
-            {!live.looper_mode && (
-              <section className="inspector-section">
-                <Button
-                  variant="primary"
-                  block
-                  onClick={() => onLiveOp({ op: "looper_mode", on: true })}
-                >
-                  {t("looper.mode.enterLabel")}
-                </Button>
-              </section>
-            )}
-            <LooperAssignSection live={live} catalog={state.catalog} onOp={onLiveOp} />
-          </>
+          <EffectSection
+            node={node}
+            state={state}
+            paramValues={paramValues}
+            specMap={specMap}
+            variants={variants}
+            selectedVariant={selectedVariant}
+            normalParams={normalParams}
+            normalPresets={normalPresets}
+            switchParams={switchParams}
+            valOf={valOf}
+            renderKnob={renderKnob}
+            onChangeParam={onChangeParam}
+            onApplyPreset={onApplyPreset}
+            live={live}
+            onLiveOp={onLiveOp}
+          />
         )}
 
         {sceneName !== undefined && node.kind !== "looper" && !node.missing && Boolean(product?.params.length) && (

@@ -1,0 +1,452 @@
+/* ---------------------------------------------------------------- パラメータ面板 */
+.inspector {
+  position: absolute;
+  z-index: 25;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  box-shadow: -8px 0 28px rgba(0, 0, 0, 0.55);
+}
+
+/* iPad 横向き・デスクトップ: 右側の引き出し */
+@media (min-width: 768px) {
+  .inspector {
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 360px;
+    max-width: 44vw;
+    border-left: 1px solid var(--line);
+    padding-right: env(safe-area-inset-right);
+  }
+
+  [data-state="open"] > .inspector {
+    animation-name: inspector-in;
+  }
+
+  [data-state="exiting"] > .inspector {
+    animation-name: inspector-out;
+  }
+}
+
+/* iPhone など幅が狭い画面: 下からのシート */
+@media (max-width: 767px) {
+  .inspector {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-height: 74dvh;
+    border-top: 1px solid var(--line);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.6);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+.inspector-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* 押せる範囲は 44px、見える丸は 36px */
+.inspector-power {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  margin: -2px -4px -2px -4px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.inspector-power-face {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.35);
+}
+
+/* 赤は削除と紛れるので、つまみと同じ色にする。塗りつぶすと面板で一番強くなるので、地は薄くする */
+.inspector-power.on .inspector-power-face {
+  border-color: var(--accent-border);
+  background: var(--accent-emphasis);
+  color: var(--accent);
+}
+
+.inspector-title-group {
+  flex: 1;
+  min-width: 0;
+}
+
+.inspector-title {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.inspector-subtitle {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+/* 長いデバイス名や理由の文が入っても、面板は横に動かさない */
+.inspector-body {
+  flex: 1;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+  padding: 14px 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.inspector-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 項目名の幅を揃え、選択ボックスの左端を並べる。長いデバイス名は省略する */
+.inspector-section .nui-field-inline .nui-field-label {
+  flex: 0 0 5.5em;
+}
+
+.inspector-section .nui-field.nui-field-inline .nui-select {
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.section-caption {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.inspector-flex-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.inspector-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* NAM パックのモデルファイル一覧 */
+.nam-variant-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.nam-variant-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .nam-variant-item:hover {
+    background: var(--surface-2, var(--surface));
+  }
+}
+
+.nam-variant-item.selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.nam-variant-name {
+  min-width: 0;
+  word-break: break-all;
+}
+
+.nam-variant-check {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+/* つまみ */
+.knobs-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px 6px;
+}
+
+.knob {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.knob-svg {
+  width: 100%;
+  max-width: 96px;
+  touch-action: none;
+  cursor: ns-resize;
+}
+
+.knob-track {
+  fill: none;
+  stroke: rgba(0, 0, 0, 0.45);
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+
+.knob-value {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+
+.knob-body {
+  fill: #15181c;
+  stroke: #000;
+  stroke-width: 1;
+}
+
+.knob-pointer {
+  stroke: #fff;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.knob-label {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  font-size: 12px;
+  text-align: center;
+}
+
+.knob-display {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.mod-open-btn {
+  flex: 1;
+}
+
+.mod-open-btn.has-mod {
+  border-color: var(--blocked-border);
+  background: var(--blocked-subtle);
+  color: var(--blocked);
+}
+
+.mod-open-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.mod-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.slider {
+  display: grid;
+  grid-template-columns: 6em 1fr 5.5em;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.slider input {
+  width: 100%;
+  min-height: 32px;
+}
+
+.slider-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.footswitch {
+  width: 100%;
+  min-height: 58px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--fg);
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.footswitch.on {
+  border-color: rgba(255, 69, 58, 0.45);
+}
+
+.led {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #3a1210;
+}
+
+.led.lit {
+  background: #ff3b30;
+  box-shadow: 0 0 10px #ff3b30;
+}
+
+.inspector-footer {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inspector-remove {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  margin-left: auto;
+}
+
+/* 入力・出力固有の部品 */
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.wav-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.seek-bar {
+  position: relative;
+  height: 28px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.seek-bar-head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--accent);
+}
+
+.original {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.original summary {
+  cursor: pointer;
+}
+
+.original audio {
+  width: 100%;
+  margin-top: 6px;
+}
+
+.browser-audio-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.meters {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 設定と機材棚で共通の一覧 ⇄ 詳細。スクロールは各画面の中で行う。 */
+.list-detail {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: clip;
+}
+
+.list-pane,
+.detail-pane {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  transition: transform var(--duration-nav) var(--ease-nav);
+}
+
+.list-detail[data-detail="true"] > .list-pane {
+  transform: translateX(-100%);
+}
+
+.list-detail[data-detail="false"] .detail-pane {
+  transform: translateX(100%);
+}
+
+@starting-style {
+  .detail-pane[data-from-list="true"] {
+    transform: translateX(100%);
+  }
+}
+
+/* 親を閉じるときに、その途中の横移動で終了を遅らせない。 */
+[data-state="exiting"] .list-detail .detail-pane {
+  transition: none;
+}
+
