@@ -158,6 +158,8 @@ sync.rs          AtomicF32（どの層からも使う下回り）
 | オーディオ機器の監視・再接続 | `src/server/devices.rs` |
 | 計測値・状態の定期配信（10Hz） | `src/server/status.rs` |
 | WebSocket 接続・音声中継 | `src/server/ws.rs` |
+| WebSocket の操作適用・取り決め（`Command`・`state_json`） | `src/server/commands.rs`・`src/server/protocol.rs` |
+| 足元スイッチ（MIDI・擬似スイッチ）・チューナー配信 | `src/server/foot.rs`・`src/server/tuner.rs` |
 | サーバーのテスト | `src/server/tests.rs` |
 | システム管理（`SystemManager` 本体） | `src/system/mod.rs` |
 | システム管理の定数・設定・型定義 | `src/system/config.rs`・`src/system/types.rs` |

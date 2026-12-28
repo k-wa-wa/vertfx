@@ -231,7 +231,7 @@ export function FlowWorkspace({
 
   const patchId = live.position.patch;
 
-  // 分割前と同じ effect の実行順を保つため、useNodeSyncAndDrag より前に呼ぶ
+  // effect は宣言順に走る。順序への依存は確認していないが、変えないため useNodeSyncAndDrag より前に呼ぶ
   useEdgeUpdaterTouch(canvasWrapRef);
 
   const {
