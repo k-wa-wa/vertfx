@@ -872,17 +872,22 @@ fn run_effect(slot: &mut Slot, stage: u8, sum: &[f64], at: Option<usize>, last: 
             unreachable!()
         };
         slot.finish_block = !last;
-        // バイパス遷移中や端数ブロック・作成直後は実測上書きの統計を汚さないよう記録しない。
+        // バイパス遷移中や端数ブロック・作成直後・無音は実測上書きの統計を汚さないよう記録しない。
         let steady_on = slot.bypass_mix <= 0.0 && target <= 0.0 && n >= MIN_MEASURE_FRAMES;
+        let input_peak = if steady_on {
+            sum.iter().fold(0.0f64, |acc, &x| acc.max(x.abs()))
+        } else {
+            0.0
+        };
         let t0 = Instant::now();
         dsp.process(sum, &mut slot.out[..n]);
         let load = t0.elapsed().as_secs_f64() * fs / n.max(1) as f64;
         slot.shared.load.fetch_max(load as f32);
-        if steady_on {
+        if steady_on && input_peak >= weights::MIN_SIGNAL_PEAK {
             if slot.warmup_blocks > 0 {
                 slot.warmup_blocks -= 1;
             } else if let Some(stats) = &slot.load_stats {
-                stats.record(load);
+                stats.record(load, n, input_peak);
             }
         }
         if slot.bypass_mix > 0.0 || target > 0.0 {

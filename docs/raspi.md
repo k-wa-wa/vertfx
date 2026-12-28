@@ -126,13 +126,17 @@ Raspberry Pi 5 実機での DSP 負荷（特に回路モデルや NAM を複数�
   VERTFX_STATE_DIR=/var/lib/vertfx \
   vertfx bench
   ```
-- 2 コア分割の重み表（`src/realtime/rig/weights.rs`）を更新するときは、全機材を 1 つずつ 32 フレームで実測する `vertfx measure-weights` を使う（`--only bd2,ts808` で絞り込み、`--cpu 2` で音声コア固定も可）。表へ写す値は「推奨%」（既定・重い側の p95 の大きい方を切り上げた整数 %）である。モデルが無くて未計測になった NAM 種別は末尾に表示される。
+- 2 コア分割の重み表（`src/realtime/rig/weights.rs`）を更新するときは、全機材を 1 つずつ 32 フレームで実測する `vertfx measure-weights` を使う（`--only bd2,ts808` や `--only nampack:<id>` で絞り込み可）。表へ写す値は「推奨%」（既定・重い側の p95 の大きい方を切り上げた整数 %）である。モデルが無くて未計測になった NAM 種別は末尾に表示される。
+  SSH セッションは `user.slice`（`AllowedCPUs=0-1`）の中にあるため、`--cpu 2` で測るときは `vertfx` を止めてから `vertfx.slice` で実行し、終了後に戻す。
   ```sh
-  VERTFX_SAMPLES=/run/current-system/sw/share/vertfx/samples \
-  VERTFX_IRS=/run/current-system/sw/share/vertfx/irs \
-  VERTFX_BUNDLED_NAMS=/run/current-system/sw/share/vertfx/nams/bundled \
-  VERTFX_STATE_DIR=/var/lib/vertfx \
-  vertfx measure-weights --cpu 2
+  systemctl stop vertfx
+  systemd-run --pty --wait -p Slice=vertfx.slice \
+    -E VERTFX_SAMPLES=/run/current-system/sw/share/vertfx/samples \
+    -E VERTFX_IRS=/run/current-system/sw/share/vertfx/irs \
+    -E VERTFX_BUNDLED_NAMS=/run/current-system/sw/share/vertfx/nams/bundled \
+    -E VERTFX_STATE_DIR=/var/lib/vertfx \
+    vertfx measure-weights --cpu 2
+  systemctl start vertfx
   ```
 
 ## 8. 画面（キオスク）・tty2 の QR・コア分け・メモリ設定

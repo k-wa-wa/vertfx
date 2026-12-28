@@ -8,10 +8,15 @@
 //!   開発機（x86_64）で測った値を実測値として書き込まない。
 //!
 //! ## 実行中の実測による上書き
-//! - 音声スレッドは ON で定常処理しているブロック（作成・差し替え直後とバイパス遷移・極端に短い端数を除く）の
-//!   処理時間比率を、ロック・ヒープ確保・I/O なしで 1% 刻みヒストグラム（`LoadStats`）に記録する。
+//! - 音声スレッドは ON で定常処理しているブロック（作成・差し替え直後、バイパス遷移中、
+//!   極端に短い端数、無音・ノイズフロア未満、バッファサイズ不一致を除く）の処理時間比率を、
+//!   ロック・ヒープ確保・I/O なしで 1% 刻みヒストグラム（`LoadStats`）に記録する。
 //! - 制御スレッドは定期的にビンを吸い上げて累積ヒストグラム（上限 `MAX_WINDOW` サンプル、超過時は全体を半減）へ
 //!   統合し、`MIN_SAMPLES` ブロック以上溜まった時点で **p95（95 パーセンタイル）** を新しい重みとして書き込む。
+//! - 無音ブロックを除外する理由:
+//!   - 回路ソルバーは無音で反復が減って軽くなる。無音を記録すると、起動直後や曲間で表の値が低い側へ落ちてしまう。
+//! - バッファサイズが変わったときに捨てる理由:
+//!   - 土台の表は 32 フレームに対する負荷率であり、バッファサイズを変えると負荷率の基準が変わるためである。
 //! - p95 を使う理由:
 //!   - 平均は無音・弱打区間（ソルバー反復が少なく軽い）に引っ張られて軽く見積もってしまう。
 //!   - 最大は 1 回だけの割り込み等で跳ね上がり、本来のコア配分を壊す。
@@ -38,6 +43,8 @@ pub const MAX_WINDOW: u64 = 60_000;
 pub const WARMUP_BLOCKS: u16 = 8;
 /// 端数ブロックの固定オーバーヘッドで過大計測しないための最小フレーム数
 pub const MIN_MEASURE_FRAMES: usize = 16;
+/// 無音・ノイズフロアで回路ソルバーが軽くなったブロックを除外する入力ピークのしきい値（-60 dBFS）
+pub const MIN_SIGNAL_PEAK: f64 = 1e-3;
 
 /// 土台の表の 1 エントリ
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -148,18 +155,32 @@ fn load_to_bin(load: f64) -> Option<usize> {
 pub struct LoadStats {
     bins: [AtomicU32; LOAD_BINS],
     weight: AtomicUsize,
+    /// 計測対象のブロック長（フレーム数）。0 のときはサイズ制限なし。
+    expected_block: AtomicUsize,
 }
 
 impl LoadStats {
     pub fn new(base_weight: usize) -> Self {
+        Self::with_block(base_weight, 0)
+    }
+
+    pub fn with_block(base_weight: usize, block_size: usize) -> Self {
         Self {
             bins: std::array::from_fn(|_| AtomicU32::new(0)),
             weight: AtomicUsize::new(base_weight.max(1)),
+            expected_block: AtomicUsize::new(block_size),
         }
     }
 
     /// 音声スレッドから 1 ブロック分の負荷率を記録する（ロック・ヒープ・I/O なし）
-    pub fn record(&self, load: f64) {
+    pub fn record(&self, load: f64, frames: usize, input_peak: f64) {
+        if !input_peak.is_finite() || input_peak < MIN_SIGNAL_PEAK {
+            return;
+        }
+        let expected = self.expected_block.load(Ordering::Relaxed);
+        if expected > 0 && frames != expected {
+            return;
+        }
         if let Some(bin) = load_to_bin(load) {
             self.bins[bin].fetch_add(1, Ordering::Relaxed);
         }
@@ -173,6 +194,14 @@ impl LoadStats {
     #[cfg(test)]
     pub fn set_weight_for_test(&self, weight: usize) {
         self.weight.store(weight.max(1), Ordering::Relaxed);
+    }
+
+    fn reset(&self, base_weight: usize, block_size: usize) {
+        for slot in &self.bins {
+            slot.store(0, Ordering::Relaxed);
+        }
+        self.weight.store(base_weight.max(1), Ordering::Relaxed);
+        self.expected_block.store(block_size, Ordering::Relaxed);
     }
 
     fn drain_into(&self, dst: &mut [u64; LOAD_BINS]) -> u64 {
@@ -214,16 +243,24 @@ struct WeightBookEntry {
 }
 
 impl WeightBookEntry {
-    fn new(base: usize) -> Self {
+    fn new(base: usize, block_size: usize) -> Self {
         let base = base.max(1);
         Self {
-            stats: Arc::new(LoadStats::new(base)),
+            stats: Arc::new(LoadStats::with_block(base, block_size)),
             hist: [0; LOAD_BINS],
             total: 0,
             base,
             effective: base,
             overridden: false,
         }
+    }
+
+    fn reset(&mut self, block_size: usize) {
+        self.hist = [0; LOAD_BINS];
+        self.total = 0;
+        self.effective = self.base;
+        self.overridden = false;
+        self.stats.reset(self.base, block_size);
     }
 
     fn poll(&mut self) {
@@ -254,15 +291,28 @@ impl WeightBookEntry {
 #[derive(Default)]
 pub struct WeightBook {
     entries: HashMap<String, WeightBookEntry>,
+    block_size: usize,
 }
 
 impl WeightBook {
+    /// 現在のバッファサイズ（フレーム数）を設定する。異なる値に変わったときは全実測値を捨てて表の値へ戻す。
+    pub fn set_block_size(&mut self, block: usize) {
+        if self.block_size == block {
+            return;
+        }
+        self.block_size = block;
+        for entry in self.entries.values_mut() {
+            entry.reset(block);
+        }
+    }
+
     /// 指定キーの実測器を返す。既存のキーなら同じ `Arc<LoadStats>` を返し、覚えた値を引き継ぐ。
     pub fn stats_for(&mut self, key: &str, base_weight: usize) -> Arc<LoadStats> {
+        let block = self.block_size;
         let entry = self
             .entries
             .entry(key.to_string())
-            .or_insert_with(|| WeightBookEntry::new(base_weight));
+            .or_insert_with(|| WeightBookEntry::new(base_weight, block));
         entry.stats.clone()
     }
 
@@ -328,14 +378,14 @@ mod tests {
 
         // 十分な量が溜まるまでは表の値を維持する
         for _ in 0..MIN_SAMPLES - 1 {
-            stats.record(0.40);
+            stats.record(0.40, 32, 0.2);
         }
         book.poll();
         assert_eq!(stats.weight(), 55);
         assert!(!book.status("bd2").unwrap().overridden);
 
         // 1 回だけの割り込みスパイク（180%）が入っても、p95 は大きく外れない
-        stats.record(1.80);
+        stats.record(1.80, 32, 0.2);
         book.poll();
         let st = book.status("bd2").unwrap();
         assert!(st.overridden);
@@ -344,13 +394,75 @@ mod tests {
 
         // 通常の演奏で重い側（52%）が 10% 分あれば、平均ではなく重い側（52%）を採る
         for _ in 0..270 {
-            stats.record(0.30);
+            stats.record(0.30, 32, 0.2);
         }
         for _ in 0..30 {
-            stats.record(0.52);
+            stats.record(0.52, 32, 0.2);
         }
         book.poll();
         assert!(stats.weight() >= 50, "重い側を反映する: {}", stats.weight());
+    }
+
+    #[test]
+    fn silence_never_records_or_lowers_learned_weight() {
+        let mut book = WeightBook::default();
+        let stats = book.stats_for("stella", 80);
+
+        // 起動直後に無音が長く続いても表の値を維持する
+        for _ in 0..2000 {
+            stats.record(0.05, 32, 0.0);
+        }
+        book.poll();
+        assert_eq!(book.status("stella").unwrap().samples, 0);
+        assert_eq!(stats.weight(), 80);
+
+        // 演奏中の重い値（48%）を覚える
+        for _ in 0..1000 {
+            stats.record(0.48, 32, 0.2);
+        }
+        book.poll();
+        assert_eq!(stats.weight(), 48);
+
+        // 曲間の無音が窓上限を超えて長く続いても覚えた値が下がらない
+        for _ in 0..20 {
+            for _ in 0..5000 {
+                stats.record(0.05, 32, MIN_SIGNAL_PEAK * 0.5);
+            }
+            book.poll();
+        }
+        assert_eq!(stats.weight(), 48);
+    }
+
+    #[test]
+    fn block_size_change_resets_learned_weights() {
+        let mut book = WeightBook::default();
+        book.set_block_size(128);
+        let stats = book.stats_for("bd2", 55);
+
+        // 異なるフレーム数は記録しない
+        for _ in 0..MIN_SAMPLES {
+            stats.record(0.30, 32, 0.2);
+        }
+        book.poll();
+        assert_eq!(book.status("bd2").unwrap().samples, 0);
+
+        // 一致するフレーム数（128）は記録して上書きする
+        for _ in 0..MIN_SAMPLES {
+            stats.record(0.35, 128, 0.2);
+        }
+        book.poll();
+        assert_eq!(stats.weight(), 35);
+        assert!(book.status("bd2").unwrap().overridden);
+
+        // 同じ 128 の再設定なら維持する
+        book.set_block_size(128);
+        assert_eq!(stats.weight(), 35);
+
+        // 32 に変わったら表の値（55）へ戻す
+        book.set_block_size(32);
+        assert_eq!(stats.weight(), 55);
+        assert!(!book.status("bd2").unwrap().overridden);
+        assert_eq!(book.status("bd2").unwrap().samples, 0);
     }
 
     #[test]
@@ -359,7 +471,7 @@ mod tests {
         let stats = book.stats_for("stella", 80);
 
         for _ in 0..1000 {
-            stats.record(0.30);
+            stats.record(0.30, 32, 0.2);
         }
         book.poll();
         assert_eq!(stats.weight(), 30);
@@ -367,7 +479,7 @@ mod tests {
         // 上限を超えて新しい負荷（75%）が続くと古い値を半減しつつ追従する
         for _ in 0..20 {
             for _ in 0..4000 {
-                stats.record(0.75);
+                stats.record(0.75, 32, 0.2);
             }
             book.poll();
         }
@@ -378,14 +490,15 @@ mod tests {
     fn ignores_non_finite_and_caps_over_200_percent() {
         let mut book = WeightBook::default();
         let stats = book.stats_for("delay", 2);
-        stats.record(f64::NAN);
-        stats.record(f64::INFINITY);
-        stats.record(-0.5);
+        stats.record(f64::NAN, 32, 0.2);
+        stats.record(f64::INFINITY, 32, 0.2);
+        stats.record(-0.5, 32, 0.2);
+        stats.record(0.5, 32, f64::NAN);
         book.poll();
         assert_eq!(book.status("delay").unwrap().samples, 0);
 
         for _ in 0..MIN_SAMPLES {
-            stats.record(5.0);
+            stats.record(5.0, 32, 0.2);
         }
         book.poll();
         assert_eq!(stats.weight(), LOAD_BINS - 1);

@@ -53,6 +53,27 @@ impl NamProfile {
         Self::LstmStandard,
     ];
 
+    /// 波形種別と概算 MAC/sample から区分を決める
+    const fn from_wavenet_macs(macs: usize) -> Self {
+        if macs <= 4_000 {
+            Self::WaveNetSmall
+        } else if macs <= 9_000 {
+            Self::WaveNetLite
+        } else if macs <= 12_500 {
+            Self::WaveNetA2
+        } else {
+            Self::WaveNetStandard
+        }
+    }
+
+    const fn from_lstm_macs(macs: usize) -> Self {
+        if macs <= 3_000 {
+            Self::LstmSmall
+        } else {
+            Self::LstmStandard
+        }
+    }
+
     /// 表や CLI の指定で使う安定した識別子
     pub const fn id(self) -> &'static str {
         match self {
@@ -274,24 +295,8 @@ impl NamModel {
     pub fn profile(&self) -> NamProfile {
         let macs = self.net.macs_per_sample();
         match &self.net {
-            Net::WaveNet(_) => {
-                if macs <= 4_000 {
-                    NamProfile::WaveNetSmall
-                } else if macs <= 9_000 {
-                    NamProfile::WaveNetLite
-                } else if macs <= 12_500 {
-                    NamProfile::WaveNetA2
-                } else {
-                    NamProfile::WaveNetStandard
-                }
-            }
-            Net::Lstm(_) => {
-                if macs <= 3_000 {
-                    NamProfile::LstmSmall
-                } else {
-                    NamProfile::LstmStandard
-                }
-            }
+            Net::WaveNet(_) => NamProfile::from_wavenet_macs(macs),
+            Net::Lstm(_) => NamProfile::from_lstm_macs(macs),
         }
     }
 
@@ -356,6 +361,63 @@ impl Net {
             Net::Lstm(l) => l.shape_key(),
         }
     }
+}
+
+fn inspect_leaf_profile(v: &Value) -> Result<NamProfile> {
+    let arch = v["architecture"].as_str().context("architecture が無い")?;
+    let config = &v["config"];
+    match arch {
+        "WaveNet" => {
+            let layers = config["layers"].as_array().context("layers が無い")?;
+            if layers.is_empty() {
+                bail!("layers が空");
+            }
+            let macs: usize = layers
+                .iter()
+                .map(|l| LayerArrayParams::parse(l).map(|p| p.macs_per_sample()))
+                .collect::<Result<Vec<_>>>()?
+                .into_iter()
+                .sum();
+            Ok(NamProfile::from_wavenet_macs(macs))
+        }
+        "LSTM" => {
+            let input_size = get_usize(config, "input_size")?;
+            let hidden = get_usize(config, "hidden_size")?;
+            let num_layers = get_usize(config, "num_layers")?;
+            if num_layers == 0 || hidden == 0 {
+                bail!("LSTM の層か隠れ状態が 0");
+            }
+            Ok(NamProfile::from_lstm_macs(lstm_macs_per_sample(
+                input_size, hidden, num_layers,
+            )))
+        }
+        other => bail!("未対応の形式: {other}（WaveNet・SlimmableContainer・LSTM だけを扱う）"),
+    }
+}
+
+/// 重み構築・prewarm・音量計測を行わず、`architecture` と `config` だけから `NamProfile` を判定する。
+pub fn inspect_profile(text: &str) -> Result<NamProfile> {
+    let v: Value = serde_json::from_str(text).context("JSON として読めない")?;
+    let arch = v["architecture"].as_str().context("architecture が無い")?;
+    if arch == "SlimmableContainer" {
+        let submodels = v["config"]["submodels"]
+            .as_array()
+            .context("SlimmableContainer の submodels が無い")?;
+        let full = submodels
+            .last()
+            .context("SlimmableContainer の submodels が空")?;
+        return inspect_leaf_profile(&full["model"]);
+    }
+    inspect_leaf_profile(&v)
+}
+
+fn lstm_macs_per_sample(input_size: usize, hidden: usize, num_layers: usize) -> usize {
+    let mut total = 0usize;
+    for i in 0..num_layers {
+        let n_in = if i == 0 { input_size } else { hidden };
+        total += (n_in + hidden) * 4 * hidden;
+    }
+    total + hidden
 }
 
 fn parse_weights(v: &Value) -> Result<Vec<f32>> {
@@ -1100,6 +1162,18 @@ fn check_disabled_film(v: &Value, key: &str) -> Result<()> {
 }
 
 impl LayerArrayParams {
+    fn macs_per_sample(&self) -> usize {
+        let mut total = self.input_size * self.channels;
+        for &k in &self.kernel_sizes {
+            total += self.channels * self.channels * k + self.cond_size * self.channels;
+            if self.gated {
+                total += self.channels * self.channels * k + self.cond_size * self.channels;
+            }
+            total += self.channels * self.channels;
+        }
+        total + self.channels * self.head_size * self.head_kernel
+    }
+
     fn parse(v: &Value) -> Result<Self> {
         check_keys(
             v,
@@ -1516,21 +1590,7 @@ impl WaveNet {
     }
 
     fn macs_per_sample(&self) -> usize {
-        self.arrays
-            .iter()
-            .map(|a| {
-                let p = &a.p;
-                let mut total = p.input_size * p.channels;
-                for &k in &p.kernel_sizes {
-                    total += p.channels * p.channels * k + p.cond_size * p.channels;
-                    if p.gated {
-                        total += p.channels * p.channels * k + p.cond_size * p.channels;
-                    }
-                    total += p.channels * p.channels;
-                }
-                total + p.channels * p.head_size * p.head_kernel
-            })
-            .sum()
+        self.arrays.iter().map(|a| a.p.macs_per_sample()).sum()
     }
 
     fn shape_key(&self) -> String {
@@ -1703,12 +1763,9 @@ impl Lstm {
     }
 
     fn macs_per_sample(&self) -> usize {
-        let layers: usize = self
-            .layers
-            .iter()
-            .map(|l| (l.input_size + l.hidden) * 4 * l.hidden)
-            .sum();
-        layers + self.head_w.len()
+        let input_size = self.layers.first().map_or(0, |l| l.input_size);
+        let hidden = self.layers.first().map_or(0, |l| l.hidden);
+        lstm_macs_per_sample(input_size, hidden, self.layers.len())
     }
 
     fn shape_key(&self) -> String {
@@ -2193,5 +2250,12 @@ mod tests {
         let lstm = load("lstm");
         assert_eq!(lstm.profile(), NamProfile::LstmSmall);
         assert_eq!(lstm.shape_key(), "lstm:1x3");
+
+        // inspect_profile が完全読み込みの profile() と一致すること
+        for name in ["A2", "wavenet_a1_standard", "wavenet", "lstm"] {
+            let text = std::fs::read_to_string(format!("{DIR}/{name}.nam")).unwrap();
+            let full = NamModel::from_json(name, &text, 64).unwrap();
+            assert_eq!(inspect_profile(&text).unwrap(), full.profile());
+        }
     }
 }

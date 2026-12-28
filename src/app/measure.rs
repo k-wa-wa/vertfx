@@ -174,7 +174,7 @@ fn parse_only_filters(only: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn build_all_targets(res: &Resources, max_block: usize) -> Result<(Vec<Target>, Vec<NamProfile>)> {
+fn build_all_targets(res: &Resources) -> Result<(Vec<Target>, Vec<NamProfile>)> {
     let mut targets = Vec::new();
     for &(kind, entry) in EFFECT_WEIGHTS {
         targets.push(Target {
@@ -209,23 +209,39 @@ fn build_all_targets(res: &Resources, max_block: usize) -> Result<(Vec<Target>, 
             current: nam_profile_weight(profile),
         });
     }
+    // 全種別の代表が揃うまでだけ、軽量な inspect_variant_profile でパックを走査する。
     for pack in &res.nam_packs {
+        if nam_reps.len() == NamProfile::ALL.len() {
+            break;
+        }
+        eprintln!(
+            "NAM パックを走査中: {}（{} ファイル）",
+            pack.id,
+            pack.variants.len()
+        );
         for (idx, v) in pack.variants.iter().enumerate() {
-            let model = pack
-                .load_variant(idx, max_block)
-                .with_context(|| format!("NAM パック {} の {} を読み込めない", pack.id, v.label))?;
-            let profile = model.profile();
-            nam_reps.entry(profile).or_insert_with(|| Target {
-                id: profile.id().to_string(),
-                detail: format!("nampack:{}/{} ({})", pack.id, v.label, model.shape_key()),
-                source: TargetSource::NamPack {
-                    pack_id: pack.id.clone(),
-                    variant: idx,
-                    label: v.label.clone(),
-                    profile,
-                },
-                current: nam_profile_weight(profile),
-            });
+            if nam_reps.len() == NamProfile::ALL.len() {
+                break;
+            }
+            let profile = pack
+                .inspect_variant_profile(idx)
+                .with_context(|| format!("NAM パック {} の {} を判定できない", pack.id, v.label))?;
+            if let std::collections::btree_map::Entry::Vacant(e) = nam_reps.entry(profile) {
+                let model = pack.load_variant(idx, MAX_BLOCK).with_context(|| {
+                    format!("NAM パック {} の {} を読み込めない", pack.id, v.label)
+                })?;
+                e.insert(Target {
+                    id: profile.id().to_string(),
+                    detail: format!("nampack:{}/{} ({})", pack.id, v.label, model.shape_key()),
+                    source: TargetSource::NamPack {
+                        pack_id: pack.id.clone(),
+                        variant: idx,
+                        label: v.label.clone(),
+                        profile,
+                    },
+                    current: nam_profile_weight(profile),
+                });
+            }
         }
     }
 
@@ -240,13 +256,59 @@ fn build_all_targets(res: &Resources, max_block: usize) -> Result<(Vec<Target>, 
     Ok((targets, missing_profiles))
 }
 
-fn select_targets(
-    res: &Resources,
-    filters: &[String],
-    max_block: usize,
-) -> Result<(Vec<Target>, Vec<NamProfile>)> {
+fn resolve_nampack_target(res: &Resources, spec: &str) -> Result<Target> {
+    let rest = spec
+        .strip_prefix("nampack:")
+        .expect("nampack: で始まる指定");
+    let (pack_id, variant_spec) = match rest.split_once(':') {
+        Some((id, v)) => (id, Some(v)),
+        None => (rest, None),
+    };
+    let pack = res
+        .nam_packs
+        .iter()
+        .find(|p| p.id == pack_id)
+        .with_context(|| format!("指定された NAM パックが見つからない: {pack_id}"))?;
+    let idx = match variant_spec {
+        None => 0,
+        Some(v) => {
+            if let Ok(i) = v.parse::<usize>() {
+                if i >= pack.variants.len() {
+                    bail!(
+                        "NAM パック {pack_id} のバリアント番号 {i} が範囲外（0..{}）",
+                        pack.variants.len()
+                    );
+                }
+                i
+            } else {
+                pack.variants
+                    .iter()
+                    .position(|item| item.file == v || item.label == v)
+                    .with_context(|| format!("NAM パック {pack_id} に {v} が見つからない"))?
+            }
+        }
+    };
+    let v = &pack.variants[idx];
+    let model = pack
+        .load_variant(idx, MAX_BLOCK)
+        .with_context(|| format!("NAM パック {pack_id} の {} を読み込めない", v.label))?;
+    let profile = model.profile();
+    Ok(Target {
+        id: spec.to_string(),
+        detail: format!("{} / {} ({})", profile.id(), v.label, model.shape_key()),
+        source: TargetSource::NamPack {
+            pack_id: pack.id.clone(),
+            variant: idx,
+            label: v.label.clone(),
+            profile,
+        },
+        current: nam_profile_weight(profile),
+    })
+}
+
+fn select_targets(res: &Resources, filters: &[String]) -> Result<(Vec<Target>, Vec<NamProfile>)> {
     if filters.is_empty() {
-        return build_all_targets(res, max_block);
+        return build_all_targets(res);
     }
 
     let mut selected = Vec::new();
@@ -284,6 +346,8 @@ fn select_targets(
                 source: TargetSource::Catalog(format!("ir:{}", ir.name)),
                 current: IR_WEIGHT,
             });
+        } else if f.starts_with("nampack:") {
+            selected.push(resolve_nampack_target(res, f)?);
         } else if let Some(nam_name) = f.strip_prefix("nam:")
             && let Some(model) = res.nam_model(nam_name)
         {
@@ -301,7 +365,7 @@ fn select_targets(
             let (all, _) = match &all_cache {
                 Some(c) => c,
                 None => {
-                    let built = build_all_targets(res, max_block)?;
+                    let built = build_all_targets(res)?;
                     all_cache.insert(built)
                 }
             };
@@ -367,7 +431,8 @@ pub fn measure_weights(opts: &MeasureOptions<'_>) -> Result<()> {
     }
 
     let irs: Vec<_> = load_irs(opts.irs_dir)?.into_iter().map(Arc::new).collect();
-    let nams = load_nams(opts.bundled_nams_dir, opts.user_nams_dir, opts.block)?;
+    // 部品は serve と同じ MAX_BLOCK で作り、process の呼び出し長だけを opts.block にする
+    let nams = load_nams(opts.bundled_nams_dir, opts.user_nams_dir, MAX_BLOCK)?;
     let nam_packs = load_nam_packs(opts.user_nams_dir);
     let res = Resources {
         nams,
@@ -376,7 +441,7 @@ pub fn measure_weights(opts: &MeasureOptions<'_>) -> Result<()> {
     };
 
     let filters = parse_only_filters(opts.only);
-    let (targets, missing_profiles) = select_targets(&res, &filters, opts.block)?;
+    let (targets, missing_profiles) = select_targets(&res, &filters)?;
 
     let warmup_blocks =
         ((opts.warmup_seconds * BASE_RATE as f64) / opts.block as f64).round() as usize;
@@ -418,7 +483,7 @@ pub fn measure_weights(opts: &MeasureOptions<'_>) -> Result<()> {
             _ => &target.id,
         };
 
-        let mut dsp_default = create_target_dsp(&res, target, opts.block)?;
+        let mut dsp_default = create_target_dsp(&res, target, MAX_BLOCK)?;
         apply_params(dsp_default.as_mut(), kind_for_params, specs, false);
         let default_stats = run_one(
             dsp_default.as_mut(),
@@ -449,7 +514,7 @@ pub fn measure_weights(opts: &MeasureOptions<'_>) -> Result<()> {
         );
 
         if has_heavy_diff(kind_for_params, specs) {
-            let mut dsp_heavy = create_target_dsp(&res, target, opts.block)?;
+            let mut dsp_heavy = create_target_dsp(&res, target, MAX_BLOCK)?;
             apply_params(dsp_heavy.as_mut(), kind_for_params, specs, true);
             let heavy_stats = run_one(
                 dsp_heavy.as_mut(),

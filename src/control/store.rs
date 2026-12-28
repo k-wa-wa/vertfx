@@ -524,6 +524,11 @@ impl GraphStore {
         self.weights.lock().unwrap().poll();
     }
 
+    /// 現在のバッファサイズ（フレーム数）を重み帳へ伝える。変わったら全実測値をリセットする。
+    pub fn set_weight_block_size(&self, block: usize) {
+        self.weights.lock().unwrap().set_block_size(block);
+    }
+
     /// 指定キー（固定機材は `kind`、単体 NAM は `nam:<name>`、NAM パックは `nampack:<id>:<file>`）の
     /// 現在の重み状態（テスト・調査用）。
     pub fn weight_status(&self, key: &str) -> Option<WeightStatus> {

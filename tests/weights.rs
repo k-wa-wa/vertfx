@@ -282,3 +282,117 @@ fn different_nam_files_of_same_profile_are_tracked_separately() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn excludes_warmup_bypass_fade_short_blocks_and_silence() {
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: vec![],
+    });
+    let g = GraphStore::load(None, res, Arc::new(vec![sample()]), MAX_BLOCK).unwrap();
+    g.set_bypass("n1", false).unwrap();
+    let d = g.add_node("delay", 0.0, 0.0).unwrap();
+    g.connect("n1", &d).unwrap();
+    g.connect(&d, "n2").unwrap();
+
+    let sh = Arc::new(Shared::new(g));
+    let mut engine = Engine::new(sh.clone(), None);
+
+    // 1. 作成直後の WARMUP_BLOCKS だけ処理しても記録されない
+    for _ in 0..WARMUP_BLOCKS {
+        engine.render(32, None);
+    }
+    sh.graph.poll_weights();
+    assert_eq!(sh.graph.weight_status("delay").unwrap().samples, 0);
+
+    // 2. 16 フレーム未満の端数ブロックは記録されない
+    for _ in 0..10 {
+        engine.render(8, None);
+    }
+    sh.graph.poll_weights();
+    assert_eq!(sh.graph.weight_status("delay").unwrap().samples, 0);
+
+    // 3. 入力を OFF（無音）にすると、何ブロック回しても記録されない
+    sh.graph.set_bypass("n1", true).unwrap();
+    // フェードが完全に落ち切るまで回してから無音区間を試す
+    for _ in 0..32 {
+        engine.render(32, None);
+    }
+    sh.graph.poll_weights();
+    let before_silence = sh.graph.weight_status("delay").unwrap().samples;
+    for _ in 0..200 {
+        engine.render(32, None);
+    }
+    sh.graph.poll_weights();
+    assert_eq!(
+        sh.graph.weight_status("delay").unwrap().samples,
+        before_silence,
+        "無音ブロックは記録しない"
+    );
+
+    // 4. 入力を戻し、エフェクトのバイパス遷移中（OFF -> ON）は記録されない
+    sh.graph.set_bypass("n1", false).unwrap();
+    sh.graph.set_bypass(&d, true).unwrap();
+    for _ in 0..40 {
+        engine.render(32, None);
+    }
+    sh.graph.poll_weights();
+    let before_fade = sh.graph.weight_status("delay").unwrap().samples;
+    sh.graph.set_bypass(&d, false).unwrap();
+    // XFADE_SEC = 10ms = 480 フレーム。32 フレームで 15 ブロックが遷移中。最初の 10 ブロックは確実に遷移中。
+    for _ in 0..10 {
+        engine.render(32, None);
+    }
+    sh.graph.poll_weights();
+    assert_eq!(
+        sh.graph.weight_status("delay").unwrap().samples,
+        before_fade,
+        "バイパス遷移中は記録しない"
+    );
+
+    // 5. 遷移完了後の定常 ON ブロックは記録される
+    for _ in 0..30 {
+        engine.render(32, None);
+    }
+    sh.graph.poll_weights();
+    assert!(
+        sh.graph.weight_status("delay").unwrap().samples > before_fade,
+        "定常 ON ブロックは記録される"
+    );
+}
+
+#[test]
+fn engine_block_size_change_resets_learned_weights() {
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: vec![],
+    });
+    let g = GraphStore::load(None, res, Arc::new(vec![sample()]), MAX_BLOCK).unwrap();
+    g.set_bypass("n1", false).unwrap();
+    let d = g.add_node("delay", 0.0, 0.0).unwrap();
+    g.connect("n1", &d).unwrap();
+    g.connect(&d, "n2").unwrap();
+
+    let sh = Arc::new(Shared::new(g));
+    // 128 フレームで十分な量を測って上書きする
+    let mut e128 = Engine::with_block(sh.clone(), None, 128);
+    for _ in 0..(WARMUP_BLOCKS as usize + MIN_SAMPLES as usize + 16) {
+        e128.render(128, None);
+    }
+    sh.graph.poll_weights();
+    assert!(sh.graph.weight_status("delay").unwrap().overridden);
+
+    // 同じ 128 で作り直しても覚えた値は残る
+    drop(e128);
+    let _e128_b = Engine::with_block(sh.clone(), None, 128);
+    assert!(sh.graph.weight_status("delay").unwrap().overridden);
+
+    // 32 フレームへ切り替えるとリセットされて表の値に戻る
+    drop(_e128_b);
+    let _e32 = Engine::with_block(sh.clone(), None, 32);
+    let st = sh.graph.weight_status("delay").unwrap();
+    assert!(!st.overridden, "バッファサイズ変更後は表の値に戻る");
+    assert_eq!(st.samples, 0);
+}

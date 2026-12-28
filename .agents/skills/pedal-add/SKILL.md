@@ -112,7 +112,7 @@ description: 実在のエフェクター（ペダル）を、公開されてい�
 - `src/nodes/`（`params.rs`・`impls.rs`・`catalog.rs`）に足す。
   - つまみ: `<ID>_PARAMS`。ラベルは実機の表記にする。
   - `params_of`・`create` と、`NodeDsp` の部品。`failures` で未収束の回数を返す。
-- `src/realtime/rig/weights.rs` の `EFFECT_WEIGHTS` に `<id>` を追加する（忘れると `tests/weights.rs` が落ちる）。Pi 5 で測る前は `unmeasured(...)` とし、実機で `./target/release/vertfx measure-weights --only <id> --cpu 2` を回して「推奨%」（p95 の切り上げ）を `measured(...)` で反映する。
+- `src/realtime/rig/weights.rs` の `EFFECT_WEIGHTS` に `<id>` を追加する（忘れると `tests/weights.rs` が落ちる）。Pi 5 で測る前は `unmeasured(...)` とし、実機では `vertfx` を止めて `vertfx.slice`（`docs/raspi.md` の手順）から `vertfx measure-weights --only <id> --cpu 2` を回して「推奨%」（p95 の切り上げ）を `measured(...)` で反映する。
 - `./scripts/gen_catalog.sh` を実行し、`web/src/stories/catalog.generated.json` を最新のカタログへ更新する（`tests/catalog_sync.rs` が一致を検査する）。
 - `tests/no_alloc.rs` の配線に挟み、つまみを動かしても確保しないことを確かめる。
 - 速さを測る（`cargo test --release -p vertfx-dsp --lib bench_ts808 -- --ignored --nocapture` を手本に `bench_<id>` を書く）。実時間の 10 倍を下回るなら、オーバーサンプリングの倍率やポートの数を見直す。

@@ -133,6 +133,25 @@ impl NamPack {
         Ok(model)
     }
 
+    /// 指定インデックスのバリアントの種別（`NamProfile`）を、重み構築・prewarm なしで判定する
+    pub fn inspect_variant_profile(&self, index: usize) -> Result<vertfx_dsp::nam::NamProfile> {
+        let variant = self.variants.get(index).with_context(|| {
+            format!(
+                "NAM パック「{}」に {index} 番目のファイルがありません",
+                self.name
+            )
+        })?;
+        let path = self.dir.join(&variant.file);
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("モデルファイル「{}」を読めませんでした", variant.label))?;
+        vertfx_dsp::nam::inspect_profile(&text).with_context(|| {
+            format!(
+                "モデルファイル「{}」の種別を判定できませんでした",
+                variant.label
+            )
+        })
+    }
+
     /// 読み込み済みのキャッシュに指定インデックスが含まれるか（テスト・先読み確認用）
     pub fn is_cached(&self, index: usize) -> bool {
         self.cache.lock().unwrap().iter().any(|(i, _)| *i == index)

@@ -1014,6 +1014,8 @@ async fn status_loop(app: Arc<App>) {
         let (output_xruns, output_xruns_total) =
             sample_xruns("出力", &m.output_xruns, &mut last_output_xruns);
         let (mem_full, max_len) = sh.graph.maintain_looper();
+        // 画面が接続していなくても（MIDI のみ・キオスク再起動中など）実測重みを更新する
+        sh.graph.poll_weights();
         let stalled = m.helper_stalled.load(Ordering::Acquire);
         if !stalled && app.events_tx.receiver_count() == 0 {
             continue;
