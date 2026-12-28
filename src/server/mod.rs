@@ -877,9 +877,22 @@ async fn status_loop(app: Arc<App>) {
             sample_xruns("入力", &m.input_xruns, &mut last_input_xruns);
         let (output_xruns, output_xruns_total) =
             sample_xruns("出力", &m.output_xruns, &mut last_output_xruns);
+        let (mem_full, max_len) = sh.graph.maintain_looper();
         let stalled = m.helper_stalled.load(Ordering::Acquire);
         if !stalled && app.events_tx.receiver_count() == 0 {
             continue;
+        }
+        if mem_full {
+            let _ = app.events_tx.send(
+                json!({"t": "error", "message": "ルーパーのメモリ枠を使い切りました。鳴っているループはそのまま再生されます"})
+                    .to_string(),
+            );
+        }
+        if max_len {
+            let _ = app.events_tx.send(
+                json!({"t": "error", "message": "ループの最長（5 分）に達したため録音を終えて再生へ移りました"})
+                    .to_string(),
+            );
         }
         // 前回の配信からの増分（エンジンが作り直されて累計が減ったときは今の値）
         let fails = m.amp_failures.load(Ordering::Relaxed);
@@ -953,11 +966,21 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
     reconcile_devices(&app, false).await;
 
     // 最初の状態を作ってから受け取り始めるまでの変化を、取りこぼさないようにする
-    let (first, mut events_rx) = {
+    let (first, initial_waves, mut events_rx) = {
         let _order = app.publishing.lock().unwrap();
-        (state_json(&app).to_string(), app.events_tx.subscribe())
+        let waves = app.shared.graph.looper_waves().map(|(node, waves)| {
+            json!({ "t": "looper_waves", "node": node, "waves": waves }).to_string()
+        });
+        (
+            state_json(&app).to_string(),
+            waves,
+            app.events_tx.subscribe(),
+        )
     };
     let _ = out_tx.send(Message::Text(first.into())).await;
+    if let Some(w) = initial_waves {
+        let _ = out_tx.send(Message::Text(w.into())).await;
+    }
 
     // 状態の配信
     let ev_app = app.clone();
@@ -972,12 +995,20 @@ async fn handle_socket(socket: WebSocket, app: Arc<App>) {
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     // 落とした分に位置や配線の変化が入っていたかもしれないので、全部送り直す
-                    let all = {
+                    let (all, waves) = {
                         let _order = ev_app.publishing.lock().unwrap();
                         events_rx = events_rx.resubscribe();
-                        state_json(&ev_app).to_string()
+                        let waves = ev_app.shared.graph.looper_waves().map(|(node, waves)| {
+                            json!({ "t": "looper_waves", "node": node, "waves": waves }).to_string()
+                        });
+                        (state_json(&ev_app).to_string(), waves)
                     };
                     if ev_tx.send(Message::Text(all.into())).await.is_err() {
+                        break;
+                    }
+                    if let Some(w) = waves
+                        && ev_tx.send(Message::Text(w.into())).await.is_err()
+                    {
                         break;
                     }
                 }

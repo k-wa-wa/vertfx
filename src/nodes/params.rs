@@ -11,6 +11,8 @@ pub const SWITCHER_PARAMS: &[ParamSpec] = &[
     switch("loop3", "LOOP 3"),
     switch("loop4", "LOOP 4"),
 ];
+/// ルーパーのつまみ（ループの音量だけ。realtime のルーパーが 0 番から読む）
+pub const LOOPER_PARAMS: &[ParamSpec] = &[db("level", "レベル", -40.0, 6.0)];
 
 /// BD-2 のつまみと改造。並びは Bd2Node::set_param の番号と合わせる
 pub const BD2_PARAMS: &[ParamSpec] = &[

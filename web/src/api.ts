@@ -120,9 +120,28 @@ export type SwitchAction =
   | { do: "node"; node: string; param?: string }
   | { do: "boost" }
   | { do: "tap" }
-  | { do: "tuner" };
+  | { do: "tuner" }
+  | { do: "looper" }
+  | { do: "looper_rec" }
+  | { do: "looper_overdub" }
+  | { do: "looper_track_rec"; track: number }
+  | { do: "looper_play_stop" }
+  | { do: "looper_mute" }
+  | { do: "looper_track_mute"; track: number }
+  | { do: "looper_next_track" }
+  | { do: "looper_prev_track" }
+  | { do: "looper_undo" }
+  | { do: "looper_clear_track" }
+  | { do: "looper_clear_all" }
+  | { do: "looper_exit" };
 
-export type Press = "short" | "long";
+export type Press = "short" | "double" | "long";
+
+export type LooperAssign = Partial<Record<Press, SwitchAction>>;
+
+export interface SwitchAssignOverride extends Partial<Record<Press, SwitchAction>> {
+  looper?: LooperAssign;
+}
 
 export interface PatchInfo {
   id: string;
@@ -131,7 +150,7 @@ export interface PatchInfo {
   /** ON / OFF を割り当てられる機材 */
   nodes: { id: string; kind: string }[];
   /** 全パッチ共通の割り当ての上書き（スイッチの id → 押し方ごとの機能） */
-  assigns: Record<string, Partial<Record<Press, SwitchAction>>>;
+  assigns: Record<string, SwitchAssignOverride>;
 }
 
 /** ライブ 1 本ぶんの、パッチの演奏順。同じパッチを複数のセットリストで使える */
@@ -148,7 +167,10 @@ export interface FootSwitch {
   id: string;
   trigger: Trigger;
   short: SwitchAction;
+  double: SwitchAction;
   long: SwitchAction;
+  /** ルーパー中の 3 つの踏み方 */
+  looper: Record<Press, SwitchAction>;
   /** 離した信号を送ってくるか。送らなければ長押しは効かない */
   releases: boolean;
 }
@@ -175,6 +197,8 @@ export interface Live {
   /** 今のパッチに保存していない変更（下書き）がある。別のパッチへ移ると捨てる */
   draft: boolean;
   boost: boolean;
+  /** ルーパーモードに入っているか */
+  looper_mode: boolean;
   /** チューナーを全画面で表示して出力をミュートしている */
   tuner: boolean;
   /** 足すスイッチが踏まれるのを待っている */
@@ -208,7 +232,10 @@ export type LiveOp =
   | { op: "setlist_move"; id: string; from: number; to: number }
   | { op: "setlist_drop"; id: string; at: number }
   /** patch があればそのパッチだけの割り当て。その action を省くと「全パッチ共通」に戻す */
-  | { op: "switch_assign"; id: string; press: Press; action?: SwitchAction; patch?: string }
+  | { op: "switch_assign"; id: string; press: Press; action?: SwitchAction; patch?: string; looper?: boolean }
+  | { op: "looper_reset"; patch?: string }
+  | { op: "looper_mode"; on: boolean }
+  | { op: "looper_action"; action: SwitchAction }
   | { op: "switch_remove"; id: string }
   | { op: "learn"; on: boolean }
   | { op: "sample_add" }
@@ -237,10 +264,49 @@ export interface ServerState {
   };
 }
 
+export type LooperPhase = "empty" | "playing" | "stopped" | "rec_first" | "rec_track" | "overdub";
+
+export type LooperTrackState = "playing" | "stopped" | "muted" | "recording" | "overdubbing";
+
+export interface LooperWaveUpdate {
+  rev: number;
+  peaks: number[];
+}
+
+export interface LooperTrack {
+  id: number;
+  number: number;
+  muted: boolean;
+  pending_mute: boolean;
+  selected: boolean;
+  state: LooperTrackState;
+  wave_rev: number;
+}
+
+export interface LooperMeter {
+  phase: LooperPhase;
+  loop_len: number;
+  position: number;
+  rec_first_elapsed: number;
+  /** 最初の録音中の仮の 1 周の長さ（秒。8 → 16 → 32 → ... → 300）。それ以外は 0 */
+  rec_first_window: number;
+  rec_pending: boolean;
+  rec_pending_number: number | null;
+  selected: number | null;
+  can_undo: boolean;
+  can_redo: boolean;
+  memory_full: boolean;
+  used_bytes: number;
+  max_bytes: number;
+  tracks: LooperTrack[];
+  wave_updates?: Record<string, LooperWaveUpdate>;
+}
+
 export interface NodeMeter {
-  peak_db: number;
+  peak_db?: number;
   limiter_db?: number;
   position?: number;
+  looper?: LooperMeter;
 }
 
 export type TunerReading =
@@ -346,6 +412,7 @@ export interface Handlers {
   onMidiIn: (trigger: Trigger, value: number) => void;
   onNodeParam: (id: string, param: string, v: number) => void;
   onStatus: (s: Status) => void;
+  onLooperWaves?: (node: string, waves: Record<string, LooperWaveUpdate>) => void;
   onTuner?: (r: TunerReading) => void;
   onSystem?: (s: SystemState) => void;
   onAudio: (buf: ArrayBuffer) => void;
@@ -724,6 +791,12 @@ export class Connection {
           break;
         case "status":
           this.h.onStatus(msg as Status);
+          break;
+        case "looper_waves":
+          this.h.onLooperWaves?.(
+            msg.node as string,
+            msg.waves as Record<string, LooperWaveUpdate>,
+          );
           break;
         case "tuner":
           this.h.onTuner?.(msg as TunerReading);

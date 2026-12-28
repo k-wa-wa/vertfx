@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use vertfx::assets::{nam::load_nam, wav};
-use vertfx::control::library::Action;
+use vertfx::control::library::FootAction;
 use vertfx::control::{Engine, GraphStore, Shared};
 use vertfx::nodes::Resources;
 use vertfx::realtime::{AudioRtConfig, Capture, MAX_BLOCK};
@@ -92,12 +92,12 @@ fn branches(dual: bool, block: usize) -> [Vec<f32>; 3] {
             46 => sh.graph.set_bypass(&reverb, false).unwrap(),
             47 | 52 => {
                 sh.graph
-                    .run_action(&Action::Boost, None, Instant::now())
+                    .run_action(&FootAction::Boost, None, Instant::now())
                     .unwrap();
             }
             53 | 57 => {
                 sh.graph
-                    .run_action(&Action::Tuner, None, Instant::now())
+                    .run_action(&FootAction::Tuner, None, Instant::now())
                     .unwrap();
             }
             _ => {}
@@ -413,4 +413,76 @@ fn bench_scenes() {
     for (label, samples) in ["差し替え", "回収", "定常"].into_iter().zip(&mut groups) {
         report(label, samples);
     }
+}
+
+fn looper_on_helper(dual: bool) -> (Vec<f32>, f64, f64, usize, bool) {
+    let g = graph(false);
+    let add = |kind| g.add_node(kind, 0., 0.).unwrap();
+    let d1 = add("zendrive");
+    let d2 = add("dumbloid");
+    let lp = add("looper");
+    g.connect("n1", &d1).unwrap();
+    g.connect(&d1, &d2).unwrap();
+    g.connect(&d2, &lp).unwrap();
+    g.connect(&lp, "n2").unwrap();
+    let sh = Arc::new(Shared::new(g));
+    let mut engine = Engine::new(sh.clone(), None);
+    if dual {
+        engine.enable_pipeline(32, || Ok(())).unwrap();
+    }
+    let mut out = Vec::new();
+    let now = Instant::now();
+    // 2 コアの補助は 1 ブロック遅れの入力を処理するため、同じ入力位置で命令が届くようにする
+    let shift = usize::from(dual);
+    for i in 0usize..80 {
+        match i.checked_sub(shift) {
+            Some(2) => {
+                sh.graph
+                    .run_action(&FootAction::LooperRec, None, now)
+                    .unwrap();
+            }
+            Some(20) => {
+                sh.graph
+                    .run_action(&FootAction::LooperRec, None, now)
+                    .unwrap();
+            }
+            Some(25) => {
+                // 再生中の 2 本目録音は待ちになり、ループ頭で開始する
+                sh.graph
+                    .run_action(&FootAction::LooperRec, None, now)
+                    .unwrap();
+            }
+            Some(30) => {
+                sh.graph
+                    .run_action(&FootAction::LooperMute, None, now)
+                    .unwrap();
+            }
+            _ => {}
+        }
+        let mut buf = [0f32; 32];
+        engine.render(32, Some((&mut buf, 1)));
+        out.extend(buf);
+    }
+    let meters = sh.graph.take_meters();
+    let lp_meter = &meters[&lp]["looper"];
+    let loop_len = lp_meter["loop_len"].as_f64().unwrap();
+    let pos = lp_meter["position"].as_f64().unwrap();
+    let tracks = lp_meter["tracks"].as_array().unwrap().len();
+    let rec_pending = lp_meter["rec_pending"].as_bool().unwrap();
+    assert!(!sh.meters.helper_stalled.load(Ordering::Relaxed));
+    (out, loop_len, pos, tracks, rec_pending)
+}
+
+#[test]
+fn looper_on_helper_core_matches_single_core_and_keeps_meters() {
+    let (single_out, single_len, single_pos, single_tracks, single_pending) =
+        looper_on_helper(false);
+    let (dual_out, dual_len, dual_pos, dual_tracks, dual_pending) = looper_on_helper(true);
+    // 2 コアではルーパーが補助コアに回るため、最初の 1 ブロック遅延分だけ遅れて同じ音・状態になる
+    compare(&single_out, &dual_out, 32, &[]);
+    assert!((single_len - dual_len).abs() < 1e-6);
+    assert!((single_pos - dual_pos).abs() < 0.01);
+    assert_eq!(single_tracks, dual_tracks);
+    assert_eq!(single_pending, dual_pending);
+    assert!(dual_len > 0.0);
 }

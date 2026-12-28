@@ -230,6 +230,8 @@ function apply(live: Live, op: LiveOp): Live {
       return { ...live, learning: op.on };
     case "tuner":
       return { ...live, tuner: op.open };
+    case "looper_mode":
+      return { ...live, looper_mode: op.on };
     // 見本は、今のパッチを並べたセットリスト 1 つで代える（本物はパッチ 4 つとセットリスト 2 つ）
     case "sample_add":
       if (live.samples) return live;
