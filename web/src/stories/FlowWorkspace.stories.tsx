@@ -595,7 +595,7 @@ export const SchematicWithoutMods: Story = {
     await openPanel(canvasElement, ".product-stella");
     await user.click(await canvas.findByRole("button", { name: "回路図" }));
     await user.click(await body.findByRole("button", { name: /LED_1・LED_2/ }));
-    await body.findByText("赤色 LED クリップ枝");
+    await body.findByText("赤色 LED クリップ");
   },
 };
 

@@ -38,12 +38,11 @@ fn run_spice(k: MonicaKnobs, vin: &str, analysis: &str, name: &str) -> Vec<Vec<f
     let data = dir.join(format!("{name}.txt"));
     let p = pot_values(k);
     let netlist = format!(
-        "{template}\n.param rgain={} rtp={} rtm={} rlbt={} rlbb={} rvt={} rvb={}\n{vin}\n.control\nset wr_singlescale\n{analysis}\nwrdata {} v(out)\nquit\n.endc\n.end\n",
+        "{template}\n.param rgain={} rtp={} rtm={} rlb={} rvt={} rvb={}\n{vin}\n.control\nset wr_singlescale\n{analysis}\nwrdata {} v(out)\nquit\n.endc\n.end\n",
         p.gain,
         p.tone_plus,
         p.tone_minus,
-        p.lb_top,
-        p.lb_bot,
+        p.low_boost,
         p.vol_top,
         p.vol_bottom,
         data.display()
@@ -136,7 +135,7 @@ fn small_signal_response_matches_spice_implementation() {
         };
         let mut line = format!("monica GAIN {gain} TONE {tone} LB {lb}:");
         for f in FREQS {
-            // Gain 最大でも約 108 倍（41dB）の利得のため 10uV 入力でクリップせず小信号を測る
+            // Gain 最大でも約 220 倍（47dB）の利得のため 10uV 入力でクリップせず小信号を測る
             let amp = 1e-5;
             let cycles = (f * 0.1).ceil();
             let settle = 0.3;

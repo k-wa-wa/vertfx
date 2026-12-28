@@ -4,10 +4,10 @@ import type { ModPartSpec, ProductSchematic, SchematicProps } from "@web/schemat
 export const MONICA_PARTS: ModPartSpec[] = [
   {
     id: "low_boost",
-    ref: "VR4",
+    ref: "VR4・C6",
     title: "Low Boost（ポストゲイン低域トリム）",
     description:
-      "歪み段（U1A）とトーン段（U1B）の後ろに置いた反転加算型の低域ブースト（R12・C7・VR4・R13）。歪みの芯や中域を変えずに低域の量感を調整する。",
+      "トーン段（U1B）の帰還に入れたトリマー。C6 が中高域を素通しするので、歪みの芯や中域を変えずに低域の量感だけを持ち上げる。",
     paramIds: ["low_boost"],
   },
 ];
@@ -130,60 +130,87 @@ export function MonicaSchematic(props: SchematicProps) {
   return (
     <svg
       className="schem-svg"
-      viewBox="0 0 480 620"
+      viewBox="0 0 480 660"
       role="img"
       aria-label="monica 推定簡略回路図"
     >
       {/* ------------------------------------------------------------ 段の背景ボックス */}
       <g className="schem-stages">
-        <rect x={22} y={8} width={170} height={190} rx={8} />
-        <text x={30} y={24}>入力段（JFET 入力受け）</text>
+        <rect x={20} y={8} width={446} height={132} rx={8} />
+        <text x={28} y={24}>入力バッファ（Q4）</text>
 
-        <rect x={198} y={8} width={268} height={190} rx={8} />
-        <text x={206} y={24}>クリッピング段（U1A）</text>
+        <rect x={20} y={152} width={446} height={190} rx={8} />
+        <text x={28} y={168}>クリッピング段（U1A）</text>
 
-        <rect x={20} y={210} width={446} height={196} rx={8} />
-        <text x={28} y={226}>パッシブ LP＋トーン段（U1B）</text>
+        <rect x={20} y={354} width={446} height={196} rx={8} />
+        <text x={28} y={370}>パッシブ LP＋トーン段（U1B）・Low Boost</text>
 
-        <rect x={20} y={418} width={288} height={194} rx={8} />
-        <text x={28} y={434}>Low Boost 段（U2・反転加算）</text>
-
-        <rect x={314} y={418} width={152} height={194} rx={8} />
-        <text x={322} y={434}>出力段</text>
+        <rect x={20} y={562} width={446} height={90} rx={8} />
+        <text x={28} y={578}>出力段</text>
       </g>
 
       {/* ------------------------------------------------------------ 静的な配線と固定部品 */}
       <g className="schem-fixed">
-        {/* === 上段左: 入力段 === */}
-        <circle cx={10} cy={107} r={4} className="schem-term" />
-        <text x={10} y={92} textAnchor="middle" className="schem-term-label">IN</text>
-        <line x1={14} y1={107} x2={57} y2={107} />
-        <circle cx={34} cy={107} r={2} className="schem-dot" />
-        <line x1={34} y1={107} x2={34} y2={123} />
-        <ResistorV x={34} y={133} />
-        <text x={43} y={137} className="schem-tiny">R1 1M</text>
-        <line x1={34} y1={143} x2={34} y2={160} />
-        <Gnd x={34} y={160} />
+        {/* === 入力バッファ Q4（TS808 と同じ形） === */}
+        <circle cx={10} cy={68} r={4} className="schem-term" />
+        <text x={10} y={53} textAnchor="middle" className="schem-term-label">IN</text>
+        <line x1={14} y1={68} x2={86} y2={68} />
+        <circle cx={34} cy={68} r={2} className="schem-dot" />
+        <line x1={34} y1={68} x2={34} y2={82} />
+        <ResistorV x={34} y={92} />
+        <text x={43} y={96} className="schem-tiny">R1 1M</text>
+        <line x1={34} y1={102} x2={34} y2={112} />
+        <Gnd x={34} y={112} />
 
-        <CapH x={60} y={107} />
-        <text x={60} y={90} textAnchor="middle" className="schem-val">C1 47n</text>
-        <line x1={63} y1={107} x2={104} y2={107} />
-        <circle cx={88} cy={107} r={2} className="schem-dot" />
-        <line x1={88} y1={107} x2={88} y2={123} />
-        <ResistorV x={88} y={133} />
-        <text x={97} y={137} className="schem-tiny">R2 1M</text>
-        <line x1={88} y1={143} x2={88} y2={155} />
-        <text x={88} y={172} textAnchor="middle" className="schem-tiny">4.5V</text>
+        <ResistorH x={98} y={68} />
+        <text x={98} y={52} textAnchor="middle" className="schem-val">R3 1k</text>
+        <line x1={110} y1={68} x2={141} y2={68} />
+        <CapH x={144} y={68} />
+        <text x={144} y={52} textAnchor="middle" className="schem-val">C1 47n</text>
+        <line x1={147} y1={68} x2={214} y2={68} />
+        <circle cx={172} cy={68} r={2} className="schem-dot" />
+        <line x1={172} y1={68} x2={172} y2={82} />
+        <ResistorV x={172} y={92} />
+        <text x={163} y={96} textAnchor="end" className="schem-tiny">R2 510k</text>
+        <line x1={172} y1={102} x2={172} y2={112} />
+        <text x={172} y={126} textAnchor="middle" className="schem-tiny">4.5V</text>
 
-        <ResistorH x={116} y={107} />
-        <text x={116} y={90} textAnchor="middle" className="schem-val">R3 1k</text>
-        <line x1={128} y1={107} x2={232} y2={107} />
-        <circle cx={144} cy={107} r={2} className="schem-dot" />
-        <line x1={144} y1={107} x2={144} y2={127} />
-        <CapV x={144} y={130} />
-        <text x={155} y={134} className="schem-tiny">C2 1n</text>
-        <line x1={144} y1={133} x2={144} y2={160} />
-        <Gnd x={144} y={160} />
+        <line x1={214} y1={56} x2={214} y2={80} strokeWidth={2} />
+        <polyline points="214,62 228,52 228,42" fill="none" />
+        <text x={228} y={36} textAnchor="middle" className="schem-tiny">+9V</text>
+        <polyline points="214,74 228,84" fill="none" />
+        <polygon points="228,84 221,83 225,77" fill="currentColor" stroke="none" />
+        <text x={236} y={66} className="schem-val">Q4</text>
+        <circle cx={228} cy={84} r={2} className="schem-dot" />
+        <line x1={228} y1={84} x2={228} y2={90} />
+        <ResistorV x={228} y={100} />
+        <text x={237} y={104} className="schem-tiny">R4 10k</text>
+        <line x1={228} y1={110} x2={228} y2={118} />
+        <Gnd x={228} y={118} />
+
+        <line x1={228} y1={84} x2={317} y2={84} />
+        <CapH x={320} y={84} />
+        <text x={320} y={68} textAnchor="middle" className="schem-val">C2 1µ</text>
+        <line x1={323} y1={84} x2={466} y2={84} />
+        <circle cx={380} cy={84} r={2} className="schem-dot" />
+        <line x1={380} y1={84} x2={380} y2={90} />
+        <ResistorV x={380} y={100} />
+        <text x={389} y={104} className="schem-tiny">R5 10k</text>
+        <line x1={380} y1={110} x2={380} y2={116} />
+        <text x={380} y={130} textAnchor="middle" className="schem-tiny">4.5V</text>
+
+        <path
+          d="M 466 84 L 474 84 L 474 146 L 8 146 L 8 251 L 20 251"
+          fill="none"
+          className="schem-wrap"
+        />
+        <polygon points="17,247 23,251 17,255" className="schem-arrow" />
+      </g>
+
+      <g className="schem-fixed" transform="translate(0 144)">
+        <line x1={20} y1={107} x2={208} y2={107} />
+        <path d="M 208 107 A 4 4 0 0 1 216 107" fill="none" />
+        <line x1={216} y1={107} x2={232} y2={107} />
 
         {/* === 上段右: クリッピング段 U1A === */}
         <polygon points="232,96 232,138 276,117" fill="none" strokeWidth={1.8} />
@@ -191,12 +218,12 @@ export function MonicaSchematic(props: SchematicProps) {
         <text x={239} y={131} className="schem-tiny">−</text>
         <text x={254} y={121} textAnchor="middle" className="schem-val">U1A</text>
 
-        {/* −入力 -> R4 4k7 + C3 100n -> GND */}
+        {/* −入力 -> R6 4k7 + C3 100n -> GND */}
         <line x1={212} y1={127} x2={232} y2={127} />
         <circle cx={212} cy={127} r={2} className="schem-dot" />
         <line x1={212} y1={127} x2={212} y2={142} />
         <ResistorV x={212} y={152} />
-        <text x={221} y={156} className="schem-tiny">R4 4k7</text>
+        <text x={221} y={156} className="schem-tiny">R6 4k7</text>
         <line x1={212} y1={162} x2={212} y2={170} />
         <CapV x={212} y={173} />
         <text x={223} y={177} className="schem-tiny">C3 100n</text>
@@ -209,21 +236,21 @@ export function MonicaSchematic(props: SchematicProps) {
         <line x1={298} y1={117} x2={466} y2={117} />
         <circle cx={450} cy={117} r={2} className="schem-dot" />
 
-        {/* 上枝: R5 4k7 + VR1 GAIN 500kA */}
+        {/* 上枝: R7 27k + VR1 GAIN 1MA */}
         <polyline points="450,117 450,65 424,65" fill="none" />
         <PotH x={412} y={65} />
-        <text x={412} y={47} textAnchor="middle" className="schem-val">VR1 GAIN 500kA</text>
+        <text x={412} y={47} textAnchor="middle" className="schem-val">VR1 GAIN 1MA</text>
         <line x1={400} y1={65} x2={352} y2={65} />
         <ResistorH x={340} y={65} />
-        <text x={340} y={53} textAnchor="middle" className="schem-tiny">R5 4k7</text>
+        <text x={340} y={53} textAnchor="middle" className="schem-tiny">R7 27k</text>
         <polyline points="328,65 212,65 212,127" fill="none" />
 
-        {/* 中枝: C4 33p */}
+        {/* 中枝: C7 33p */}
         <circle cx={294} cy={65} r={2} className="schem-dot" />
         <circle cx={450} cy={95} r={2} className="schem-dot" />
         <polyline points="294,65 294,95 367,95" fill="none" />
         <CapH x={370} y={95} />
-        <text x={370} y={82} textAnchor="middle" className="schem-tiny">C4 33p</text>
+        <text x={370} y={82} textAnchor="middle" className="schem-tiny">C7 33p</text>
         <line x1={373} y1={95} x2={450} y2={95} />
 
         {/* 下枝: Q1 / Q2 (2SC1815 B-C 短絡 逆並列 BJT クリップ) */}
@@ -249,22 +276,22 @@ export function MonicaSchematic(props: SchematicProps) {
         {/* === 中段: パッシブ LP＋アクティブ・トーン段 U1B === */}
         <line x1={20} y1={268} x2={36} y2={268} />
         <ResistorH x={48} y={268} />
-        <text x={48} y={253} textAnchor="middle" className="schem-val">R6 1k</text>
+        <text x={48} y={253} textAnchor="middle" className="schem-val">R8 1k</text>
         <line x1={60} y1={268} x2={320} y2={268} />
 
-        {/* C5 47n -> GND（ラベルは左） */}
+        {/* C4 47n -> GND（ラベルは左） */}
         <circle cx={82} cy={268} r={2} className="schem-dot" />
         <line x1={82} y1={268} x2={82} y2={302} />
         <CapV x={82} y={305} />
-        <text x={68} y={309} textAnchor="end" className="schem-tiny">C5 47n</text>
+        <text x={68} y={309} textAnchor="end" className="schem-tiny">C4 47n</text>
         <line x1={82} y1={308} x2={82} y2={338} />
         <Gnd x={82} y={338} />
 
-        {/* R7 10k -> 4.5V（ラベルは右） */}
+        {/* R9 10k -> 4.5V（ラベルは右） */}
         <circle cx={122} cy={268} r={2} className="schem-dot" />
         <line x1={122} y1={268} x2={122} y2={295} />
         <ResistorV x={122} y={305} />
-        <text x={134} y={309} className="schem-tiny">R7 10k</text>
+        <text x={134} y={309} className="schem-tiny">R9 10k</text>
         <line x1={122} y1={315} x2={122} y2={332} />
         <text x={122} y={349} textAnchor="middle" className="schem-tiny">4.5V</text>
 
@@ -274,13 +301,20 @@ export function MonicaSchematic(props: SchematicProps) {
         <text x={327} y={291} className="schem-tiny">−</text>
         <text x={342} y={281} textAnchor="middle" className="schem-val">U1B</text>
 
-        {/* U1B 帰還 R8 1k */}
+        {/* U1B 帰還 R10 1k（Low Boost と直列）と R12 4k7 */}
         <line x1={368} y1={277} x2={466} y2={277} />
-        <circle cx={394} cy={277} r={2} className="schem-dot" />
-        <polyline points="394,277 394,238 362,238" fill="none" />
-        <ResistorH x={350} y={238} />
-        <text x={350} y={224} textAnchor="middle" className="schem-val">R8 1k</text>
-        <polyline points="338,238 300,238 300,288 320,288" fill="none" />
+        <circle cx={452} cy={277} r={2} className="schem-dot" />
+        <polyline points="452,277 452,246 444,246" fill="none" />
+        <line x1={390} y1={246} x2={362} y2={246} />
+        <ResistorH x={350} y={246} />
+        <text x={350} y={233} textAnchor="middle" className="schem-val">R10 1k</text>
+        <polyline points="338,246 300,246 300,288 320,288" fill="none" />
+        <circle cx={312} cy={288} r={2} className="schem-dot" />
+        <line x1={312} y1={288} x2={312} y2={308} />
+        <ResistorV x={312} y={318} />
+        <text x={322} y={322} className="schem-tiny">R12 4k7</text>
+        <line x1={312} y1={328} x2={312} y2={338} />
+        <text x={312} y={352} textAnchor="middle" className="schem-tiny">4.5V</text>
 
         {/* VR2 TONE 20kG（+ 入力 184 <-> − 入力 300、ワイパは下向き） */}
         <circle cx={184} cy={268} r={2} className="schem-dot" />
@@ -290,75 +324,48 @@ export function MonicaSchematic(props: SchematicProps) {
         <text x={242} y={306} textAnchor="middle" className="schem-val">VR2 TONE 20kG</text>
         <polyline points="254,322 300,322 300,288" fill="none" />
 
-        {/* ワイパ -> R9 220 -> C6 68n -> GND */}
+        {/* ワイパ -> R11 220 -> C5 68n -> GND */}
         <line x1={242} y1={333} x2={242} y2={338} />
         <ResistorV x={242} y={348} />
-        <text x={253} y={352} className="schem-tiny">R9 220</text>
+        <text x={232} y={352} textAnchor="end" className="schem-tiny">R11 220</text>
         <line x1={242} y1={358} x2={242} y2={369} />
         <CapV x={242} y={372} />
-        <text x={254} y={376} className="schem-tiny">C6 68n</text>
+        <text x={232} y={376} textAnchor="end" className="schem-tiny">C5 68n</text>
         <line x1={242} y1={375} x2={242} y2={390} />
         <Gnd x={242} y={390} />
 
         {/* === 折り返し 2 -> 3 === */}
         <path
-          d="M 466 277 L 474 277 L 474 412 L 8 412 L 8 474 L 20 474"
+          d="M 466 277 L 474 277 L 474 412 L 8 412 L 8 466 L 20 466"
           fill="none"
           className="schem-wrap"
         />
-        <polygon points="17,470 23,474 17,478" className="schem-arrow" />
+        <polygon points="17,462 23,466 17,470" className="schem-arrow" />
 
-        {/* === 下段左: Low Boost 段（U2・反転加算） === */}
-        <line x1={20} y1={474} x2={100} y2={474} />
-        <circle cx={34} cy={474} r={2} className="schem-dot" />
-        <ResistorH x={112} y={474} />
-        <text x={112} y={459} textAnchor="middle" className="schem-val">R10 10k</text>
-        <line x1={124} y1={474} x2={234} y2={474} />
-        <circle cx={208} cy={474} r={2} className="schem-dot" />
-
-        {/* U2 オペアンプ（反転増幅） */}
-        <polygon points="234,462 234,508 282,485" fill="none" strokeWidth={1.8} />
-        <text x={241} y={478} className="schem-tiny">−</text>
-        <text x={241} y={498} className="schem-tiny">+</text>
-        <text x={256} y={489} textAnchor="middle" className="schem-val">U2</text>
-
-        {/* U2(+) -> 4.5V */}
-        <polyline points="234,494 224,494 224,522" fill="none" />
-        <text x={228} y={539} textAnchor="middle" className="schem-tiny">4.5V</text>
-
-        {/* U2 帰還 R11 10k */}
-        <polyline points="208,474 208,446 244,446" fill="none" />
-        <ResistorH x={256} y={446} />
-        <text x={256} y={434} textAnchor="middle" className="schem-val">R11 10k</text>
-        <polyline points="268,446 294,446 294,485" fill="none" />
-        <circle cx={294} cy={485} r={2} className="schem-dot" />
-
-        {/* U2 出力 -> 出力段へ */}
-        <line x1={282} y1={485} x2={332} y2={485} />
-
-        {/* === 下段右: 出力段（C8 + R14 + VR3 VOLUME） === */}
-        <CapH x={335} y={485} />
-        <text x={335} y={508} textAnchor="middle" className="schem-val">C8 1µ</text>
-        <line x1={338} y1={485} x2={362} y2={485} />
-        <ResistorH x={374} y={485} />
-        <text x={374} y={468} textAnchor="middle" className="schem-tiny">R14 1k</text>
-        <line x1={386} y1={485} x2={408} y2={485} />
-        <PotH x={420} y={485} />
-        <text x={420} y={508} textAnchor="middle" className="schem-val">VR3</text>
-        <text x={420} y={527} textAnchor="middle" className="schem-tiny">VOL 100kA</text>
-        <polyline points="432,485 456,485 456,548" fill="none" />
-        <Gnd x={456} y={548} />
+        {/* === 出力段（C8 + R14 + VR3 VOLUME） === */}
+        <line x1={20} y1={466} x2={77} y2={466} />
+        <CapH x={80} y={466} />
+        <text x={80} y={450} textAnchor="middle" className="schem-val">C8 1µ</text>
+        <line x1={83} y1={466} x2={138} y2={466} />
+        <ResistorH x={150} y={466} />
+        <text x={150} y={450} textAnchor="middle" className="schem-val">R14 1k</text>
+        <line x1={162} y1={466} x2={228} y2={466} />
+        <PotH x={240} y={466} />
+        <text x={240} y={488} textAnchor="middle" className="schem-val">VR3 VOL 100kA</text>
+        <polyline points="252,466 306,466 306,482" fill="none" />
+        <Gnd x={306} y={482} />
 
         {/* ワイパ -> OUT */}
-        <polyline points="420,474 420,456 458,456" fill="none" />
-        <circle cx={462} cy={456} r={4} className="schem-term" />
-        <text x={462} y={442} textAnchor="middle" className="schem-term-label">OUT</text>
+        <polyline points="240,455 240,444 456,444" fill="none" />
+        <circle cx={460} cy={444} r={4} className="schem-term" />
+        <text x={452} y={464} textAnchor="middle" className="schem-term-label">OUT</text>
       </g>
 
       {/* ------------------------------------------------------------ 交換・調整できるパーツ（タップ可能） */}
-      {/* Low Boost に関わる部品群（R12・C7・VR4・R13 -> id="low_boost"） */}
+      {/* Low Boost に関わる部品群（VR4・C6 -> id="low_boost"） */}
       <g
         className={partClass("low_boost")}
+        transform="translate(0 144)"
         role="button"
         tabIndex={0}
         aria-label={`VR4 Low Boost トリム（現在: ${lbBadge}）`}
@@ -366,38 +373,21 @@ export function MonicaSchematic(props: SchematicProps) {
         onClick={() => onSelectPart("low_boost")}
         onKeyDown={(e) => handlePartKeyDown(e, "low_boost", onSelectPart)}
       >
-        <rect x={26} y={485} width={176} height={121} rx={8} className="schem-hit" />
+        <rect x={386} y={225} width={64} height={42} rx={8} className="schem-hit" />
 
-        {/* 引込線（U1B 出力から） */}
-        <polyline points="34,474 34,542 50,542" fill="none" className="schem-part-wire" />
+        {/* VR4 10kB（可変抵抗として使う） */}
+        <polyline points="390,246 398,246 398,238 405,238" fill="none" className="schem-part-wire" />
+        <PotH x={417} y={238} />
+        <polyline points="417,227 434,227 434,238" fill="none" className="schem-part-wire" />
+        <polyline points="429,238 440,238 440,246 444,246" fill="none" className="schem-part-wire" />
+        <text x={402} y={219} textAnchor="middle" className="schem-part-ref">VR4 10kB</text>
+        <text x={448} y={219} textAnchor="middle" className="schem-part-badge">{lbBadge}</text>
 
-        {/* R12 1k5 */}
-        <ResistorH x={62} y={542} />
-        <text x={62} y={527} textAnchor="middle" className="schem-val">R12 1k5</text>
-        <line x1={74} y1={542} x2={130} y2={542} className="schem-part-wire" />
-
-        {/* C7 1u -> GND */}
-        <circle cx={91} cy={542} r={2} className="schem-part-dot" />
-        <line x1={91} y1={542} x2={91} y2={563} className="schem-part-wire" />
-        <CapV x={91} y={566} />
-        <text x={77} y={570} textAnchor="end" className="schem-tiny">C7 1µ</text>
-        <line x1={91} y1={569} x2={91} y2={588} className="schem-part-wire" />
-        <Gnd x={91} y={588} />
-
-        {/* VR4 10kB */}
-        <PotH x={142} y={542} />
-        <text x={142} y={563} textAnchor="middle" className="schem-part-ref">VR4 10kB</text>
-        <text x={142} y={583} textAnchor="middle" className="schem-part-badge">{lbBadge}</text>
-
-        {/* VR4 右端 -> 4.5V */}
-        <polyline points="154,542 186,542 186,564" fill="none" className="schem-part-wire" />
-        <text x={186} y={582} textAnchor="middle" className="schem-tiny">4.5V</text>
-
-        {/* ワイパ -> R13 4k7 -> U2(-) */}
-        <polyline points="142,531 142,514 160,514" fill="none" className="schem-part-wire" />
-        <ResistorH x={172} y={514} />
-        <text x={172} y={503} textAnchor="middle" className="schem-val">R13 4k7</text>
-        <polyline points="184,514 208,514 208,474" fill="none" className="schem-part-wire" />
+        {/* C6 220n（中高域を素通しする） */}
+        <polyline points="398,246 398,256 414,256" fill="none" className="schem-part-wire" />
+        <CapH x={417} y={256} />
+        <polyline points="420,256 440,256 440,246" fill="none" className="schem-part-wire" />
+        <text x={418} y={291} textAnchor="middle" className="schem-tiny">C6 220n</text>
       </g>
     </svg>
   );
