@@ -12,8 +12,8 @@ use vertfx::nodes::Resources;
 use vertfx::nodes::catalog::gear_product_ids;
 use vertfx::realtime::MAX_BLOCK;
 use vertfx::realtime::rig::weights::{
-    EFFECT_WEIGHTS, MIN_SAMPLES, WARMUP_BLOCKS, base_weight, nam_pack_weight_key,
-    nam_profile_weight,
+    EFFECT_WEIGHTS, MIN_SAMPLES, PLAYING_MIN_SAMPLES, WARMUP_BLOCKS, base_weight,
+    nam_pack_weight_key, nam_profile_weight,
 };
 use vertfx_dsp::core::convolver::Ir;
 use vertfx_dsp::nam::NamProfile;
@@ -101,19 +101,27 @@ fn measured_weights_persist_across_patch_switch_and_skip_bypassed_nodes() {
     let sh = Arc::new(Shared::new(g));
     let mut engine = Engine::new(sh.clone(), None);
 
-    // ウォームアップ + MIN_SAMPLES 以上を処理する
-    let blocks = WARMUP_BLOCKS as usize + MIN_SAMPLES as usize + 16;
-    for _ in 0..blocks {
+    // ウォームアップ + 十分な演奏量を処理し（周期的に吸い上げ）、実際に表の値が上書きされることを確かめる
+    for _ in 0..WARMUP_BLOCKS {
         engine.render(32, None);
     }
-    sh.graph.poll_weights();
+    let mut done = 0u64;
+    while done < PLAYING_MIN_SAMPLES + MIN_SAMPLES * 2 {
+        for _ in 0..MIN_SAMPLES {
+            engine.render(32, None);
+        }
+        sh.graph.poll_weights();
+        done += MIN_SAMPLES;
+    }
 
     let delay_st = sh.graph.weight_status("delay").expect("delay の記録がある");
     assert!(
-        delay_st.peak_p95.is_some(),
-        "ON の delay は区間 p95 を計算する: {delay_st:?}"
+        delay_st.overridden,
+        "ON の delay は実測値で上書きされる: {delay_st:?}"
     );
-    assert!(delay_st.samples >= MIN_SAMPLES);
+    assert!(delay_st.peak_p95.is_some());
+    assert!(delay_st.samples >= PLAYING_MIN_SAMPLES);
+    let expected_effective = delay_st.effective;
 
     // OFF の reverb は 1 サンプルも記録されない
     let reverb_st = sh
@@ -167,9 +175,10 @@ fn measured_weights_persist_across_patch_switch_and_skip_bypassed_nodes() {
 
     let after = sh.graph.weight_status("delay").expect("delay の記録がある");
     assert!(
-        after.peak_p95.is_some(),
-        "パッチ切替後も計測済み状態が保たれる"
+        after.overridden,
+        "パッチ切替後も上書き状態が保たれる: {after:?}"
     );
+    assert_eq!(after.effective, expected_effective);
     assert!(
         after.samples > before,
         "パッチ切替後の新部品も同じキーに追記される: {before} -> {}",
@@ -379,26 +388,51 @@ fn engine_block_size_change_resets_learned_weights() {
     g.connect(&d, "n2").unwrap();
 
     let sh = Arc::new(Shared::new(g));
-    // 128 フレームで十分な量を測って区間 p95 を確定させる
+    // 128 フレームで十分な演奏量を測って実際に上書きされる状態を作る
     let mut e128 = Engine::with_block(sh.clone(), None, 128);
-    for _ in 0..(WARMUP_BLOCKS as usize + MIN_SAMPLES as usize + 16) {
+    for _ in 0..WARMUP_BLOCKS {
         e128.render(128, None);
     }
-    sh.graph.poll_weights();
-    assert!(sh.graph.weight_status("delay").unwrap().peak_p95.is_some());
+    let mut done = 0u64;
+    while done < PLAYING_MIN_SAMPLES + MIN_SAMPLES * 2 {
+        for _ in 0..MIN_SAMPLES {
+            e128.render(128, None);
+        }
+        sh.graph.poll_weights();
+        done += MIN_SAMPLES;
+    }
+    let st_128 = sh.graph.weight_status("delay").unwrap();
+    assert!(st_128.overridden, "128 フレームで上書きされる: {st_128:?}");
 
     // 同じ 128 で作り直しても覚えた値は残る
     drop(e128);
     let _e128_b = Engine::with_block(sh.clone(), None, 128);
-    assert!(sh.graph.weight_status("delay").unwrap().peak_p95.is_some());
+    assert!(sh.graph.weight_status("delay").unwrap().overridden);
+    assert_eq!(
+        sh.graph.weight_status("delay").unwrap().effective,
+        st_128.effective
+    );
 
-    // 32 フレームへ切り替えるとリセットされて表の値に戻る
+    // 32 フレームへ切り替えると 32 側は未計測なので表の値になる
     drop(_e128_b);
     let _e32 = Engine::with_block(sh.clone(), None, 32);
-    let st = sh.graph.weight_status("delay").unwrap();
-    assert!(!st.overridden, "バッファサイズ変更後は表の値に戻る");
-    assert_eq!(st.peak_p95, None);
-    assert_eq!(st.samples, 0);
+    let st_32 = sh.graph.weight_status("delay").unwrap();
+    assert!(!st_32.overridden, "別バッファサイズは表の値から始まる");
+    assert_eq!(st_32.peak_p95, None);
+    assert_eq!(st_32.samples, 0);
+
+    // 機器なし（Engine::new, block = 0）を挟んで 128 に戻っても覚えた値が残る
+    drop(_e32);
+    let _e0 = Engine::new(sh.clone(), None);
+    drop(_e0);
+    let _e128_c = Engine::with_block(sh.clone(), None, 128);
+    let st_restored = sh.graph.weight_status("delay").unwrap();
+    assert!(
+        st_restored.overridden,
+        "128 に戻ると上書き状態が復活する: {st_restored:?}"
+    );
+    assert_eq!(st_restored.effective, st_128.effective);
+    assert_eq!(st_restored.samples, st_128.samples);
 }
 
 #[test]
@@ -437,6 +471,9 @@ fn hum_above_silence_threshold_never_lowers_engine_weight() {
         st.samples >= MIN_SAMPLES * 3,
         "ハムのブロック自体は通過している"
     );
-    assert_eq!(st.effective, base, "ハムだけで表の値より下がらない");
-    assert!(!st.overridden);
+    assert_eq!(st.playing_samples, 0, "ハムは演奏音量として数えない");
+    assert!(
+        st.effective >= base,
+        "ハムだけで表の値より下がらない: {st:?}"
+    );
 }

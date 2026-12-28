@@ -441,6 +441,9 @@ pub fn measure_weights(opts: &MeasureOptions<'_>) -> Result<()> {
     };
 
     let filters = parse_only_filters(opts.only);
+    if !opts.only.is_empty() && filters.is_empty() {
+        bail!("--only に有効な機材名を指定する");
+    }
     let (targets, missing_profiles) = select_targets(&res, &filters)?;
 
     let warmup_blocks =
@@ -539,10 +542,11 @@ pub fn measure_weights(opts: &MeasureOptions<'_>) -> Result<()> {
         }
 
         let rec = (worst_p95.ceil() as usize).max(1);
-        let note = if failures > 0 {
-            format!("未収束 {failures} 回")
-        } else {
-            target.detail.clone()
+        let note = match (target.detail.is_empty(), failures > 0) {
+            (true, false) => String::new(),
+            (false, false) => target.detail.clone(),
+            (true, true) => format!("未収束 {failures} 回"),
+            (false, true) => format!("{} / 未収束 {failures} 回", target.detail),
         };
         recommended.push((target.id.clone(), rec, target.current, note));
     }

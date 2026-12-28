@@ -2758,4 +2758,45 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[tokio::test]
+    async fn status_loop_updates_weights_without_subscribers() {
+        use crate::realtime::rig::weights::MIN_SAMPLES;
+        use std::time::Duration;
+
+        let app = Arc::new(test_app());
+        assert_eq!(
+            app.events_tx.receiver_count(),
+            0,
+            "購読者 0 の状態を確かめる"
+        );
+        app.shared.graph.set_weight_block_size(32);
+        let stats = app.shared.graph.stats_for("delay", 2);
+
+        let task = tokio::spawn(super::status_loop(app.clone()));
+        // 1 区間ずつ流して status_loop（100 ms 周期）に 2 回吸い上げさせる
+        for window in 1..=2 {
+            for _ in 0..MIN_SAMPLES {
+                stats.record(0.50, 32, 0.2);
+            }
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+            loop {
+                let st = app.shared.graph.weight_status("delay");
+                let done = if window == 1 {
+                    st.is_some_and(|s| s.samples >= MIN_SAMPLES)
+                } else {
+                    st.is_some_and(|s| s.overridden && s.effective == 50)
+                };
+                if done {
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "画面未接続のままでも status_loop が重みを更新するべき（区間 {window}）: {st:?}"
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        task.abort();
+    }
 }

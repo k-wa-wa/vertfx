@@ -534,7 +534,7 @@ mod tests {
         assert_eq!(split(&r.topo, &r.slots, mask, Some(1)), 1);
     }
 
-    /// BD-2 を軽く見積もると、NAM 2 台のうち前の 1 台まで主コアに載り、実機で音が途切れる
+    /// BD-2 を軽く見積もると、NAM 2 台のうち前の 1 台まで主コアに載り、2 コアの偏りが大きくなる
     #[test]
     fn bd2_runs_apart_from_two_nams() {
         let r = rig_weighted(&[

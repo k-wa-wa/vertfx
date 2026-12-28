@@ -12,17 +12,19 @@
 //!   極端に短い端数、無音・ノイズフロア未満、バッファサイズ不一致を除く）の処理時間比率を、
 //!   ロック・ヒープ確保・I/O なしで 1% 刻みヒストグラム（`LoadStats`）に記録する。
 //! - 制御スレッドは定期的にビンを吸い上げ、`MIN_SAMPLES` ブロックが集まるたびにその区間の
-//!   **p95（95 パーセンタイル）** を計算し、起動中の最大値（`peak_p95`）を保持する。
+//!   **p95（95 パーセンタイル）** を計算し、上位 2 番目（`TopTwo::confirmed`）を確定値として使う。
+//!   1 区間だけの一時的な乱れは `first` に留まり、別の区間でも同じ水準が現れたときに初めて採用される。
 //! - 重い側と軽い側を分けて扱う理由:
 //!   - 回路ソルバーは無音やハム（-50 dBFS 程度）・小信号で反復が減って軽くなる。
-//!   - 表より重い負荷（`peak_p95 > base`）は 1 区間（`MIN_SAMPLES`）観測した時点で即座に表を上書きする。
+//!   - 表より重い負荷（確定 p95 > `base`）は 2 区間目で観測した時点で表を上書きする。
 //!   - 表より軽い値へ下げるのは、明らかな演奏音量（`PLAYING_SIGNAL_PEAK` 以上）のブロックが
-//!     `PLAYING_MIN_SAMPLES`（32 フレームで約 20 秒）以上溜まった後に限り、その `playing_peak_p95` と
-//!     `peak_p95` の大きい方を採用する。
+//!     `PLAYING_MIN_SAMPLES`（32 フレームで約 20 秒）以上溜まった後に限り、演奏音量の確定 p95 と
+//!     全入力の確定 p95 の大きい方を採用する。
 //!   - これにより、起動直後や曲間のハムで軽く見積もるのを防ぎつつ、表が過大な機材や軽い NAM ファイルの
 //!     実測値も反映して 2 コアの釣り合いを保てる。
-//! - バッファサイズが変わったときに捨てる理由:
-//!   - 土台の表は 32 フレームに対する負荷率であり、バッファサイズを変えると負荷率の基準が変わるためである。
+//! - バッファサイズごとに保持する理由:
+//!   - 土台の表は 32 フレームに対する負荷率であり、バッファサイズが変わると負荷率の基準が変わるためである。
+//!   - 機器の抜き差しや別サイズへの切り替えを挟んでも、元のバッファサイズに戻れば覚えた値を引き継げる。
 //! - p95 を使う理由:
 //!   - 平均は無音・弱打区間（ソルバー反復が少なく軽い）に引っ張られて軽く見積もってしまう。
 //!   - 最大は 1 回だけの割り込み等で跳ね上がり、本来のコア配分を壊す。
@@ -200,7 +202,7 @@ impl LoadStats {
         }
     }
 
-    /// 現在の重み（十分測るまでは表の値、以後は実測の区間 p95 最大）
+    /// 現在の重み（確定するまでは表の値、確定後は 2 区間以上で確認された区間 p95）
     pub fn weight(&self) -> usize {
         self.weight.load(Ordering::Relaxed)
     }
@@ -210,14 +212,14 @@ impl LoadStats {
         self.weight.store(weight.max(1), Ordering::Relaxed);
     }
 
-    fn reset(&self, base_weight: usize, block_size: usize) {
+    fn reset(&self, weight: usize, block_size: usize) {
         for slot in &self.bins {
             slot.store(0, Ordering::Relaxed);
         }
         for slot in &self.playing_bins {
             slot.store(0, Ordering::Relaxed);
         }
-        self.weight.store(base_weight.max(1), Ordering::Relaxed);
+        self.weight.store(weight.max(1), Ordering::Relaxed);
         self.expected_block.store(block_size, Ordering::Relaxed);
     }
 
@@ -246,7 +248,7 @@ impl LoadStats {
     }
 }
 
-/// 累積ヒストグラムからパーセンタイル（例: `p = 95`）を計算する。
+/// ヒストグラムからパーセンタイル（例: `p = 95`）を計算する。
 pub fn percentile_from_hist(hist: &[u64; LOAD_BINS], total: u64, p: u64) -> usize {
     if total == 0 {
         return 1;
@@ -262,22 +264,91 @@ pub fn percentile_from_hist(hist: &[u64; LOAD_BINS], total: u64, p: u64) -> usiz
     LOAD_BINS - 1
 }
 
-struct WeightBookEntry {
-    stats: Arc<LoadStats>,
+/// 完了した区間 p95 の上位 2 値を保持する。
+/// 1 区間だけの一時的な乱れは `first` に留め、2 区間以上で現れた値（`second`）だけを採用する。
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+struct TopTwo {
+    first: Option<usize>,
+    second: Option<usize>,
+}
+
+impl TopTwo {
+    fn push(&mut self, value: usize) {
+        match (self.first, self.second) {
+            (None, _) => self.first = Some(value),
+            (Some(a), _) if value >= a => {
+                self.second = Some(a);
+                self.first = Some(value);
+            }
+            (_, None) => self.second = Some(value),
+            (_, Some(b)) if value > b => self.second = Some(value),
+            _ => {}
+        }
+    }
+
+    fn confirmed(&self) -> Option<usize> {
+        self.second
+    }
+}
+
+struct WindowTracker {
     hist: [u64; LOAD_BINS],
-    playing_hist: [u64; LOAD_BINS],
-    /// 現在の集計区間に溜まったサンプル数（全入力 / 演奏音量）
     window_samples: u64,
-    playing_window_samples: u64,
-    /// これまでに記録した総サンプル数（バッファサイズ変更時のみリセット）
     total: u64,
-    playing_total: u64,
-    /// 完了した全区間の p95 の最大値（下がらない）
-    peak_p95: Option<usize>,
-    playing_peak_p95: Option<usize>,
-    base: usize,
+    top2: TopTwo,
+}
+
+impl WindowTracker {
+    fn new() -> Self {
+        Self {
+            hist: [0; LOAD_BINS],
+            window_samples: 0,
+            total: 0,
+            top2: TopTwo::default(),
+        }
+    }
+
+    fn add_and_check(&mut self, added: u64) -> bool {
+        if added == 0 {
+            return false;
+        }
+        self.window_samples += added;
+        self.total += added;
+        if self.window_samples >= MIN_SAMPLES {
+            let window_p95 = percentile_from_hist(&self.hist, self.window_samples, 95);
+            self.hist = [0; LOAD_BINS];
+            self.window_samples = 0;
+            self.top2.push(window_p95);
+            return true;
+        }
+        false
+    }
+}
+
+struct EntryState {
+    all: WindowTracker,
+    playing: WindowTracker,
     effective: usize,
     overridden: bool,
+}
+
+impl EntryState {
+    fn new(base: usize) -> Self {
+        Self {
+            all: WindowTracker::new(),
+            playing: WindowTracker::new(),
+            effective: base,
+            overridden: false,
+        }
+    }
+}
+
+struct WeightBookEntry {
+    stats: Arc<LoadStats>,
+    base: usize,
+    active: EntryState,
+    /// 別のバッファサイズで測った状態（機器の抜き差しやサイズ変更から戻ったときに引き継ぐ）
+    saved: HashMap<usize, EntryState>,
 }
 
 impl WeightBookEntry {
@@ -285,88 +356,56 @@ impl WeightBookEntry {
         let base = base.max(1);
         Self {
             stats: Arc::new(LoadStats::with_block(base, block_size)),
-            hist: [0; LOAD_BINS],
-            playing_hist: [0; LOAD_BINS],
-            window_samples: 0,
-            playing_window_samples: 0,
-            total: 0,
-            playing_total: 0,
-            peak_p95: None,
-            playing_peak_p95: None,
             base,
-            effective: base,
-            overridden: false,
+            active: EntryState::new(base),
+            saved: HashMap::new(),
         }
     }
 
-    fn reset(&mut self, block_size: usize) {
-        self.hist = [0; LOAD_BINS];
-        self.playing_hist = [0; LOAD_BINS];
-        self.window_samples = 0;
-        self.playing_window_samples = 0;
-        self.total = 0;
-        self.playing_total = 0;
-        self.peak_p95 = None;
-        self.playing_peak_p95 = None;
-        self.effective = self.base;
-        self.overridden = false;
-        self.stats.reset(self.base, block_size);
+    fn switch_block_size(&mut self, old_block: usize, new_block: usize) {
+        self.poll();
+        let next = self
+            .saved
+            .remove(&new_block)
+            .unwrap_or_else(|| EntryState::new(self.base));
+        let prev = std::mem::replace(&mut self.active, next);
+        if prev.all.total > 0 || prev.playing.total > 0 {
+            self.saved.insert(old_block, prev);
+        }
+        self.stats.reset(self.active.effective, new_block);
     }
 
     fn poll(&mut self) {
         let (added, play_added) = self
             .stats
-            .drain_pair(&mut self.hist, &mut self.playing_hist);
-        if added == 0 && play_added == 0 {
-            return;
-        }
-        let mut updated = false;
-        self.window_samples += added;
-        self.total += added;
-        if self.window_samples >= MIN_SAMPLES {
-            let window_p95 = percentile_from_hist(&self.hist, self.window_samples, 95);
-            self.hist = [0; LOAD_BINS];
-            self.window_samples = 0;
-            let peak = self
-                .peak_p95
-                .map_or(window_p95, |prev| prev.max(window_p95));
-            self.peak_p95 = Some(peak);
-            updated = true;
-        }
-        self.playing_window_samples += play_added;
-        self.playing_total += play_added;
-        if self.playing_window_samples >= MIN_SAMPLES {
-            let window_p95 =
-                percentile_from_hist(&self.playing_hist, self.playing_window_samples, 95);
-            self.playing_hist = [0; LOAD_BINS];
-            self.playing_window_samples = 0;
-            let peak = self
-                .playing_peak_p95
-                .map_or(window_p95, |prev| prev.max(window_p95));
-            self.playing_peak_p95 = Some(peak);
-            updated = true;
-        }
-        if !updated {
+            .drain_pair(&mut self.active.all.hist, &mut self.active.playing.hist);
+        let all_updated = self.active.all.add_and_check(added);
+        let play_updated = self.active.playing.add_and_check(play_added);
+        if !all_updated && !play_updated {
             return;
         }
         // 表より下げるのは、明らかな演奏音量のサンプルが PLAYING_MIN_SAMPLES 以上溜まった後だけ。
-        let lowered_allowed = self.playing_total >= PLAYING_MIN_SAMPLES;
-        let (next, overridden) = match (lowered_allowed, self.playing_peak_p95, self.peak_p95) {
+        let lowered_allowed = self.active.playing.total >= PLAYING_MIN_SAMPLES;
+        let (next, overridden) = match (
+            lowered_allowed,
+            self.active.playing.top2.confirmed(),
+            self.active.all.top2.confirmed(),
+        ) {
             (true, Some(play), Some(all)) => (play.max(all), true),
             (true, Some(play), None) => (play, true),
             (false, _, Some(all)) if all > self.base => (all, true),
             _ => (self.base, false),
         };
-        self.overridden = overridden;
-        if next != self.effective {
-            self.effective = next;
+        self.active.overridden = overridden;
+        if next != self.active.effective {
+            self.active.effective = next;
             self.stats.weight.store(next, Ordering::Relaxed);
         }
     }
 }
 
 /// 制御スレッドでプロセス中だけ保持する、機材（NAM はファイル）ごとの重み帳。
-/// ファイルには保存しない。起動直後は表の値を使い、十分な実測が溜まると p95 で上書きする。
+/// ファイルには保存しない。起動直後は表の値を使い、2 区間以上で確定した p95 で上書きする。
 #[derive(Default)]
 pub struct WeightBook {
     entries: HashMap<String, WeightBookEntry>,
@@ -374,14 +413,15 @@ pub struct WeightBook {
 }
 
 impl WeightBook {
-    /// 現在のバッファサイズ（フレーム数）を設定する。異なる値に変わったときは全実測値を捨てて表の値へ戻す。
+    /// 現在のバッファサイズ（フレーム数）を設定する。
+    /// 異なる値に変わったときは元のサイズの状態を退避し、切り替え先のサイズの状態（無ければ表の値）を戻す。
     pub fn set_block_size(&mut self, block: usize) {
         if self.block_size == block {
             return;
         }
-        self.block_size = block;
+        let old = std::mem::replace(&mut self.block_size, block);
         for entry in self.entries.values_mut() {
-            entry.reset(block);
+            entry.switch_block_size(old, block);
         }
     }
 
@@ -406,11 +446,11 @@ impl WeightBook {
     pub fn status(&self, key: &str) -> Option<WeightStatus> {
         self.entries.get(key).map(|e| WeightStatus {
             base: e.base,
-            effective: e.effective,
-            samples: e.total,
-            playing_samples: e.playing_total,
-            peak_p95: e.peak_p95,
-            overridden: e.overridden,
+            effective: e.active.effective,
+            samples: e.active.all.total,
+            playing_samples: e.active.playing.total,
+            peak_p95: e.active.all.top2.confirmed(),
+            overridden: e.active.overridden,
         })
     }
 }
@@ -455,7 +495,7 @@ mod tests {
     }
 
     #[test]
-    fn p95_ignores_isolated_spikes_and_requires_min_samples() {
+    fn p95_ignores_isolated_spikes_and_requires_two_windows() {
         let mut book = WeightBook::default();
         let stats = book.stats_for("bd2", 30);
 
@@ -468,24 +508,80 @@ mod tests {
         assert!(!book.status("bd2").unwrap().overridden);
         assert_eq!(book.status("bd2").unwrap().peak_p95, None);
 
-        // 1 回だけの割り込みスパイク（180%）が入っても、p95 は大きく外れない
+        // 1 区間目が終わっても、1 回だけの割り込みスパイク（180%）では外れず、まだ確定もしない
         stats.record(1.80, 32, 0.2);
         book.poll();
-        let st = book.status("bd2").unwrap();
-        assert!(st.overridden);
-        assert_eq!(st.peak_p95, Some(40));
-        assert_eq!(st.effective, 40, "1 回のスパイクで跳ねない");
-        assert_eq!(stats.weight(), 40);
+        let st1 = book.status("bd2").unwrap();
+        assert!(!st1.overridden, "1 区間だけでは確定しない");
+        assert_eq!(st1.peak_p95, None);
+        assert_eq!(stats.weight(), 30);
 
-        // 通常の演奏で重い側（52%）が 10% 分あれば、平均ではなく重い側（52%）を採る
-        for _ in 0..270 {
-            stats.record(0.30, 32, 0.2);
-        }
-        for _ in 0..30 {
-            stats.record(0.52, 32, 0.2);
+        // 2 区間目で同じ水準（40%）が再現して初めて確定・上書きされる
+        for _ in 0..MIN_SAMPLES {
+            stats.record(0.40, 32, 0.2);
         }
         book.poll();
+        let st2 = book.status("bd2").unwrap();
+        assert!(st2.overridden);
+        assert_eq!(st2.peak_p95, Some(40));
+        assert_eq!(st2.effective, 40, "1 回のスパイクで跳ねない");
+        assert_eq!(stats.weight(), 40);
+
+        // 通常の演奏で重い側（52%）が 10% 分ある区間が 2 回続けば、平均ではなく重い側を採る
+        for _ in 0..2 {
+            for _ in 0..270 {
+                stats.record(0.30, 32, 0.2);
+            }
+            for _ in 0..30 {
+                stats.record(0.52, 32, 0.2);
+            }
+            book.poll();
+        }
         assert!(stats.weight() >= 50, "重い側を反映する: {}", stats.weight());
+    }
+
+    #[test]
+    fn single_glitch_window_does_not_latch_weight() {
+        let mut book = WeightBook::default();
+        let stats = book.stats_for("bd2", 20);
+
+        // 普段 25% を 200 区間流す
+        for _ in 0..200 {
+            for _ in 0..MIN_SAMPLES {
+                stats.record(0.25, 32, 0.2);
+            }
+            book.poll();
+        }
+        assert_eq!(stats.weight(), 25);
+
+        // 1 区間だけ 13 ブロック（区間 p95 を押し上げる量）が 90% に乱れても跳ね上がらない
+        for _ in 0..(MIN_SAMPLES - 13) {
+            stats.record(0.25, 32, 0.2);
+        }
+        for _ in 0..13 {
+            stats.record(0.90, 32, 0.2);
+        }
+        book.poll();
+        assert_eq!(stats.weight(), 25, "1 区間の一時的な乱れで固定されない");
+        assert_eq!(book.status("bd2").unwrap().peak_p95, Some(25));
+
+        // その後も普段の負荷が続けば 25% のまま
+        for _ in 0..10 {
+            for _ in 0..MIN_SAMPLES {
+                stats.record(0.25, 32, 0.2);
+            }
+            book.poll();
+        }
+        assert_eq!(stats.weight(), 25);
+
+        // 別の負荷（75%）が 2 回続いたときは 90% ではなく 75% を採用する
+        for _ in 0..2 {
+            for _ in 0..MIN_SAMPLES {
+                stats.record(0.75, 32, 0.2);
+            }
+            book.poll();
+        }
+        assert_eq!(stats.weight(), 75);
     }
 
     #[test]
@@ -511,11 +607,13 @@ mod tests {
         assert_eq!(stats.weight(), 20);
         assert!(!book.status("stella").unwrap().overridden);
 
-        // 演奏中の重い値（48%）を覚える
-        for _ in 0..1000 {
-            stats.record(0.48, 32, 0.2);
+        // 演奏中の重い値（48%）を 2 区間以上流して覚える
+        for _ in 0..2 {
+            for _ in 0..MIN_SAMPLES {
+                stats.record(0.48, 32, 0.2);
+            }
+            book.poll();
         }
-        book.poll();
         assert_eq!(stats.weight(), 48);
         assert!(book.status("stella").unwrap().overridden);
 
@@ -539,23 +637,25 @@ mod tests {
     }
 
     #[test]
-    fn block_size_change_resets_learned_weights() {
+    fn block_size_switch_keeps_learned_weights_per_size() {
         let mut book = WeightBook::default();
         book.set_block_size(128);
         let stats = book.stats_for("bd2", 30);
 
         // 異なるフレーム数は記録しない
-        for _ in 0..MIN_SAMPLES {
+        for _ in 0..MIN_SAMPLES * 2 {
             stats.record(0.40, 32, 0.2);
         }
         book.poll();
         assert_eq!(book.status("bd2").unwrap().samples, 0);
 
-        // 一致するフレーム数（128）は記録して上書きする
-        for _ in 0..MIN_SAMPLES {
-            stats.record(0.45, 128, 0.2);
+        // 一致するフレーム数（128）を 2 区間記録して上書きする
+        for _ in 0..2 {
+            for _ in 0..MIN_SAMPLES {
+                stats.record(0.45, 128, 0.2);
+            }
+            book.poll();
         }
-        book.poll();
         assert_eq!(stats.weight(), 45);
         assert!(book.status("bd2").unwrap().overridden);
 
@@ -563,26 +663,50 @@ mod tests {
         book.set_block_size(128);
         assert_eq!(stats.weight(), 45);
 
-        // 32 に変わったら表の値（30）へ戻す
+        // 32 に変わったら 32 側は未計測なので表の値（30）になる
         book.set_block_size(32);
         assert_eq!(stats.weight(), 30);
         assert!(!book.status("bd2").unwrap().overridden);
         assert_eq!(book.status("bd2").unwrap().peak_p95, None);
         assert_eq!(book.status("bd2").unwrap().samples, 0);
+
+        // 128 に戻ったら以前の 128 の実測値（45）が復活する
+        book.set_block_size(128);
+        let restored = book.status("bd2").unwrap();
+        assert_eq!(stats.weight(), 45);
+        assert!(restored.overridden);
+        assert_eq!(restored.peak_p95, Some(45));
+        assert_eq!(restored.samples, MIN_SAMPLES * 2);
+
+        // 機器なし（0）を挟んで 128 に戻っても保持される
+        book.set_block_size(0);
+        assert_eq!(stats.weight(), 30);
+        book.set_block_size(128);
+        assert_eq!(stats.weight(), 45);
+        assert!(book.status("bd2").unwrap().overridden);
     }
 
     #[test]
-    fn sustained_higher_load_updates_peak_without_dropping_afterward() {
+    fn sustained_higher_load_updates_only_after_two_windows_and_never_drops() {
         let mut book = WeightBook::default();
         let stats = book.stats_for("stella", 20);
 
+        for _ in 0..2 {
+            for _ in 0..MIN_SAMPLES {
+                stats.record(0.30, 32, 0.2);
+            }
+            book.poll();
+        }
+        assert_eq!(stats.weight(), 30);
+
+        // 1 区間だけ重くても上がらない
         for _ in 0..MIN_SAMPLES {
-            stats.record(0.30, 32, 0.2);
+            stats.record(0.75, 32, 0.2);
         }
         book.poll();
         assert_eq!(stats.weight(), 30);
 
-        // さらに重い区間が続いたら上書きし、その後軽い区間が続いても下がらない
+        // 2 区間目で上書きし、その後軽い区間が続いても下がらない
         for _ in 0..MIN_SAMPLES {
             stats.record(0.75, 32, 0.2);
         }
@@ -616,8 +740,16 @@ mod tests {
             assert!(!book.status("stella").unwrap().overridden);
         }
 
+        // 途中で 1 区間だけ 90% の乱れが混ざっても妨げない
+        for _ in 0..MIN_SAMPLES {
+            stats.record(0.90, 32, 0.2);
+        }
+        book.poll();
+        sent += MIN_SAMPLES;
+
         // 十分な演奏量が溜まったら表（80）より軽い実測値（30）で上書きする
-        for _ in 0..(PLAYING_MIN_SAMPLES - sent + MIN_SAMPLES) {
+        let rest = PLAYING_MIN_SAMPLES.saturating_sub(sent) + MIN_SAMPLES;
+        for _ in 0..rest {
             stats.record(0.30, 32, 0.2);
         }
         book.poll();
@@ -647,10 +779,12 @@ mod tests {
         book.poll();
         assert_eq!(book.status("delay").unwrap().samples, 0);
 
-        for _ in 0..MIN_SAMPLES {
-            stats.record(5.0, 32, 0.2);
+        for _ in 0..2 {
+            for _ in 0..MIN_SAMPLES {
+                stats.record(5.0, 32, 0.2);
+            }
+            book.poll();
         }
-        book.poll();
         assert_eq!(stats.weight(), LOAD_BINS - 1);
     }
 

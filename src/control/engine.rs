@@ -68,7 +68,9 @@ impl Engine {
 
     /// デバイス既定（0）のときは最初の非空コールバックで遅れを確定する。
     pub fn with_block(shared: Arc<Shared>, capture: Option<Capture>, block: usize) -> Self {
-        shared.graph.set_weight_block_size(block);
+        shared
+            .graph
+            .set_weight_block_size(block.min(crate::realtime::MAX_BLOCK));
         let rig = shared.graph.build_rig(capture);
         let mut engine = Self { shared, rig };
         if let Some(cpu) = engine.shared.rt_config.helper_cpu() {

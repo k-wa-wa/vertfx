@@ -515,7 +515,7 @@ impl GraphStore {
             });
     }
 
-    pub(super) fn stats_for(&self, key: &str, base_weight: usize) -> Arc<LoadStats> {
+    pub(crate) fn stats_for(&self, key: &str, base_weight: usize) -> Arc<LoadStats> {
         self.weights.lock().unwrap().stats_for(key, base_weight)
     }
 
@@ -1187,23 +1187,18 @@ impl GraphStore {
     }
 
     /// 各ノードの処理の重さ（直近の最大）を読んで 0 に戻す。0 のものは載せない。
-    /// あわせて実測ヒストグラムを吸い上げ、閾値以上の機材の重みを更新する。
     pub fn take_loads(&self) -> BTreeMap<String, f32> {
-        let loads = {
-            let mut g = self.inner.lock().unwrap();
-            if let Some(l) = g.link.as_mut() {
-                l.drain();
-            }
-            g.live
-                .iter()
-                .filter_map(|(id, l)| {
-                    let v = l.shared.load.take(0.0);
-                    (v > 0.0).then(|| (id.clone(), v))
-                })
-                .collect()
-        };
-        self.poll_weights();
-        loads
+        let mut g = self.inner.lock().unwrap();
+        if let Some(l) = g.link.as_mut() {
+            l.drain();
+        }
+        g.live
+            .iter()
+            .filter_map(|(id, l)| {
+                let v = l.shared.load.take(0.0);
+                (v > 0.0).then(|| (id.clone(), v))
+            })
+            .collect()
     }
 
     /// 入出力の計測値（ピーク・リミッター・WAV の再生位置）とルーパーの状態を読んで戻す
@@ -1616,5 +1611,57 @@ mod tests {
         assert!(path.is_file());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn weight_override_above_base_survives_patch_and_size_round_trip() {
+        use crate::control::LiveOp;
+        use crate::realtime::rig::weights::MIN_SAMPLES;
+
+        let (res, samples) = test_resources();
+        let store = GraphStore::load(None, res, samples, 512).unwrap();
+        store.set_weight_block_size(32);
+        let stats = store.stats_for("delay", 2);
+
+        // 表（2）を超える 50% を 2 区間記録すると実際に上書きされる
+        for _ in 0..2 {
+            for _ in 0..MIN_SAMPLES {
+                stats.record(0.50, 32, 0.2);
+            }
+            store.poll_weights();
+        }
+        let st = store.weight_status("delay").unwrap();
+        assert!(st.overridden);
+        assert_eq!(st.effective, 50);
+
+        // 別パッチへ切り替えても覚えた値（50）が引き継がれる
+        store
+            .live_op(LiveOp::PatchAdd {
+                name: "P2".into(),
+                from: None,
+                setlist: None,
+            })
+            .unwrap();
+        let patch2 = store.live_view()["patches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "P2")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        store.live_op(LiveOp::GotoPatch { patch: patch2 }).unwrap();
+        assert_eq!(store.stats_for("delay", 2).weight(), 50);
+
+        // 別サイズ（64）や時計用（480）・機器なし（0）を挟んで 32 に戻っても維持される
+        store.set_weight_block_size(64);
+        assert!(!store.weight_status("delay").unwrap().overridden);
+        store.set_weight_block_size(480);
+        store.set_weight_block_size(0);
+        store.set_weight_block_size(32);
+        let back = store.weight_status("delay").unwrap();
+        assert!(back.overridden);
+        assert_eq!(back.effective, 50);
     }
 }

@@ -61,8 +61,8 @@ pub fn distribute(shared: &Shared, tx: &AudioTx) {
 
 /// インターフェースなし: 実時間に合わせて 10ms ごとに音を作って配る
 pub(super) fn clock_loop(shared: &Arc<Shared>, tx: &AudioTx, stop: &AtomicBool) {
-    let mut engine = Engine::new(shared.clone(), None);
-    // 配線の構築と回路モデルの空回し（Engine::new）を終えてから FIFO に上げる
+    let mut engine = Engine::with_block(shared.clone(), None, FRAME_SAMPLES);
+    // 配線の構築と回路モデルの空回しを終えてから FIFO に上げる
     apply_audio_thread_rt(&shared.rt_config, &shared.audio_rt, RtThreadKind::Clock);
     let frame_dur = Duration::from_secs_f64(FRAME_SAMPLES as f64 / BASE_RATE as f64);
     let mut deadline = Instant::now();
