@@ -63,7 +63,7 @@ def validate_password(raw: str) -> None:
 
 
 def validate_hostname(raw: str) -> str:
-    """`src/system/mod.rs::validate_hostname` と同じ規則でホスト名を検証する。"""
+    """`src/system/hostname.rs::validate_hostname` と同じ規則でホスト名を検証する。"""
     trimmed = raw.strip()
     if not trimmed:
         raise ValueError("ホスト名を入力してください")
