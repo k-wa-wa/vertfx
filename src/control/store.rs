@@ -6,8 +6,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -20,10 +20,11 @@ use super::model::{
     BROWSER, Cable, CableSpec, GraphFile, GraphView, INPUT, LOOPER, NodeDesc, NodeLink, OUTPUT,
     SWITCHER, Tap, WAV,
 };
-use super::normalize::{devices_in_use, fill_node, initial, normalize_library};
+use super::normalize::{devices_in_use, fill_node, fill_params, initial, normalize_library};
 use super::ports::{in_port, out_port, parse_channel, port_value};
+use crate::assets::nampack::{MAX_CACHE_MODELS, NamPack};
 use crate::assets::wav::Sample;
-use crate::nodes::{Missing, NodeDsp, Resources};
+use crate::nodes::{Missing, NAM_PACK_VARIANT_IDX, NodeDsp, Resources};
 use crate::realtime::MAX_BUFFER_SIZE;
 use crate::realtime::looper::{LooperConfig, LooperHandle, new_looper};
 use crate::realtime::rig::{
@@ -32,9 +33,13 @@ use crate::realtime::rig::{
 };
 use crate::sync::AtomicF32;
 
+type BuiltSlot = (Box<Slot>, Option<Tap>, Option<LooperHandle>, Option<String>);
+
 pub(super) struct Live {
     pub(super) slot: u16,
     pub(super) shared: Arc<NodeShared>,
+    /// NAM パック等の初期読み込みや切替に失敗した理由（再選択での読み直しと画面表示に使う）
+    pub(super) dsp_error: Option<String>,
 }
 
 pub(super) struct Inner {
@@ -130,7 +135,7 @@ pub struct GraphStore {
     /// ノード・ケーブル・パッチ・シーン・曲を変える操作を 1 つずつ行う。
     /// 部品を作る間は `inner` を離すので、その間に別の操作で足場が変わらないようにする
     pub(super) ops: Mutex<()>,
-    pub(super) res: Arc<Resources>,
+    res: RwLock<Arc<Resources>>,
     pub(super) samples: Arc<Vec<Arc<Sample>>>,
     /// ブラウザ出力の受け口（配る係が読む）
     pub(super) taps: Mutex<Vec<Tap>>,
@@ -145,6 +150,10 @@ pub struct GraphStore {
     dirty: AtomicBool,
     /// 下書きを始めた（画面へ知らせる）
     draft_started: AtomicBool,
+    /// `build_rig` で `dsp_error` が変化した（画面へ `graph` を配る）
+    dsp_errors_changed: AtomicBool,
+    /// バックグラウンド先読みの世代（新しいパッチ切替や `build_rig` で古い先読みを止める）
+    preload_gen: Arc<AtomicU64>,
     pub(super) max_block: usize,
 }
 
@@ -249,12 +258,19 @@ impl GraphStore {
                 .pop()
                 .ok_or_else(|| anyhow!("ノードが多すぎる"))?;
             let shared = Arc::new(make_shared(&res, &samples, &n));
-            inner.live.insert(n.id, Live { slot, shared });
+            inner.live.insert(
+                n.id,
+                Live {
+                    slot,
+                    shared,
+                    dsp_error: None,
+                },
+            );
         }
         Ok(Self {
             inner: Mutex::new(inner),
             ops: Mutex::new(()),
-            res,
+            res: RwLock::new(res),
             samples,
             taps: Mutex::new(Vec::new()),
             boost: Arc::new(AtomicF32::new(1.0)),
@@ -264,12 +280,110 @@ impl GraphStore {
             saving: Mutex::new(()),
             dirty: AtomicBool::new(false),
             draft_started: AtomicBool::new(false),
+            dsp_errors_changed: AtomicBool::new(false),
+            preload_gen: Arc::new(AtomicU64::new(0)),
             max_block,
         })
     }
 
-    pub fn resources(&self) -> &Arc<Resources> {
-        &self.res
+    pub fn resources(&self) -> Arc<Resources> {
+        self.res.read().unwrap().clone()
+    }
+
+    /// 実行中にアップロードされた NAM パックをカタログと部品生成へ追加する。
+    /// 同じ `kind` の欠落ノード（起動時にパックが無く `missing` だったもの等）が保存済みパッチや
+    /// 今のパッチにあれば、値・`missing`・`shared`・音声部品も合わせて作り直す
+    pub fn add_nam_pack(&self, pack: NamPack) {
+        let _ops = self.ops.lock().unwrap();
+        let kind = pack.kind();
+        let res = {
+            let mut w = self.res.write().unwrap();
+            let mut next = (**w).clone();
+            if let Some(pos) = next.nam_packs.iter().position(|p| p.id == pack.id) {
+                next.nam_packs[pos] = Arc::new(pack);
+            } else {
+                next.nam_packs.push(Arc::new(pack));
+            }
+            let next = Arc::new(next);
+            *w = next.clone();
+            next
+        };
+
+        let specs = res.params_of(&kind).unwrap_or(&[]);
+        let repair_nodes = {
+            let mut g = self.inner.lock().unwrap();
+            let repair_patch = |p: &mut Patch| {
+                let mut matched_ids = Vec::new();
+                for n in &mut p.nodes {
+                    if n.kind == kind {
+                        n.missing = false;
+                        fill_node(n, &res, &self.samples);
+                        matched_ids.push(n.id.clone());
+                    }
+                }
+                for id in &matched_ids {
+                    for s in &mut p.scenes {
+                        if let Some(sn) = s.nodes.get_mut(id) {
+                            let old = std::mem::take(&mut sn.params);
+                            sn.params = fill_params(&kind, specs, &old, &res);
+                        }
+                    }
+                }
+            };
+            let Inner { lib, saved, .. } = &mut *g;
+            for p in lib.patches.iter_mut().chain(saved.iter_mut()) {
+                repair_patch(p);
+            }
+            g.patch()
+                .nodes
+                .iter()
+                .filter(|n| n.kind == kind)
+                .map(|n| (n.id.clone(), n.clone()))
+                .collect::<Vec<_>>()
+        };
+        if repair_nodes.is_empty() {
+            return;
+        }
+
+        let mut rebuilt = Vec::with_capacity(repair_nodes.len());
+        for (id, desc) in repair_nodes {
+            let shared = Arc::new(make_shared(&res, &self.samples, &desc));
+            let (slot_box, _tap, _looper, dsp_error) =
+                self.make_slot(&desc.kind, &id, shared.clone(), 0);
+            rebuilt.push((id, shared, slot_box, dsp_error));
+        }
+
+        let mut g = self.inner.lock().unwrap();
+        let mut installs = Vec::with_capacity(rebuilt.len());
+        let mut old_slots = Vec::with_capacity(rebuilt.len());
+        for (id, shared, slot_box, dsp_error) in rebuilt {
+            let Some(live) = g.live.get(&id) else {
+                continue;
+            };
+            let old_slot = live.slot;
+            let new_slot = g.free.pop().expect("新旧の空きスロットがある");
+            if let Some(live) = g.live.get_mut(&id) {
+                live.slot = new_slot;
+                live.shared = shared;
+                live.dsp_error = dsp_error;
+            }
+            installs.push(Cmd::Install(new_slot, slot_box));
+            old_slots.push(old_slot);
+        }
+        if installs.is_empty() {
+            return;
+        }
+        let topo = Cmd::Topo(Box::new(g.topo()));
+        g.free.extend(&old_slots);
+        for c in installs
+            .into_iter()
+            .chain([topo])
+            .chain(old_slots.into_iter().map(Cmd::Remove))
+        {
+            if let Err(e) = send(&mut g, c) {
+                tracing::warn!("NAM パック再追加後の部品差し替えに失敗: {e:#}");
+            }
+        }
     }
 
     pub fn samples(&self) -> &Arc<Vec<Arc<Sample>>> {
@@ -312,20 +426,49 @@ impl GraphStore {
         self.taps.lock().unwrap()
     }
 
-    /// 今の配線で Rig を作る（部品を全部作るので重い）。走っている Rig への口と、ブラウザ出力の受け口を差し替える
+    /// 今の配線で Rig を作る（部品を全部作るので重い）。走っている Rig への口と、ブラウザ出力の受け口を差し替える。
+    /// 構築中は `ops` を保持して、切替・追加・`variant` 変更が古いスロットと混ざるのを防ぐ。
+    /// 現在のシーンのモデルだけ同期で読み込み、他シーンのバリアントは起動後に裏で先読みする
     pub fn build_rig(&self, capture: Option<Capture>) -> Rig {
-        let mut g = self.inner.lock().unwrap();
+        let _ops = self.ops.lock().unwrap();
+        let res = self.resources();
+        let (nodes_snapshot, epoch, preload_targets) = {
+            let g = self.inner.lock().unwrap();
+            let nodes: Vec<(String, String, u16, Arc<NodeShared>)> = g
+                .patch()
+                .nodes
+                .iter()
+                .map(|n| {
+                    let l = &g.live[&n.id];
+                    (n.id.clone(), n.kind.clone(), l.slot, l.shared.clone())
+                })
+                .collect();
+            let preload = collect_other_scene_variants(g.patch(), &g.nav.pos.scene);
+            (nodes, g.epoch, preload)
+        };
         let mut slots: Vec<Option<Box<Slot>>> = (0..SLOTS).map(|_| None).collect();
         let mut taps = Vec::new();
         let mut looper = None;
-        for n in &g.patch().nodes {
-            let l = &g.live[&n.id];
-            let (slot, tap, lp) = self.make_slot(&n.kind, &n.id, l.shared.clone(), g.epoch);
-            slots[l.slot as usize] = Some(slot);
+        let mut dsp_errors: HashMap<String, String> = HashMap::new();
+        for (id, kind, slot_idx, shared) in nodes_snapshot {
+            let (slot, tap, lp, dsp_error) = self.make_slot(&kind, &id, shared, epoch);
+            if let Some(err) = dsp_error {
+                dsp_errors.insert(id.clone(), err);
+            }
+            slots[slot_idx as usize] = Some(slot);
             taps.extend(tap);
             if let Some(h) = lp {
-                looper = Some((n.id.clone(), h));
+                looper = Some((id, h));
             }
+        }
+        let mut g = self.inner.lock().unwrap();
+        let mut errors_changed = false;
+        for (id, live) in &mut g.live {
+            let next_err = dsp_errors.remove(id);
+            if live.dsp_error != next_err {
+                errors_changed = true;
+            }
+            live.dsp_error = next_err;
         }
         let topo = g.topo();
         g.looper = looper;
@@ -346,19 +489,43 @@ impl GraphStore {
         g.link = Some(link);
         *self.taps.lock().unwrap() = taps;
         *self.tuner_rx.lock().unwrap() = Some(tuner_rx);
+        drop(g);
+        if errors_changed {
+            self.dsp_errors_changed.store(true, Ordering::Release);
+        }
+        self.spawn_preload_nam_variants(res, preload_targets);
         rig
     }
 
+    pub(super) fn spawn_preload_nam_variants(
+        &self,
+        res: Arc<Resources>,
+        targets: Vec<(String, usize)>,
+    ) {
+        let my_gen = self.preload_gen.fetch_add(1, Ordering::Relaxed) + 1;
+        if targets.is_empty() {
+            return;
+        }
+        let preload_gen = self.preload_gen.clone();
+        let max_block = self.max_block;
+        let _ = std::thread::Builder::new()
+            .name("nam-preload".into())
+            .spawn(move || {
+                preload_nam_variants(&res, &targets, max_block, &preload_gen, my_gen);
+            });
+    }
+
     /// ノードの部品を作る（重いこともある）。出力ならブラウザへ配る受け口、ルーパーなら制御ハンドルも返す
+    /// NAM パックの読み込み失敗時にはエラー理由も返す。
     pub(super) fn make_slot(
         &self,
         kind: &str,
         id: &str,
         shared: Arc<NodeShared>,
         epoch: u64,
-    ) -> (Box<Slot>, Option<Tap>, Option<LooperHandle>) {
+    ) -> BuiltSlot {
         match kind {
-            INPUT => (Slot::input(shared, self.max_block), None, None),
+            INPUT => (Slot::input(shared, self.max_block), None, None, None),
             OUTPUT => {
                 let (prod, cons) = rtrb::RingBuffer::new(BROWSER_RING);
                 (
@@ -371,35 +538,95 @@ impl GraphStore {
                         retired: None,
                     }),
                     None,
+                    None,
                 )
             }
-            SWITCHER => (Slot::switcher(shared, self.max_block), None, None),
+            SWITCHER => (Slot::switcher(shared, self.max_block), None, None, None),
             LOOPER => {
                 let (engine, handle) = new_looper(LooperConfig::default());
                 (
                     Slot::looper(engine, shared, self.max_block),
                     None,
                     Some(handle),
+                    None,
                 )
             }
             _ => {
-                let dsp: Box<dyn NodeDsp> = self
-                    .res
-                    .create(kind, self.max_block)
-                    .unwrap_or_else(|| Box::new(Missing));
-                (Slot::effect(dsp, shared, self.max_block, kind), None, None)
+                let res = self.resources();
+                let mut dsp_error = None;
+                let dsp: Box<dyn NodeDsp> = if let Some(pack_id) = kind.strip_prefix("nampack:") {
+                    // パック自体が読めず一覧に無い場合は `make_shared` の値が空になるため、
+                    // `Missing` へ落として panic を防ぐ（missing 警告は正規化側で付ける）
+                    if !res.nam_packs.iter().any(|p| p.id == pack_id)
+                        || shared.len() <= NAM_PACK_VARIANT_IDX
+                    {
+                        Box::new(Missing)
+                    } else {
+                        let variant = shared.get(NAM_PACK_VARIANT_IDX).round().max(0.0) as usize;
+                        res.create_nam_pack(pack_id, variant, self.max_block)
+                            .unwrap_or_else(|e| {
+                                let msg = format!(
+                                    "NAM パック「{pack_id}」のモデル（{} 番目）を読み込めませんでした: {e:#}",
+                                    variant + 1
+                                );
+                                tracing::warn!("{msg}");
+                                dsp_error = Some(msg);
+                                Box::new(Missing)
+                            })
+                    }
+                } else {
+                    res.create(kind, self.max_block)
+                        .unwrap_or_else(|| Box::new(Missing))
+                };
+                (
+                    Slot::effect(dsp, shared, self.max_block, kind),
+                    None,
+                    None,
+                    dsp_error,
+                )
             }
         }
     }
 
-    /// UI へ送る配線（JSON）
+    /// UI へ送る配線（JSON）。実行時の NAM パック読み込み失敗理由（`dsp_error`）は永続化せずここで添える
     pub fn view(&self) -> Value {
         let g = self.inner.lock().unwrap();
-        serde_json::to_value(GraphView {
+        let mut v = serde_json::to_value(GraphView {
             nodes: &g.patch().nodes,
             cables: &g.patch().cables,
         })
-        .expect("配線は JSON にできる")
+        .expect("配線は JSON にできる");
+        if let Some(nodes) = v["nodes"].as_array_mut() {
+            for node in nodes {
+                if let Some(id) = node["id"].as_str()
+                    && let Some(err) = g.live.get(id).and_then(|l| l.dsp_error.as_deref())
+                {
+                    node["dsp_error"] = json!(err);
+                }
+            }
+        }
+        v
+    }
+
+    /// 指定ノードの現在パラメータ値（配信ロック取得後の最新値確認に使う）
+    pub fn param_value(&self, id: &str, param: &str) -> Option<f64> {
+        let g = self.inner.lock().unwrap();
+        g.patch()
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .and_then(|n| n.params.get(param).copied())
+    }
+
+    /// 指定ノードに実行時 `dsp_error` が付いているか
+    pub fn has_dsp_error(&self, id: &str) -> bool {
+        let g = self.inner.lock().unwrap();
+        g.live.get(id).is_some_and(|l| l.dsp_error.is_some())
+    }
+
+    /// `build_rig` で `dsp_error` が変化してから、まだ画面へ知らせていなければ true
+    pub fn take_dsp_errors_changed(&self) -> bool {
+        self.dsp_errors_changed.swap(false, Ordering::AcqRel)
     }
 
     /// ノードの種類（kind）
@@ -457,7 +684,8 @@ impl GraphStore {
         y: f64,
         link: Option<&NodeLink>,
     ) -> Result<String> {
-        if self.res.params_of(kind).is_none() {
+        let res = self.resources();
+        if res.params_of(kind).is_none() {
             bail!("対応していない機材です: {kind}");
         }
         if kind == LOOPER && self.inner.lock().unwrap().patch().has_looper() {
@@ -474,14 +702,18 @@ impl GraphStore {
             sample: String::new(),
             missing: false,
         };
-        fill_node(&mut desc, &self.res, &self.samples);
-        let shared = Arc::new(make_shared(&self.res, &self.samples, &desc));
+        fill_node(&mut desc, &res, &self.samples);
+        let shared = Arc::new(make_shared(&res, &self.samples, &desc));
         let _ops = self.ops.lock().unwrap();
         if kind == LOOPER && self.inner.lock().unwrap().patch().has_looper() {
             bail!("ルーパーは 1 つのパッチに 1 台まで置けます");
         }
         // 部品は重いことがあるので、ロックの外で作る
-        let (slot_box, tap, looper_handle) = self.make_slot(kind, "", shared.clone(), 0);
+        let (slot_box, tap, looper_handle, dsp_error) = self.make_slot(kind, "", shared.clone(), 0);
+        if let Some(err) = dsp_error {
+            // 追加時に壊れたモデルを無音のまま置かせない
+            bail!("{err}");
+        }
         let mut g = self.inner.lock().unwrap();
         if g.patch().nodes.len() >= MAX_NODES {
             bail!("機材は {MAX_NODES} 個までしか置けません");
@@ -535,7 +767,14 @@ impl GraphStore {
         p.cables = cables;
         // どのシーンにも、同じ初期値で入れる
         p.spread_node(&id);
-        g.live.insert(id.clone(), Live { slot, shared });
+        g.live.insert(
+            id.clone(),
+            Live {
+                slot,
+                shared,
+                dsp_error: None,
+            },
+        );
         if let Some(h) = looper_handle {
             g.looper = Some((id.clone(), h));
         }
@@ -694,16 +933,68 @@ impl GraphStore {
         r.map(|_| added)
     }
 
-    /// 今のシーンのつまみを変える。範囲に丸めた値を返す（ファイルへは save_if_dirty でまとめて書く）
+    /// 今のシーンのつまみを変える。範囲に丸めた値を返す（ファイルへは save_if_dirty でまとめて書く）。
+    /// NAM パックの `variant` 変更時はモデルを読み込んで音声スレッドへ差し替え、即座に保存する
     pub fn set_param(&self, id: &str, param: &str, v: f64) -> Result<f64> {
+        let res = self.resources();
+        let (kind, i, v, is_variant_change) = {
+            let g = self.inner.lock().unwrap();
+            let n = g
+                .patch()
+                .nodes
+                .iter()
+                .find(|n| n.id == id)
+                .ok_or_else(|| anyhow!("対象の機材が見つかりません: {id}"))?;
+            let specs = res.params_of(&n.kind).unwrap_or(&[]);
+            let i = specs
+                .iter()
+                .position(|s| s.id == param)
+                .ok_or_else(|| anyhow!("{} にパラメータ {param} がありません", n.kind))?;
+            let v = res.clamp_param(&n.kind, &specs[i], v);
+            let is_variant = n.kind.starts_with("nampack:") && param == "variant";
+            (n.kind.clone(), i, v, is_variant)
+        };
+        if is_variant_change {
+            let _ops = self.ops.lock().unwrap();
+            let (cur_v, failed_dsp) = {
+                let g = self.inner.lock().unwrap();
+                let Some(live) = g.live.get(id) else {
+                    bail!("対象の機材が見つかりません: {id}");
+                };
+                if live.shared.len() <= i {
+                    bail!("対象の機材を再読み込み中です。もう一度お試しください");
+                }
+                (live.shared.get(i).round(), live.dsp_error.is_some())
+            };
+            if (cur_v - v).abs() < 0.5 && !failed_dsp {
+                return Ok(v);
+            }
+            let pack_id = kind.strip_prefix("nampack:").expect("確認済み");
+            let dsp = res.create_nam_pack(pack_id, v as usize, self.max_block)?;
+            let mut g = self.inner.lock().unwrap();
+            if node_mut(&mut g, id)?.kind != kind {
+                bail!("対象の機材が変わったため切り替えられませんでした");
+            }
+            self.begin_draft(&mut g);
+            node_mut(&mut g, id)?.params.insert(param.to_string(), v);
+            let live = g.live.get_mut(id).expect("ある");
+            let slot = live.slot;
+            live.dsp_error = None;
+            live.shared.set(i, v);
+            g.record(id);
+            let r = send(&mut g, Cmd::SwapDsp(slot, dsp));
+            drop(g);
+            self.save();
+            return r.map(|()| v);
+        }
         let mut g = self.inner.lock().unwrap();
-        let kind = node_mut(&mut g, id)?.kind.clone();
-        let specs = self.res.params_of(&kind).unwrap_or(&[]);
-        let i = specs
-            .iter()
-            .position(|s| s.id == param)
-            .ok_or_else(|| anyhow!("{kind} にパラメータ {param} がありません"))?;
-        let v = specs[i].clamp(v);
+        let n = node_mut(&mut g, id)?;
+        if n.kind != kind {
+            bail!("対象の機材が変わったため変更できませんでした");
+        }
+        if g.live[id].shared.len() <= i {
+            bail!("対象の機材を再読み込み中です。もう一度お試しください");
+        }
         self.begin_draft(&mut g);
         node_mut(&mut g, id)?.params.insert(param.to_string(), v);
         g.live[id].shared.set(i, v);
@@ -1066,6 +1357,93 @@ fn push_cable(
     Ok(id)
 }
 
+/// 現在のシーン以外が参照する NAM パックの `(pack_id, variant)` を重複なく集める。
+/// 現在のシーンで既に使われているものと、パックごとのキャッシュ上限を超える分は省く
+pub(super) fn collect_other_scene_variants(
+    patch: &Patch,
+    current_scene: &str,
+) -> Vec<(String, usize)> {
+    let mut current_keys: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut per_pack_count: HashMap<String, usize> = HashMap::new();
+    let mut out = Vec::new();
+    for n in &patch.nodes {
+        let Some(pack_id) = n.kind.strip_prefix("nampack:") else {
+            continue;
+        };
+        if let Some(s) = patch.scene(current_scene) {
+            let v = s
+                .nodes
+                .get(&n.id)
+                .and_then(|sn| sn.params.get("variant"))
+                .copied()
+                .unwrap_or(0.0)
+                .round()
+                .max(0.0) as usize;
+            let entry = current_keys.entry(pack_id.to_string()).or_default();
+            if !entry.contains(&v) {
+                entry.push(v);
+                *per_pack_count.entry(pack_id.to_string()).or_insert(0) += 1;
+            }
+        }
+    }
+    for n in &patch.nodes {
+        let Some(pack_id) = n.kind.strip_prefix("nampack:") else {
+            continue;
+        };
+        for s in &patch.scenes {
+            if s.id == current_scene {
+                continue;
+            }
+            let v = s
+                .nodes
+                .get(&n.id)
+                .and_then(|sn| sn.params.get("variant"))
+                .copied()
+                .unwrap_or(0.0)
+                .round()
+                .max(0.0) as usize;
+            if current_keys
+                .get(pack_id)
+                .is_some_and(|list| list.contains(&v))
+            {
+                continue;
+            }
+            let key = (pack_id.to_string(), v);
+            if out.contains(&key) {
+                continue;
+            }
+            let count = per_pack_count.entry(pack_id.to_string()).or_insert(0);
+            if *count >= MAX_CACHE_MODELS {
+                continue;
+            }
+            *count += 1;
+            out.push(key);
+        }
+    }
+    out
+}
+
+/// シーン切替で待ちが発生しないよう、ロックの外（専用スレッド）で NAM パックのバリアントを先読みする。
+/// 新しい切替が走って世代番号が変わっていたら途中でやめる
+pub(super) fn preload_nam_variants(
+    res: &Resources,
+    targets: &[(String, usize)],
+    max_block: usize,
+    preload_gen: &AtomicU64,
+    my_gen: u64,
+) {
+    for (pack_id, variant) in targets {
+        if preload_gen.load(Ordering::Relaxed) != my_gen {
+            return;
+        }
+        if let Some(pack) = res.nam_packs.iter().find(|p| p.id == *pack_id)
+            && let Err(e) = pack.load_variant(*variant, max_block)
+        {
+            tracing::warn!("NAM パック {pack_id} のバリアント {variant} の先読みに失敗: {e:#}");
+        }
+    }
+}
+
 /// 走っている Rig があれば命令を送る（無ければ、次に Rig を作るときに今の配線で作る）
 pub(super) fn send(g: &mut Inner, c: Cmd) -> Result<()> {
     let Some(link) = g.link.as_mut() else {
@@ -1088,10 +1466,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("graph.json");
 
-        let res = Arc::new(Resources {
+        let res = Resources {
             nams: vec![],
             irs: vec![],
-        });
+            nam_packs: vec![],
+        };
+        let res = Arc::new(res);
         let samples = Arc::new(vec![Arc::new(Sample {
             name: "s".into(),
             path: PathBuf::from("s"),

@@ -328,11 +328,14 @@ pub enum Cmd {
     Remove(u16),
     /// 処理の順番を差し替える（出力を一度絞ってから）
     Topo(Box<Topo>),
+    /// 番号の場所の部品（DSP）だけを差し替える（出力を一度絞ってから）
+    SwapDsp(u16, Box<dyn NodeDsp>),
 }
 
 pub enum Trash {
     Slot(Box<Slot>),
     Topo(Box<Topo>),
+    Dsp(Box<dyn NodeDsp>),
 }
 
 /// 制御スレッドが持つ、走っている Rig への口
@@ -376,6 +379,7 @@ pub struct Rig {
     slots: Vec<Option<Box<Slot>>>,
     topo: Box<Topo>,
     pending: Option<Box<Topo>>,
+    pending_swap: Option<(u16, Box<dyn NodeDsp>)>,
     cmd: rtrb::Consumer<Cmd>,
     trash: rtrb::Producer<Trash>,
     samples: Arc<Vec<Arc<Sample>>>,
@@ -431,6 +435,7 @@ impl Rig {
             slots,
             topo,
             pending: None,
+            pending_swap: None,
             cmd: cmd_rx,
             trash: trash_tx,
             samples,
@@ -494,9 +499,13 @@ impl Rig {
         }
     }
 
-    /// 命令を取り出して反映する。順番の差し替えを待っている間は、後ろの命令を取り出さない
+    fn has_pending(&self) -> bool {
+        self.pending.is_some() || self.pending_swap.is_some()
+    }
+
+    /// 命令を取り出して反映する。順番・部品の差し替えを待っている間は、後ろの命令を取り出さない
     fn take_commands(&mut self) {
-        while self.pending.is_none() {
+        while !self.has_pending() {
             let Ok(c) = self.cmd.pop() else { break };
             match c {
                 Cmd::Install(i, s) => {
@@ -510,11 +519,31 @@ impl Rig {
                     }
                 }
                 Cmd::Topo(t) => self.pending = Some(t),
+                Cmd::SwapDsp(i, dsp) => self.pending_swap = Some((i, dsp)),
             }
         }
     }
 
     fn apply_change(&mut self) {
+        if let Some((slot_idx, new_dsp)) = self.pending_swap.take() {
+            let discarded = match self
+                .slots
+                .get_mut(slot_idx as usize)
+                .and_then(Option::as_mut)
+            {
+                Some(slot) => {
+                    let old = match &mut slot.body {
+                        Body::Effect(old_dsp) => std::mem::replace(old_dsp, new_dsp),
+                        _ => new_dsp,
+                    };
+                    slot.applied.fill(f64::NAN);
+                    slot.apply_params(None);
+                    old
+                }
+                None => new_dsp,
+            };
+            self.throw(Trash::Dsp(discarded));
+        }
         if let Some(t) = self.pending.take() {
             let old = std::mem::replace(&mut self.topo, t);
             self.throw(Trash::Topo(old));
@@ -544,7 +573,7 @@ impl Rig {
         }
         loop {
             self.take_commands();
-            if self.pending.is_none() {
+            if !self.has_pending() {
                 return true;
             }
             self.apply_change();
@@ -578,7 +607,7 @@ impl Rig {
         let repartition = pipeline
             .as_mut()
             .is_some_and(|p| p.reconsider(&self.topo, &self.slots));
-        let duck_target = if self.pending.is_some() || repartition {
+        let duck_target = if self.has_pending() || repartition {
             0.0
         } else if pipeline.as_ref().is_some_and(Pipeline::priming) {
             // 新しい境界に音をためている間は、無音のまま絞りを戻さない。
@@ -687,7 +716,7 @@ impl Rig {
             }
         }
         if let Some(p) = pipeline.as_mut() {
-            let change = last && self.duck <= 0.0 && (self.pending.is_some() || repartition);
+            let change = last && self.duck <= 0.0 && (self.has_pending() || repartition);
             p.finish(self, dev_out, &mut m, change, last);
             if m.stalled {
                 self.pipeline = pipeline;
@@ -717,8 +746,8 @@ impl Rig {
             self.tuner_last_slot = None;
         }
 
-        // 絞りきったら順番を差し替える（次のブロックから戻していく）
-        if self.pipeline.is_none() && last && self.duck <= 0.0 && self.pending.is_some() {
+        // 絞りきったら順番や部品を差し替える（次のブロックから戻していく）
+        if self.pipeline.is_none() && last && self.duck <= 0.0 && self.has_pending() {
             self.apply_change();
         }
         m

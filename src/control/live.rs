@@ -1,6 +1,7 @@
 //! パッチ・シーン・セットリスト・スイッチの操作（制御スレッドで動く）。
 //!
-//! 同じパッチの中のシーンの切り替えは、つまみと ON / OFF の原子変数を書き換えるだけで行う。
+//! 同じパッチの中のシーンの切り替えは、つまみと ON / OFF の原子変数を書き換える（NAM パックの
+//! モデルが変わるときはキャッシュ済みのバリアントを `Cmd::SwapDsp` で差し替える）ことで行う。
 //! パッチの切り替えは、新しい部品を先に作ってから、配線の変更と同じ短い絞りで差し替える。
 
 use std::collections::{BTreeMap, HashMap};
@@ -20,7 +21,8 @@ use super::library::{
     default_looper_action_for_index, default_looper_assign, has_scene_power,
 };
 use super::model::{BROWSER, INPUT, LOOPER, NodeDesc, OUTPUT, SWITCHER, WAV};
-use super::store::{GraphStore, Inner, Live, make_shared, send};
+use super::store::{GraphStore, Inner, Live, collect_other_scene_variants, make_shared, send};
+use crate::nodes::NAM_PACK_VARIANT_IDX;
 use crate::realtime::looper::{LooperAction, LooperCmd};
 use crate::realtime::rig::{Cmd, Slot};
 
@@ -362,45 +364,123 @@ impl GraphStore {
 
     /// 位置を移す。restore があれば、行き先のパッチにその下書きを戻す（短押しの取り消し）
     fn go_with(&self, nav: Nav, restore: Option<Box<HeldDraft>>) -> Result<()> {
-        let same_patch = {
-            let mut g = self.inner();
+        let dsp_errors = self.go_with_inner(nav, restore)?;
+        if !dsp_errors.is_empty() {
+            bail!("{}", dsp_errors.join(" / "));
+        }
+        Ok(())
+    }
+
+    /// 位置を移し、パッチ切替後に読み込み失敗した NAM パックがあればその理由一覧を返す
+    fn go_with_inner(&self, nav: Nav, restore: Option<Box<HeldDraft>>) -> Result<Vec<String>> {
+        let res = self.resources();
+        let same_pending_swaps = {
+            let g = self.inner();
             if !reachable(&g, &nav.pos, restore.as_deref()) {
                 bail!("存在しない場所へは移れません");
             }
-            let same = g.nav.pos.patch == nav.pos.patch;
-            if same {
-                self.apply_scene(&mut g, &nav.pos.scene);
-                g.nav = nav.clone();
+            if g.nav.pos.patch == nav.pos.patch {
+                let mut wants = Vec::new();
+                if let Some(scene) = g.patch().scene(&nav.pos.scene) {
+                    for n in &g.patch().nodes {
+                        if let Some(pack_id) = n.kind.strip_prefix("nampack:") {
+                            // パックが一覧に無い（破損・削除済み）場合は差し替え対象から外す
+                            if !res.nam_packs.iter().any(|p| p.id == pack_id) {
+                                continue;
+                            }
+                            let live = &g.live[&n.id];
+                            if live.shared.len() <= NAM_PACK_VARIANT_IDX {
+                                continue;
+                            }
+                            let target_v = scene
+                                .nodes
+                                .get(&n.id)
+                                .and_then(|sn| sn.params.get("variant"))
+                                .copied()
+                                .unwrap_or(0.0)
+                                .round()
+                                .max(0.0) as usize;
+                            let cur_v =
+                                live.shared.get(NAM_PACK_VARIANT_IDX).round().max(0.0) as usize;
+                            if target_v != cur_v {
+                                wants.push((n.id.clone(), pack_id.to_string(), target_v, true));
+                            } else if live.dsp_error.is_some() {
+                                // 番号が変わらない機材の再読み込み失敗は他の操作を止めない
+                                wants.push((n.id.clone(), pack_id.to_string(), target_v, false));
+                            }
+                        }
+                    }
+                }
+                Some(wants)
+            } else {
+                None
             }
-            same
         };
-        if !same_patch {
+        let mut prepared_swaps = Vec::new();
+        let mut swap_errors = Vec::new();
+        let mut patch_dsp_errors = Vec::new();
+        if let Some(wants) = same_pending_swaps {
+            for (node_id, pack_id, variant, required) in wants {
+                match res.create_nam_pack(&pack_id, variant, self.max_block) {
+                    Ok(dsp) => prepared_swaps.push((node_id, dsp)),
+                    Err(e) => {
+                        let msg = format!(
+                            "シーン切替で NAM パック {pack_id} のモデルを読み込めませんでした: {e:#}"
+                        );
+                        tracing::warn!("{msg}");
+                        if required {
+                            swap_errors.push(msg);
+                        }
+                    }
+                }
+            }
+            // 読み込みに失敗したら位置も音も移さず、行き先シーンの保存済み選択を守る
+            if !swap_errors.is_empty() {
+                bail!("{}", swap_errors.join(" / "));
+            }
+            let mut g = self.inner();
+            self.apply_scene(&mut g, &res, &nav.pos.scene, prepared_swaps);
+            g.nav = nav;
+        } else {
             let how = match restore {
                 Some(d) if d.work.id == nav.pos.patch => How::Restore(d),
                 _ => How::Move,
             };
-            self.switch_patch(nav, how)?;
+            patch_dsp_errors = self.switch_patch(nav, how)?;
         }
         self.mark_dirty();
-        Ok(())
+        Ok(patch_dsp_errors)
     }
 
     /// シーンの値を、機材の一覧と走っている音に写す
-    fn apply_scene(&self, g: &mut Inner, scene: &str) {
+    fn apply_scene(
+        &self,
+        g: &mut Inner,
+        res: &crate::nodes::Resources,
+        scene: &str,
+        swaps: Vec<(String, Box<dyn crate::nodes::NodeDsp>)>,
+    ) {
         g.patch_mut().load_scene(scene);
         for n in &g.patch().nodes {
             let shared = &g.live[&n.id].shared;
-            for (i, spec) in self
-                .res
-                .params_of(&n.kind)
-                .unwrap_or(&[])
-                .iter()
-                .enumerate()
-            {
-                shared.set(i, n.params[spec.id]);
+            for (i, spec) in res.params_of(&n.kind).unwrap_or(&[]).iter().enumerate() {
+                if i < shared.len()
+                    && let Some(v) = n.params.get(spec.id)
+                {
+                    shared.set(i, *v);
+                }
             }
             if has_scene_power(&n.kind) {
                 shared.bypass.store(n.bypass, Ordering::Relaxed);
+            }
+        }
+        for (node_id, dsp) in swaps {
+            if let Some(live) = g.live.get_mut(&node_id) {
+                let slot = live.slot;
+                live.dsp_error = None;
+                if let Err(e) = send(g, Cmd::SwapDsp(slot, dsp)) {
+                    tracing::warn!("シーン切替での DSP 差し替えに失敗: {e:#}");
+                }
             }
         }
     }
@@ -408,8 +488,10 @@ impl GraphStore {
     /// 別のパッチへ替える。部品を作る間は前のパッチが鳴り続ける。
     /// 今のパッチの保存していない変更は捨てる。行き先のシーンが無ければ最初のシーンにする。
     /// 行き先は写しで用意し、部品ができてから同じロックの中で差し替える（その間のメーターの読み出しや
-    /// つまみの操作が、鳴っている部品と食い違う一覧を見ないように）
-    fn switch_patch(&self, mut nav: Nav, how: How) -> Result<()> {
+    /// つまみの操作が、鳴っている部品と食い違う一覧を見ないように）。
+    /// 他シーンの NAM パックバリアントは切替後に裏で先読みする。
+    /// 返り値は切替先で読み込みに失敗した NAM パックのエラー一覧（パッチ自体は開いたままにする）
+    fn switch_patch(&self, mut nav: Nav, how: How) -> Result<Vec<String>> {
         let (target, restore, nodes, epoch) = {
             let g = self.inner();
             // WAV の入力は、鳴っていれば替えた先でも鳴らす
@@ -448,15 +530,29 @@ impl GraphStore {
 
         let mut parts: Vec<(String, Live, Box<Slot>)> = Vec::new();
         let mut taps = Vec::new();
+        let mut dsp_errors = Vec::new();
+        let res = self.resources();
+        let preload_targets = collect_other_scene_variants(&target, &nav.pos.scene);
         let mut new_looper = None;
         for (n, wav_pos) in nodes {
-            let shared = Arc::new(make_shared(&self.res, &self.samples, &n));
+            let shared = Arc::new(make_shared(&res, &self.samples, &n));
             if let Some(pos) = wav_pos {
                 shared.wav.seek.store(pos as i64, Ordering::Relaxed);
                 shared.wav.position.store(pos, Ordering::Relaxed);
             }
-            let (slot, tap, lp) = self.make_slot(&n.kind, &n.id, shared.clone(), epoch);
-            parts.push((n.id.clone(), Live { slot: 0, shared }, slot));
+            let (slot, tap, lp, dsp_error) = self.make_slot(&n.kind, &n.id, shared.clone(), epoch);
+            if let Some(err) = &dsp_error {
+                dsp_errors.push(err.clone());
+            }
+            parts.push((
+                n.id.clone(),
+                Live {
+                    slot: 0,
+                    shared,
+                    dsp_error,
+                },
+                slot,
+            ));
             taps.extend(tap);
             if let Some(h) = lp {
                 new_looper = Some((n.id, h));
@@ -501,7 +597,9 @@ impl GraphStore {
         {
             send(&mut g, c)?;
         }
-        Ok(())
+        drop(g);
+        self.spawn_preload_nam_variants(res, preload_targets);
+        Ok(dsp_errors)
     }
 
     fn add_patch(&self, name: &str, from: Option<&str>) -> Result<String> {
@@ -605,17 +703,18 @@ impl GraphStore {
                 .map(|p| p.id.clone());
             (here, list.is_some_and(|l| l.sample), own)
         };
+        let mut dsp_errors = Vec::new();
         if here_sample {
             let next = match own {
                 Some(id) => id,
                 None => self.add_patch("パッチ 1", None)?,
             };
-            self.go(self.first_scene_of(&next)?)?;
+            dsp_errors = self.go_with_inner(self.first_scene_of(&next)?, None)?;
         } else if list_sample {
             let mut pos = self.inner().nav.pos.clone();
             pos.setlist = None;
             pos.at = 0;
-            self.go(Nav::at(pos))?;
+            dsp_errors = self.go_with_inner(Nav::at(pos), None)?;
         }
         let mut g = self.inner();
         let samples: Vec<String> = g
@@ -641,6 +740,9 @@ impl GraphStore {
             l.patches.retain(|p| !samples.contains(p));
         }
         g.nav = Nav::at(pos);
+        if !dsp_errors.is_empty() {
+            bail!("{}", dsp_errors.join(" / "));
+        }
         Ok(())
     }
 
@@ -667,10 +769,12 @@ impl GraphStore {
                 g.lib.patches[near].id.clone()
             })
         };
-        if let Some(next) = next {
-            // 消すパッチの下書きを捨てたとは知らせない
-            self.go_with(self.first_scene_of(&next)?, None)?;
-        }
+        let dsp_errors = if let Some(next) = next {
+            // 消すパッチの下書きを捨てたとは知らせない。切替先でモデルが壊れていても削除自体は完了させる
+            self.go_with_inner(self.first_scene_of(&next)?, None)?
+        } else {
+            Vec::new()
+        };
         let mut g = self.inner();
         g.lib.patches.retain(|p| p.id != id);
         let mut pos = g.nav.pos.clone();
@@ -682,12 +786,15 @@ impl GraphStore {
             l.patches.retain(|p| p != id);
         }
         g.nav = Nav::at(pos);
+        if !dsp_errors.is_empty() {
+            bail!("{}", dsp_errors.join(" / "));
+        }
         Ok(())
     }
 
     fn remove_scene(&self, id: &str) -> Result<()> {
-        let move_to = {
-            let mut g = self.inner();
+        let (patch, move_to) = {
+            let g = self.inner();
             let p = g.lib.patch_of_scene(id);
             let p = p.ok_or_else(|| anyhow!("指定したシーンが見つかりません: {id}"))?;
             if p.scenes.len() == 1 {
@@ -696,17 +803,22 @@ impl GraphStore {
             let i = p.scenes.iter().position(|s| s.id == id).expect("ある");
             let near = p.scenes[if i == 0 { 1 } else { i - 1 }].id.clone();
             let patch = p.id.clone();
-            let p = g.lib.patch_mut(&patch).expect("ある");
-            p.scenes.retain(|s| s.id != id);
-            p.drop_assigns(|a| matches!(a, FootAction::Scene { scene } if scene == id));
-
-            let mut pos = g.nav.pos.clone();
-            if pos.scene == id {
+            let move_to = (g.nav.pos.scene == id).then(|| {
+                let mut pos = g.nav.pos.clone();
                 pos.scene = near;
-            }
-            Nav::at(pos)
+                Nav::at(pos)
+            });
+            (patch, move_to)
         };
-        self.go(move_to)
+        // 削除対象が今のシーンなら先に移り先へ切り替える。モデル読み込みに失敗しても位置が宙に浮かない
+        if let Some(nav) = move_to {
+            self.go(nav)?;
+        }
+        let mut g = self.inner();
+        let p = g.lib.patch_mut(&patch).expect("ある");
+        p.scenes.retain(|s| s.id != id);
+        p.drop_assigns(|a| matches!(a, FootAction::Scene { scene } if scene == id));
+        Ok(())
     }
 
     /// 短押しを実行する（ルーパー操作は取り消し可能な `BeginShort` で送る）
@@ -982,6 +1094,9 @@ impl GraphStore {
         let n = g.patch().nodes.iter().find(|n| n.id == id);
         let n = n.ok_or_else(|| anyhow!("割り当てた機材が今のパッチにありません"))?;
         if !param.is_empty() {
+            if n.kind.starts_with("nampack:") && param == "variant" {
+                bail!("モデルファイル（variant）はスイッチに割り当てられません");
+            }
             let v = n.params.get(param).copied();
             let v = v.ok_or_else(|| anyhow!("{} にパラメータ {param} がありません", n.kind))?;
             self.write_param(&mut g, id, param, if v >= 0.5 { 0.0 } else { 1.0 });
@@ -1040,14 +1155,20 @@ impl GraphStore {
 
     /// 今のシーンのつまみを書く（範囲に丸める）。無ければ何もしない
     fn write_param(&self, g: &mut Inner, id: &str, param: &str, v: f64) {
+        let res = self.resources();
         let Some(n) = g.patch_mut().nodes.iter_mut().find(|n| n.id == id) else {
             return;
         };
-        let specs = self.res.params_of(&n.kind).unwrap_or(&[]);
+        // `variant` は `Cmd::SwapDsp` が必要なため、この経路からは書き換えない
+        if n.kind.starts_with("nampack:") && param == "variant" {
+            tracing::warn!("write_param では nampack の variant を変更しない: {id}");
+            return;
+        }
+        let specs = res.params_of(&n.kind).unwrap_or(&[]);
         let Some(i) = specs.iter().position(|s| s.id == param) else {
             return;
         };
-        let v = specs[i].clamp(v);
+        let v = res.clamp_param(&n.kind, &specs[i], v);
         self.begin_draft(g);
         let n = g
             .patch_mut()

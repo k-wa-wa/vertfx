@@ -1,6 +1,15 @@
-import { Card, EmptyState, Grid, Modal, SearchField } from "@nuage/ui";
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Catalog, Product } from "./api";
+import { Alert, Button, Card, EmptyState, Grid, Modal, SearchField, useToast } from "@nuage/ui";
+import { Upload } from "lucide-react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import {
+  formatApiError,
+  MAX_NAM_PACK_ZIP_BYTES,
+  uploadNamPack,
+  type Catalog,
+  type Product,
+  type SkippedNam,
+  type UploadNamPackResult,
+} from "./api";
 import { getCabSkin, getGearDisplayName, getGearShelfSubtitle } from "./gearLooks";
 import { useT } from "./i18n/t";
 import { LooperPreview } from "./LooperNode";
@@ -13,6 +22,8 @@ interface Props {
   linkDirection?: "from_source" | "from_target";
   onSelect: (kind: string) => void;
   onClose: () => void;
+  /** Storybook やテストでアップロード処理を差し替えるための口 */
+  onUploadPack?: (file: File) => Promise<UploadNamPackResult>;
 }
 
 const GENRE_RANK: Record<string, number> = {
@@ -30,7 +41,7 @@ const FLOOR_CORNER_GENRES = new Set(["amp", "cab"]);
 function previewRawSize(p: Product): { w: number; h: number } {
   if (p.preview_size) return { w: p.preview_size[0], h: p.preview_size[1] };
   if (p.genre === "drive" || p.genre === "space") return { w: 132, h: 200 };
-  if (p.genre === "amp") return { w: 204, h: 160 };
+  if (p.genre === "amp") return { w: 204, h: 152 };
   if (p.genre === "cab" && getCabSkin(p) === "marshall") return { w: 176, h: 162 };
   if (p.genre === "cab") return { w: 152, h: 152 };
   return { w: 184, h: 94 };
@@ -86,18 +97,89 @@ function ProductTile({
   return (
     <button type="button" className="gear-tile nui-pressable" onClick={onClick}>
       <GearPreview product={product} stageW={stageW} stageH={stageH} />
-      <div className="gear-tile-info">
+      <div className={product.genre === "amp" ? "gear-tile-info is-nam" : "gear-tile-info"}>
         <div className="gear-tile-name">{title}</div>
-        <div className="gear-tile-sub">{subtitle}</div>
+        {subtitle && <div className="gear-tile-sub">{subtitle}</div>}
       </div>
     </button>
   );
 }
 
-export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props) {
+export function GearBrowser({
+  catalog,
+  linkDirection,
+  onSelect,
+  onClose,
+  onUploadPack = uploadNamPack,
+}: Props) {
   const t = useT();
+  const toast = useToast();
   const [query, setQuery] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadSkipped, setUploadSkipped] = useState<SkippedNam[]>([]);
+  const mountedRef = useRef(true);
   const searchRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const handleUploadChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || uploading) return;
+    setUploadError(null);
+    setUploadSkipped([]);
+    if (file.size > MAX_NAM_PACK_ZIP_BYTES) {
+      setUploadError(t("gearBrowser.upload.tooLargeErrorText"));
+      return;
+    }
+    setUploading(true);
+    try {
+      const res = await onUploadPack(file);
+      const skipped = res.skipped ?? [];
+      if (mountedRef.current) {
+        setQuery("");
+        if (skipped.length > 0) {
+          setUploadSkipped(skipped);
+        }
+      }
+      if (skipped.length > 0) {
+        toast(
+          t("gearBrowser.upload.skippedSuccessToast", {
+            name: res.pack.name,
+            count: String(res.pack.variant_count),
+            skipped: String(skipped.length),
+          }),
+          "warn",
+        );
+      } else {
+        toast(
+          t("gearBrowser.upload.successToast", {
+            name: res.pack.name,
+            count: String(res.pack.variant_count),
+          }),
+          "success",
+        );
+      }
+    } catch (err) {
+      const msg = formatApiError(err);
+      if (mountedRef.current) {
+        setUploadError(msg);
+      } else {
+        toast(msg, "warn");
+      }
+    } finally {
+      if (mountedRef.current) {
+        setUploading(false);
+      }
+    }
+  };
 
   const availableProducts = useMemo(() => {
     return catalog.products.filter((p) => {
@@ -131,7 +213,7 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
     const out: Array<{ id: string; title: string; products: Product[] }> = [];
     for (const g of orderedGenres) {
       const products = availableProducts.filter((p) => p.genre === g.id);
-      if (products.length === 0) continue;
+      if (products.length === 0 && g.id !== "amp") continue;
       out.push({ id: g.id, title: g.name, products });
     }
     return out;
@@ -160,12 +242,49 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
     <Modal open size="lg" onClose={onClose} title={t("gearBrowser.title")}>
       <div className="gear-browser-body">
         <div className="gear-browser-search">
-          <SearchField
-            value={query}
-            onChange={setQuery}
-            placeholder={t("gearBrowser.searchPlaceholder")}
+          <div className="gear-browser-search-field">
+            <SearchField
+              value={query}
+              onChange={setQuery}
+              placeholder={t("gearBrowser.searchPlaceholder")}
+            />
+          </div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".zip,application/zip"
+            hidden
+            onChange={(e) => void handleUploadChange(e)}
           />
         </div>
+
+        {uploadError && (
+          <div className="gear-browser-upload-error">
+            <Alert tone="warn">{uploadError}</Alert>
+          </div>
+        )}
+
+        {uploadSkipped.length > 0 && (
+          <div className="gear-browser-upload-error">
+            <Alert tone="warn">
+              <div>
+                {t("gearBrowser.upload.skippedWarningText", {
+                  count: String(uploadSkipped.length),
+                })}
+              </div>
+              <details className="gear-browser-skipped-details">
+                <summary>{t("gearBrowser.upload.skippedDetailsLabel")}</summary>
+                <ul className="gear-browser-skipped-list nui-scroll">
+                  {uploadSkipped.map((s, idx) => (
+                    <li key={`${idx}:${s.label}`}>
+                      <strong>{s.label}</strong>: {s.reason}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            </Alert>
+          </div>
+        )}
 
         {trimmedQuery ? (
           <div className="gear-browser-scroll nui-scroll" ref={searchRef}>
@@ -184,7 +303,7 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
                     >
                       <GearPreview product={p} />
                       <div className="gear-search-name">{getGearDisplayName(p)}</div>
-                      <div className="gear-search-sub">{getGearShelfSubtitle(p)}</div>
+                      <div className="gear-search-sub">{getGearShelfSubtitle(p, t)}</div>
                     </Card>
                   ))}
                 </Grid>
@@ -203,7 +322,7 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
                     key={p.id}
                     product={p}
                     title={getGearDisplayName(p)}
-                    subtitle={getGearShelfSubtitle(p)}
+                    subtitle={getGearShelfSubtitle(p, t)}
                     stageW={stageW}
                     stageH={stageH}
                     onClick={() => onSelect(p.id)}
@@ -223,7 +342,26 @@ export function GearBrowser({ catalog, linkDirection, onSelect, onClose }: Props
                         </div>
                       </div>
                       <div className="gear-floor-stage">
-                        <div className="gear-shelf-row is-floor">{items}</div>
+                        <div className="gear-shelf-row is-floor">
+                          {items}
+                          {shelf.id === "amp" && (
+                            <Button
+                              variant="secondary"
+                              className="gear-browser-upload-btn"
+                              disabled={uploading}
+                              onClick={() => fileInputRef.current?.click()}
+                            >
+                              <span className="gear-upload-content">
+                                <Upload size={22} aria-hidden="true" />
+                                {t(
+                                  uploading
+                                    ? "gearBrowser.upload.uploadingLabel"
+                                    : "gearBrowser.upload.buttonLabel",
+                                )}
+                              </span>
+                            </Button>
+                          )}
+                        </div>
                       </div>
                     </section>
                   );

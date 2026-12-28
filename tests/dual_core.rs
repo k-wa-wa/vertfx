@@ -14,6 +14,7 @@ fn graph(nam: bool) -> GraphStore {
     let mut res = Resources {
         nams: vec![],
         irs: vec![],
+        nam_packs: vec![],
     };
     if nam {
         res.nams.push(

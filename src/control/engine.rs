@@ -209,6 +209,7 @@ fn looper_recovers_after_real_helper_stall_and_resets_loop() {
 
     let res = Arc::new(Resources {
         nams: vec![],
+        nam_packs: vec![],
         irs: vec![],
     });
     let g = GraphStore::load(None, res, Arc::new(vec![]), MAX_BLOCK).unwrap();

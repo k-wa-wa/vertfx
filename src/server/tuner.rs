@@ -159,6 +159,7 @@ mod tests {
         let res = Arc::new(Resources {
             nams: vec![],
             irs: vec![],
+            nam_packs: vec![],
         });
         let samples = Arc::new(samples.into_iter().map(Arc::new).collect());
         let g = GraphStore::load(None, res, samples, MAX_BLOCK).unwrap();

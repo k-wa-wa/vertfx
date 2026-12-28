@@ -1,5 +1,5 @@
 import { Alert, Button, Chip, IconButton, Modal, Segmented, SelectField } from "@nuage/ui";
-import { Power, Trash2, X } from "lucide-react";
+import { Check, Power, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { DeviceInfo, GraphNode, Live, LiveOp, ParamSpec, Product, ServerState, Status } from "./api";
 import type { PlayerStats } from "./audio";
@@ -155,6 +155,18 @@ export function InspectorPanel({
   }, [product]);
 
   const valOf = (p: ParamSpec) => paramValues[p.id] ?? node.params[p.id] ?? p.default;
+
+  const variants = product?.variants ?? [];
+  const selectedVariant =
+    variants.length > 0
+      ? Math.max(
+          0,
+          Math.min(
+            variants.length - 1,
+            Math.round(paramValues.variant ?? node.params.variant ?? 0),
+          ),
+        )
+      : 0;
 
   const normalParams = (product?.params ?? []).filter(
     (p) => !p.advanced && p.display !== "switch",
@@ -427,6 +439,42 @@ export function InspectorPanel({
           <>
             {!node.missing && (
               <>
+                {node.dsp_error && (
+                  <Alert tone="warn">{node.dsp_error}</Alert>
+                )}
+
+                {variants.length > 0 && (
+                  <section className="inspector-section">
+                    <div className="section-caption">
+                      {t("inspector.effect.modelsTitle", { count: String(variants.length) })}
+                    </div>
+                    <div
+                      className="nam-variant-list nui-scroll"
+                      role="listbox"
+                      aria-label={t("inspector.effect.modelsAriaLabel")}
+                    >
+                      {variants.map((label, idx) => {
+                        const selected = idx === selectedVariant;
+                        return (
+                          <button
+                            key={`${idx}:${label}`}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            className={`nam-variant-item nui-pressable ${selected ? "selected" : ""}`}
+                            onClick={() => onChangeParam(node.id, "variant", idx)}
+                          >
+                            <span className="nam-variant-name">{label}</span>
+                            {selected && (
+                              <Check size={16} aria-hidden="true" className="nam-variant-check" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
                 {normalParams.length > 0 && (
                   <section className="inspector-section">
                     <div className="knobs-grid">{normalParams.map(renderKnob)}</div>

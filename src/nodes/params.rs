@@ -76,6 +76,27 @@ pub const NAM_CHANNEL_PARAMS: &[ParamSpec] = &[
     NAM_PARAMS[1],
     choice("channel", "CHANNEL", ["CLEAN", "LEAD"], 0.0),
 ];
+/// `NAM_PACK_PARAMS` 内の `variant` の位置（`NodeShared` や `set_param` で参照する）
+pub const NAM_PACK_VARIANT_IDX: usize = 2;
+/// 複数 `.nam` をまとめた NAM パックのつまみ。
+/// `variant` はファイル一覧の 0 始まりインデックスで、通常のつまみではなく詳細パネルの一覧から選ぶ
+pub const NAM_PACK_PARAMS: &[ParamSpec] = &[
+    NAM_PARAMS[0],
+    NAM_PARAMS[1],
+    spec(
+        "variant",
+        "MODEL",
+        "",
+        (
+            0.0,
+            (crate::assets::nampack::MAX_NAM_ENTRIES - 1) as f64,
+            0.0,
+        ),
+        Scale::Linear,
+        Display::Value,
+        true,
+    ),
+];
 
 /// TS808 のつまみ。並びは Ts808Node::set_param の番号と合わせる
 pub const TS808_PARAMS: &[ParamSpec] = &[

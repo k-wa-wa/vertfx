@@ -11,7 +11,7 @@ use tokio::sync::broadcast;
 use vertfx_dsp::core::BASE_RATE;
 use vertfx_dsp::core::convolver::Ir;
 
-use crate::assets::{ir::load_ir, load_irs, load_nams, wav};
+use crate::assets::{ir::load_ir, load_irs, load_nams, nampack::load_nam_packs, wav};
 use crate::audio_io::{
     AudioManager, DEFAULT_BUFFER_SIZE, alsa_topology_signature, fake, list_devices,
 };
@@ -113,9 +113,11 @@ pub fn serve(
 
     let irs = load_irs(dirs.irs)?;
     let nams = load_nams(dirs.bundled_nams, dirs.nams, MAX_BLOCK)?;
+    let nam_packs = load_nam_packs(dirs.nams);
     let res = Arc::new(Resources {
         nams,
         irs: irs.into_iter().map(Arc::new).collect(),
+        nam_packs,
     });
     let samples = Arc::new(samples.into_iter().map(Arc::new).collect());
     let live_demo = live_demo()?;
@@ -160,6 +162,8 @@ pub fn serve(
         midi: Arc::default(),
         foot_tx,
         publishing: std::sync::Mutex::new(()),
+        nams_dir: dirs.nams.to_path_buf(),
+        nam_upload_lock: tokio::sync::Mutex::new(()),
     });
     // 開けなければ「なし」で回し、数秒ごとに再試行して見えたら開く（箱の選択は書き換えない）
     if let Err(e) = app.audio.select(&interface) {
@@ -282,6 +286,7 @@ pub fn catalog_json(irs_dir: &Path) -> Result<String> {
     let res = Resources {
         nams: Vec::new(),
         irs,
+        nam_packs: Vec::new(),
     };
     let payload = serde_json::json!({
         "genres": GENRES,

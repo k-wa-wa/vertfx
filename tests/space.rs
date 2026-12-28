@@ -8,6 +8,7 @@ fn res() -> Resources {
     Resources {
         nams: vec![],
         irs: vec![],
+        nam_packs: vec![],
     }
 }
 

@@ -73,3 +73,59 @@ export const SearchEmpty: Story = {
   },
 };
 
+export const Uploading: Story = {
+  name: "ZIP アップロード（追加中）",
+  args: {
+    onUploadPack: () => new Promise(() => {}),
+  },
+  play: async () => {
+    const body = within(document.body);
+    const input = document.body.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(["zip"], "Tone3000.zip", { type: "application/zip" });
+    await userEvent.upload(input, file);
+    await expect(await body.findByRole("button", { name: "追加中…" })).toBeDisabled();
+  },
+};
+
+export const UploadError: Story = {
+  name: "ZIP アップロード（エラー）",
+  args: {
+    onUploadPack: async () => {
+      throw new Error("ZIP 内に使える .nam ファイルがありませんでした");
+    },
+  },
+  play: async () => {
+    const body = within(document.body);
+    const input = document.body.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(["zip"], "broken.zip", { type: "application/zip" });
+    await userEvent.upload(input, file);
+    await body.findByText("ZIP 内に使える .nam ファイルがありませんでした");
+  },
+};
+
+export const UploadWithSkipped: Story = {
+  name: "ZIP アップロード（一部スキップ警告）",
+  args: {
+    onUploadPack: async () => ({
+      ok: true,
+      pack: {
+        id: "mixed-amp",
+        kind: "nampack:mixed-amp",
+        name: "Mixed Amp",
+        variant_count: 2,
+      },
+      skipped: [{ label: "old_44100.nam", reason: "サンプリング周波数が 48kHz ではありません（44100Hz）。" }],
+    }),
+  },
+  play: async () => {
+    const body = within(document.body);
+    const input = document.body.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(["zip"], "mixed.zip", { type: "application/zip" });
+    await userEvent.upload(input, file);
+    await body.findByText("非対応または壊れていた 1 件をスキップしました。");
+    await userEvent.click(await body.findByText("スキップしたファイルを見る"));
+    await body.findByText(/old_44100\.nam/);
+    await body.findByText(/サンプリング周波数が 48kHz ではありません/);
+  },
+};
+

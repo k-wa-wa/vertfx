@@ -63,6 +63,8 @@ pub(crate) struct NamNode {
     /// 切り替え用の音量（1 で普段どおり）
     fade: f64,
     started: bool,
+    /// NAM パックのバリアント用（idx=2 は `variant` でありチャンネル切替ではない）
+    is_pack: bool,
     x: Vec<f32>,
     y: Vec<f32>,
 }
@@ -77,8 +79,16 @@ impl NamNode {
             clean_target: false,
             fade: 1.0,
             started: false,
+            is_pack: false,
             x: vec![0.0; max_block],
             y: vec![0.0; max_block],
+        }
+    }
+
+    pub(crate) fn new_pack(model: NamModel, max_block: usize) -> Self {
+        Self {
+            is_pack: true,
+            ..Self::new(model, max_block)
         }
     }
 }
@@ -88,7 +98,7 @@ impl NodeDsp for NamNode {
         match idx {
             0 => self.in_gain = db_to_lin(v),
             1 => self.out_gain = db_to_lin(v),
-            2 => {
+            2 if !self.is_pack => {
                 self.clean_target = v < 0.5;
                 if !self.started {
                     self.clean = self.clean_target;

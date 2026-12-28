@@ -2,6 +2,7 @@
 
 pub mod ir;
 pub mod nam;
+pub mod nampack;
 pub mod wav;
 
 use std::collections::HashSet;

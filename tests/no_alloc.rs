@@ -86,6 +86,10 @@ fn count_helper(engine: &mut Engine, gate: &'static AtomicBool) {
             Ok(())
         })
         .unwrap();
+    // 補助スレッドが起動通知の mpsc::Sender を解放して処理ループに入ってから計数を始める。
+    // 先に gate を立てると、mpsc::Sender::drop（スレッド横断で 2 回の解放）を誤って数える。
+    engine.render(128, None);
+    engine.settle();
     gate.store(true, Ordering::Release);
 }
 
@@ -118,6 +122,7 @@ fn render_graph(dual: bool) {
             nam("lstm"),
         ],
         irs: vec![ir("x", 0), ir("y", 5)],
+        nam_packs: vec![],
     });
     let samples = Arc::new(vec![
         Arc::new(sample("a", 48000)),
@@ -516,6 +521,7 @@ fn switch_scenes(dual: bool) {
     let res = Arc::new(Resources {
         nams: vec![],
         irs: vec![Arc::new(ir)],
+        nam_packs: vec![],
     });
     let samples = ["riff1", "riff3"].map(|n| Arc::new(sample(n, 48000)));
     let samples = Arc::new(samples.to_vec());
@@ -597,6 +603,7 @@ fn stella_recovery_does_not_allocate() {
     let res = Arc::new(Resources {
         nams: vec![],
         irs: vec![],
+        nam_packs: vec![],
     });
     let graph = GraphStore::load(None, res, samples, MAX_BLOCK).unwrap();
     let (input, out) = ("n1", "n2");
@@ -649,4 +656,118 @@ fn stella_recovery_does_not_allocate() {
         0,
         "自動復帰時に Stella::process がヒープを確保・解放した"
     );
+}
+
+static NAMPACK_SWAP: AtomicBool = AtomicBool::new(false);
+
+#[test]
+fn swapping_nampack_variant_does_not_allocate() {
+    for dual in [false, true] {
+        swap_nampack_variant(dual);
+    }
+}
+
+fn swap_nampack_variant(dual: bool) {
+    use std::collections::HashSet;
+    use std::io::{Cursor, Write};
+    use zip::write::SimpleFileOptions;
+
+    let gate = &NAMPACK_SWAP;
+    let dir = std::env::temp_dir().join(format!(
+        "vertfx-no-alloc-nampack-{}-{dual}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let lstm = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/nam/lstm.nam"),
+    )
+    .unwrap();
+    let wn = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/nam/wavenet.nam"),
+    )
+    .unwrap();
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let mut zw = zip::ZipWriter::new(&mut buf);
+        let opts = SimpleFileOptions::default();
+        zw.start_file("01_clean.nam", opts).unwrap();
+        zw.write_all(&lstm).unwrap();
+        zw.start_file("02_lead.nam", opts).unwrap();
+        zw.write_all(&wn).unwrap();
+        zw.finish().unwrap();
+    }
+    let pack = vertfx::assets::nampack::import_nam_pack_zip(
+        &dir,
+        Some("SwapPack.zip"),
+        &buf.into_inner(),
+        MAX_BLOCK,
+        &HashSet::new(),
+    )
+    .unwrap()
+    .pack;
+    let kind = pack.kind();
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: vec![Arc::new(pack)],
+    });
+    let samples = Arc::new(vec![Arc::new(sample("a", 48000))]);
+    let graph = GraphStore::load(None, res, samples, MAX_BLOCK).unwrap();
+    let node_id = graph.add_node(&kind, 0.0, 0.0).unwrap();
+    graph.connect("n1", &node_id).unwrap();
+    graph.connect(&node_id, "n2").unwrap();
+    graph.set_bypass("n1", false).unwrap();
+
+    let shared = Arc::new(Shared::new(graph));
+    let mut engine = Engine::new(shared.clone(), None);
+    if dual {
+        count_helper(&mut engine, gate);
+    }
+    let g = &shared.graph;
+
+    let mut last_energy = Vec::new();
+    for i in 0..12 {
+        let next = (i % 2) as f64;
+        g.set_param(&node_id, "variant", next).unwrap();
+        let mut out_samples = Vec::new();
+        for _ in 0..4 {
+            COUNTING.with(|c| c.set(true));
+            engine.render(480, None);
+            COUNTING.with(|c| c.set(false));
+        }
+        for t in g.taps().iter_mut() {
+            while let Ok(v) = t.ring.pop() {
+                out_samples.push(v);
+            }
+        }
+        let rms = (out_samples
+            .iter()
+            .map(|&x| (x as f64) * (x as f64))
+            .sum::<f64>()
+            / out_samples.len().max(1) as f64)
+            .sqrt();
+        last_energy.push(rms);
+    }
+    if dual {
+        finish_helper(&mut engine, &shared, gate);
+    }
+    assert!(
+        last_energy.iter().any(|&e| e > 1e-4),
+        "差し替え後の出力が無音でないことを確認すべき (dual={dual})"
+    );
+    assert_eq!(
+        ALLOCS.load(Ordering::Relaxed),
+        0,
+        "NAM パックの variant 差し替え時にヒープを確保・解放した (dual={dual})"
+    );
+    // 偶数・奇数で異なるモデル（LSTM / WaveNet）が実際に差し替わっていることを確かめる
+    let even_avg: f64 = last_energy[2..].iter().step_by(2).sum::<f64>() / 5.0;
+    let odd_avg: f64 = last_energy[3..].iter().step_by(2).sum::<f64>() / 5.0;
+    assert!(
+        (even_avg - odd_avg).abs() > 1e-5,
+        "SwapDsp が実際に反映され出力が変わるべき (dual={dual}, even={even_avg}, odd={odd_avg})"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

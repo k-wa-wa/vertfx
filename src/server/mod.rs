@@ -10,6 +10,7 @@ pub mod protocol;
 mod tuner;
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::time::{Duration, Instant};
@@ -17,7 +18,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use axum::Router;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{delete, get, post};
@@ -29,6 +30,7 @@ use tokio::sync::broadcast;
 
 use self::commands::apply_command;
 use self::protocol::{Command, state_json};
+use crate::assets::nampack;
 use crate::audio_io::{
     AudioManager, AudioPacket, DeviceInfo, FailureRx, alsa_topology_signature, list_devices,
 };
@@ -60,6 +62,10 @@ pub struct App {
     pub foot_tx: midi::Sink,
     /// 状態を読んで配るまでを 1 つずつ行う（古い状態が後から届かないようにする）
     pub publishing: Mutex<()>,
+    /// 追加用 NAM・パックの保存先ディレクトリ
+    pub nams_dir: PathBuf,
+    /// ZIP アップロードの同時実行による ID 衝突を防ぐロック
+    pub nam_upload_lock: tokio::sync::Mutex<()>,
 }
 
 /// 今の状態を作って全クライアントへ配る
@@ -118,6 +124,12 @@ pub async fn serve(
 fn build_router(app: Arc<App>) -> Router {
     Router::new()
         .route("/api/state", get(api_state))
+        .route(
+            "/api/nam-packs",
+            post(api_upload_nam_pack)
+                .layer(DefaultBodyLimit::disable())
+                .layer(axum::middleware::from_fn(check_nam_pack_content_length)),
+        )
         .route("/api/samples/{id}/original", get(api_sample_original))
         .route("/api/wifi", get(api_wifi_state))
         .route("/api/wifi/ap", post(api_wifi_ap).delete(api_wifi_cancel_ap))
@@ -288,6 +300,115 @@ async fn api_sample_original(State(app): State<Arc<App>>, Path(id): Path<usize>)
 async fn api_state(State(app): State<Arc<App>>) -> Json<Value> {
     reconcile_devices(&app, false).await;
     Json(state_json(&app))
+}
+
+#[derive(Deserialize)]
+struct UploadNamPackQuery {
+    #[serde(default)]
+    filename: Option<String>,
+}
+
+async fn check_nam_pack_content_length(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if let Some(raw) = req.headers().get(header::CONTENT_LENGTH)
+        && let Ok(s) = raw.to_str()
+        && let Ok(len) = s.trim().parse::<u64>()
+        && len > nampack::MAX_ZIP_BYTES as u64
+    {
+        return wifi_error_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "ZIP ファイルが大きすぎます（上限 {} MB）",
+                nampack::MAX_ZIP_BYTES / (1024 * 1024)
+            ),
+        );
+    }
+    next.run(req).await
+}
+
+fn is_zip_content_type(headers: &HeaderMap) -> bool {
+    let Some(raw) = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    let mime = raw.split(';').next().unwrap_or("").trim();
+    mime.eq_ignore_ascii_case("application/zip")
+        || mime.eq_ignore_ascii_case("application/x-zip-compressed")
+}
+
+async fn api_upload_nam_pack(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<UploadNamPackQuery>,
+    body: axum::body::Body,
+) -> Response {
+    // 単純リクエスト（text/plain 等）によるクロスオリジン書き込みを防ぐ（本文を読む前に検査する）
+    if !is_zip_content_type(&headers) {
+        return wifi_error_response(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Content-Type に application/zip を指定してください",
+        );
+    }
+    // 同時アップロードで 64 MiB の本文を複数抱え込まないよう、本文を読む前にロックを取る
+    let Ok(_upload_guard) = app.nam_upload_lock.try_lock() else {
+        return wifi_error_response(
+            StatusCode::TOO_MANY_REQUESTS,
+            "別の ZIP ファイルを追加中です。完了してから再度お試しください",
+        );
+    };
+    let Ok(body) = axum::body::to_bytes(body, nampack::MAX_ZIP_BYTES).await else {
+        return wifi_error_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "ZIP ファイルが大きすぎます（上限 {} MB）",
+                nampack::MAX_ZIP_BYTES / (1024 * 1024)
+            ),
+        );
+    };
+    let existing_ids = app
+        .shared
+        .graph
+        .resources()
+        .nam_packs
+        .iter()
+        .map(|p| p.id.clone())
+        .collect();
+    let nams_dir = app.nams_dir.clone();
+    let filename = query.filename;
+    let res = tokio::task::spawn_blocking(move || {
+        nampack::import_nam_pack_zip(
+            &nams_dir,
+            filename.as_deref(),
+            &body,
+            crate::realtime::MAX_BLOCK,
+            &existing_ids,
+        )
+    })
+    .await;
+    match res {
+        Ok(Ok(imported)) => {
+            let summary = json!({
+                "id": imported.pack.id,
+                "kind": imported.pack.kind(),
+                "name": imported.pack.name,
+                "variant_count": imported.pack.variants.len(),
+            });
+            let skipped = imported.skipped;
+            app.shared.graph.add_nam_pack(imported.pack);
+            publish(&app, || state_json(&app));
+            (
+                StatusCode::CREATED,
+                Json(json!({ "ok": true, "pack": summary, "skipped": skipped })),
+            )
+                .into_response()
+        }
+        Ok(Err(e)) => wifi_error_response(StatusCode::BAD_REQUEST, format!("{e:#}")),
+        Err(e) => task_error_response(&e),
+    }
 }
 
 fn wifi_error_response(status: StatusCode, msg: impl Into<String>) -> Response {
@@ -882,6 +1003,10 @@ async fn status_loop(app: Arc<App>) {
         if !stalled && app.events_tx.receiver_count() == 0 {
             continue;
         }
+        // `build_rig` で NAM パックの読み込み失敗状態が変わったら、接続中の画面へ知らせる
+        if sh.graph.take_dsp_errors_changed() {
+            publish(&app, || json!({"t": "graph", "graph": sh.graph.view()}));
+        }
         if mem_full {
             let _ = app.events_tx.send(
                 json!({"t": "error", "message": "ルーパーのメモリ枠を使い切りました。鳴っているループはそのまま再生されます"})
@@ -1140,6 +1265,7 @@ mod tests {
         let res = Arc::new(Resources {
             nams: vec![],
             irs: vec![],
+            nam_packs: vec![],
         });
         let samples = Arc::new(vec![Arc::new(Sample {
             name: "s".into(),
@@ -1177,6 +1303,8 @@ mod tests {
             midi: Arc::default(),
             foot_tx: std::sync::mpsc::channel().0,
             publishing: std::sync::Mutex::new(()),
+            nams_dir: test_dir.join("nams"),
+            nam_upload_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -2042,5 +2170,387 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn api_upload_nam_pack_registers_catalog_broadcasts_state_and_rejects_bad_zip() {
+        use std::io::{Cursor, Write};
+        use zip::write::SimpleFileOptions;
+
+        use super::{
+            HeaderMap, Query, State, StatusCode, UploadNamPackQuery, api_upload_nam_pack, header,
+        };
+
+        let dir =
+            std::env::temp_dir().join(format!("vertfx-api-nampack-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut app = test_app();
+        app.nams_dir = dir.clone();
+        let app = Arc::new(app);
+        let mut rx = app.events_tx.subscribe();
+
+        let mut zip_headers = HeaderMap::new();
+        zip_headers.insert(header::CONTENT_TYPE, "application/zip".parse().unwrap());
+
+        // Content-Type が無い・text/plain は 415 で拒否する
+        let no_ct = api_upload_nam_pack(
+            State(app.clone()),
+            HeaderMap::new(),
+            Query(UploadNamPackQuery {
+                filename: Some("a.zip".into()),
+            }),
+            axum::body::Body::empty(),
+        )
+        .await;
+        assert_eq!(no_ct.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+        let mut plain_headers = HeaderMap::new();
+        plain_headers.insert(header::CONTENT_TYPE, "text/plain".parse().unwrap());
+        let plain_ct = api_upload_nam_pack(
+            State(app.clone()),
+            plain_headers,
+            Query(UploadNamPackQuery {
+                filename: Some("a.zip".into()),
+            }),
+            axum::body::Body::empty(),
+        )
+        .await;
+        assert_eq!(plain_ct.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+        // 空ボディは 400
+        let bad = api_upload_nam_pack(
+            State(app.clone()),
+            zip_headers.clone(),
+            Query(UploadNamPackQuery {
+                filename: Some("empty.zip".into()),
+            }),
+            axum::body::Body::empty(),
+        )
+        .await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+
+        // 正常 ZIP は 201 となり、カタログ更新が WebSocket イベントへ配信される
+        let lstm = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/nam/lstm.nam"),
+        )
+        .unwrap();
+        let wn = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/nam/wavenet.nam"),
+        )
+        .unwrap();
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut buf);
+            let opts = SimpleFileOptions::default();
+            zw.start_file("clean.nam", opts).unwrap();
+            zw.write_all(&lstm).unwrap();
+            zw.start_file("lead.nam", opts).unwrap();
+            zw.write_all(&wn).unwrap();
+            zw.finish().unwrap();
+        }
+        let ok = api_upload_nam_pack(
+            State(app.clone()),
+            zip_headers,
+            Query(UploadNamPackQuery {
+                filename: Some("Tone3000 Amp.zip".into()),
+            }),
+            axum::body::Body::from(buf.into_inner()),
+        )
+        .await;
+        assert_eq!(ok.status(), StatusCode::CREATED);
+
+        let msg: serde_json::Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+        assert_eq!(msg["t"], "state");
+        let products = msg["catalog"]["products"].as_array().unwrap();
+        let pack = products
+            .iter()
+            .find(|p| p["id"] == "nampack:tone3000-amp")
+            .expect("追加したパックがカタログに出る");
+        assert_eq!(pack["name"], "Tone3000 Amp");
+        assert_eq!(
+            pack["variants"],
+            serde_json::json!(["clean.nam", "lead.nam"])
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn api_upload_nam_pack_rejects_oversized_body_with_413() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let mut app = test_app();
+        let dir =
+            std::env::temp_dir().join(format!("vertfx-api-nampack-413-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        app.nams_dir = dir.clone();
+        let router = super::build_router(Arc::new(app));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        // 本文を送らずに Content-Length 超過のヘッダだけを送る（大量書き込み中の TCP RST 競合を避けつつ即時拒否を検証する）
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let over_limit = super::nampack::MAX_ZIP_BYTES + 1;
+        let req = format!(
+            "POST /api/nam-packs?filename=big.zip HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/zip\r\nContent-Length: {over_limit}\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(req.as_bytes()).await.unwrap();
+        let mut resp = Vec::new();
+        stream.read_to_end(&mut resp).await.unwrap();
+        let head = String::from_utf8_lossy(&resp);
+        assert!(head.starts_with("HTTP/1.1 413"), "got: {head}");
+        let body = head.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
+        let json: serde_json::Value = serde_json::from_str(body)
+            .unwrap_or_else(|e| panic!("413 応答が JSON でない: {e}: {head}"));
+        assert!(
+            json["error"]
+                .as_str()
+                .is_some_and(|s| s.contains("ZIP ファイルが大きすぎます")),
+            "got: {head}"
+        );
+
+        // Content-Length 無しで上限を超える本文も 413 JSON を返す
+        use super::{UploadNamPackQuery, api_upload_nam_pack};
+        use axum::extract::{Query, State};
+        use axum::http::{HeaderMap, StatusCode, header};
+        let mut zip_headers = HeaderMap::new();
+        zip_headers.insert(
+            header::CONTENT_TYPE,
+            header::HeaderValue::from_static("application/zip"),
+        );
+        let oversized = vec![0u8; over_limit];
+        let chunked_res = api_upload_nam_pack(
+            State(Arc::new(test_app())),
+            zip_headers,
+            Query(UploadNamPackQuery {
+                filename: Some("big.zip".into()),
+            }),
+            axum::body::Body::from(oversized),
+        )
+        .await;
+        assert_eq!(chunked_res.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let chunked_bytes = axum::body::to_bytes(chunked_res.into_body(), 4096)
+            .await
+            .unwrap();
+        let chunked_json: serde_json::Value = serde_json::from_slice(&chunked_bytes).unwrap();
+        assert!(
+            chunked_json["error"]
+                .as_str()
+                .is_some_and(|s| s.contains("ZIP ファイルが大きすぎます"))
+        );
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn command_node_param_variant_failure_broadcasts_graph_rollback() {
+        use super::commands::apply_command;
+        use super::protocol::Command;
+        use std::collections::HashSet;
+        use std::io::{Cursor, Write};
+        use zip::write::SimpleFileOptions;
+
+        let dir =
+            std::env::temp_dir().join(format!("vertfx-cmd-variant-err-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let lstm = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/nam/lstm.nam"),
+        )
+        .unwrap();
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut buf);
+            let opts = SimpleFileOptions::default();
+            zw.start_file("01.nam", opts).unwrap();
+            zw.write_all(&lstm).unwrap();
+            zw.start_file("02.nam", opts).unwrap();
+            zw.write_all(&lstm).unwrap();
+            zw.finish().unwrap();
+        }
+        let imported = super::nampack::import_nam_pack_zip(
+            &dir,
+            Some("Rollback.zip"),
+            &buf.into_inner(),
+            MAX_BLOCK,
+            &HashSet::new(),
+        )
+        .unwrap();
+        let pack_dir = imported.pack.dir.clone();
+        let kind = imported.pack.kind();
+        let app = test_app();
+        app.shared.graph.add_nam_pack(imported.pack);
+        let node_id = app.shared.graph.add_node(&kind, 0.0, 0.0).unwrap();
+        // 2 番目の実体ファイルを壊して切替を失敗させる
+        std::fs::write(pack_dir.join("0001.nam"), "{broken").unwrap();
+
+        let mut rx = app.events_tx.subscribe();
+        let err = apply_command(
+            &app,
+            Command::NodeParam {
+                id: node_id.clone(),
+                param: "variant".into(),
+                v: 1.0,
+            },
+        )
+        .unwrap_err();
+        assert!(!err.to_string().is_empty());
+
+        let msg: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(msg["t"], "graph");
+        let n = msg["graph"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == node_id)
+            .unwrap();
+        assert_eq!(n["params"]["variant"], 0.0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn command_node_param_variant_recovery_broadcasts_graph_to_clear_dsp_error() {
+        use super::commands::apply_command;
+        use super::protocol::Command;
+        use std::collections::HashSet;
+        use std::io::{Cursor, Write};
+        use zip::write::SimpleFileOptions;
+
+        let dir =
+            std::env::temp_dir().join(format!("vertfx-cmd-variant-recover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let lstm = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/nam/lstm.nam"),
+        )
+        .unwrap();
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut buf);
+            let opts = SimpleFileOptions::default();
+            zw.start_file("01.nam", opts).unwrap();
+            zw.write_all(&lstm).unwrap();
+            zw.start_file("02.nam", opts).unwrap();
+            zw.write_all(&lstm).unwrap();
+            zw.finish().unwrap();
+        }
+        let imported = super::nampack::import_nam_pack_zip(
+            &dir,
+            Some("Recover.zip"),
+            &buf.into_inner(),
+            MAX_BLOCK,
+            &HashSet::new(),
+        )
+        .unwrap();
+        let pack_dir = imported.pack.dir.clone();
+        let kind = imported.pack.kind();
+        let base_app = test_app();
+        let saved_samples = base_app.shared.graph.samples().clone();
+        drop(base_app);
+
+        // graph.json に保存してから 0001.nam を壊して起動し、dsp_error が付いた状態にする
+        let graph_file = dir.join("graph.json");
+        let saved_res = Arc::new(crate::nodes::Resources {
+            nams: vec![],
+            irs: vec![],
+            nam_packs: vec![Arc::new(imported.pack)],
+        });
+        let store = crate::control::GraphStore::load(
+            Some(&graph_file),
+            saved_res,
+            saved_samples.clone(),
+            MAX_BLOCK,
+        )
+        .unwrap();
+        let node_id = store.add_node(&kind, 0.0, 0.0).unwrap();
+        store.set_param(&node_id, "variant", 1.0).unwrap();
+        store
+            .live_op(crate::control::LiveOp::PatchSave { patch: "p1".into() })
+            .unwrap();
+        drop(store);
+
+        std::fs::write(pack_dir.join("0001.nam"), "{broken").unwrap();
+        let reloaded_res = Arc::new(crate::nodes::Resources {
+            nams: vec![],
+            irs: vec![],
+            nam_packs: super::nampack::load_nam_packs(&dir),
+        });
+        let store = crate::control::GraphStore::load(
+            Some(&graph_file),
+            reloaded_res,
+            saved_samples,
+            MAX_BLOCK,
+        )
+        .unwrap();
+        let mut app = test_app();
+        app.shared = Arc::new(crate::control::Shared::new(store));
+        let _rig = app.shared.graph.build_rig(None);
+        assert!(app.shared.graph.has_dsp_error(&node_id));
+        // すでに下書きがある状態でも node_param ではなく graph を配って警告を消す
+        app.shared
+            .graph
+            .set_param(&node_id, "input_db", 1.0)
+            .unwrap();
+        let _ = app.shared.graph.take_draft_started();
+
+        std::fs::write(pack_dir.join("0001.nam"), &lstm).unwrap();
+        let mut rx = app.events_tx.subscribe();
+        apply_command(
+            &app,
+            Command::NodeParam {
+                id: node_id.clone(),
+                param: "variant".into(),
+                v: 1.0,
+            },
+        )
+        .unwrap();
+
+        let msg: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(msg["t"], "graph", "dsp_error 解消時は graph を送るべき");
+        let n = msg["graph"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == node_id)
+            .unwrap();
+        assert!(n.get("dsp_error").is_none(), "dsp_error が消えているべき");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn api_upload_nam_pack_rejects_concurrent_upload_with_429() {
+        use super::{UploadNamPackQuery, api_upload_nam_pack};
+        use axum::extract::{Query, State};
+        use axum::http::{HeaderMap, StatusCode, header};
+
+        let app = Arc::new(test_app());
+        let _guard = app.nam_upload_lock.lock().await;
+        let mut zip_headers = HeaderMap::new();
+        zip_headers.insert(
+            header::CONTENT_TYPE,
+            header::HeaderValue::from_static("application/zip"),
+        );
+        let res = api_upload_nam_pack(
+            State(app.clone()),
+            zip_headers,
+            Query(UploadNamPackQuery {
+                filename: Some("dup.zip".into()),
+            }),
+            axum::body::Body::from(b"not read".to_vec()),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
     }
 }

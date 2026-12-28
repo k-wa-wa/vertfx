@@ -45,6 +45,7 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
 vertfx-dsp = { workspace = true }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # MIDI 入力。cpal が使うものと同じ版にそろえる

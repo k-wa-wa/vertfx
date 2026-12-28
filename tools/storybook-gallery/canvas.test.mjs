@@ -386,7 +386,7 @@ test("通常の動きで面板の切り替え・閉じる途中の再選択・�
 });
 
 for (const touch of [false, true]) {
-  test(`アンプのチャンネル（${touch ? "タッチ" : "マウス"}）`, { timeout: 60000 }, async t => {
+  test(`NAM のチャンネル（${touch ? "タッチ" : "マウス"}）`, { timeout: 60000 }, async t => {
     // channel を持たない箱は、既定の CLEAN で始まる
     const url = await startServer(t, [{
       id: "n9", kind: "nam:marshall-jcm800", x: 255, y: 40, port: "", sample: "", bypass: false,
@@ -401,7 +401,7 @@ for (const touch of [false, true]) {
     page.setDefaultTimeout(5000);
     const { stroke, tap } = await gestures(page, touch);
     await page.goto(url);
-    const amp = page.locator(".pedal-node.is-amp");
+    const amp = page.locator(".pedal-node.is-nam");
     const channel = amp.locator(".amp-channel");
     const close = page.getByRole("button", { name: "パネルを閉じる" });
     const lit = name => channel.locator(".active", { hasText: name }).waitFor();

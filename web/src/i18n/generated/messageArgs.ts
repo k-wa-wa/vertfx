@@ -58,9 +58,17 @@ export type MessageArgs = {
 	'developer.trial.removeLabel': {}
 	'developer.trial.samplesTitle': {}
 	'developer.trial.title': {}
+	'gearBrowser.fileCountText': { count: string }
 	'gearBrowser.searchEmpty': {}
 	'gearBrowser.searchPlaceholder': {}
 	'gearBrowser.title': {}
+	'gearBrowser.upload.buttonLabel': {}
+	'gearBrowser.upload.skippedDetailsLabel': {}
+	'gearBrowser.upload.skippedSuccessToast': { count: string; name: string; skipped: string }
+	'gearBrowser.upload.skippedWarningText': { count: string }
+	'gearBrowser.upload.successToast': { count: string; name: string }
+	'gearBrowser.upload.tooLargeErrorText': {}
+	'gearBrowser.upload.uploadingLabel': {}
 	'hostname.applyErrorTitle': {}
 	'hostname.current.title': {}
 	'hostname.current.urlTitle': {}
@@ -77,6 +85,8 @@ export type MessageArgs = {
 	'hostname.validation.lengthText': {}
 	'hostname.validation.localhostText': {}
 	'inspector.closeAriaLabel': {}
+	'inspector.effect.modelsAriaLabel': {}
+	'inspector.effect.modelsTitle': { count: string }
 	'inspector.effect.presetsTitle': {}
 	'inspector.footer.removeEffectAriaLabel': {}
 	'inspector.footer.removeInputAriaLabel': {}
