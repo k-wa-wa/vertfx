@@ -13,13 +13,14 @@
 //!   ロック・ヒープ確保・I/O なしで 1% 刻みヒストグラム（`LoadStats`）に記録する。
 //! - 制御スレッドは定期的にビンを吸い上げ、`MIN_SAMPLES` ブロックが集まるたびにその区間の
 //!   **p95（95 パーセンタイル）** を計算し、起動中の最大値（`peak_p95`）を保持する。
-//! - 区間ごとの p95 の最大を保持し、表の値より下げない理由:
-//!   - 回路ソルバーは無音やハム・小信号で反復が減って軽くなる。入力のしきい値だけでは小信号とハム・
-//!     歪み後段の雑音を完全には区別できない。
-//!   - 半減減衰や表未満への上書きを許すと、起動直後や曲間のハムだけで表の値や演奏中に覚えた重い値が
-//!     低い側へ落ち、パッチ・ON/OFF 切替時に元の音切れを再発させる。
-//!   - そのため `effective = base.max(peak_p95)` とし、表より重い実測が出たときだけ上書きする。
-//!     表自体が過大な場合は Pi 5 で `measure-weights` を実行して表を更新する。
+//! - 重い側と軽い側を分けて扱う理由:
+//!   - 回路ソルバーは無音やハム（-50 dBFS 程度）・小信号で反復が減って軽くなる。
+//!   - 表より重い負荷（`peak_p95 > base`）は 1 区間（`MIN_SAMPLES`）観測した時点で即座に表を上書きする。
+//!   - 表より軽い値へ下げるのは、明らかな演奏音量（`PLAYING_SIGNAL_PEAK` 以上）のブロックが
+//!     `PLAYING_MIN_SAMPLES`（32 フレームで約 20 秒）以上溜まった後に限り、その `playing_peak_p95` と
+//!     `peak_p95` の大きい方を採用する。
+//!   - これにより、起動直後や曲間のハムで軽く見積もるのを防ぎつつ、表が過大な機材や軽い NAM ファイルの
+//!     実測値も反映して 2 コアの釣り合いを保てる。
 //! - バッファサイズが変わったときに捨てる理由:
 //!   - 土台の表は 32 フレームに対する負荷率であり、バッファサイズを変えると負荷率の基準が変わるためである。
 //! - p95 を使う理由:
@@ -47,6 +48,12 @@ pub const WARMUP_BLOCKS: u16 = 8;
 pub const MIN_MEASURE_FRAMES: usize = 16;
 /// 無音・ノイズフロアで回路ソルバーが軽くなったブロックを除外する入力ピークのしきい値（-60 dBFS）
 pub const MIN_SIGNAL_PEAK: f64 = 1e-3;
+/// 明らかな演奏音量として扱う入力ピークのしきい値（約 -34 dBFS）。
+/// ハム（約 -50 dBFS）や微弱ノイズと分け、表の値より下げる判断に使う。
+pub const PLAYING_SIGNAL_PEAK: f64 = 0.02;
+/// 表の値より軽い実測値を採用するために必要な、明らかな演奏音量の最小サンプル数。
+/// 32 フレームで約 20 秒、128 フレームで約 80 秒。
+pub const PLAYING_MIN_SAMPLES: u64 = 30_000;
 
 /// 土台の表の 1 エントリ
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -156,6 +163,7 @@ fn load_to_bin(load: f64) -> Option<usize> {
 /// 音声スレッドは `record` と `weight` だけをロック・ヒープ・I/O なしで呼ぶ。
 pub struct LoadStats {
     bins: [AtomicU32; LOAD_BINS],
+    playing_bins: [AtomicU32; LOAD_BINS],
     weight: AtomicUsize,
     /// 計測対象のブロック長（フレーム数）。0 のときはサイズ制限なし。
     expected_block: AtomicUsize,
@@ -169,6 +177,7 @@ impl LoadStats {
     pub fn with_block(base_weight: usize, block_size: usize) -> Self {
         Self {
             bins: std::array::from_fn(|_| AtomicU32::new(0)),
+            playing_bins: std::array::from_fn(|_| AtomicU32::new(0)),
             weight: AtomicUsize::new(base_weight.max(1)),
             expected_block: AtomicUsize::new(block_size),
         }
@@ -185,10 +194,13 @@ impl LoadStats {
         }
         if let Some(bin) = load_to_bin(load) {
             self.bins[bin].fetch_add(1, Ordering::Relaxed);
+            if input_peak >= PLAYING_SIGNAL_PEAK {
+                self.playing_bins[bin].fetch_add(1, Ordering::Relaxed);
+            }
         }
     }
 
-    /// 現在の重み（十分測るまでは表の値、以後は p95）
+    /// 現在の重み（十分測るまでは表の値、以後は実測の区間 p95 最大）
     pub fn weight(&self) -> usize {
         self.weight.load(Ordering::Relaxed)
     }
@@ -202,12 +214,20 @@ impl LoadStats {
         for slot in &self.bins {
             slot.store(0, Ordering::Relaxed);
         }
+        for slot in &self.playing_bins {
+            slot.store(0, Ordering::Relaxed);
+        }
         self.weight.store(base_weight.max(1), Ordering::Relaxed);
         self.expected_block.store(block_size, Ordering::Relaxed);
     }
 
-    fn drain_into(&self, dst: &mut [u64; LOAD_BINS]) -> u64 {
+    fn drain_pair(
+        &self,
+        dst: &mut [u64; LOAD_BINS],
+        play_dst: &mut [u64; LOAD_BINS],
+    ) -> (u64, u64) {
         let mut added = 0u64;
+        let mut play_added = 0u64;
         for (slot, acc) in self.bins.iter().zip(dst.iter_mut()) {
             let n = slot.swap(0, Ordering::Relaxed) as u64;
             if n > 0 {
@@ -215,7 +235,14 @@ impl LoadStats {
                 added += n;
             }
         }
-        added
+        for (slot, acc) in self.playing_bins.iter().zip(play_dst.iter_mut()) {
+            let n = slot.swap(0, Ordering::Relaxed) as u64;
+            if n > 0 {
+                *acc += n;
+                play_added += n;
+            }
+        }
+        (added, play_added)
     }
 }
 
@@ -238,12 +265,16 @@ pub fn percentile_from_hist(hist: &[u64; LOAD_BINS], total: u64, p: u64) -> usiz
 struct WeightBookEntry {
     stats: Arc<LoadStats>,
     hist: [u64; LOAD_BINS],
-    /// 現在の集計区間に溜まったサンプル数
+    playing_hist: [u64; LOAD_BINS],
+    /// 現在の集計区間に溜まったサンプル数（全入力 / 演奏音量）
     window_samples: u64,
+    playing_window_samples: u64,
     /// これまでに記録した総サンプル数（バッファサイズ変更時のみリセット）
     total: u64,
+    playing_total: u64,
     /// 完了した全区間の p95 の最大値（下がらない）
     peak_p95: Option<usize>,
+    playing_peak_p95: Option<usize>,
     base: usize,
     effective: usize,
     overridden: bool,
@@ -255,9 +286,13 @@ impl WeightBookEntry {
         Self {
             stats: Arc::new(LoadStats::with_block(base, block_size)),
             hist: [0; LOAD_BINS],
+            playing_hist: [0; LOAD_BINS],
             window_samples: 0,
+            playing_window_samples: 0,
             total: 0,
+            playing_total: 0,
             peak_p95: None,
+            playing_peak_p95: None,
             base,
             effective: base,
             overridden: false,
@@ -266,19 +301,26 @@ impl WeightBookEntry {
 
     fn reset(&mut self, block_size: usize) {
         self.hist = [0; LOAD_BINS];
+        self.playing_hist = [0; LOAD_BINS];
         self.window_samples = 0;
+        self.playing_window_samples = 0;
         self.total = 0;
+        self.playing_total = 0;
         self.peak_p95 = None;
+        self.playing_peak_p95 = None;
         self.effective = self.base;
         self.overridden = false;
         self.stats.reset(self.base, block_size);
     }
 
     fn poll(&mut self) {
-        let added = self.stats.drain_into(&mut self.hist);
-        if added == 0 {
+        let (added, play_added) = self
+            .stats
+            .drain_pair(&mut self.hist, &mut self.playing_hist);
+        if added == 0 && play_added == 0 {
             return;
         }
+        let mut updated = false;
         self.window_samples += added;
         self.total += added;
         if self.window_samples >= MIN_SAMPLES {
@@ -289,11 +331,36 @@ impl WeightBookEntry {
                 .peak_p95
                 .map_or(window_p95, |prev| prev.max(window_p95));
             self.peak_p95 = Some(peak);
-            if peak > self.base && peak != self.effective {
-                self.effective = peak;
-                self.overridden = true;
-                self.stats.weight.store(peak, Ordering::Relaxed);
-            }
+            updated = true;
+        }
+        self.playing_window_samples += play_added;
+        self.playing_total += play_added;
+        if self.playing_window_samples >= MIN_SAMPLES {
+            let window_p95 =
+                percentile_from_hist(&self.playing_hist, self.playing_window_samples, 95);
+            self.playing_hist = [0; LOAD_BINS];
+            self.playing_window_samples = 0;
+            let peak = self
+                .playing_peak_p95
+                .map_or(window_p95, |prev| prev.max(window_p95));
+            self.playing_peak_p95 = Some(peak);
+            updated = true;
+        }
+        if !updated {
+            return;
+        }
+        // 表より下げるのは、明らかな演奏音量のサンプルが PLAYING_MIN_SAMPLES 以上溜まった後だけ。
+        let lowered_allowed = self.playing_total >= PLAYING_MIN_SAMPLES;
+        let (next, overridden) = match (lowered_allowed, self.playing_peak_p95, self.peak_p95) {
+            (true, Some(play), Some(all)) => (play.max(all), true),
+            (true, Some(play), None) => (play, true),
+            (false, _, Some(all)) if all > self.base => (all, true),
+            _ => (self.base, false),
+        };
+        self.overridden = overridden;
+        if next != self.effective {
+            self.effective = next;
+            self.stats.weight.store(next, Ordering::Relaxed);
         }
     }
 }
@@ -341,6 +408,7 @@ impl WeightBook {
             base: e.base,
             effective: e.effective,
             samples: e.total,
+            playing_samples: e.playing_total,
             peak_p95: e.peak_p95,
             overridden: e.overridden,
         })
@@ -352,6 +420,7 @@ pub struct WeightStatus {
     pub base: usize,
     pub effective: usize,
     pub samples: u64,
+    pub playing_samples: u64,
     pub peak_p95: Option<usize>,
     pub overridden: bool,
 }
@@ -527,6 +596,44 @@ mod tests {
             book.poll();
         }
         assert_eq!(stats.weight(), 75);
+    }
+
+    #[test]
+    fn lighter_measured_weight_overrides_base_only_after_enough_playing() {
+        let mut book = WeightBook::default();
+        let stats = book.stats_for("stella", 80);
+
+        // 演奏音量でも PLAYING_MIN_SAMPLES に届くまでは表の値（80）を維持する
+        let batch = 500u64;
+        let mut sent = 0u64;
+        while sent + batch < PLAYING_MIN_SAMPLES {
+            for _ in 0..batch {
+                stats.record(0.30, 32, 0.2);
+            }
+            book.poll();
+            sent += batch;
+            assert_eq!(stats.weight(), 80);
+            assert!(!book.status("stella").unwrap().overridden);
+        }
+
+        // 十分な演奏量が溜まったら表（80）より軽い実測値（30）で上書きする
+        for _ in 0..(PLAYING_MIN_SAMPLES - sent + MIN_SAMPLES) {
+            stats.record(0.30, 32, 0.2);
+        }
+        book.poll();
+        let st = book.status("stella").unwrap();
+        assert!(st.overridden);
+        assert_eq!(st.effective, 30);
+        assert_eq!(stats.weight(), 30);
+
+        // その後でハム（0.003）が長く続いても 30 から下がらない
+        for _ in 0..100 {
+            for _ in 0..1500 {
+                stats.record(0.06, 32, 0.003);
+            }
+            book.poll();
+        }
+        assert_eq!(stats.weight(), 30);
     }
 
     #[test]
