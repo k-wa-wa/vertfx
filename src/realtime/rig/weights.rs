@@ -12,23 +12,25 @@
 //!   極端に短い端数、無音・ノイズフロア未満、バッファサイズ不一致を除く）の処理時間比率を、
 //!   ロック・ヒープ確保・I/O なしで 1% 刻みヒストグラム（`LoadStats`）に記録する。
 //! - 制御スレッドは定期的にビンを吸い上げ、`MIN_SAMPLES` ブロックが集まるたびにその区間の
-//!   **p95（95 パーセンタイル）** を計算し、上位 `CONFIRM_WINDOWS` 番目（`TopN::confirmed`）を確定値として使う。
+//!   **p99.5（99.5 パーセンタイル、`HEAVY_PERMILLE`）** を計算し、上位 `CONFIRM_WINDOWS` 番目（`TopN::confirmed`）を確定値として使う。
 //!   1 回だけの一時的な乱れ（区間の境目をまたいで 2 区間を汚す場合を含む）や散発的な乱れでは確定値が跳ね上がらない。
 //! - 重い側と軽い側を分けて扱う理由:
 //!   - 回路ソルバーは無音やハム（-50 dBFS 程度）・小信号で反復が減って軽くなる。
-//!   - 表より重い負荷（確定 p95 > `base`）は `CONFIRM_WINDOWS` 区間以上で現れた時点で表を上書きする。
+//!   - 表より重い負荷（確定 p99.5 > `base`）は `CONFIRM_WINDOWS` 区間以上で現れた時点で表を上書きする。
 //!   - 表より軽い値へ下げるのは、明らかな演奏音量（`PLAYING_SIGNAL_PEAK` 以上）のブロックが
-//!     `PLAYING_MIN_SAMPLES`（32 フレームで約 20 秒）以上溜まった後に限り、演奏音量の確定 p95 と
-//!     全入力の確定 p95 の大きい方を採用する。
+//!     `PLAYING_MIN_SAMPLES`（32 フレームで約 20 秒）以上溜まった後に限り、演奏音量の確定 p99.5 と
+//!     全入力の確定 p99.5 の大きい方を採用する。
 //!   - これにより、起動直後や曲間のハムで軽く見積もるのを防ぎつつ、表が過大な機材や軽い NAM ファイルの
 //!     実測値も反映して 2 コアの釣り合いを保てる。
 //! - バッファサイズごとに保持する理由:
 //!   - 土台の表は 32 フレームに対する負荷率であり、バッファサイズが変わると負荷率の基準が変わるためである。
 //!   - 機器の抜き差しや別サイズへの切り替えを挟んでも、元のバッファサイズに戻れば覚えた値を引き継げる。
-//! - p95 を使う理由:
+//! - p99.5 を使う理由:
 //!   - 平均は無音・弱打区間（ソルバー反復が少なく軽い）に引っ張られて軽く見積もってしまう。
+//!   - p95 は NAM の重いブロックを見落とす。NAM は 4096 フレーム（`MAX_BLOCK` × 8）ごとに全層の履歴を
+//!     まとめて先頭へ写すため、32 フレームでは 128 回に 1 回（0.8%）だけ処理時間が 2 倍近くになる。
+//!     約 85 ms ごとに必ず来るので、締め切りに間に合うかはこの重いブロックで決まる。
 //!   - 最大は 1 回だけの割り込み等で跳ね上がり、本来のコア配分を壊す。
-//!   - p95 なら上位 5% の突発的スパイクを抑えつつ、演奏時の重い側の負荷を捉えられる。
 //! - 書き込まれた重みは、`Pipeline::reconsider()` が ON / OFF・配線・パッチの切り替えで再評価するときだけ
 //!   境界の計算に使われる。計測値の変化だけでは演奏中に境界を動かさない。
 
@@ -40,11 +42,13 @@ use vertfx_dsp::nam::NamProfile;
 
 /// ヒストグラムのビン数（0%〜200% を 1% 刻み。200% 超は最後のビンにまとめる）
 pub const LOAD_BINS: usize = 201;
-/// 1 区間の p95 を確定させるまでに必要な最小サンプル数（ブロック数）。
-/// 32 フレームで約 0.34 秒、128 フレームで約 1.37 秒。上位 5% が 26 件以上になるため、
-/// 短い突発的な遅れでは区間 p95 が大きく外れない。
-pub const MIN_SAMPLES: u64 = 512;
-/// 確定値として採用するまでに必要な区間数（完了した区間 p95 の上位 N 番目を使う）。
+/// 機材の「重いとき」として扱うパーミル（995 = p99.5）。`measure-weights` の推奨値にも同じ値を使う。
+pub const HEAVY_PERMILLE: u64 = 995;
+/// 1 区間の p99.5 を計算するまでに必要な最小サンプル数（ブロック数）。
+/// 32 フレームで約 1.4 秒、128 フレームで約 5.5 秒。上位 0.5% が 11 件になるため、
+/// 数回の突発的な遅れでは区間の値が大きく外れない。
+pub const MIN_SAMPLES: u64 = 2048;
+/// 確定値として採用するまでに必要な区間数（完了した区間 p99.5 の上位 N 番目を使う）。
 /// 区間の境目をまたぐ 1 回の乱れ（最大 2 区間を汚す）や離れた散発的な乱れで固定されるのを防ぐ。
 pub const CONFIRM_WINDOWS: usize = 5;
 /// 部品を作った直後・DSP 差し替え直後に記録から除外するブロック数
@@ -89,7 +93,7 @@ const fn unmeasured(weight: usize, note: &'static str) -> GearWeight {
     }
 }
 
-/// 表の値の出どころ。32 フレーム・riff1・コア 2 固定で、既定と重い側の p95 の大きい方を切り上げた。
+/// 表の値の出どころ。32 フレーム・riff1・コア 2 固定で、既定と重い側の p99.5 の大きい方を切り上げた。
 const MEASURED_NOTE: &str = "Pi 5 実測（measure-weights、2026-12-28）";
 
 /// 固定エフェクト（`input` / `output` / `switcher` / `looper`・`nam:*`・`ir:*` を除く全製品）の重み表。
@@ -204,7 +208,7 @@ impl LoadStats {
         }
     }
 
-    /// 現在の重み（確定するまでは表の値、確定後は `CONFIRM_WINDOWS` 区間以上で確認された区間 p95）
+    /// 現在の重み（確定するまでは表の値、確定後は `CONFIRM_WINDOWS` 区間以上で確認された区間 p99.5）
     pub fn weight(&self) -> usize {
         self.weight.load(Ordering::Relaxed)
     }
@@ -250,12 +254,12 @@ impl LoadStats {
     }
 }
 
-/// ヒストグラムからパーセンタイル（例: `p = 95`）を計算する。
-pub fn percentile_from_hist(hist: &[u64; LOAD_BINS], total: u64, p: u64) -> usize {
+/// ヒストグラムからパーミル（例: `p = 995` なら p99.5）を計算する。
+pub fn permille_from_hist(hist: &[u64; LOAD_BINS], total: u64, p: u64) -> usize {
     if total == 0 {
         return 1;
     }
-    let target = (total.saturating_mul(p)).div_ceil(100).max(1);
+    let target = (total.saturating_mul(p)).div_ceil(1000).max(1);
     let mut cum = 0u64;
     for (bin, &count) in hist.iter().enumerate() {
         cum += count;
@@ -266,7 +270,7 @@ pub fn percentile_from_hist(hist: &[u64; LOAD_BINS], total: u64, p: u64) -> usiz
     LOAD_BINS - 1
 }
 
-/// 完了した区間 p95 の上位 `CONFIRM_WINDOWS` 値を降順で保持し、最下位を確定値とする。
+/// 完了した区間 p99.5 の上位 `CONFIRM_WINDOWS` 値を降順で保持し、最下位を確定値とする。
 /// 区間の境目をまたぐ 1 回の乱れやまれな散発的スパイクでは確定値が跳ね上がらない。
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 struct TopN {
@@ -320,10 +324,10 @@ impl WindowTracker {
         self.window_samples += added;
         self.total += added;
         if self.window_samples >= MIN_SAMPLES {
-            let window_p95 = percentile_from_hist(&self.hist, self.window_samples, 95);
+            let window_heavy = permille_from_hist(&self.hist, self.window_samples, HEAVY_PERMILLE);
             self.hist = [0; LOAD_BINS];
             self.window_samples = 0;
-            self.top.push(window_p95);
+            self.top.push(window_heavy);
             return true;
         }
         false
@@ -410,7 +414,7 @@ impl WeightBookEntry {
 }
 
 /// 制御スレッドでプロセス中だけ保持する、機材（NAM はファイル）ごとの重み帳。
-/// ファイルには保存しない。起動直後は表の値を使い、`CONFIRM_WINDOWS` 区間以上で確定した p95 で上書きする。
+/// ファイルには保存しない。起動直後は表の値を使い、`CONFIRM_WINDOWS` 区間以上で確定した p99.5 で上書きする。
 #[derive(Default)]
 pub struct WeightBook {
     entries: HashMap<String, WeightBookEntry>,
@@ -454,7 +458,7 @@ impl WeightBook {
             effective: e.active.effective,
             samples: e.active.all.total,
             playing_samples: e.active.playing.total,
-            peak_p95: e.active.all.top.confirmed(),
+            confirmed: e.active.all.top.confirmed(),
             overridden: e.active.overridden,
         })
     }
@@ -466,7 +470,7 @@ pub struct WeightStatus {
     pub effective: usize,
     pub samples: u64,
     pub playing_samples: u64,
-    pub peak_p95: Option<usize>,
+    pub confirmed: Option<usize>,
     pub overridden: bool,
 }
 
@@ -500,7 +504,7 @@ mod tests {
     }
 
     #[test]
-    fn p95_ignores_isolated_spikes_and_requires_confirm_windows() {
+    fn heavy_value_ignores_isolated_spikes_and_requires_confirm_windows() {
         let mut book = WeightBook::default();
         let stats = book.stats_for("bd2", 30);
 
@@ -511,14 +515,14 @@ mod tests {
         book.poll();
         assert_eq!(stats.weight(), 30);
         assert!(!book.status("bd2").unwrap().overridden);
-        assert_eq!(book.status("bd2").unwrap().peak_p95, None);
+        assert_eq!(book.status("bd2").unwrap().confirmed, None);
 
         // 1 区間目が終わっても、1 回だけの割り込みスパイク（180%）では外れず、まだ確定もしない
         stats.record(1.80, 32, 0.2);
         book.poll();
         let st1 = book.status("bd2").unwrap();
         assert!(!st1.overridden, "1 区間だけでは確定しない");
-        assert_eq!(st1.peak_p95, None);
+        assert_eq!(st1.confirmed, None);
         assert_eq!(stats.weight(), 30);
 
         // CONFIRM_WINDOWS - 1 区間までは未確定のまま
@@ -538,21 +542,36 @@ mod tests {
         book.poll();
         let st = book.status("bd2").unwrap();
         assert!(st.overridden);
-        assert_eq!(st.peak_p95, Some(40));
+        assert_eq!(st.confirmed, Some(40));
         assert_eq!(st.effective, 40, "1 回のスパイクで跳ねない");
         assert_eq!(stats.weight(), 40);
 
         // 通常の演奏で重い側（52%）が 10% 分ある区間が続けば、平均ではなく重い側を採る
         for _ in 0..CONFIRM_WINDOWS {
-            for _ in 0..540 {
+            for _ in 0..MIN_SAMPLES * 9 / 10 {
                 stats.record(0.30, 32, 0.2);
             }
-            for _ in 0..60 {
+            for _ in 0..MIN_SAMPLES / 10 + 1 {
                 stats.record(0.52, 32, 0.2);
             }
             book.poll();
         }
         assert!(stats.weight() >= 50, "重い側を反映する: {}", stats.weight());
+    }
+
+    #[test]
+    fn periodic_nam_rewind_blocks_are_reflected() {
+        // NAM の履歴の巻き戻し: 32 フレームでは 128 回に 1 回だけ重い。この重い側を重みにする
+        let mut book = WeightBook::default();
+        let stats = book.stats_for("nam", 17);
+        for i in 0..MIN_SAMPLES * (CONFIRM_WINDOWS as u64 + 1) {
+            stats.record(if i % 128 == 0 { 0.30 } else { 0.16 }, 32, 0.2);
+            if i % 150 == 0 {
+                book.poll();
+            }
+        }
+        book.poll();
+        assert_eq!(stats.weight(), 30);
     }
 
     #[test]
@@ -562,7 +581,7 @@ mod tests {
 
         // 普段 25% を流して確定させる（150 ブロックごとの吸い上げを再現）
         let poll_step = 150u64;
-        for _ in 0..20 {
+        for _ in 0..(MIN_SAMPLES / poll_step + 1) * CONFIRM_WINDOWS as u64 {
             for _ in 0..poll_step {
                 stats.record(0.25, 32, 0.2);
             }
@@ -605,7 +624,7 @@ mod tests {
             25,
             "離れた 2 回の乱れでも 90% に固定されない"
         );
-        assert_eq!(book.status("bd2").unwrap().peak_p95, Some(25));
+        assert_eq!(book.status("bd2").unwrap().confirmed, Some(25));
 
         // 3. 本当に重い負荷（75%）が CONFIRM_WINDOWS 区間続いたときは 90% ではなく 75% を採用する
         for _ in 0..CONFIRM_WINDOWS {
@@ -700,7 +719,7 @@ mod tests {
         book.set_block_size(32);
         assert_eq!(stats.weight(), 30);
         assert!(!book.status("bd2").unwrap().overridden);
-        assert_eq!(book.status("bd2").unwrap().peak_p95, None);
+        assert_eq!(book.status("bd2").unwrap().confirmed, None);
         assert_eq!(book.status("bd2").unwrap().samples, 0);
 
         // 128 に戻ったら以前の 128 の実測値（45）が復活する
@@ -708,7 +727,7 @@ mod tests {
         let restored = book.status("bd2").unwrap();
         assert_eq!(stats.weight(), 45);
         assert!(restored.overridden);
-        assert_eq!(restored.peak_p95, Some(45));
+        assert_eq!(restored.confirmed, Some(45));
         assert_eq!(restored.samples, MIN_SAMPLES * CONFIRM_WINDOWS as u64);
 
         // 機器なし（0）を挟んで 128 に戻っても保持される

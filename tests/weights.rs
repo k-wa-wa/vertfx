@@ -119,7 +119,7 @@ fn measured_weights_persist_across_patch_switch_and_skip_bypassed_nodes() {
         delay_st.overridden,
         "ON の delay は実測値で上書きされる: {delay_st:?}"
     );
-    assert!(delay_st.peak_p95.is_some());
+    assert!(delay_st.confirmed.is_some());
     assert!(delay_st.samples >= PLAYING_MIN_SAMPLES);
     let expected_effective = delay_st.effective;
 
@@ -418,7 +418,7 @@ fn engine_block_size_change_resets_learned_weights() {
     let _e32 = Engine::with_block(sh.clone(), None, 32);
     let st_32 = sh.graph.weight_status("delay").unwrap();
     assert!(!st_32.overridden, "別バッファサイズは表の値から始まる");
-    assert_eq!(st_32.peak_p95, None);
+    assert_eq!(st_32.confirmed, None);
     assert_eq!(st_32.samples, 0);
 
     // 機器なし（Engine::new, block = 0）を挟んで 128 に戻っても覚えた値が残る
@@ -473,7 +473,7 @@ fn hum_above_silence_threshold_never_lowers_engine_weight() {
         if sh
             .graph
             .weight_status("stella")
-            .is_some_and(|s| s.peak_p95.is_some())
+            .is_some_and(|s| s.confirmed.is_some())
         {
             break;
         }
@@ -484,8 +484,8 @@ fn hum_above_silence_threshold_never_lowers_engine_weight() {
         "ハムのブロック自体は通過している: {st:?}"
     );
     assert!(
-        st.peak_p95.is_some(),
-        "ハムの確定 p95 が計算されていること（未確定だと低下の不具合を逃す）: {st:?}"
+        st.confirmed.is_some(),
+        "ハムの確定 p99.5 が計算されていること（未確定だと低下の不具合を逃す）: {st:?}"
     );
     assert_eq!(st.playing_samples, 0, "ハムは演奏音量として数えない");
     assert!(

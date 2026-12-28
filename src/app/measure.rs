@@ -13,7 +13,7 @@ use vertfx_dsp::nam::NamProfile;
 use crate::assets::{load_irs, load_nams, nampack::load_nam_packs, wav};
 use crate::nodes::{NodeDsp, ParamSpec, Resources};
 use crate::realtime::rig::weights::{
-    EFFECT_WEIGHTS, GearWeight, IR_WEIGHT, base_weight_entry, nam_profile_weight,
+    EFFECT_WEIGHTS, GearWeight, HEAVY_PERMILLE, IR_WEIGHT, base_weight_entry, nam_profile_weight,
 };
 use crate::realtime::{CpuSet, MAX_BLOCK, apply_process_affinity};
 
@@ -31,7 +31,7 @@ pub struct MeasureOptions<'a> {
 
 struct Stats {
     p50: f64,
-    p95: f64,
+    heavy: f64,
     max: f64,
     failures: u64,
 }
@@ -136,7 +136,7 @@ fn run_one(
     loads.sort_by(f64::total_cmp);
     Stats {
         p50: percentile(&loads, 50.0),
-        p95: percentile(&loads, 95.0),
+        heavy: percentile(&loads, HEAVY_PERMILLE as f64 / 10.0),
         max: loads.last().copied().unwrap_or(0.0),
         failures,
     }
@@ -461,11 +461,11 @@ pub fn measure_weights(opts: &MeasureOptions<'_>) -> Result<()> {
         opts.cpu.unwrap_or("なし")
     );
     println!(
-        "目標: src/realtime/rig/weights.rs へ写す値は「推奨(%)」（既定・重い側の p95 の大きい方を切り上げ）\n"
+        "目標: src/realtime/rig/weights.rs へ写す値は「推奨(%)」（既定・重い側の p99.5 の大きい方を切り上げ）\n"
     );
     println!(
         "{:<22} {:<6} {:>9} {:>9} {:>9} {:>8} {:<8} {:>8}  備考",
-        "機材", "設定", "中央値%", "p95%", "最大%", "現在表%", "状態", "推奨%"
+        "機材", "設定", "中央値%", "p99.5%", "最大%", "現在表%", "状態", "推奨%"
     );
     println!("{}", "-".repeat(104));
 
@@ -495,7 +495,7 @@ pub fn measure_weights(opts: &MeasureOptions<'_>) -> Result<()> {
             warmup_blocks,
             measure_blocks,
         );
-        let mut worst_p95 = default_stats.p95;
+        let mut worst_heavy = default_stats.heavy;
         let mut failures = default_stats.failures;
 
         let state = if target.current.measured {
@@ -508,7 +508,7 @@ pub fn measure_weights(opts: &MeasureOptions<'_>) -> Result<()> {
             target.id,
             "既定",
             default_stats.p50,
-            default_stats.p95,
+            default_stats.heavy,
             default_stats.max,
             target.current.weight,
             state,
@@ -526,22 +526,22 @@ pub fn measure_weights(opts: &MeasureOptions<'_>) -> Result<()> {
                 warmup_blocks,
                 measure_blocks,
             );
-            worst_p95 = worst_p95.max(heavy_stats.p95);
+            worst_heavy = worst_heavy.max(heavy_stats.heavy);
             failures += heavy_stats.failures;
-            let rec = (worst_p95.ceil() as usize).max(1);
+            let rec = (worst_heavy.ceil() as usize).max(1);
             println!(
                 "{:<22} {:<6} {:>9.1} {:>9.1} {:>9.1} {:>8} {:<8} {:>8}",
-                "", "重い側", heavy_stats.p50, heavy_stats.p95, heavy_stats.max, "", "", rec,
+                "", "重い側", heavy_stats.p50, heavy_stats.heavy, heavy_stats.max, "", "", rec,
             );
         } else {
-            let rec = (worst_p95.ceil() as usize).max(1);
+            let rec = (worst_heavy.ceil() as usize).max(1);
             println!(
                 "{:<22} {:<6} {:>9} {:>9} {:>9} {:>8} {:<8} {:>8}",
                 "", "採用", "", "", "", "", "", rec
             );
         }
 
-        let rec = (worst_p95.ceil() as usize).max(1);
+        let rec = (worst_heavy.ceil() as usize).max(1);
         let note = match (target.detail.is_empty(), failures > 0) {
             (true, false) => String::new(),
             (false, false) => target.detail.clone(),
@@ -551,7 +551,7 @@ pub fn measure_weights(opts: &MeasureOptions<'_>) -> Result<()> {
         recommended.push((target.id.clone(), rec, target.current, note));
     }
 
-    println!("\n=== 表へ写す値（p95 最大の切り上げ %） ===");
+    println!("\n=== 表へ写す値（p99.5 最大の切り上げ %） ===");
     for (id, rec, cur, note) in &recommended {
         let diff = *rec as isize - cur.weight as isize;
         let suffix = if note.is_empty() {
