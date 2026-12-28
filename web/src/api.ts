@@ -258,6 +258,8 @@ export interface ServerState {
   interface_error?: string | null;
   /** オーディオインターフェースのバッファサイズ（サンプル数。0 はデバイスの既定値） */
   buffer_size: number;
+  /** 配線の保存失敗理由（回復すると null / 省略） */
+  save_error?: string | null;
   audio: {
     sample_rate: number;
     channels: number;
@@ -418,6 +420,7 @@ export interface Handlers {
   onLooperWaves?: (node: string, waves: Record<string, LooperWaveUpdate>) => void;
   onTuner?: (r: TunerReading) => void;
   onSystem?: (s: SystemState) => void;
+  onSaveError?: (error: string | null) => void;
   onAudio: (buf: ArrayBuffer) => void;
   onError: (message: string) => void;
   onConnection: (connected: boolean) => void;
@@ -508,6 +511,8 @@ export interface SystemState {
   update: UpdateState;
   poweroff: PoweroffState;
   hostname: HostnameState;
+  /** 起動時の settings.json 読み込み失敗通知 */
+  settings_error?: string | null;
 }
 
 export type WifiMode = "ap" | "client" | "disconnected" | "unavailable";
@@ -757,6 +762,15 @@ export async function dismissSystemRollback(): Promise<{ ok: boolean; system: Sy
   return { ...res, system: normalizeSystemState(res.system) };
 }
 
+export async function dismissSettingsError(): Promise<{ ok: boolean; system: SystemState }> {
+  const res = await readJsonOrThrow<{ ok: boolean; system: SystemState }>(
+    await fetch("/api/system/settings-error/dismiss", {
+      method: "POST",
+    }),
+  );
+  return { ...res, system: normalizeSystemState(res.system) };
+}
+
 export async function requestPoweroff(): Promise<{ ok: boolean; system: SystemState }> {
   const res = await readJsonOrThrow<{ ok: boolean; system: SystemState }>(
     await fetch("/api/system/poweroff", {
@@ -843,6 +857,9 @@ export class Connection {
           break;
         case "system":
           this.h.onSystem?.(normalizeSystemState(msg.system as SystemState));
+          break;
+        case "save_error":
+          this.h.onSaveError?.((msg.error as string | null) ?? null);
           break;
         case "error":
           this.h.onError(msg.message);

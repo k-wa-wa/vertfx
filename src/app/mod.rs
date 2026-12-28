@@ -21,6 +21,7 @@ use crate::offline::chain::Chain;
 use crate::offline::params::{self, PARAMS, SharedParams};
 use crate::realtime::{AudioRtConfig, MAX_BLOCK, apply_process_affinity};
 use crate::server::{self, App};
+use crate::storage::{library_path, nams_dir};
 use crate::system::{SystemConfig, SystemManager};
 use crate::wifi::WifiConfig;
 
@@ -76,14 +77,12 @@ pub struct AssetDirs<'a> {
     pub irs: &'a Path,
     /// 同梱の NAM。
     pub bundled_nams: &'a Path,
-    /// 追加した NAM。
-    pub nams: &'a Path,
 }
 
 pub fn serve(
     listen: SocketAddr,
     dirs: &AssetDirs<'_>,
-    graph_path: &Path,
+    state_dir: &Path,
     buffer_size: Option<u32>,
     rt_config: AudioRtConfig,
 ) -> Result<()> {
@@ -111,9 +110,11 @@ pub fn serve(
     }
     tracing::info!("音源の読み込み: {:.1} 秒", t0.elapsed().as_secs_f64());
 
+    let user_nams_dir = nams_dir(state_dir);
+    let lib_path = library_path(state_dir);
     let irs = load_irs(dirs.irs)?;
-    let nams = load_nams(dirs.bundled_nams, dirs.nams, MAX_BLOCK)?;
-    let nam_packs = load_nam_packs(dirs.nams);
+    let nams = load_nams(dirs.bundled_nams, &user_nams_dir, MAX_BLOCK)?;
+    let nam_packs = load_nam_packs(&user_nams_dir);
     let res = Arc::new(Resources {
         nams,
         irs: irs.into_iter().map(Arc::new).collect(),
@@ -121,20 +122,25 @@ pub fn serve(
     });
     let samples = Arc::new(samples.into_iter().map(Arc::new).collect());
     let live_demo = live_demo()?;
+    let system = SystemManager::load(SystemConfig::from_state_dir(state_dir));
+    if live_demo {
+        // 試用モードでは足元スイッチ（試用）を最初から出す。消すのは開発者設定から
+        system.default_foot_demo_on()?;
+    }
     let graph = if live_demo {
         tracing::info!("ライブ運用を試すモード（VERTFX_LIVE_DEMO）で起動する");
-        GraphStore::load_or(Some(graph_path), res, samples, MAX_BLOCK, demo::library())?
+        GraphStore::load_or(Some(&lib_path), res, samples, MAX_BLOCK, demo::library())?
     } else {
-        GraphStore::load(Some(graph_path), res, samples, MAX_BLOCK)?
+        GraphStore::load(Some(&lib_path), res, samples, MAX_BLOCK)?
     };
-    tracing::info!("配線: {}", graph_path.display());
+    tracing::info!("状態ディレクトリ: {}", state_dir.display());
     let initial_topology = alsa_topology_signature();
     let devices = list_devices(graph.required_device().as_deref());
     let interface = graph
         .required_device()
         .unwrap_or_else(|| NO_INTERFACE.to_string());
     let initial_buffer_size = buffer_size
-        .or_else(|| graph.buffer_size())
+        .or_else(|| system.buffer_size())
         .unwrap_or(DEFAULT_BUFFER_SIZE);
     let shared = Arc::new(Shared::with_rt(graph, rt_config));
     let (audio_tx, _) = broadcast::channel(256);
@@ -144,11 +150,6 @@ pub fn serve(
         tracing::info!("オーディオインターフェースの擬似モード（VERTFX_AUDIO_FAKE）で起動する");
     }
     let wifi = WifiConfig::from_env()?;
-    let system = SystemManager::load(SystemConfig::from_env(Some(graph_path)));
-    if live_demo {
-        // 試用モードでは足元スイッチ（試用）を最初から出す。消すのは開発者設定から
-        system.default_foot_demo_on()?;
-    }
     let (foot_tx, foot_rx) = std::sync::mpsc::channel();
     let app = Arc::new(App {
         shared,
@@ -162,7 +163,7 @@ pub fn serve(
         midi: Arc::default(),
         foot_tx,
         publishing: std::sync::Mutex::new(()),
-        nams_dir: dirs.nams.to_path_buf(),
+        nams_dir: user_nams_dir,
         nam_upload_lock: tokio::sync::Mutex::new(()),
     });
     // 開けなければ「なし」で回し、数秒ごとに再試行して見えたら開く（箱の選択は書き換えない）

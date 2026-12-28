@@ -24,7 +24,7 @@ usage() {
   --system-fake            システム設定の擬似モードを有効にする（環境変数 VERTFX_SYSTEM_FAKE=1 でも可）
   --audio-fake <hxstomp>   HX Stomp をつないだときの入出力の一覧をまねる（環境変数 VERTFX_AUDIO_FAKE でも可）
   --live-demo              画面から踏む足元スイッチと、見本のパッチ・曲で始める（環境変数 VERTFX_LIVE_DEMO=1 でも可）
-                           保存先は live-demo.patches.json（消せば見本からやり直せる）
+                           保存先は live-demo-state/（消せば見本からやり直せる）
   -h, --help               このヘルプを表示する
 EOF
 }
@@ -96,8 +96,8 @@ esac
 case "${VERTFX_LIVE_DEMO:-}" in
   ""|0) ;;
   1)
-    # 普段の配線を見本で置き換えないよう、別のファイルを使う（保存は live-demo.patches.json に入る）
-    export VERTFX_GRAPH="${VERTFX_GRAPH:-$PWD/live-demo.json}"
+    # 普段の配線を見本で置き換えないよう、別の状態ディレクトリを使う
+    export VERTFX_STATE_DIR="${VERTFX_STATE_DIR:-$PWD/live-demo-state}"
     ;;
   *)
     echo "エラー: VERTFX_LIVE_DEMO は 1 を指定する（現在: ${VERTFX_LIVE_DEMO}）" >&2
@@ -261,8 +261,8 @@ echo "=========================================="
 echo "vertfx 開発環境を起動した"
 echo "  ブランチ:       ${BRANCH:-（不明）}"
 echo "  作業ディレクトリ: $PWD"
-GRAPH_FILE="${VERTFX_GRAPH:-$PWD/graph.json}"
-echo "  保存ファイル:   ${GRAPH_FILE%.*}.patches.json"
+STATE_DIR="${VERTFX_STATE_DIR:-$PWD/.vertfx-state}"
+echo "  状態ディレクトリ: $STATE_DIR"
 echo "  サーバー:       http://$BACKEND_ADDR/"
 echo "  Wi-Fi 擬似:     ${VERTFX_WIFI_FAKE:-なし}"
 echo "  システム擬似:   ${VERTFX_SYSTEM_FAKE:-なし}"

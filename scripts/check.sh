@@ -26,9 +26,15 @@ echo "Storybook ギャラリーツールのテストを実行する..."
 npm --prefix tools/storybook-gallery ci
 npm --prefix tools/storybook-gallery test
 
-echo "CI スクリプトの構文・単体テストを実行する..."
-PYTHONDONTWRITEBYTECODE=1 python3 -m py_compile scripts/ci_publish_cache.py scripts/ci_cleanup_cache.py scripts/test_ci_cache.py
+echo "CI・SD 書き込みスクリプトの構文・単体テストを実行する..."
+bash -n scripts/flash_sd.sh
+PYTHONDONTWRITEBYTECODE=1 python3 -m py_compile scripts/ci_publish_cache.py scripts/ci_cleanup_cache.py scripts/test_ci_cache.py scripts/sd_image_config.py scripts/test_sd_image_config.py
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/test_ci_cache.py
+if [[ "$(uname -s)" == Linux ]]; then
+  VERTFX_REQUIRE_E2FSPROGS=1 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/test_sd_image_config.py
+else
+  PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/test_sd_image_config.py
+fi
 
 echo "Faust イメージのタグ同期を確認する..."
 python3 - <<'PY'

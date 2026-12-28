@@ -19,6 +19,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::realtime::MAX_BUFFER_SIZE;
+use crate::storage::{SETTINGS_FILE, settings_path};
+
 pub const DEFAULT_STATE_DIR: &str = "/var/lib/vertfx";
 pub const DEFAULT_VERSION_FILE: &str = "/etc/vertfx-version.json";
 pub const DEFAULT_SYSTEM_RUN_DIR: &str = "/run/vertfx-system";
@@ -31,7 +34,6 @@ pub const DEFAULT_RELEASE_API_URL: &str =
     "https://api.github.com/repos/k-wa-wa/vertfx/releases/tags/cache";
 pub const DEFAULT_SUBSTITUTER: &str = "https://github.com/k-wa-wa/vertfx/releases/download/cache";
 
-const SETTINGS_FILE: &str = "system-settings.json";
 const SSH_STATE_DIR: &str = "ssh-state";
 const SSH_ENABLED_FILE: &str = "enabled";
 const HOSTNAME_STATE_DIR: &str = "hostname-state";
@@ -73,13 +75,16 @@ pub struct SystemConfig {
 }
 
 impl SystemConfig {
-    /// 環境変数と既定の配線ファイル位置から設定を組み立てる。
-    pub fn from_env(graph_path: Option<&Path>) -> Self {
-        let fallback_state_dir = graph_path
-            .and_then(|p| p.parent())
-            .filter(|p| !p.as_os_str().is_empty())
-            .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
-        let state_dir = env_path("VERTFX_STATE_DIR").unwrap_or(fallback_state_dir);
+    /// 環境変数から設定を組み立てる（systemd の特権コマンド用）。
+    pub fn from_env() -> Self {
+        let state_dir =
+            env_path("VERTFX_STATE_DIR").unwrap_or_else(|| PathBuf::from(DEFAULT_STATE_DIR));
+        Self::from_state_dir(&state_dir)
+    }
+
+    /// 明示した状態保存ディレクトリと環境変数から設定を組み立てる（`serve` 用）。
+    pub fn from_state_dir(state_dir: &Path) -> Self {
+        let state_dir = state_dir.to_path_buf();
         let version_file =
             env_path("VERTFX_VERSION_FILE").unwrap_or_else(|| PathBuf::from(DEFAULT_VERSION_FILE));
         let run_dir = env_path("VERTFX_SYSTEM_RUN_DIR")
@@ -203,7 +208,33 @@ pub fn unix_now() -> u64 {
         .as_secs()
 }
 
-/// 開発者モードの永続設定（`/var/lib/vertfx/system-settings.json` に保存する）。
+/// `settings.json` に保存する永続設定（SSH の希望値は `ssh-state/enabled` にのみ置く）。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct SettingsFile {
+    /// オーディオインターフェースのバッファサイズ（サンプル数。0 でデバイスの既定値）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buffer_size: Option<u32>,
+    #[serde(default)]
+    pub metrics: bool,
+    #[serde(default = "default_channel")]
+    pub channel: String,
+    /// 画面に足元スイッチ（試用）を出し、画面から踏めるようにする
+    #[serde(default)]
+    pub foot_demo: bool,
+}
+
+impl Default for SettingsFile {
+    fn default() -> Self {
+        Self {
+            buffer_size: None,
+            metrics: false,
+            channel: default_channel(),
+            foot_demo: false,
+        }
+    }
+}
+
+/// API で UI に返す開発者設定（`ssh_enabled` は `ssh-state/enabled` から読み出す）。
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct DeveloperSettings {
     #[serde(default)]
@@ -344,6 +375,8 @@ pub struct SystemState {
     pub update: UpdateState,
     pub poweroff: PoweroffState,
     pub hostname: HostnameState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_error: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -376,7 +409,8 @@ type SystemChangeListener = Arc<dyn Fn(SystemState) + Send + Sync>;
 
 pub struct SystemManager {
     pub config: SystemConfig,
-    settings: RwLock<DeveloperSettings>,
+    settings: RwLock<SettingsFile>,
+    settings_error: RwLock<Option<String>>,
     check_cache: RwLock<CheckCache>,
     fake: Option<fake::FakeSystemState>,
     on_change: RwLock<Option<SystemChangeListener>>,
@@ -397,7 +431,10 @@ impl SystemManager {
         fake_step_duration: Duration,
         fake_poweroff_duration: Duration,
     ) -> Arc<Self> {
-        let settings = load_settings_from_disk(&config.state_dir);
+        let (settings, settings_error) = load_settings_from_disk(&config.state_dir);
+        if let Some(msg) = &settings_error {
+            tracing::warn!("{msg}");
+        }
         let fake = if config.fake {
             tracing::info!("システム設定の擬似モード（VERTFX_SYSTEM_FAKE）で起動する");
             Some(fake::FakeSystemState::new(
@@ -412,6 +449,7 @@ impl SystemManager {
         let mgr = Arc::new(Self {
             config,
             settings: RwLock::new(settings),
+            settings_error: RwLock::new(settings_error),
             check_cache: RwLock::new(CheckCache::default()),
             fake,
             on_change: RwLock::new(None),
@@ -531,7 +569,15 @@ impl SystemManager {
 
     /// 現在の設定・SSH 状態・更新状態・ロールバック通知・電源オフ状態・ホスト名を組み立てる。
     pub fn snapshot(&self) -> SystemState {
-        let developer = self.settings.read().unwrap().clone();
+        let saved = self.settings.read().unwrap().clone();
+        let ssh_enabled = read_ssh_enabled(&self.config);
+        let developer = DeveloperSettings {
+            metrics: saved.metrics,
+            ssh_enabled,
+            channel: saved.channel,
+            foot_demo: saved.foot_demo,
+        };
+        let settings_error = self.settings_error.read().unwrap().clone();
         let cache = self.check_cache.read().unwrap();
 
         if let Some(fake) = &self.fake {
@@ -568,6 +614,7 @@ impl SystemManager {
                     active: hostname,
                     error: None,
                 },
+                settings_error,
             };
         }
 
@@ -605,7 +652,31 @@ impl SystemManager {
             },
             poweroff,
             hostname,
+            settings_error,
         }
+    }
+
+    /// 保存されているバッファサイズ（サンプル数）
+    pub fn buffer_size(&self) -> Option<u32> {
+        self.settings.read().unwrap().buffer_size
+    }
+
+    /// バッファサイズを保存する（0..=MAX_BUFFER_SIZE に収める）
+    pub fn set_buffer_size(&self, size: u32) -> Result<u32> {
+        let size = size.min(MAX_BUFFER_SIZE);
+        let _guard = self.action_lock.lock().unwrap();
+        let mut next = self.settings.read().unwrap().clone();
+        next.buffer_size = Some(size);
+        save_settings_to_disk(&self.config.state_dir, &next)
+            .with_context(|| "バッファサイズを保存できませんでした")?;
+        *self.settings.write().unwrap() = next;
+        Ok(size)
+    }
+
+    /// 起動時の `settings.json` 読み込み失敗通知を閉じる
+    pub fn dismiss_settings_error(&self) -> SystemState {
+        *self.settings_error.write().unwrap() = None;
+        self.snapshot()
     }
 
     /// 足元スイッチ（試用）を開発者設定で出しているか
@@ -639,13 +710,17 @@ impl SystemManager {
         &self,
         patch: DeveloperSettingsPatch,
     ) -> Result<SystemState, (u16, String)> {
+        let _guard = self.action_lock.lock().unwrap();
         let mut next = self.settings.read().unwrap().clone();
+        let mut settings_dirty = false;
 
         if let Some(metrics) = patch.metrics {
             next.metrics = metrics;
+            settings_dirty = true;
         }
         if let Some(foot_demo) = patch.foot_demo {
             next.foot_demo = foot_demo;
+            settings_dirty = true;
         }
         if let Some(ch) = patch.channel {
             let trimmed = ch.trim();
@@ -656,30 +731,32 @@ impl SystemManager {
                 ));
             }
             next.channel = trimmed.to_string();
+            settings_dirty = true;
         }
         let mut ssh_changed_to: Option<bool> = None;
         if let Some(ssh) = patch.ssh_enabled {
-            if ssh != next.ssh_enabled && !self.config.ssh_control_enabled && !self.config.fake {
+            let current_ssh = read_ssh_enabled(&self.config);
+            if ssh != current_ssh && !self.config.ssh_control_enabled && !self.config.fake {
                 return Err((501, "この環境では SSH を切り替えられません".to_string()));
             }
-            if !self.config.fake && (ssh != next.ssh_enabled || self.config.ssh_control_enabled) {
+            if self.config.ssh_control_enabled || self.config.fake {
                 ssh_changed_to = Some(ssh);
             }
-            next.ssh_enabled = ssh;
         }
 
-        save_settings_to_disk(&self.config.state_dir, &next)
-            .map_err(|e| (500, format!("設定を保存できませんでした: {e:#}")))?;
-        *self.settings.write().unwrap() = next;
+        if settings_dirty {
+            save_settings_to_disk(&self.config.state_dir, &next)
+                .map_err(|e| (500, format!("設定を保存できませんでした: {e:#}")))?;
+            *self.settings.write().unwrap() = next;
+        }
 
-        if let Some(want_ssh) = ssh_changed_to
-            && self.config.ssh_control_enabled
-            && !self.config.fake
-        {
+        if let Some(want_ssh) = ssh_changed_to {
             write_ssh_desired_state(&self.config, want_ssh)
                 .map_err(|e| (500, format!("SSH 設定を反映できませんでした: {e:#}")))?;
-            wait_for_ssh_state(want_ssh, Duration::from_secs(5))
-                .map_err(|e| (500, format!("SSH の切り替えを確認できませんでした: {e:#}")))?;
+            if self.config.ssh_control_enabled && !self.config.fake {
+                wait_for_ssh_state(want_ssh, Duration::from_secs(5))
+                    .map_err(|e| (500, format!("SSH の切り替えを確認できませんでした: {e:#}")))?;
+            }
         }
 
         Ok(self.snapshot())
@@ -930,21 +1007,78 @@ pub fn is_valid_store_path(path: &str) -> bool {
     is_valid_nix_hash(hash) && is_valid_store_name(name)
 }
 
-fn load_settings_from_disk(state_dir: &Path) -> DeveloperSettings {
-    let path = state_dir.join(SETTINGS_FILE);
-    let Ok(bytes) = fs::read(path) else {
-        return DeveloperSettings::default();
-    };
-    serde_json::from_slice(&bytes).unwrap_or_default()
+fn backup_corrupt_settings(path: &Path) -> Result<String, String> {
+    let ts = unix_now();
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut candidate_name = format!("{SETTINGS_FILE}.corrupt-{ts}");
+    let mut candidate = parent.join(&candidate_name);
+    let mut seq = 1u32;
+    while candidate.exists() {
+        candidate_name = format!("{SETTINGS_FILE}.corrupt-{ts}-{seq}");
+        candidate = parent.join(&candidate_name);
+        seq += 1;
+    }
+    fs::rename(path, &candidate).map_err(|e| e.to_string())?;
+    let _ = crate::storage::sync_dir(parent);
+    Ok(candidate_name)
 }
 
-fn save_settings_to_disk(state_dir: &Path, settings: &DeveloperSettings) -> Result<()> {
+fn load_settings_from_disk(state_dir: &Path) -> (SettingsFile, Option<String>) {
+    let path = settings_path(state_dir);
+    let bytes = match fs::read(&path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return (SettingsFile::default(), None);
+        }
+        Err(e) => {
+            let msg = match backup_corrupt_settings(&path) {
+                Ok(backup) => format!(
+                    "設定ファイル（{SETTINGS_FILE}）を読み込めなかったため（{e}）、別名（{backup}）で保存して既定値で起動しました。"
+                ),
+                Err(backup_err) => format!(
+                    "設定ファイル（{SETTINGS_FILE}）を読み込めず（{e}）、退避もできませんでした（{backup_err}）。既定値で起動しました。"
+                ),
+            };
+            return (SettingsFile::default(), Some(msg));
+        }
+    };
+    match serde_json::from_slice::<SettingsFile>(&bytes) {
+        Ok(mut settings) => {
+            settings.buffer_size = settings.buffer_size.map(|v| v.min(MAX_BUFFER_SIZE));
+            (settings, None)
+        }
+        Err(e) => {
+            let msg = match backup_corrupt_settings(&path) {
+                Ok(backup) => format!(
+                    "設定ファイル（{SETTINGS_FILE}）が破損していたため（{e}）、別名（{backup}）で保存して既定値で起動しました。"
+                ),
+                Err(backup_err) => format!(
+                    "設定ファイル（{SETTINGS_FILE}）が破損しており（{e}）、退避もできませんでした（{backup_err}）。既定値で起動しました。"
+                ),
+            };
+            (SettingsFile::default(), Some(msg))
+        }
+    }
+}
+
+fn save_settings_to_disk(state_dir: &Path, settings: &SettingsFile) -> Result<()> {
     write_atomic_bytes(
         state_dir,
-        &state_dir.join(SETTINGS_FILE),
+        &settings_path(state_dir),
         &serde_json::to_vec_pretty(settings)?,
         0o644,
     )
+}
+
+fn read_ssh_enabled(config: &SystemConfig) -> bool {
+    match fs::read_to_string(config.ssh_enabled_path()) {
+        Ok(raw) => raw.trim() == "1",
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => {
+            tracing::warn!("ssh-state/enabled を読めない: {e}");
+            false
+        }
+    }
 }
 
 fn write_ssh_desired_state(config: &SystemConfig, enabled: bool) -> Result<()> {
@@ -1229,22 +1363,7 @@ pub fn write_poweroff_status(config: &SystemConfig, state: PoweroffPhaseState) -
 }
 
 pub fn write_atomic_bytes(tmp_dir: &Path, target: &Path, body: &[u8], mode: u32) -> Result<()> {
-    fs::create_dir_all(tmp_dir)?;
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let file_name = target
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("file");
-    let tmp = tmp_dir.join(format!(".{file_name}.{}.tmp", std::process::id()));
-    fs::write(&tmp, body)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(mode));
-    }
-    fs::rename(&tmp, target)?;
+    crate::storage::write_atomic_with(tmp_dir, target, body, mode)?;
     Ok(())
 }
 
@@ -1813,9 +1932,20 @@ mod tests {
         assert!(enabled.ssh.available);
         assert!(enabled.ssh.active);
         assert!(enabled.developer.ssh_enabled);
-        assert!(!mgr.config.ssh_enabled_path().exists());
+        assert_eq!(
+            fs::read_to_string(mgr.config.ssh_enabled_path()).unwrap(),
+            "1\n"
+        );
+        // settings.json には ssh_enabled を持たない（正本は ssh-state/enabled のみ）
+        if settings_path(&dir).exists() {
+            let raw = fs::read_to_string(settings_path(&dir)).unwrap();
+            assert!(
+                !raw.contains("ssh_enabled"),
+                "settings.json に ssh_enabled が含まれている: {raw}"
+            );
+        }
 
-        // 再読み込みしても設定と ssh.active の連動が保たれる
+        // 再読み込みしても ssh-state/enabled から復元され、ssh.active と連動する
         let mgr_reloaded = SystemManager::for_fake_test(&dir, Duration::from_millis(20));
         let reloaded = mgr_reloaded.snapshot();
         assert!(reloaded.ssh.available);
@@ -1832,6 +1962,104 @@ mod tests {
             .unwrap();
         assert!(!disabled.ssh.active);
         assert!(!disabled.developer.ssh_enabled);
+        assert_eq!(
+            fs::read_to_string(mgr.config.ssh_enabled_path()).unwrap(),
+            "0\n"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_settings_is_backed_up_and_reported() {
+        let dir = std::env::temp_dir().join(format!("vertfx-sys-corrupt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let path = settings_path(&dir);
+        fs::write(&path, "{broken json").unwrap();
+
+        let mgr = SystemManager::for_test(&dir);
+        let st = mgr.snapshot();
+        assert_eq!(st.developer, DeveloperSettings::default());
+        assert_eq!(mgr.buffer_size(), None);
+        let err = st.settings_error.expect("破損時は settings_error が必要");
+        assert!(err.contains("settings.json.corrupt-"), "msg={err}");
+        assert!(!path.exists(), "壊れたファイルは退避されるべき");
+        let backups: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("settings.json.corrupt-")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(
+            fs::read_to_string(backups[0].path()).unwrap(),
+            "{broken json"
+        );
+
+        let dismissed = mgr.dismiss_settings_error();
+        assert!(dismissed.settings_error.is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn buffer_size_persists_in_settings_json_without_ssh_enabled() {
+        let dir = std::env::temp_dir().join(format!("vertfx-sys-buf-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mgr = SystemManager::for_test(&dir);
+        assert!(mgr.snapshot().settings_error.is_none());
+        assert_eq!(mgr.set_buffer_size(256).unwrap(), 256);
+        assert_eq!(mgr.set_buffer_size(99999).unwrap(), MAX_BUFFER_SIZE);
+
+        let raw = fs::read_to_string(settings_path(&dir)).unwrap();
+        assert!(!raw.contains("ssh_enabled"));
+
+        let reloaded = SystemManager::for_test(&dir);
+        assert_eq!(reloaded.buffer_size(), Some(MAX_BUFFER_SIZE));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ssh_state_file_is_single_source_and_unreadable_defaults_false() {
+        let dir = std::env::temp_dir().join(format!("vertfx-sys-ssh-real-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut cfg = SystemManager::test_config(&dir, false);
+        cfg.ssh_control_enabled = true;
+
+        // 実機経路の書き込み関数で ssh-state/enabled に書かれ、settings.json は作られない
+        write_ssh_desired_state(&cfg, true).unwrap();
+        assert!(read_ssh_enabled(&cfg));
+        assert_eq!(fs::read_to_string(cfg.ssh_enabled_path()).unwrap(), "1\n");
+        assert!(!settings_path(&dir).exists());
+
+        write_ssh_desired_state(&cfg, false).unwrap();
+        assert!(!read_ssh_enabled(&cfg));
+        assert_eq!(fs::read_to_string(cfg.ssh_enabled_path()).unwrap(), "0\n");
+        assert!(!settings_path(&dir).exists());
+
+        // ssh-state/enabled が読めない（ディレクトリ化）ときはパニックせず false 扱いになる
+        fs::remove_file(cfg.ssh_enabled_path()).unwrap();
+        fs::create_dir_all(cfg.ssh_enabled_path()).unwrap();
+        assert!(!read_ssh_enabled(&cfg));
+
+        // settings.json に旧 ssh_enabled が混入していても無視され、ssh-state/enabled が正本になる
+        fs::write(
+            settings_path(&dir),
+            r#"{"metrics":false,"ssh_enabled":true,"channel":"master","foot_demo":false}"#,
+        )
+        .unwrap();
+        let mgr = SystemManager::load(cfg.clone());
+        assert!(!mgr.snapshot().developer.ssh_enabled);
 
         let _ = fs::remove_dir_all(&dir);
     }

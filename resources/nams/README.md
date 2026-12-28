@@ -1,7 +1,7 @@
 # NAM のモデル
 
-追加用の Neural Amp Modeler（NAM）のモデル（`.nam`）をこのディレクトリ直下に置く。
 既定の A2 モデル 2 本（MIT）は `bundled/` に同梱している。
+追加用の Neural Amp Modeler（NAM）のモデル（`.nam`）は `VERTFX_STATE_DIR/nams/`（開発時の既定は `.vertfx-state/nams/`、Pi では `/var/lib/vertfx/nams/`）に置く。
 
 ## 同梱しているモデル（`bundled/`）
 
@@ -25,7 +25,7 @@ VoLum（MIT）の Marshall JVM210H も同じ方法で試したが、4kHz より�
 
 ## 追加のモデル
 
-このディレクトリ直下に置いた `.nam` ファイルは `.gitignore` で無視しており、コミットしない。
+追加用の `.nam` ファイルは `VERTFX_STATE_DIR/nams/`（開発時の既定は `.vertfx-state/nams/`）に置き、コミットしない。
 TONE3000 のサイト（https://www.tone3000.com/）から落としたモデルは、利用規約（https://www.tone3000.com/terms）で再配布が禁じられているためコミットしない。
 
 - TONE3000（https://www.tone3000.com/）: 公式のモデル置き場。ダウンロードにはアカウントが要る。API の規約で一括取得・キャッシュが禁じられているので、手で選んで落とす。
@@ -34,7 +34,7 @@ TONE3000 のサイト（https://www.tone3000.com/）から落としたモデル�
 
 ## 読み込みのルール
 
-- サーバー（および `render` / `bench`）は起動時に `resources/nams/bundled/`（`--bundled-nams` / `VERTFX_BUNDLED_NAMS`）と `resources/nams/`（`--nams` / `VERTFX_NAMS`）の 2 か所から `.nam` を読み込む（同梱の名前順 → 追加用の名前順）。置いたら起動し直す。
+- サーバー（および `render` / `bench`）は起動時に `resources/nams/bundled/`（`--bundled-nams` / `VERTFX_BUNDLED_NAMS`）と `VERTFX_STATE_DIR/nams/`（`--state-dir` / `VERTFX_STATE_DIR`、開発時の既定は `.vertfx-state/nams/`）の 2 か所から `.nam` を読み込む（同梱の名前順 → 追加用の名前順）。置いたら起動し直す。
 - 複数の `.nam` を含む TONE3000 等の ZIP は、Web UI の「機材を追加」→「ZIP を追加」（`POST /api/nam-packs`）から再起動せずに追加できる。展開先は追加用ディレクトリ配下の `packs/<id>/` である（`docs/graph.md`）。
 - 同梱用の置き場が無い、`.nam` が 1 本も無い、または読めない・48kHz でないモデルがある場合は起動エラーにする。
 - 追加用の置き場が無い、または読めない・48kHz でないモデルがある場合は、警告を出して一覧から外す。

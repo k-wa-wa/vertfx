@@ -131,6 +131,10 @@ export function createApiHandlers({
         },
       }),
     ),
+    http.post("/api/system/settings-error/dismiss", () => {
+      system = { ...system, settings_error: null };
+      return HttpResponse.json({ ok: true, system });
+    }),
     http.post("/api/system/poweroff", () => {
       if (!system.poweroff.available) {
         return HttpResponse.json(

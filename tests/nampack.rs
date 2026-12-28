@@ -184,7 +184,7 @@ fn packs_with_varying_counts_select_switch_audio_save_and_restore() {
         vec!["01_clean.nam", "02_crunch.nam", "03_lead.nam"]
     );
 
-    let graph_path = dir.path().join("graph.json");
+    let graph_path = dir.path().join("library.json");
     let samples = sine_samples();
     let store = GraphStore::load(Some(&graph_path), res, samples.clone(), MAX_BLOCK).unwrap();
     let pack_node = store.add_node(&p3.kind(), 200.0, 200.0).unwrap();
@@ -322,7 +322,7 @@ fn scene_switch_failure_keeps_previous_variant_and_allows_retry() {
         irs: vec![],
         nam_packs: vec![Arc::new(pack)],
     });
-    let graph_path = dir.path().join("graph.json");
+    let graph_path = dir.path().join("library.json");
     let store = GraphStore::load(Some(&graph_path), res, sine_samples(), MAX_BLOCK).unwrap();
     let node_id = store.add_node(&kind, 100.0, 100.0).unwrap();
     store
@@ -429,7 +429,7 @@ fn failed_dsp_surfaces_error_and_allows_reloading_same_variant_index() {
         irs: vec![],
         nam_packs: vec![Arc::new(pack)],
     });
-    let graph_path = dir.path().join("graph.json");
+    let graph_path = dir.path().join("library.json");
     let store = GraphStore::load(Some(&graph_path), res, sine_samples(), MAX_BLOCK).unwrap();
     let node_id = store.add_node(&kind, 100.0, 100.0).unwrap();
     store.connect("n1", &node_id).unwrap();
@@ -556,7 +556,7 @@ fn background_preload_warms_other_scene_variant_after_build_rig() {
         irs: vec![],
         nam_packs: vec![Arc::new(pack)],
     });
-    let graph_path = dir.path().join("graph.json");
+    let graph_path = dir.path().join("library.json");
     let store = GraphStore::load(Some(&graph_path), res, sine_samples(), MAX_BLOCK).unwrap();
     let node_id = store.add_node(&kind, 100.0, 100.0).unwrap();
     store
@@ -625,7 +625,7 @@ fn missing_nam_pack_does_not_panic_on_startup_or_scene_switch() {
         irs: vec![],
         nam_packs: vec![Arc::new(pack)],
     });
-    let graph_path = dir.path().join("graph.json");
+    let graph_path = dir.path().join("library.json");
     let store = GraphStore::load(Some(&graph_path), res, sine_samples(), MAX_BLOCK).unwrap();
     let node_id = store.add_node(&kind, 100.0, 100.0).unwrap();
     store
@@ -697,7 +697,7 @@ fn remove_scene_keeps_current_scene_when_neighbor_variant_fails_to_load() {
         irs: vec![],
         nam_packs: vec![Arc::new(pack)],
     });
-    let graph_path = dir.path().join("graph.json");
+    let graph_path = dir.path().join("library.json");
     let store = GraphStore::load(Some(&graph_path), res, sine_samples(), MAX_BLOCK).unwrap();
     let node_id = store.add_node(&kind, 100.0, 100.0).unwrap();
     // シーン 1 は variant 1（壊す側）、シーン 2 は variant 0（今いる側）にする
@@ -764,7 +764,7 @@ fn same_variant_dsp_error_does_not_block_scene_switch() {
         irs: vec![],
         nam_packs: vec![Arc::new(pack)],
     });
-    let graph_path = dir.path().join("graph.json");
+    let graph_path = dir.path().join("library.json");
     let store = GraphStore::load(Some(&graph_path), res, sine_samples(), MAX_BLOCK).unwrap();
     let node_id = store.add_node(&kind, 100.0, 100.0).unwrap();
     store.set_param(&node_id, "variant", 1.0).unwrap();
@@ -978,7 +978,7 @@ fn readding_missing_nam_pack_repairs_nodes_and_avoids_panic_on_scene_and_params(
         irs: vec![],
         nam_packs: vec![Arc::new(pack)],
     });
-    let graph_path = dir.path().join("graph.json");
+    let graph_path = dir.path().join("library.json");
     let store = GraphStore::load(Some(&graph_path), res, sine_samples(), MAX_BLOCK).unwrap();
     let node_id = store.add_node(&kind, 100.0, 100.0).unwrap();
     store.connect("n1", &node_id).unwrap();

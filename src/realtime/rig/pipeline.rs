@@ -16,7 +16,8 @@ type Slots = [Option<Box<Slot>>];
 pub(super) fn weight(kind: &str) -> usize {
     match kind {
         "stella" => 80,
-        "dumbloid" => 55,
+        // 実機で演奏中に中央値 45%・最大 52%
+        "bd2" | "dumbloid" => 55,
         "zendrive" => 35,
         k if k.starts_with("nam:") || k.starts_with("nampack:") => 42,
         "delay" => 2,
@@ -517,15 +518,25 @@ mod tests {
     #[test]
     fn five_percent_does_not_move_the_cut() {
         // 35 + 5 + 20 + 20 + 20。境界を 1 から 2 へ動かすと重い側が 65 から 60 になる。
-        let r = rig(&["zendrive", "ir:x", "bd2", "bd2", "bd2"]);
+        let r = rig(&["zendrive", "ir:x", "ts808", "ts808", "ts808"]);
         let mask = active(&r.topo, &r.slots);
         assert_eq!(split(&r.topo, &r.slots, mask, None), 2);
         assert_eq!(split(&r.topo, &r.slots, mask, Some(1)), 1);
     }
 
+    /// BD-2 を軽く見積もると、NAM 2 台のうち前の 1 台まで主コアに載り、実機で音が途切れる
+    #[test]
+    fn bd2_runs_apart_from_two_nams() {
+        let r = rig(&["bd2", "nampack:x", "nam:y"]);
+        let mask = active(&r.topo, &r.slots);
+        assert_eq!(split(&r.topo, &r.slots, mask, None), 1);
+        // BD-2 を後から ON にしたときも、NAM の間の境界に留まらない
+        assert_eq!(split(&r.topo, &r.slots, mask, Some(2)), 1);
+    }
+
     #[test]
     fn never_splits_between_switcher_stages() {
-        let mut r = rig(&["bd2", "switcher", "bd2", "bd2", "bd2"]);
+        let mut r = rig(&["ts808", "switcher", "ts808", "ts808", "ts808"]);
         r.slots[1] = Some(Slot::switcher(
             Arc::new(NodeShared::new(&[1.; LOOPS], false, -1, 0)),
             32,

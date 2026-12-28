@@ -147,6 +147,10 @@ fn build_router(app: Arc<App>) -> Router {
             "/api/system/rollback/dismiss",
             post(api_system_rollback_dismiss),
         )
+        .route(
+            "/api/system/settings-error/dismiss",
+            post(api_system_settings_error_dismiss),
+        )
         .route("/api/system/poweroff", post(api_system_poweroff))
         .route("/ws", get(ws_handler))
         .fallback(static_handler)
@@ -633,6 +637,12 @@ async fn api_system_rollback_dismiss(State(app): State<Arc<App>>) -> Response {
     }
 }
 
+async fn api_system_settings_error_dismiss(State(app): State<Arc<App>>) -> Response {
+    let state = app.system.dismiss_settings_error();
+    broadcast_system(&app, &state);
+    Json(json!({ "ok": true, "system": state })).into_response()
+}
+
 #[derive(Deserialize)]
 struct HostnameRequest {
     hostname: String,
@@ -682,13 +692,15 @@ async fn api_system_poweroff(
     }
 }
 
+/// 使うデバイスを開いていないか。配線がどのデバイスも使っていないときも、挿した機器を選べるよう一覧を追う
 fn needs_device_poll(app: &App) -> bool {
     let want = app
         .shared
         .graph
         .required_device()
         .unwrap_or_else(|| NO_INTERFACE.to_string());
-    want != NO_INTERFACE && app.audio.current() != want
+    let current = app.audio.current();
+    current == NO_INTERFACE || (want != NO_INTERFACE && current != want)
 }
 
 async fn refresh_devices_with<F>(app: &App, list_fn: F) -> bool
@@ -744,7 +756,8 @@ fn is_waiting_for_unlisted_device(app: &App) -> bool {
         return false;
     }
     let Some(want) = app.shared.graph.required_device() else {
-        return false;
+        // どの機器が現れるか分からないので、遅れて使えるようになる機器を待つ
+        return true;
     };
     !app.devices.read().unwrap().iter().any(|d| d.id == want)
 }
@@ -831,18 +844,20 @@ async fn poll_devices_with<T, L, S>(
     }
     // 列挙前に構成を読むことで、列挙中に機器が挿さっても次の拍で変化として拾える
     let topology = topology_fn();
-    let topology_changed = match (&topology, poll.initialized) {
-        (None, _) | (Some(_), false) => true,
-        (Some(cur), true) => poll.last_topology.as_ref() != Some(cur),
-    };
-    poll.last_topology = topology;
-    poll.initialized = true;
-
     let want = app
         .shared
         .graph
         .required_device()
         .unwrap_or_else(|| NO_INTERFACE.to_string());
+    let waiting = want != NO_INTERFACE;
+    let topology_changed = match (&topology, poll.initialized) {
+        // 構成を読めない環境で、待つ機器も無いのに列挙し続けない
+        (None, true) if !waiting => false,
+        (None, _) | (Some(_), false) => true,
+        (Some(cur), true) => poll.last_topology.as_ref() != Some(cur),
+    };
+    poll.last_topology = topology;
+    poll.initialized = true;
 
     let should_relist = topology_changed || poll.relist_retries_left > 0;
     if should_relist {
@@ -851,7 +866,7 @@ async fn poll_devices_with<T, L, S>(
         if present && app.audio.current() != want {
             changed |= select_required_device(app, &want, select_fn);
         }
-        if app.audio.current() == want || present {
+        if waiting && (app.audio.current() == want || present) {
             poll.relist_retries_left = 0;
         } else if topology_changed {
             poll.relist_retries_left = RELIST_RETRIES_AFTER_CHANGE;
@@ -1006,6 +1021,9 @@ async fn status_loop(app: Arc<App>) {
         // `build_rig` で NAM パックの読み込み失敗状態が変わったら、接続中の画面へ知らせる
         if sh.graph.take_dsp_errors_changed() {
             publish(&app, || json!({"t": "graph", "graph": sh.graph.view()}));
+        }
+        if let Some(save_error) = sh.graph.take_save_error_changed() {
+            publish(&app, || json!({"t": "save_error", "error": save_error}));
         }
         if mem_full {
             let _ = app.events_tx.send(
@@ -1523,9 +1541,9 @@ mod tests {
     }
 
     #[test]
-    fn needs_device_poll_only_when_waiting_for_required_device() {
+    fn needs_device_poll_until_a_device_is_open() {
         let app = test_app();
-        assert!(!needs_device_poll(&app));
+        assert!(needs_device_poll(&app));
 
         app.shared
             .graph
@@ -1535,6 +1553,67 @@ mod tests {
 
         app.audio.set_open_device_for_test("device:hx");
         assert!(!needs_device_poll(&app));
+    }
+
+    /// どのパッチも機器を使っていないとき（初期状態など）も、後から挿した機器が画面の一覧に出る
+    #[tokio::test]
+    async fn poll_devices_lists_plugged_device_even_when_no_patch_uses_one() {
+        let app = test_app();
+        let mut events = app.events_tx.subscribe();
+        let before = "cards:\n0 [hdmi]\npcm:\n";
+        let after = "cards:\n0 [hdmi]\n1 [hx]\npcm:\n";
+        let mut poll = DevicePollState {
+            last_topology: Some(before.into()),
+            initialized: true,
+            relist_retries_left: 0,
+        };
+        let list_calls = Arc::new(AtomicU16::new(0));
+        // 挿す前 → 挿した直後（まだ開く権限が無く 0ch）→ 使える
+        for (topology, inputs, want_calls) in [(before, 0, 0), (after, 0, 1), (after, 2, 2)] {
+            let c = list_calls.clone();
+            poll_devices_with(
+                &app,
+                &mut poll,
+                || Some(topology.into()),
+                move || {
+                    c.fetch_add(1, Ordering::Relaxed);
+                    vec![DeviceInfo {
+                        id: "device:hx".into(),
+                        label: "HX Stomp".into(),
+                        inputs,
+                        outputs: inputs,
+                        aliases: vec![],
+                    }]
+                },
+                |_| panic!("選んでいない機器を開かない"),
+            )
+            .await;
+            assert_eq!(list_calls.load(Ordering::Relaxed), want_calls);
+        }
+        assert_eq!(app.devices.read().unwrap()[0].inputs, 2);
+        for _ in 0..2 {
+            assert!(events.try_recv().unwrap().contains("device:hx"));
+        }
+
+        // 構成が落ち着けば列挙をやめる
+        for _ in 0..10 {
+            let c = list_calls.clone();
+            poll_devices_with(
+                &app,
+                &mut poll,
+                || Some(after.into()),
+                move || {
+                    c.fetch_add(1, Ordering::Relaxed);
+                    vec![]
+                },
+                |_| panic!("選んでいない機器を開かない"),
+            )
+            .await;
+        }
+        assert_eq!(
+            list_calls.load(Ordering::Relaxed),
+            1 + u16::from(super::RELIST_RETRIES_AFTER_CHANGE)
+        );
     }
 
     #[tokio::test]
@@ -2459,8 +2538,8 @@ mod tests {
         let saved_samples = base_app.shared.graph.samples().clone();
         drop(base_app);
 
-        // graph.json に保存してから 0001.nam を壊して起動し、dsp_error が付いた状態にする
-        let graph_file = dir.join("graph.json");
+        // library.json に保存してから 0001.nam を壊して起動し、dsp_error が付いた状態にする
+        let graph_file = dir.join("library.json");
         let saved_res = Arc::new(crate::nodes::Resources {
             nams: vec![],
             irs: vec![],
@@ -2552,5 +2631,122 @@ mod tests {
         )
         .await;
         assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[test]
+    fn save_error_is_included_in_state_and_broadcast_on_change() {
+        let dir = std::env::temp_dir().join(format!("vertfx-srv-saveerr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lib_path = crate::storage::library_path(&dir);
+
+        let base = test_app();
+        let res = base.shared.graph.resources().clone();
+        let samples = base.shared.graph.samples().clone();
+        let graph =
+            crate::control::GraphStore::load(Some(&lib_path), res, samples, MAX_BLOCK).unwrap();
+        let shared = Arc::new(crate::control::Shared::new(graph));
+        let (audio_tx, _) = broadcast::channel(8);
+        let (events_tx, mut rx) = broadcast::channel(8);
+        let (audio, _) = crate::audio_io::AudioManager::new(shared.clone(), audio_tx.clone(), 128);
+        let (foot_tx, _) = std::sync::mpsc::channel();
+        let app = Arc::new(super::App {
+            shared,
+            audio,
+            audio_tx,
+            events_tx,
+            devices: std::sync::RwLock::new(vec![]),
+            wifi: base.wifi.clone(),
+            system: crate::system::SystemManager::for_test(&dir),
+            listen_port: AtomicU16::new(8787),
+            midi: Arc::default(),
+            foot_tx,
+            publishing: std::sync::Mutex::new(()),
+            nams_dir: crate::storage::nams_dir(&dir),
+            nam_upload_lock: tokio::sync::Mutex::new(()),
+        });
+
+        // 初期状態は save_error: null
+        let st = super::protocol::state_json(&app);
+        assert!(st["save_error"].is_null());
+
+        // ディレクトリを置いて保存を失敗させる
+        std::fs::create_dir_all(&lib_path).unwrap();
+        let _ = app.shared.graph.add_node("ts808", 0.0, 0.0);
+        assert!(app.shared.graph.save_error().is_some());
+        if let Some(err) = app.shared.graph.take_save_error_changed() {
+            super::publish(
+                &app,
+                || serde_json::json!({"t": "save_error", "error": err}),
+            );
+        }
+        let msg: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(msg["t"], "save_error");
+        assert!(msg["error"].as_str().is_some());
+
+        let st_err = super::protocol::state_json(&app);
+        assert!(st_err["save_error"].as_str().is_some());
+
+        // 同じ失敗が続いても通知は繰り返さない
+        app.shared.graph.save_if_dirty();
+        assert!(app.shared.graph.take_save_error_changed().is_none());
+
+        // 障害を取り除くと回復し、null が配信される
+        std::fs::remove_dir(&lib_path).unwrap();
+        app.shared.graph.save_if_dirty();
+        let cleared = app
+            .shared
+            .graph
+            .take_save_error_changed()
+            .expect("回復通知が出るべき");
+        super::publish(
+            &app,
+            || serde_json::json!({"t": "save_error", "error": cleared}),
+        );
+        let msg_ok: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(msg_ok["t"], "save_error");
+        assert!(msg_ok["error"].is_null());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_buffer_size_updates_audio_even_if_settings_save_fails() {
+        let dir = std::env::temp_dir().join(format!("vertfx-srv-buf-fail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let base = test_app();
+        let shared = base.shared.clone();
+        let (audio_tx, _) = broadcast::channel(8);
+        let (events_tx, _) = broadcast::channel(8);
+        let (audio, _) = crate::audio_io::AudioManager::new(shared.clone(), audio_tx.clone(), 128);
+        let (foot_tx, _) = std::sync::mpsc::channel();
+        let app = Arc::new(super::App {
+            shared,
+            audio,
+            audio_tx,
+            events_tx,
+            devices: std::sync::RwLock::new(vec![]),
+            wifi: base.wifi.clone(),
+            system: crate::system::SystemManager::for_test(&dir),
+            listen_port: AtomicU16::new(8787),
+            midi: Arc::default(),
+            foot_tx,
+            publishing: std::sync::Mutex::new(()),
+            nams_dir: crate::storage::nams_dir(&dir),
+            nam_upload_lock: tokio::sync::Mutex::new(()),
+        });
+
+        // settings.json の場所にディレクトリを置いて保存を失敗させる
+        std::fs::create_dir_all(crate::storage::settings_path(&dir)).unwrap();
+        let res = super::commands::apply_command(
+            &app,
+            super::protocol::Command::SetBufferSize { size: 64 },
+        );
+        assert!(res.is_err(), "保存失敗時はエラーを返すべき");
+        assert_eq!(app.audio.buffer_size(), 64, "音への反映は維持されるべき");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -61,8 +61,8 @@ impl Dir {
         std::fs::create_dir_all(&d).unwrap();
         Self(d)
     }
-    fn graph(&self) -> PathBuf {
-        self.0.join("graph.json")
+    fn library(&self) -> PathBuf {
+        self.0.join("library.json")
     }
 }
 
@@ -117,56 +117,12 @@ fn rms(v: &[f32]) -> f64 {
 }
 
 #[test]
-fn old_graph_file_becomes_one_patch_and_is_left_untouched() {
-    let d = Dir::new("old");
-    let old = json!({
-        "next_id": 7,
-        "buffer_size": 64,
-        "nodes": [
-            {"id": "n1", "kind": "input", "x": 1.0, "y": 2.0, "bypass": false, "params": {}, "port": "wav", "sample": "riff2"},
-            {"id": "n5", "kind": "bd2", "x": 120.0, "y": 80.0, "bypass": true, "params": {"gain": 0.8}},
-            {"id": "n2", "kind": "output", "x": 700.0, "y": 90.0, "bypass": false, "params": {}, "port": "browser"}
-        ],
-        "cables": [
-            {"id": "c6", "from": "n1", "to": "n5"},
-            {"id": "c7", "from": "n5", "to": "n2"}
-        ]
-    });
-    let text = serde_json::to_string(&old).unwrap();
-    std::fs::write(d.graph(), &text).unwrap();
-    // 引き継いだあと書き換え、もう一度読んでも（新しいファイルから）同じ配線である
-    {
-        let g = store(Some(&d.graph()));
-        op(
-            &g,
-            json!({"op": "patch_rename", "id": "p1", "name": "手持ち"}),
-        )
-        .unwrap();
-    }
-    for _ in 0..2 {
-        let g = store(Some(&d.graph()));
-        assert_eq!(g.live_view()["patches"].as_array().unwrap().len(), 1);
-        assert_eq!(patch(&g, 0)["name"], "手持ち");
-        assert_eq!(patch(&g, 0)["scenes"].as_array().unwrap().len(), 1);
-        assert_eq!(g.view()["cables"], old["cables"]);
-        let bd2 = node(&g, "n5");
-        assert_eq!((&bd2["x"], &bd2["bypass"]), (&json!(120.0), &json!(true)));
-        assert_eq!(bd2["params"]["gain"], 0.8);
-        assert_eq!(node(&g, "n1")["sample"], "riff2");
-        assert_eq!(g.buffer_size(), Some(64));
-    }
-    assert_eq!(std::fs::read_to_string(d.graph()).unwrap(), text);
-}
-
-#[test]
 fn unreadable_files_stop_the_start_instead_of_being_replaced() {
     let d = Dir::new("broken");
-    std::fs::write(d.graph(), "{ こわれている").unwrap();
-    let load = || GraphStore::load(Some(&d.graph()), res(), samples(), MAX_BLOCK).map(|_| ());
+    let lib = d.library();
+    let load = || GraphStore::load(Some(&lib), res(), samples(), MAX_BLOCK).map(|_| ());
+    std::fs::write(&lib, "{ こわれている").unwrap();
     assert!(load().is_err());
-    // 新しいほうが壊れているときに、古い配線で黙って始めない
-    std::fs::write(d.graph(), r#"{"nodes": [], "cables": []}"#).unwrap();
-    let lib = d.0.join("graph.patches.json");
     std::fs::write(&lib, r#"{"version": 99, "next_id": 0, "patches": []}"#).unwrap();
     assert!(load().is_err());
     assert!(std::fs::read_to_string(&lib).unwrap().contains("99"));
@@ -226,7 +182,7 @@ fn edits_stay_in_their_scene_until_spread() {
 fn everything_made_on_screen_survives_a_restart() {
     let d = Dir::new("restart");
     let (view, live) = {
-        let g = store(Some(&d.graph()));
+        let g = store(Some(&d.library()));
         let bd2 = g.add_node("bd2", 0.0, 0.0).unwrap();
         op(&g, json!({"op": "scene_add", "patch": "p1"})).unwrap();
         let s2 = patch(&g, 0)["scenes"][1]["id"].clone();
@@ -268,7 +224,7 @@ fn everything_made_on_screen_survives_a_restart() {
     assert_eq!(live["setlists"][0]["patches"].as_array().unwrap().len(), 2);
     assert_eq!(live["position"]["at"], 1);
     assert_eq!(live["draft"], true);
-    let g = store(Some(&d.graph()));
+    let g = store(Some(&d.library()));
     assert_eq!(g.view(), view);
     assert_eq!(g.live_view(), live);
 }
@@ -527,7 +483,7 @@ fn spreading_a_switcher_copies_its_loops() {
 #[test]
 fn copying_a_patch_with_assignments_to_missing_things_does_not_break() {
     let dir = Dir::new("dangling");
-    let g = demo_store(Some(&dir.graph()));
+    let g = demo_store(Some(&dir.library()));
     // 何か操作すると保存される
     op(
         &g,
@@ -536,7 +492,7 @@ fn copying_a_patch_with_assignments_to_missing_things_does_not_break() {
     .unwrap();
     drop(g);
     // 手で直したファイル: 割り当てが無いシーンと機材を指している
-    let lib_path = dir.0.join("graph.patches.json");
+    let lib_path = dir.library();
     let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&lib_path).unwrap()).unwrap();
     v["patches"][0]["assigns"] = json!({
         "w3": { "short": { "do": "scene", "scene": "s999" }, "long": { "do": "boost" } },
@@ -544,7 +500,7 @@ fn copying_a_patch_with_assignments_to_missing_things_does_not_break() {
     });
     std::fs::write(&lib_path, v.to_string()).unwrap();
 
-    let g = demo_store(Some(&dir.graph()));
+    let g = demo_store(Some(&dir.library()));
     let assigns = patch(&g, 0)["assigns"].clone();
     assert_eq!(assigns, json!({ "w3": { "long": { "do": "boost" } } }));
     op(
@@ -564,7 +520,7 @@ fn cables(g: &GraphStore) -> usize {
 #[test]
 fn unsaved_changes_are_dropped_when_leaving_the_patch() {
     let d = Dir::new("draft");
-    let g = store(Some(&d.graph()));
+    let g = store(Some(&d.library()));
     // WAV を流すのは下書きにしない
     g.set_bypass("n1", false).unwrap();
     assert_eq!(g.live_view()["draft"], false);
@@ -587,7 +543,7 @@ fn unsaved_changes_are_dropped_when_leaving_the_patch() {
     );
     // 再起動しても下書きのまま
     drop(g);
-    let g = store(Some(&d.graph()));
+    let g = store(Some(&d.library()));
     assert_eq!(
         (cables(&g), g.live_view()["draft"].clone()),
         (1, json!(true))
@@ -611,7 +567,7 @@ fn unsaved_changes_are_dropped_when_leaving_the_patch() {
     op(&g, json!({"op": "goto_patch", "patch": "p1"})).unwrap();
     assert_eq!(cables(&g), 1);
     drop(g);
-    let g = store(Some(&d.graph()));
+    let g = store(Some(&d.library()));
     assert_eq!(
         (cables(&g), g.live_view()["draft"].clone()),
         (1, json!(false))
@@ -625,7 +581,7 @@ fn draft(g: &GraphStore) -> bool {
 #[test]
 fn saving_checks_the_patch_and_keeps_the_draft_on_failure() {
     let d = Dir::new("save");
-    let g = store(Some(&d.graph()));
+    let g = store(Some(&d.library()));
     op(&g, json!({"op": "patch_add", "name": "B"})).unwrap();
     let b = patch(&g, 1)["id"].clone();
     g.connect("n1", "n2").unwrap();
@@ -635,7 +591,7 @@ fn saving_checks_the_patch_and_keeps_the_draft_on_failure() {
     assert_eq!(g.live_view()["patches"].as_array().unwrap().len(), 2);
 
     // ファイルに書けなければ、保存したことにせず下書きのまま残す
-    let file = d.0.join("graph.patches.json");
+    let file = d.library();
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir(&file).unwrap();
     assert!(op(&g, json!({"op": "patch_save", "patch": "p1"})).is_err());
@@ -736,7 +692,7 @@ fn refused_edits_do_not_start_a_draft() {
 fn a_draft_left_behind_by_a_moved_position_is_dropped() {
     let d = Dir::new("moved");
     let b = {
-        let g = store(Some(&d.graph()));
+        let g = store(Some(&d.library()));
         op(&g, json!({"op": "patch_add", "name": "B"})).unwrap();
         let b = patch(&g, 1)["id"].clone();
         op(&g, json!({"op": "goto_patch", "patch": b})).unwrap();
@@ -751,11 +707,11 @@ fn a_draft_left_behind_by_a_moved_position_is_dropped() {
         b
     };
     // 開いていた場所が読めないと先頭のパッチを開くので、B の下書きは捨てる
-    let file = d.0.join("graph.patches.json");
+    let file = d.library();
     let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     v["position"]["setlist"] = json!("l999");
     std::fs::write(&file, v.to_string()).unwrap();
-    let g = store(Some(&d.graph()));
+    let g = store(Some(&d.library()));
     assert_eq!((pos(&g)["patch"].clone(), draft(&g)), (json!("p1"), false));
     op(&g, json!({"op": "goto_patch", "patch": b})).unwrap();
     assert_eq!(cables(&g), 0);
@@ -780,7 +736,7 @@ fn names(g: &GraphStore, key: &str) -> Vec<String> {
 #[test]
 fn samples_come_and_go_without_touching_own_patches() {
     let dir = Dir::new("samples");
-    let g = store(Some(&dir.graph()));
+    let g = store(Some(&dir.library()));
     let own = ids(&g, "patches")[0].clone();
     assert_eq!(g.live_view()["samples"], false);
 
@@ -830,7 +786,7 @@ fn samples_come_and_go_without_touching_own_patches() {
 
     // 消したことは再起動しても残る
     drop(g);
-    let g = store(Some(&dir.graph()));
+    let g = store(Some(&dir.library()));
     assert_eq!(names(&g, "patches"), ["パッチ 1", "写し"]);
     assert_eq!(g.live_view()["samples"], false);
 }
@@ -864,7 +820,7 @@ fn removing_samples_while_playing_one_moves_to_a_patch_of_your_own() {
 #[test]
 fn looper_limits_mode_transitions_and_assignments() {
     let dir = Dir::new("looper-mode");
-    let g = store(Some(&dir.graph()));
+    let g = store(Some(&dir.library()));
     // ルーパーが無いパッチではモードに入れない
     assert!(op(&g, json!({"op": "looper_mode", "on": true})).is_err());
     assert_eq!(g.live_view()["looper_mode"], json!(false));
@@ -920,7 +876,7 @@ fn looper_limits_mode_transitions_and_assignments() {
 
     // 再読み込みしても通常時の 2 回踏み・ルーパー操作が残る
     drop(g);
-    let g = store(Some(&dir.graph()));
+    let g = store(Some(&dir.library()));
     assert_eq!(g.resolve("w4", Press::Double), FootAction::LooperRec);
 }
 
@@ -972,7 +928,7 @@ fn disconnected_looper_rejects_commands_instead_of_queuing() {
 fn tuner_defaults_to_switch_four_long_press_and_is_not_persisted() {
     let d = Dir::new("tuner_persist");
     {
-        let g = store(Some(&d.graph()));
+        let g = store(Some(&d.library()));
         assert_eq!(g.resolve("w4", Press::Long), FootAction::Tuner);
         op(&g, json!({"op": "tuner", "open": true})).unwrap();
         assert!(g.tuner_open());
@@ -981,7 +937,7 @@ fn tuner_defaults_to_switch_four_long_press_and_is_not_persisted() {
         assert!(!draft(&g));
         op(&g, json!({"op": "patch_rename", "id": "p1", "name": "曲"})).unwrap();
     }
-    let g = store(Some(&d.graph()));
+    let g = store(Some(&d.library()));
     assert!(!g.tuner_open());
     assert_eq!(g.live_view()["tuner"], json!(false));
 }
@@ -1116,7 +1072,6 @@ fn re_learned_switches_get_looper_defaults_and_reset_restores_them() {
 #[test]
 fn removing_switch_from_legacy_file_preserves_remaining_looper_defaults() {
     let dir = Dir::new("legacy-remove-looper");
-    let path = dir.graph();
     let json = r#"{
         "version": 3,
         "next_id": 60,
@@ -1135,8 +1090,8 @@ fn removing_switch_from_legacy_file_preserves_remaining_looper_defaults() {
             {"id": "w53", "trigger": {"kind": "cc", "number": 23}, "short": {"do": "none"}, "long": {"do": "none"}, "releases": true}
         ]
     }"#;
-    std::fs::write(dir.0.join("graph.patches.json"), json).unwrap();
-    let g = store(Some(&path));
+    std::fs::write(dir.library(), json).unwrap();
+    let g = store(Some(&dir.library()));
     g.add_node("looper", 0.0, 0.0).unwrap();
     op(&g, json!({"op": "looper_mode", "on": true})).unwrap();
     op(&g, json!({"op": "switch_remove", "id": "w50"})).unwrap();

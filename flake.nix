@@ -100,9 +100,11 @@
             ]
             # cpal は Linux で ALSA を使う
             # Storybook 撮影（Playwright）は Linux で nixpkgs の Chromium を使う
+            # SD イメージ書き込みスクリプトのテストは Linux で e2fsprogs を使う
             ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
               pkgs.alsa-lib
               pkgs.chromium
+              pkgs.e2fsprogs
             ];
 
             shellHook = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''

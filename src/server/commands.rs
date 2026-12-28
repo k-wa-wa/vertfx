@@ -127,10 +127,13 @@ fn apply(app: &App, cmd: Command) -> Result<()> {
                     "バッファサイズは 0〜{MAX_BUFFER_SIZE} の範囲で指定してください（指定値: {size}）"
                 );
             }
-            let size = sh.graph.set_buffer_size(size);
-            let r = app.audio.set_buffer_size(size);
+            // 保存に失敗しても音への反映は止めず、保存の失敗は別に知らせる
+            let clamped = size.min(MAX_BUFFER_SIZE);
+            let audio_res = app.audio.set_buffer_size(clamped);
+            let save_res = app.system.set_buffer_size(clamped);
             publish(app, || state_json(app));
-            r?;
+            audio_res?;
+            save_res?;
         }
         Command::Live { op } => {
             let r = sh.graph.live_op(op);

@@ -519,9 +519,6 @@ pub struct Position {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Library {
     pub version: u32,
-    /// オーディオインターフェースのバッファサイズ（サンプル数。0 でデバイスの既定値）
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub buffer_size: Option<u32>,
     pub next_id: u64,
     pub patches: Vec<Patch>,
     #[serde(default)]
@@ -689,7 +686,6 @@ impl Library {
         };
         Self {
             version: LIBRARY_VERSION,
-            buffer_size: file.buffer_size,
             next_id: file.next_id,
             position: Position {
                 patch: "p1".into(),

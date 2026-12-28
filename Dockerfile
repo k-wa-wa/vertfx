@@ -80,8 +80,7 @@ ENV VERTFX_LISTEN=0.0.0.0:8787 \
     VERTFX_SAMPLES=/usr/local/share/vertfx/samples \
     VERTFX_IRS=/usr/local/share/vertfx/irs \
     VERTFX_BUNDLED_NAMS=/usr/local/share/vertfx/nams/bundled \
-    VERTFX_NAMS=/usr/local/share/vertfx/nams \
-    VERTFX_GRAPH=/tmp/graph.json
+    VERTFX_STATE_DIR=/tmp/vertfx-state
 
 EXPOSE 8787
 USER 10001:10001

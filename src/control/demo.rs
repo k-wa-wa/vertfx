@@ -217,7 +217,6 @@ pub fn library() -> Library {
 
     let mut lib = Library {
         version: LIBRARY_VERSION,
-        buffer_size: None,
         next_id: 300,
         patches: vec![
             Patch {

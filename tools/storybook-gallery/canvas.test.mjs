@@ -12,24 +12,37 @@ import { launchResolvedChromium } from "./lib.mjs";
 
 async function startServer(t, extraNodes = []) {
   const dir = await mkdtemp(join(tmpdir(), "vertfx-canvas-"));
-  const graph = join(dir, "graph.json");
+  const libraryPath = join(dir, "library.json");
   const node = (id, kind, x, port, params) => ({
     id, kind, x, y: 240, port, params, bypass: false, sample: kind === "input" ? "riff1" : "",
   });
-  await writeFile(graph, JSON.stringify({
-    nodes: [
-      node("n1", "input", 40, "wav", { input_db: 0 }),
-      node("n2", "output", 420, "browser", { master_db: 0 }),
-      node("n3", "ts808", 255, "", { drive: 0.5, level: 0.7, tone: 0.5 }),
-      { ...node("n4", "switcher", 150, "", { loop1: 0, loop2: 0, loop3: 0, loop4: 0 }), y: 520 },
-      ...extraNodes,
-    ],
-    cables: [],
+  const nodes = [
+    node("n1", "input", 40, "wav", { input_db: 0 }),
+    node("n2", "output", 420, "browser", { master_db: 0 }),
+    node("n3", "ts808", 255, "", { drive: 0.5, level: 0.7, tone: 0.5 }),
+    { ...node("n4", "switcher", 150, "", { loop1: 0, loop2: 0, loop3: 0, loop4: 0 }), y: 520 },
+    ...extraNodes,
+  ];
+  await writeFile(libraryPath, JSON.stringify({
+    version: 3,
     next_id: 4,
+    position: { patch: "p1", scene: "s1" },
+    patches: [{
+      id: "p1",
+      name: "パッチ 1",
+      nodes,
+      cables: [],
+      scenes: [{
+        id: "s1",
+        name: "シーン 1",
+        color: "blue",
+        nodes: Object.fromEntries(nodes.map((n) => [n.id, { bypass: n.bypass, params: n.params }])),
+      }],
+    }],
   }));
 
   const bin = join(process.env.CARGO_TARGET_DIR ?? "target", "release", "vertfx");
-  const server = spawn(bin, ["serve", "--listen", "127.0.0.1:0", "--graph", graph], {
+  const server = spawn(bin, ["serve", "--listen", "127.0.0.1:0", "--state-dir", dir], {
     env: { ...process.env, VERTFX_WIFI_FAKE: "client", VERTFX_SYSTEM_FAKE: "1", NO_COLOR: "1" },
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -440,3 +453,112 @@ for (const touch of [false, true]) {
     await lit("CLEAN");
   });
 }
+
+test("破損した settings.json の警告バナーを表示し、閉じると消える", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "vertfx-corrupt-settings-"));
+  await writeFile(join(dir, "settings.json"), "{broken json");
+  const bin = join(process.env.CARGO_TARGET_DIR ?? "target", "release", "vertfx");
+  const server = spawn(bin, ["serve", "--listen", "127.0.0.1:0", "--state-dir", dir], {
+    env: { ...process.env, VERTFX_WIFI_FAKE: "client", VERTFX_SYSTEM_FAKE: "1", NO_COLOR: "1" },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  t.after(async () => {
+    if (server.pid && server.exitCode === null && !server.signalCode) {
+      const exited = once(server, "exit");
+      server.kill();
+      await exited;
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+  await once(server, "spawn");
+  const lines = createInterface({ input: server.stdout });
+  let url = null;
+  const timeout = setTimeout(() => lines.close(), 30000);
+  try {
+    for await (const line of lines) {
+      const m = line.match(/http:\/\/127\.0\.0\.1:\d+\//);
+      if (m) {
+        url = m[0];
+        break;
+      }
+    }
+  } finally {
+    clearTimeout(timeout);
+    lines.close();
+    server.stdout.resume();
+  }
+  assert.ok(url, "vertfx の待ち受けを確認できなかった");
+
+  const { browser } = await launchResolvedChromium();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 760 } });
+  page.setDefaultTimeout(5000);
+  await page.goto(url);
+
+  const alerts = page.locator(".storage-alerts");
+  await alerts.getByText("設定ファイルを既定値で起動しました").waitFor();
+  await alerts.getByText(/settings\.json\.corrupt-/).waitFor();
+  await alerts.getByRole("button", { name: "閉じる" }).click();
+  await alerts.waitFor({ state: "detached" });
+});
+
+test("save_error バナーを表示し、回復（null）で自動的に消える", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "vertfx-save-err-ui-"));
+  const { mkdir, rm: rmPath } = await import("node:fs/promises");
+  const libPath = join(dir, "library.json");
+  const bin = join(process.env.CARGO_TARGET_DIR ?? "target", "release", "vertfx");
+  const server = spawn(bin, ["serve", "--listen", "127.0.0.1:0", "--state-dir", dir], {
+    env: { ...process.env, VERTFX_WIFI_FAKE: "client", VERTFX_SYSTEM_FAKE: "1", NO_COLOR: "1" },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  t.after(async () => {
+    if (server.pid && server.exitCode === null && !server.signalCode) {
+      const exited = once(server, "exit");
+      server.kill();
+      await exited;
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+  await once(server, "spawn");
+  const lines = createInterface({ input: server.stdout });
+  let url = null;
+  const timeout = setTimeout(() => lines.close(), 30000);
+  try {
+    for await (const line of lines) {
+      const m = line.match(/http:\/\/127\.0\.0\.1:\d+\//);
+      if (m) {
+        url = m[0];
+        break;
+      }
+    }
+  } finally {
+    clearTimeout(timeout);
+    lines.close();
+    server.stdout.resume();
+  }
+  assert.ok(url, "vertfx の待ち受けを確認できなかった");
+
+  const { browser } = await launchResolvedChromium();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 760 } });
+  page.setDefaultTimeout(8000);
+  await page.goto(url);
+  await page.locator(".react-flow__pane").waitFor();
+
+  // library.json の場所にディレクトリを置いてノード移動で自動保存を失敗させる
+  await mkdir(libPath);
+  const inputNode = page.locator(".pedal-node").first();
+  const box = await inputNode.boundingBox();
+  assert.ok(box);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2 + 20, { steps: 5 });
+  await page.mouse.up();
+
+  const alerts = page.locator(".storage-alerts");
+  await alerts.getByText("保存できませんでした", { exact: true }).waitFor();
+
+  // 障害を取り除くと次の 1 秒周期の再試行で成功し、バナーが自動で消える
+  await rmPath(libPath, { recursive: true });
+  await alerts.waitFor({ state: "detached" });
+});
