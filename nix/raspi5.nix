@@ -151,6 +151,14 @@ in
         };
       });
 
+  # vertfx ユーザーが /dev/vcio（VideoCore mailbox）経由で温度制限状態（get_throttled）を読めるようにする。
+  # DRM 等を含む video グループではなく、/dev/vcio 専用の vcio グループで最小権限にする。
+  users.groups.vcio = { };
+  users.users.vertfx.extraGroups = [ "vcio" ];
+  services.udev.extraRules = ''
+    KERNEL=="vcio", GROUP="vcio", MODE="0660"
+  '';
+
   # パスワードログイン・自動ログインは無効にし、OpenSSH の公開鍵認証だけを設定する。
   # "!" は OpenSSH の allowed_user() がロック済みアカウントとして公開鍵認証まで拒むため "*" を使う。
   users.mutableUsers = false;

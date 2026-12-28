@@ -58,3 +58,8 @@ toml = "1.2.3"
 
 [lints]
 workspace = true
+
+# ALSA で period に応じたバッファ回数（periods）と start_threshold=buffer_size を指定するため、
+# cpal 0.18.2 を最小差分で差し替える（詳細は vendor/cpal/VERTFX_PATCH.md）。
+[patch.crates-io]
+cpal = { path = "vendor/cpal" }

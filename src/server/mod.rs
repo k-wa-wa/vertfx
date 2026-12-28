@@ -987,6 +987,8 @@ async fn status_loop(app: Arc<App>) {
     let mut last_output_xruns = 0;
     let mut last_rt_gen = 0u64;
     let mut last_input_rt_gen = 0u64;
+    let mut last_thermal_read: Option<std::time::Instant> = None;
+    let mut cached_thermal: Option<crate::system::thermal::ThermalReading> = None;
     let mut tick_count = 0u64;
     loop {
         tick.tick().await;
@@ -1048,6 +1050,10 @@ async fn status_loop(app: Arc<App>) {
         let node_meters = sh.graph.take_meters();
         let audio_rt = sh.audio_rt.snapshot(audio_cpus);
         let audio_input_rt = sh.audio_input_rt.snapshot(audio_cpus);
+        if last_thermal_read.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+            last_thermal_read = Some(std::time::Instant::now());
+            cached_thermal = crate::system::thermal::read_thermal();
+        }
         let msg = json!({
             "t": "status",
             "dsp_load": m.dsp_load.take(0.0),
@@ -1070,6 +1076,7 @@ async fn status_loop(app: Arc<App>) {
             "clients": app.audio_tx.receiver_count(),
             "audio_rt": audio_rt,
             "audio_input_rt": audio_input_rt,
+            "thermal": cached_thermal,
         });
         let _ = app.events_tx.send(msg.to_string());
         // 作り直しに時間がかかる場合も、先に停止理由を表示する。

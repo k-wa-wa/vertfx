@@ -199,6 +199,62 @@ export const DebugInputRtFailed: Story = {
   },
 };
 
+export const ThermalNormal: Story = {
+  name: "計測バーあり（CPU 温度・通常）",
+  args: {
+    debug: true,
+    state: makeServerState({ interface: "usb-audio", devices: MOCK_DEVICES }),
+    status: {
+      ...STATUS_NORMAL,
+      thermal: { temp_c: 52.3, throttled: false, throttled_occurred: false },
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const bar = within(canvasElement);
+    const chip = bar.getByText("CPU 52.3℃");
+    await expect(chip).toBeVisible();
+    await expect(chip).toHaveAttribute("data-tone", "neutral");
+  },
+};
+
+export const ThermalThrottled: Story = {
+  name: "計測バーあり（CPU 温度・温度制限中）",
+  args: {
+    debug: true,
+    state: makeServerState({ interface: "usb-audio", devices: MOCK_DEVICES }),
+    status: {
+      ...STATUS_NORMAL,
+      thermal: { temp_c: 81.2, throttled: true, throttled_occurred: true },
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const bar = within(canvasElement);
+    const chip = bar.getByText("CPU 81.2℃（温度制限中）");
+    await expect(chip).toBeVisible();
+    await expect(chip).toHaveAttribute("data-tone", "warn");
+    await expect(chip.closest("[title]")).toHaveAttribute(
+      "title",
+      "起動後に温度制限が発生したことがあります",
+    );
+  },
+};
+
+export const ThermalUnavailable: Story = {
+  name: "計測バーあり（CPU 温度・値なし）",
+  args: {
+    debug: true,
+    state: makeServerState({ interface: "usb-audio", devices: MOCK_DEVICES }),
+    status: {
+      ...STATUS_NORMAL,
+      thermal: null,
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const bar = within(canvasElement);
+    await expect(bar.queryByText(/CPU .*℃/)).toBeNull();
+  },
+};
+
 export const RollbackDot: Story = {
   name: "ロールバック通知ドットあり",
   args: {
