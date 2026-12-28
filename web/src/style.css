@@ -406,6 +406,7 @@
 
 .pedal-node-load {
   display: none;
+  contain: layout style;
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   padding: 1px 5px;
@@ -417,6 +418,7 @@
 
 .pedal-node.is-debug .pedal-node-load {
   display: inline-block;
+  will-change: transform;
 }
 
 .pedal-node-load.warn {
@@ -1266,6 +1268,7 @@ button.amp-channel:active {
   width: 100%;
   height: 100%;
   background: #1f2a22;
+  will-change: transform;
   transition: transform 0.08s linear;
 }
 

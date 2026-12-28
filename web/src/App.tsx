@@ -85,6 +85,7 @@ import { SettingsModal, type SettingsCategory } from "./SettingsModal";
 import { SystemOverlay, resolveSystemOverlayMode } from "./SystemOverlay";
 import { TunerOverlay } from "./TunerOverlay";
 import { createTunerStore } from "./tunerStore";
+import { createStatusStore, useStatusSelector, type StatusStore } from "./statusStore";
 import {
   createTapDebug,
   hasDebugQueryParam,
@@ -140,7 +141,8 @@ export interface WorkspaceProps {
   graph: Graph;
   live: Live;
   midiSignal: MidiSignal | null;
-  status: Status | null;
+  status?: Status | null;
+  statusStore?: StatusStore;
   looperWaves?: LooperWaveMap;
   system: SystemState | null;
   saveError?: string | null;
@@ -159,13 +161,147 @@ export interface WorkspaceProps {
   onChangeBufferMs: (ms: number) => void;
 }
 
+function sameRtStatus(
+  a: Status["audio_rt"],
+  b: Status["audio_rt"],
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.state === b.state &&
+    a.priority === b.priority &&
+    a.policy_ok === b.policy_ok &&
+    a.affinity_configured === b.affinity_configured &&
+    a.affinity_ok === b.affinity_ok &&
+    a.policy_error === b.policy_error &&
+    a.affinity_error === b.affinity_error &&
+    a.cpus === b.cpus
+  );
+}
+
+function topBarLimiterKey(status: Status | null, graph: Graph): string {
+  if (!status?.node_meters) return "0";
+  let limiterMin: number | undefined;
+  for (const n of graph.nodes) {
+    if (n.kind !== "output") continue;
+    const m = status.node_meters[n.id];
+    if (m?.limiter_db !== undefined && Number.isFinite(m.limiter_db)) {
+      limiterMin = limiterMin === undefined ? m.limiter_db : Math.min(limiterMin, m.limiter_db);
+    }
+  }
+  return limiterMin !== undefined && limiterMin < -0.1 ? limiterMin.toFixed(1) : "0";
+}
+
+function sameTopBarStatus(
+  a: Status | null,
+  b: Status | null,
+  graph: Graph,
+  debug: boolean,
+): boolean {
+  if (a === b) return true;
+  const ap = a?.pipeline;
+  const bp = b?.pipeline;
+  if (!debug) {
+    return (
+      Boolean(ap?.stalled) === Boolean(bp?.stalled) &&
+      (ap?.error ?? null) === (bp?.error ?? null)
+    );
+  }
+  if (!a || !b) return false;
+  if (
+    Math.round(a.dsp_load * 100) !== Math.round(b.dsp_load * 100) ||
+    topBarLimiterKey(a, graph) !== topBarLimiterKey(b, graph) ||
+    (a.output_xruns_total ?? 0) !== (b.output_xruns_total ?? 0) ||
+    (a.input_xruns_total ?? 0) !== (b.input_xruns_total ?? 0) ||
+    (a.amp_failures ?? 0) !== (b.amp_failures ?? 0) ||
+    (a.input_underruns ?? 0) !== (b.input_underruns ?? 0) ||
+    !sameRtStatus(a.audio_rt, b.audio_rt) ||
+    !sameRtStatus(a.audio_input_rt, b.audio_input_rt)
+  ) {
+    return false;
+  }
+  if (ap === bp) return true;
+  if (!ap || !bp) return false;
+  return (
+    ap.cpu === bp.cpu &&
+    Math.round(ap.main_load * 100) === Math.round(bp.main_load * 100) &&
+    Math.round(ap.helper_load * 100) === Math.round(bp.helper_load * 100) &&
+    ap.wait_misses === bp.wait_misses &&
+    (ap.error ?? null) === (bp.error ?? null) &&
+    Boolean(ap.stalled) === Boolean(bp.stalled)
+  );
+}
+
+/** TopBar.tsx を変更せずに 10Hz 更新の表示差分だけを通す薄いラッパー */
+function TopBarSlot({
+  statusStore,
+  fallbackStatus,
+  ...props
+}: Omit<React.ComponentProps<typeof TopBar>, "status"> & {
+  statusStore?: StatusStore;
+  fallbackStatus: Status | null;
+}) {
+  const status = useStatusSelector(
+    statusStore,
+    fallbackStatus,
+    (s) => s,
+    (a, b) => sameTopBarStatus(a, b, props.graph, props.debug),
+  );
+  return <TopBar {...props} status={status} />;
+}
+
+function InspectorPanelSlot({
+  statusStore,
+  fallbackStatus,
+  ...props
+}: Omit<React.ComponentProps<typeof InspectorPanel>, "status"> & {
+  statusStore?: StatusStore;
+  fallbackStatus: Status | null;
+}) {
+  const status = useStatusSelector(statusStore, fallbackStatus, (s) => s);
+  return <InspectorPanel {...props} status={status} />;
+}
+
+function LooperBarSlot({
+  statusStore,
+  fallbackStatus,
+  looperNodeId,
+  ...props
+}: Omit<React.ComponentProps<typeof LooperBar>, "meter"> & {
+  statusStore?: StatusStore;
+  fallbackStatus: Status | null;
+  looperNodeId?: string;
+}) {
+  const meter = useStatusSelector(statusStore, fallbackStatus, (s) =>
+    looperNodeId ? s?.node_meters?.[looperNodeId]?.looper : undefined,
+  );
+  return <LooperBar {...props} meter={meter} />;
+}
+
+function DemoPedalsSlot({
+  statusStore,
+  fallbackStatus,
+  looperNodeId,
+  ...props
+}: Omit<React.ComponentProps<typeof DemoPedals>, "looperMeter"> & {
+  statusStore?: StatusStore;
+  fallbackStatus: Status | null;
+  looperNodeId?: string;
+}) {
+  const looperMeter = useStatusSelector(statusStore, fallbackStatus, (s) =>
+    looperNodeId ? s?.node_meters?.[looperNodeId]?.looper : undefined,
+  );
+  return <DemoPedals {...props} looperMeter={looperMeter} />;
+}
+
 export function FlowWorkspace({
   isKiosk = false,
   state,
   graph,
   live,
   midiSignal,
-  status,
+  status = null,
+  statusStore,
   looperWaves,
   system,
   saveError = null,
@@ -306,13 +442,14 @@ export function FlowWorkspace({
 
   const nodeLive = useMemo<NodeLive>(
     () => ({
-      status,
+      status: statusStore ? null : status,
+      statusStore,
       listeningOutId,
       iface: state.interface,
       devices: state.devices,
       debug: metricsDebug,
     }),
-    [listeningOutId, metricsDebug, state.devices, state.interface, status],
+    [listeningOutId, metricsDebug, state.devices, state.interface, status, statusStore],
   );
 
   const patchId = live.position.patch;
@@ -871,12 +1008,13 @@ export function FlowWorkspace({
 
   return (
     <>
-      <TopBar
+      <TopBarSlot
         state={state}
         graph={graph}
         live={live}
         locked={locked}
-        status={status}
+        statusStore={statusStore}
+        fallbackStatus={status}
         connected={connected}
         debug={metricsDebug}
         hasRollback={Boolean(system?.update.rollback)}
@@ -1013,11 +1151,12 @@ export function FlowWorkspace({
 
         <Presence>
           {selectedNode && (
-            <InspectorPanel
+            <InspectorPanelSlot
               node={selectedNode}
               product={selectedProduct}
               state={state}
-              status={status}
+              statusStore={statusStore}
+              fallbackStatus={status}
               paramValues={selectedNode.params}
               listeningOutId={listeningOutId}
               bufferMs={bufferMs}
@@ -1051,12 +1190,11 @@ export function FlowWorkspace({
       </div>
 
       {live.looper_mode ? (
-        <LooperBar
+        <LooperBarSlot
           locked={locked}
-          meter={(() => {
-            const lp = graph.nodes.find((n) => n.kind === "looper");
-            return lp ? status?.node_meters?.[lp.id]?.looper : undefined;
-          })()}
+          statusStore={statusStore}
+          fallbackStatus={status}
+          looperNodeId={graph.nodes.find((n) => n.kind === "looper")?.id}
           waves={looperWaves}
           onOp={sendLive}
         />
@@ -1104,13 +1242,12 @@ export function FlowWorkspace({
       )}
 
       {footDemo && (
-        <DemoPedals
+        <DemoPedalsSlot
           live={live}
           catalog={state.catalog}
-          looperMeter={(() => {
-            const lp = graph.nodes.find((n) => n.kind === "looper");
-            return lp ? status?.node_meters?.[lp.id]?.looper : undefined;
-          })()}
+          statusStore={statusStore}
+          fallbackStatus={status}
+          looperNodeId={graph.nodes.find((n) => n.kind === "looper")?.id}
           onSend={onSend}
         />
       )}
@@ -1218,7 +1355,9 @@ function AppContent() {
   const [graph, setGraph] = useState<Graph | null>(null);
   const [live, setLive] = useState<Live | null>(null);
   const [midiSignal, setMidiSignal] = useState<MidiSignal | null>(null);
-  const [status, setStatus] = useState<Status | null>(null);
+  const statusStoreRef = useRef<StatusStore | null>(null);
+  if (!statusStoreRef.current) statusStoreRef.current = createStatusStore();
+  const statusStore = statusStoreRef.current;
   const [looperWaves, setLooperWaves] = useState<LooperWaveMap>({});
   const [systemState, setSystemState] = useState<SystemState | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -1301,7 +1440,7 @@ function AppContent() {
         });
       },
       onStatus: (next) => {
-        setStatus(next);
+        statusStore.set(next);
         const meters = next.node_meters;
         if (meters) {
           for (const m of Object.values(meters)) {
@@ -1350,7 +1489,7 @@ function AppContent() {
       tapDebugRef.current = null;
       c.close();
     };
-  }, [showError, applySystemState]);
+  }, [showError, applySystemState, statusStore]);
 
   const updatePhase = systemState?.update.status.state ?? "idle";
   const isUpdating = updatePhase === "running" || updatePhase === "rebooting";
@@ -1567,7 +1706,7 @@ function AppContent() {
               graph={graph}
               live={live}
               midiSignal={midiSignal}
-              status={status}
+              statusStore={statusStore}
               looperWaves={looperWaves}
               system={systemState}
               saveError={saveError}

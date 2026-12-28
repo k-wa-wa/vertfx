@@ -47,12 +47,27 @@ export function createTapDebug(send: Send): TapDebugController {
   let observer: MutationObserver | null = null;
   let badge: HTMLDivElement | null = null;
 
+  const stopObserver = () => {
+    observer?.disconnect();
+  };
+
+  const startObserver = () => {
+    if (!observer) return;
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    });
+  };
+
   const flush = () => {
     const muts = [...mutations.entries()].map(([k, n]) => `${k}×${n}`).join(", ");
     send(`${lines.join(" | ")} || 変化: ${muts || "なし"}`);
     lines = [];
     mutations = new Map();
     timer = null;
+    stopObserver();
   };
 
   const record = (e: Event, phase: string) => {
@@ -66,6 +81,8 @@ export function createTapDebug(send: Send): TapDebugController {
       if (type === "touchstart") {
         if (timer !== null) flush();
         t0 = performance.now();
+        // 触れている間だけ DOM 変化を監視し、待機中は 10Hz 更新で発火させない
+        startObserver();
         timer = window.setTimeout(flush, 600);
       }
       if (timer !== null) record(e, "");
@@ -107,12 +124,6 @@ export function createTapDebug(send: Send): TapDebugController {
         key = key.slice(0, 90);
         mutations.set(key, (mutations.get(key) ?? 0) + 1);
       }
-    });
-    observer.observe(document.body, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      characterData: true,
     });
 
     badge = document.createElement("div");

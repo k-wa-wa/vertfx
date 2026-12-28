@@ -8,6 +8,7 @@ import { getCabSkin, getGearDisplayName, getGearNameParts } from "./gearLooks";
 import { fmtParamValue, fromNorm, formatInputPort, formatOutputPort, genreToneClass, parsePort, toNorm } from "./params";
 import { useT, type TFunction } from "./i18n/t";
 import { useLongPress } from "./useLongPress";
+import { useStatusSelector, type StatusStore } from "./statusStore";
 
 /**
  * 接続中（ドラッグ・差し替え・タップでつなぐ）の端子の案内。
@@ -52,6 +53,8 @@ export interface PedalNodeData extends Record<string, unknown> {
  */
 export interface NodeLive {
   status: Status | null;
+  /** 10Hz 更新をノード単位で購読するためのストア（アプリ本体から渡す） */
+  statusStore?: StatusStore;
   listeningOutId: string | null;
   /** 今開いているインターフェース（none は使っていない） */
   iface: string;
@@ -758,14 +761,117 @@ export const PedalPreview = memo(function PedalPreview({
   return <PedalBox node={node} product={product} ioData={ioData} preview />;
 });
 
+interface NodeStatusSlice {
+  load?: number;
+  loadText: string;
+  loadWarn: boolean;
+  peakDb?: number;
+  peakText: string;
+  barPct: number;
+  limiterDb?: number;
+  limiterText: string;
+  limiting: boolean;
+}
+
+const EMPTY_STATUS_SLICE: NodeStatusSlice = {
+  load: undefined,
+  loadText: "—",
+  loadWarn: false,
+  peakDb: undefined,
+  peakText: "-inf",
+  barPct: 0,
+  limiterDb: undefined,
+  limiterText: "0",
+  limiting: false,
+};
+
+function sameNodeStatusSlice(a: NodeStatusSlice, b: NodeStatusSlice): boolean {
+  return (
+    a.loadText === b.loadText &&
+    a.loadWarn === b.loadWarn &&
+    a.peakText === b.peakText &&
+    a.barPct === b.barPct &&
+    a.limiterText === b.limiterText &&
+    a.limiting === b.limiting
+  );
+}
+
+function selectNodeStatus(
+  status: Status | null,
+  nodeId: string,
+  isEffect: boolean,
+  debug: boolean,
+): NodeStatusSlice {
+  if (!status) return EMPTY_STATUS_SLICE;
+  const load = debug && isEffect ? status.node_loads?.[nodeId] : undefined;
+  const loadText = load !== undefined ? formatLoad(load) : "—";
+  const loadWarn = load !== undefined && load >= 0.3;
+  if (isEffect) {
+    if (!debug) return EMPTY_STATUS_SLICE;
+    return {
+      load,
+      loadText,
+      loadWarn,
+      peakDb: undefined,
+      peakText: "-inf",
+      barPct: 0,
+      limiterDb: undefined,
+      limiterText: "0",
+      limiting: false,
+    };
+  }
+  const meter = status.node_meters?.[nodeId];
+  const peakDb = meter?.peak_db;
+  const peakVal = peakDb ?? -120;
+  const peakText = peakVal > -90 ? peakVal.toFixed(1) : "-inf";
+  const barPct = dbToPercent(peakVal);
+  const limiterDb = meter?.limiter_db;
+  const limVal = limiterDb ?? 0;
+  const limiting = limVal < -0.1;
+  const limiterText = limiting ? limVal.toFixed(1) : "0";
+  return {
+    load,
+    loadText,
+    loadWarn,
+    peakDb,
+    peakText,
+    barPct,
+    limiterDb,
+    limiterText,
+    limiting,
+  };
+}
+
 export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProps<PedalFlowNode>) {
   const t = useT();
   const live = useContext(NodeLiveContext);
   const guide = useContext(ConnectGuideContext);
   const { node, product } = d;
   const isEffect = node.kind !== "input" && node.kind !== "output";
-  const io = isEffect ? undefined : ioView(node, live, t);
-  const load = live.status?.node_loads?.[node.id];
+  const slice = useStatusSelector(
+    live.statusStore,
+    live.status,
+    (s) => selectNodeStatus(s, node.id, isEffect, live.debug),
+    sameNodeStatusSlice,
+  );
+  const scopedLive: NodeLive = isEffect
+    ? live
+    : {
+        ...live,
+        status:
+          slice.peakDb !== undefined || slice.limiterDb !== undefined
+            ? ({
+                node_meters: {
+                  [node.id]: {
+                    peak_db: slice.peakDb,
+                    limiter_db: slice.limiterDb,
+                  },
+                },
+              } as Status)
+            : null,
+      };
+  const io = isEffect ? undefined : ioView(node, scopedLive, t);
+  const load = slice.load;
 
   return (
     <PedalBox
