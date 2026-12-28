@@ -99,18 +99,18 @@ const MEASURED_NOTE: &str = "Pi 5 実測（measure-weights、2026-12-28）";
 /// 固定エフェクト（`input` / `output` / `switcher` / `looper`・`nam:*`・`ir:*` を除く全製品）の重み表。
 /// 新しい機材を足したら必ずここに追加する（テストで `gear.toml` と照合する）。
 pub const EFFECT_WEIGHTS: &[(&str, GearWeight)] = &[
-    ("bd2", measured(39, MEASURED_NOTE)),
+    ("bd2", measured(40, MEASURED_NOTE)),
     ("ts808", measured(11, MEASURED_NOTE)),
-    ("janray", measured(10, MEASURED_NOTE)),
+    ("janray", measured(11, MEASURED_NOTE)),
     ("acbooster", measured(11, MEASURED_NOTE)),
     ("rcbooster", measured(10, MEASURED_NOTE)),
-    ("bbpreamp", measured(13, MEASURED_NOTE)),
-    ("stella", measured(36, MEASURED_NOTE)),
-    ("monica", measured(11, MEASURED_NOTE)),
-    ("zendrive", measured(22, MEASURED_NOTE)),
-    ("dumbloid", measured(33, MEASURED_NOTE)),
-    ("octavia", measured(37, MEASURED_NOTE)),
-    ("bigmuff", measured(42, MEASURED_NOTE)),
+    ("bbpreamp", measured(14, MEASURED_NOTE)),
+    ("stella", measured(42, MEASURED_NOTE)),
+    ("monica", measured(12, MEASURED_NOTE)),
+    ("zendrive", measured(24, MEASURED_NOTE)),
+    ("dumbloid", measured(38, MEASURED_NOTE)),
+    ("octavia", measured(47, MEASURED_NOTE)),
+    ("bigmuff", measured(52, MEASURED_NOTE)),
     ("dm2", measured(7, MEASURED_NOTE)),
     ("reverb", measured(2, MEASURED_NOTE)),
     ("spring", measured(7, MEASURED_NOTE)),
@@ -121,13 +121,13 @@ pub const EFFECT_WEIGHTS: &[(&str, GearWeight)] = &[
 /// 個別ファイルの実測値が溜まった後は、そのファイル固有の値で上書きされる。
 pub const fn nam_profile_weight(profile: NamProfile) -> GearWeight {
     match profile {
-        NamProfile::WaveNetSmall => measured(6, "Pi 5 実測（A1 Feather 相当の構造、2026-12-28）"),
-        NamProfile::WaveNetLite => measured(12, "Pi 5 実測（A1 Lite 相当の構造、2026-12-28）"),
+        NamProfile::WaveNetSmall => measured(7, "Pi 5 実測（A1 Feather 相当の構造、2026-12-28）"),
+        NamProfile::WaveNetLite => measured(17, "Pi 5 実測（A1 Lite 相当の構造、2026-12-28）"),
         NamProfile::WaveNetA2 => measured(
-            17,
+            30,
             "Pi 5 実測（fender-deluxe-reverb・virtues-signe、2026-12-28）",
         ),
-        NamProfile::WaveNetStandard => measured(22, "Pi 5 実測（A1 Standard、2026-12-28）"),
+        NamProfile::WaveNetStandard => measured(40, "Pi 5 実測（A1 Standard、2026-12-28）"),
         NamProfile::LstmSmall => measured(8, "Pi 5 実測（1 層 24 ユニット、2026-12-28）"),
         NamProfile::LstmStandard => measured(15, "Pi 5 実測（1 層 40 ユニット、2026-12-28）"),
     }

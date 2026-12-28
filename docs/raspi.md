@@ -114,7 +114,7 @@ Web UI で組んだ配線・ツマミの値・パッチ・シーン・セット�
 
 ## 7. Pi 5 での処理負荷
 
-全機材と全 NAM 種別を、2026-12-28 に Raspberry Pi 5 で `vertfx measure-weights --cpu 2` により測り、重み表に入れた（重い順に bigmuff 42%・bd2 39%・octavia 37%・stella 36%・dumbloid 33%、NAM は A2 が 17%・A1 Standard が 22%）。単体で測った値なので、パッチの中で並べて動かすとこれより高く出ることがある。実機では次の方法で確かめる。
+全機材と全 NAM 種別を、2026-12-28 に Raspberry Pi 5 で `vertfx measure-weights --cpu 2` により測り、重み表に入れた（重い順に bigmuff 52%・octavia 47%・stella 42%・bd2 40%・dumbloid 38%、NAM は A2 が 30%・A1 Standard が 40%）。値は 200 回に 1 回の重いブロック（p99.5）であり、普段はもっと軽い（A2 の中央値は 17%）。単体で測った値なので、パッチの中で並べて動かすとこれより高く出ることがある。実機では次の方法で確かめる。
 
 - 設定画面の「開発者設定」で「計測表示」を有効にするか URL に `?debug` を付けて開き、上部バーの `DSP %` と `計算エラー` を見る。
 - 音切れを調べるときは、演奏の前後で `再生の途切れ` と `録音の途切れ` がそれぞれ何回増えたかを確認する。どちらもサービス起動からの xrun 通知の累計である。2 コアでの演奏では `補助待ちで超過` の増加も確認する。
@@ -126,7 +126,7 @@ Web UI で組んだ配線・ツマミの値・パッチ・シーン・セット�
   VERTFX_STATE_DIR=/var/lib/vertfx \
   vertfx bench
   ```
-- 2 コア分割の重み表（`src/realtime/rig/weights.rs`）を更新するときは、全機材を 1 つずつ 32 フレームで実測する `vertfx measure-weights` を使う（`--only bd2,ts808` や `--only nampack:<id>` で絞り込み可）。表へ写す値は「推奨%」（既定・重い側の p95 の大きい方を切り上げた整数 %）である。モデルが無くて未計測になった NAM 種別は末尾に表示される。
+- 2 コア分割の重み表（`src/realtime/rig/weights.rs`）を更新するときは、全機材を 1 つずつ 32 フレームで実測する `vertfx measure-weights` を使う（`--only bd2,ts808` や `--only nampack:<id>` で絞り込み可）。表へ写す値は「推奨%」（既定・重い側の p99.5 の大きい方を切り上げた整数 %）である。モデルが無くて未計測になった NAM 種別は末尾に表示される。
   SSH セッションは `user.slice`（`AllowedCPUs=0-1`）の中にあるため、`--cpu 2` で測るときは `vertfx` を止めてから `vertfx.slice` で実行し、終了後に戻す。
   ```sh
   systemctl stop vertfx
