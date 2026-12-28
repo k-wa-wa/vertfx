@@ -23,6 +23,7 @@ show("collar", "#c9ccd1") pot_collar();
 show("shafts", "#c9ccd1") shafts();
 show("midi", "#6a4bd8") midi_plug();
 show("usbcable", "#0b57d0") usb_cable();
+show("usbfront", "#1a9c8a") usb_front_cable();
 show("plugs", "#4a4d53") plugs();
 show("nano", "#17181a") nano_board();
 show("velcro", "#2c2d31") velcro();

@@ -81,12 +81,14 @@ module shell() difference() {
   }
   if (pot_open) for (y = pot_y) translate([px(pot_x), py(y), case_h - 5]) cylinder(d = pot_hole, h = 10);
   translate([px(button_x), py(button_y), case_h - 5]) cylinder(d = button_d + 2 * button_gap, h = 10);
-  for (x = jack_x) u_back(px(x), ps_z - jack_drop, jack_open);
+  // ジャックの高さが決まっていないので、上は一番高い場合まで開ける。下は底板の突起が、一番低い場合の高さまで塞ぐ
+  for (x = jack_x) u_back(px(x), ps_z - jack_drop_range[0], jack_open);
   // MIDI。基板の端が壁の内側にあるので、プラグの胴が壁を通り抜ける大きさにする
   hull() for (y = midi_y) translate([case_w - wall - 1, py(y), ps_z - midi_drop]) rotate([0, 90, 0]) cylinder(d = midi_open_d, h = wall + 2);
   usb_c_opening();
   // USB ケーブルの通し口
   u_back(usb_notch_x, wall + 2.5, 5);
+  translate([0, case_d, 0]) mirror([0, 1, 0]) u_back(usb_front_x, wall + 2.5, 5);  // 手前の壁
   vents_front();
   vents_back();
 }
@@ -121,8 +123,8 @@ module floor_plate() difference() {
     linear_extrude(wall) outline();
     // ジャックの U 字を下から塞ぐ突起
     for (x = jack_x) difference() {
-      translate([px(x) - jack_open / 2 + 0.3, case_d - wall, 0]) cube([jack_open - 0.6, wall, ps_z - jack_drop]);
-      translate([px(x), case_d + 1, ps_z - jack_drop]) rotate([90, 0, 0]) cylinder(d = jack_open, h = wall + 2);
+      translate([px(x) - jack_open / 2 + 0.3, case_d - wall, 0]) cube([jack_open - 0.6, wall, ps_z - jack_drop_range[1]]);
+      translate([px(x), case_d + 1, ps_z - jack_drop_range[1]]) rotate([90, 0, 0]) cylinder(d = jack_open, h = wall + 2);
     }
     // Pi を留める柱
     for (x = [3.5, 61.5], y = [3.5, 52.5]) translate([px(15 + x), py(y), 0]) cylinder(d = 6, h = pi_z);
@@ -133,8 +135,8 @@ module floor_plate() difference() {
       cube([8, 9, back_screw[1] + 4]);
       translate([4, 10, back_screw[1]]) rotate([90, 0, 0]) cylinder(d = insert_d, h = 8);
     }
-    // USB ケーブルを横に沿わせ、結束バンドで留める柱
-    translate([usb_notch_x + 2.8, case_d - 16, wall]) difference() {
+    // USB ケーブルを横に沿わせ、結束バンドで留める柱（奥と手前）
+    for (p = [[usb_notch_x, case_d - 16], [usb_front_x, 12]]) translate([p[0] + 2.8, p[1], wall]) difference() {
       cube([8, 4, 8]); translate([-1, 1, 3]) cube([10, 2, 3]);
     }
   }
