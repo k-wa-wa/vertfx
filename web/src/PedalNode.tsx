@@ -8,6 +8,13 @@ import { getCabSkin, getGearDisplayName, getGearNameParts } from "./gearLooks";
 import { fmtParamValue, fromNorm, formatInputPort, formatOutputPort, genreToneClass, parsePort, toNorm } from "./params";
 import { useT, type TFunction } from "./i18n/t";
 import { useLongPress } from "./useLongPress";
+import { useStatusSelector, type StatusStore } from "./statusStore";
+import {
+  dbToPercent,
+  formatLoad,
+  sameNodeStatusSlice,
+  selectNodeStatus,
+} from "./statusSelectors";
 
 /**
  * 接続中（ドラッグ・差し替え・タップでつなぐ）の端子の案内。
@@ -52,6 +59,8 @@ export interface PedalNodeData extends Record<string, unknown> {
  */
 export interface NodeLive {
   status: Status | null;
+  /** 10Hz 更新をノード単位で購読するためのストア（アプリ本体から渡す） */
+  statusStore?: StatusStore;
   listeningOutId: string | null;
   /** 今開いているインターフェース（none は使っていない） */
   iface: string;
@@ -131,17 +140,6 @@ function IoState({ io, on }: { io?: PedalBoxIo; on: boolean }) {
 }
 
 export type PedalFlowNode = Node<PedalNodeData, "pedal">;
-
-function dbToPercent(db: number): number {
-  if (!Number.isFinite(db)) return 0;
-  return Math.min(100, Math.max(0, ((db + 60) / 60) * 100));
-}
-
-function formatLoad(load: number): string {
-  const pct = load * 100;
-  if (pct < 10) return `${pct.toFixed(1)}%`;
-  return `${Math.round(pct)}%`;
-}
 
 function visiblePedalParams(product: Product | undefined): ParamSpec[] {
   if (!product) return [];
@@ -764,8 +762,30 @@ export const PedalNode = memo(function PedalNode({ data: d, selected }: NodeProp
   const guide = useContext(ConnectGuideContext);
   const { node, product } = d;
   const isEffect = node.kind !== "input" && node.kind !== "output";
-  const io = isEffect ? undefined : ioView(node, live, t);
-  const load = live.status?.node_loads?.[node.id];
+  const slice = useStatusSelector(
+    live.statusStore,
+    live.status,
+    (s) => selectNodeStatus(s, node.id, isEffect, live.debug),
+    sameNodeStatusSlice,
+  );
+  const scopedLive: NodeLive = isEffect
+    ? live
+    : {
+        ...live,
+        status:
+          slice.peakDb !== undefined || slice.limiterDb !== undefined
+            ? ({
+                node_meters: {
+                  [node.id]: {
+                    peak_db: slice.peakDb,
+                    limiter_db: slice.limiterDb,
+                  },
+                },
+              } as Status)
+            : null,
+      };
+  const io = isEffect ? undefined : ioView(node, scopedLive, t);
+  const load = slice.load;
 
   return (
     <PedalBox
