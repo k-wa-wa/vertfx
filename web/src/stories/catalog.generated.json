@@ -581,7 +581,7 @@
         },
         {
           "advanced": false,
-          "default": 0.75,
+          "default": 0.65,
           "display": "dial",
           "id": "gain",
           "label": "Gain",

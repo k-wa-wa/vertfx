@@ -17,7 +17,7 @@ export const STELLA_PARTS: ModPartSpec[] = [
     ref: "U1 (MC1458 A)",
     title: "増幅用オペアンプ（2 回路入りの 1 つ目）",
     description:
-      "TI MC1458（741 相当デュアル、GBW 1MHz・スルーレート 0.5V/µs・9V 単電源出力振幅 約 1.5〜7.5V）。GAIN 最大時（約 2300 倍）は閉ループ帯域が 1.15kHz 付近まで落ち、高域の丸まりとスルー歪みを作る。",
+      "TI MC1458（741 相当デュアル、GBW 1MHz・スルーレート 0.5V/µs・9V 単電源出力振幅 約 1.5〜7.5V）。GAIN を上げるほど帯域が狭まり、高域の丸まりとスルー歪みを作る。",
     basis: "実機基板写真（Stella #894）で 8 ピン IC の刻印（TI ロゴ＋MC145…）を確認。",
     provenance: "photo",
     paramIds: [],
@@ -27,31 +27,31 @@ export const STELLA_PARTS: ModPartSpec[] = [
     ref: "VR1 GAIN・R4〜R5・C3〜C5",
     title: "非反転増幅段",
     description:
-      "2 本のシャント枝（R4 1kΩ + C3 100nF: 1.59kHz、R5 6.8kΩ + C4 470nF: 49.8Hz）と帰還 VR1 GAIN 1MΩ(A) により、低域を抑えつつ中〜高域を持ち上げる。C5 100pF と U1 の帯域が高域を丸める。",
+      "2 本のシャント枝（R4 39Ω + C3 2.2µF: 1.85kHz、R5 560Ω + C4 4.7µF: 60.5Hz）と帰還 VR1 GAIN 100kΩ(A) により、低域を抑えつつ中〜高域を持ち上げる。C5 100pF と U1 の帯域が高域を丸める。",
     basis:
-      "形は ProCo RAT から。C3 100nF は写真で見えるコンデンサ、C4 は赤い WIMA を 470nF と推定（RAT の電解 2.2µF・4.7µF は写真に無い）。抵抗と GAIN は実機を録った NAM に合わせた推定。",
+      "R4 39Ω・R5 560Ω は写真の帯の色で確認。C3 は基板の印字「2u」から 2.2µF とみた。C4 4.7µF と GAIN 100kΩ は RAT の値で、NAM との比較でも最も合った。C5 は推定。",
     provenance: "inferred",
     paramIds: [],
   },
   {
     id: "led_clip",
-    ref: "LED_1・LED_2",
-    title: "帰還の赤色 LED",
+    ref: "R6・LED_1・LED_2",
+    title: "赤色 LED クリップ",
     description:
-      "U1 の帰還に入れた赤色 LED の逆並列（Vf ≒ 1.70V @ 1mA）。大きな入力で U1 の振幅を抑え、電源で潰れる前に滑らかに頭打ちにする。",
+      "R6 1kΩ の先に置いた赤色 LED の逆並列（Vf ≒ 1.70V @ 1mA）。大きな入力の山を約 ±1.8V に抑え、次の BJT へ渡す。",
     basis:
-      "赤色 LED 2 本（LED_1・LED_2）は実機基板写真（Stella #894）で確認。帰還に入れるつなぎ方は、NAM との比較で最も差が小さかったことによる推定。",
+      "赤色 LED 2 本（LED_1・LED_2）と隣の 1kΩ は実機基板写真で確認。R6 の先に入れるつなぎ方は、基板での並びと RAT の形による推定。",
     provenance: "photo",
     paramIds: [],
   },
   {
     id: "bjt_clip",
-    ref: "R6・Q1・Q2",
+    ref: "R10・Q1・Q2",
     title: "BJT クリップ段",
     description:
-      "R6 1kΩ の先で、ダイオード接続の BJT 2 個（2SC1815 相当 B-E 逆並列）が約 ±0.65V で頭打ちにする。歪みの主役で、しきい値までは音をほとんど変えず、超えると素早く潰れる。",
+      "R10 3kΩ の先で、ダイオード接続の BJT 2 個（2SC1815 相当 B-E 逆並列）が約 ±0.65V で頭打ちにする。歪みの主役で、しきい値までは音をほとんど変えず、超えると素早く潰れる。",
     basis:
-      "公開説明（バイポーラトランジスタによるクリップ）と、写真の表面にある TO-92 2 個。4.5V へ落とす形は、余る結合コンデンサが無いことと NAM との比較による推定。",
+      "公開説明（バイポーラトランジスタによるクリップ）、写真の TO-92 2 個と 3kΩ。3kΩ をここに置くと NAM との差が最も小さくなった。4.5V へ落とす形は推定。",
     provenance: "inferred",
     paramIds: [],
   },
@@ -70,20 +70,20 @@ export const STELLA_PARTS: ModPartSpec[] = [
     ref: "VR2 BASS・R7〜R9・C6〜C7",
     title: "アクティブ Bass",
     description:
-      "バクサンドール型の低域側だけを使うトーン。中央で平坦、両端で低域を約 ±16dB 動かす。",
+      "バクサンドール型の低域側だけを使うトーン。中央で平坦、両端で低域を約 ±20dB 動かす。",
     basis:
-      "Bass がアクティブなことは販売店の説明、22nF は写真で 4 個見えるうちの 2 個。回路の形と抵抗値は推定。",
+      "Bass がアクティブなことは販売店の説明、22nF は写真で 4 個見えるうちの 2 個、4.7kΩ 2 本も写真で確認。回路の形とポットの値は推定。",
     provenance: "inferred",
     paramIds: [],
   },
   {
     id: "treble_eq",
-    ref: "VR3 TREBLE・R10・C8",
+    ref: "VR3 TREBLE・C8",
     title: "パッシブ Treble",
     description:
-      "RAT の FILTER と同じ、高域を削るだけの 1 次ローパス。右いっぱいで約 15kHz、左いっぱいで約 0.7kHz から落ちる。",
+      "RAT の FILTER と同じ、高域を削るだけの 1 次ローパス。右いっぱいでほぼ素通し、左いっぱいで約 0.7kHz から落ちる。",
     basis:
-      "Treble がパッシブなことは販売店の説明、22nF は写真で確認。抵抗値と C カーブは NAM に合わせた推定。",
+      "Treble がパッシブなことは販売店の説明、22nF は写真で確認。ポットの値と C カーブは NAM に合わせた推定。",
     provenance: "inferred",
     paramIds: [],
   },
@@ -204,22 +204,6 @@ function PotH({
   );
 }
 
-/** 横方向の LED 記号 */
-function LedH({ x, y, left = false }: { x: number; y: number; left?: boolean }) {
-  const s = left ? -1 : 1;
-  return (
-    <g>
-      <polygon
-        points={`${x - 4 * s},${y - 4.5} ${x - 4 * s},${y + 4.5} ${x + 4 * s},${y}`}
-        fill="currentColor"
-        stroke="none"
-      />
-      <line x1={x + 4.5 * s} y1={y - 5} x2={x + 4.5 * s} y2={y + 5} strokeWidth={1.6} />
-      <line x1={x + 9} y1={y - 3} x2={x + 14} y2={y - 7} strokeWidth={1.1} />
-    </g>
-  );
-}
-
 /** 縦方向ダイオード記号 */
 function DiodeV({ x, y, up = false }: { x: number; y: number; up?: boolean }) {
   const s = up ? -1 : 1;
@@ -269,20 +253,20 @@ export function StellaSchematic(props: SchematicProps) {
   return (
     <svg
       className="schem-svg"
-      viewBox="0 -36 480 624"
+      viewBox="0 -4 480 592"
       role="img"
       aria-label="Stella 推定回路図"
     >
       {/* ------------------------------------------------------------ 段の背景ボックス */}
       <g className="schem-stages">
-        <rect x={22} y={-28} width={164} height={228} rx={8} />
-        <text x={30} y={-12}>入力段</text>
+        <rect x={22} y={4} width={164} height={196} rx={8} />
+        <text x={30} y={20}>入力段</text>
 
-        <rect x={192} y={-28} width={276} height={228} rx={8} />
-        <text x={200} y={-12}>増幅段（U1 = MC1458 A）</text>
+        <rect x={192} y={4} width={276} height={196} rx={8} />
+        <text x={200} y={20}>増幅段（U1 = MC1458 A）</text>
 
         <rect x={20} y={214} width={448} height={162} rx={8} />
-        <text x={28} y={230}>BJT クリップ段</text>
+        <text x={28} y={230}>クリップ段</text>
 
         <rect x={20} y={390} width={294} height={190} rx={8} />
         <text x={28} y={406}>アクティブ Bass（U2 = MC1458 B）</text>
@@ -363,7 +347,7 @@ export function StellaSchematic(props: SchematicProps) {
 
       {/* ------------------------------------------------------------ 2. 非反転増幅段（推定: 橙） */}
       <g {...partHandlers("gain_stage")}>
-        <rect x={196} y={-4} width={268} height={198} rx={7} className="schem-hit" />
+        <rect x={196} y={32} width={268} height={162} rx={7} className="schem-hit" />
 
         {/* + 入力線（x=206 の帰還縦線をブリッジでまたぐ） */}
         <line x1={196} y1={108} x2={202} y2={108} className="schem-part-wire" />
@@ -375,20 +359,20 @@ export function StellaSchematic(props: SchematicProps) {
         <circle cx={206} cy={129} r={2} className="schem-part-dot" />
         <line x1={206} y1={129} x2={206} y2={140} className="schem-part-wire" />
         <ResistorV x={206} y={150} wire />
-        <text x={215} y={154} className="schem-tiny">R4 1k</text>
+        <text x={215} y={154} className="schem-tiny">R4 39</text>
         <line x1={206} y1={160} x2={206} y2={167} className="schem-part-wire" />
         <CapV x={206} y={170} wire />
-        <text x={215} y={174} className="schem-tiny">C3 100n</text>
+        <text x={215} y={174} className="schem-tiny">C3 2.2µ</text>
         <line x1={206} y1={173} x2={206} y2={182} className="schem-part-wire" />
         <Gnd x={206} y={182} wire />
 
         <circle cx={271} cy={129} r={2} className="schem-part-dot" />
         <line x1={271} y1={129} x2={271} y2={140} className="schem-part-wire" />
         <ResistorV x={271} y={150} wire />
-        <text x={280} y={154} className="schem-tiny">R5 6k8</text>
+        <text x={280} y={154} className="schem-tiny">R5 560</text>
         <line x1={271} y1={160} x2={271} y2={167} className="schem-part-wire" />
         <CapV x={271} y={170} wire />
-        <text x={280} y={174} className="schem-tiny">C4 470n</text>
+        <text x={280} y={174} className="schem-tiny">C4 4.7µ</text>
         <line x1={271} y1={173} x2={271} y2={182} className="schem-part-wire" />
         <Gnd x={271} y={182} wire />
 
@@ -396,12 +380,12 @@ export function StellaSchematic(props: SchematicProps) {
         <line x1={372} y1={119} x2={464} y2={119} className="schem-part-wire" />
         <circle cx={452} cy={119} r={2} className="schem-part-dot" />
 
-        {/* 帰還上枝: VR1 GAIN 1MA */}
-        <polyline points="452,119 452,22 404,22" fill="none" className="schem-part-wire" />
-        <PotH x={392} y={22} wire />
-        <text x={318} y={14} textAnchor="middle" className="schem-part-ref">VR1 GAIN 1MA</text>
-        <text x={430} y={12} textAnchor="middle" className="schem-part-badge">{gainBadge}</text>
-        <polyline points="380,22 206,22 206,129" fill="none" className="schem-part-wire" />
+        {/* 帰還上枝: VR1 GAIN 100kA */}
+        <polyline points="452,119 452,60 404,60" fill="none" className="schem-part-wire" />
+        <PotH x={392} y={60} wire />
+        <text x={318} y={52} textAnchor="middle" className="schem-part-ref">VR1 GAIN 100kA</text>
+        <text x={430} y={50} textAnchor="middle" className="schem-part-badge">{gainBadge}</text>
+        <polyline points="380,60 206,60 206,129" fill="none" className="schem-part-wire" />
 
         {/* 帰還下枝: C5 100p */}
         <circle cx={206} cy={86} r={2} className="schem-part-dot" />
@@ -410,21 +394,6 @@ export function StellaSchematic(props: SchematicProps) {
         <CapH x={395} y={86} wire />
         <text x={384} y={83} textAnchor="end" className="schem-tiny">C5 100p</text>
         <line x1={398} y1={86} x2={452} y2={86} className="schem-part-wire" />
-      </g>
-
-      {/* ------------------------------------------------------------ 帰還中枝: 赤色 LED（写真で確認: 緑） */}
-      <g {...partHandlers("led_clip")}>
-        <rect x={214} y={34} width={230} height={40} rx={6} className="schem-hit" />
-        <circle cx={206} cy={54} r={2} className="schem-part-dot" />
-        <circle cx={452} cy={54} r={2} className="schem-part-dot" />
-        <line x1={206} y1={54} x2={340} y2={54} className="schem-part-wire" />
-        <polyline points="340,54 340,44 400,44 400,54" fill="none" className="schem-part-wire" />
-        <LedH x={368} y={44} />
-        <polyline points="340,54 340,64 400,64 400,54" fill="none" className="schem-part-wire" />
-        <LedH x={368} y={64} left />
-        <line x1={400} y1={54} x2={452} y2={54} className="schem-part-wire" />
-        <text x={276} y={49} textAnchor="middle" className="schem-part-ref">LED_1・LED_2</text>
-        <text x={276} y={68} textAnchor="middle" className="schem-tiny">赤 LED</text>
       </g>
 
       {/* ------------------------------------------------------------ U1 MC1458 A（写真で確認: 緑） */}
@@ -437,28 +406,50 @@ export function StellaSchematic(props: SchematicProps) {
         <text x={351} y={154} textAnchor="middle" className="schem-tiny">MC1458 A</text>
       </g>
 
-      {/* ------------------------------------------------------------ 3. BJT クリップ段（推定: 橙） */}
+      {/* ------------------------------------------------------------ 3a. 赤色 LED クリップ（写真で確認: 緑） */}
+      <g {...partHandlers("led_clip")}>
+        <rect x={24} y={238} width={196} height={130} rx={7} className="schem-hit" />
+
+        <line x1={24} y1={270} x2={56} y2={270} className="schem-part-wire" />
+        <ResistorH x={68} y={270} wire />
+        <text x={68} y={253} textAnchor="middle" className="schem-val">R6 1k</text>
+        <line x1={80} y1={270} x2={220} y2={270} className="schem-part-wire" />
+
+        <circle cx={112} cy={270} r={2} className="schem-part-dot" />
+        <line x1={112} y1={270} x2={112} y2={290} className="schem-part-wire" />
+        <circle cx={112} cy={290} r={2} className="schem-part-dot" />
+        <polyline points="112,290 98,290 98,328 112,328" fill="none" className="schem-part-wire" />
+        <DiodeV x={98} y={309} />
+        <polyline points="112,290 126,290 126,328 112,328" fill="none" className="schem-part-wire" />
+        <DiodeV x={126} y={309} up />
+        <circle cx={112} cy={328} r={2} className="schem-part-dot" />
+        <text x={138} y={306} className="schem-part-ref">LED_1・2</text>
+        <text x={138} y={320} className="schem-tiny">赤 LED</text>
+        <line x1={112} y1={328} x2={112} y2={342} className="schem-part-wire" />
+        <text x={112} y={356} textAnchor="middle" className="schem-tiny">4.5V</text>
+      </g>
+
+      {/* ------------------------------------------------------------ 3b. BJT クリップ（推定: 橙） */}
       <g {...partHandlers("bjt_clip")}>
-        <rect x={24} y={238} width={440} height={130} rx={7} className="schem-hit" />
+        <rect x={228} y={238} width={236} height={130} rx={7} className="schem-hit" />
 
-        <line x1={24} y1={270} x2={128} y2={270} className="schem-part-wire" />
-        <ResistorH x={140} y={270} wire />
-        <text x={140} y={253} textAnchor="middle" className="schem-val">R6 1k</text>
-        <line x1={152} y1={270} x2={464} y2={270} className="schem-part-wire" />
+        <line x1={220} y1={270} x2={260} y2={270} className="schem-part-wire" />
+        <ResistorH x={272} y={270} wire />
+        <text x={272} y={253} textAnchor="middle" className="schem-val">R10 3k</text>
+        <line x1={284} y1={270} x2={464} y2={270} className="schem-part-wire" />
 
-        {/* BJT B-E 逆並列 */}
-        <circle cx={236} cy={270} r={2} className="schem-part-dot" />
-        <line x1={236} y1={270} x2={236} y2={290} className="schem-part-wire" />
-        <circle cx={236} cy={290} r={2} className="schem-part-dot" />
-        <polyline points="236,290 222,290 222,328 236,328" fill="none" className="schem-part-wire" />
-        <DiodeV x={222} y={309} />
-        <polyline points="236,290 250,290 250,328 236,328" fill="none" className="schem-part-wire" />
-        <DiodeV x={250} y={309} up />
-        <circle cx={236} cy={328} r={2} className="schem-part-dot" />
-        <text x={264} y={306} className="schem-part-ref">Q1・Q2</text>
-        <text x={264} y={320} className="schem-tiny">BJT の B-E 接合（2SC1815 相当）</text>
-        <line x1={236} y1={328} x2={236} y2={342} className="schem-part-wire" />
-        <text x={236} y={356} textAnchor="middle" className="schem-tiny">4.5V</text>
+        <circle cx={320} cy={270} r={2} className="schem-part-dot" />
+        <line x1={320} y1={270} x2={320} y2={290} className="schem-part-wire" />
+        <circle cx={320} cy={290} r={2} className="schem-part-dot" />
+        <polyline points="320,290 306,290 306,328 320,328" fill="none" className="schem-part-wire" />
+        <DiodeV x={306} y={309} />
+        <polyline points="320,290 334,290 334,328 320,328" fill="none" className="schem-part-wire" />
+        <DiodeV x={334} y={309} up />
+        <circle cx={320} cy={328} r={2} className="schem-part-dot" />
+        <text x={346} y={306} className="schem-part-ref">Q1・Q2</text>
+        <text x={346} y={320} className="schem-tiny">BJT の B-E 接合</text>
+        <line x1={320} y1={328} x2={320} y2={342} className="schem-part-wire" />
+        <text x={320} y={356} textAnchor="middle" className="schem-tiny">4.5V</text>
       </g>
 
       {/* ------------------------------------------------------------ 4. アクティブ Bass（推定: 橙） */}
@@ -493,7 +484,7 @@ export function StellaSchematic(props: SchematicProps) {
         <line x1={134} y1={432} x2={134} y2={458} className="schem-part-wire" />
 
         {/* BASS ポット表記・現在値と R9 10k */}
-        <text x={238} y={434} textAnchor="middle" className="schem-part-ref">VR2 BASS 25kB</text>
+        <text x={238} y={434} textAnchor="middle" className="schem-part-ref">VR2 BASS 50kB</text>
         <text x={238} y={450} textAnchor="middle" className="schem-part-badge">{bassBadge}</text>
         <line x1={134} y1={473} x2={134} y2={478} className="schem-part-wire" />
         <ResistorV x={134} y={488} wire />
@@ -522,10 +513,7 @@ export function StellaSchematic(props: SchematicProps) {
       <g {...partHandlers("treble_eq")}>
         <rect x={324} y={412} width={140} height={100} rx={7} className="schem-hit" />
 
-        <polyline points="324,517 330,517 330,450 336,450" fill="none" className="schem-part-wire" />
-        <ResistorH x={348} y={450} wire />
-        <text x={336} y={470} className="schem-tiny">R10 470</text>
-        <line x1={360} y1={450} x2={378} y2={450} className="schem-part-wire" />
+        <polyline points="324,517 330,517 330,450 378,450" fill="none" className="schem-part-wire" />
         <PotH x={390} y={450} wire />
         <polyline points="390,439 408,439 408,450" fill="none" className="schem-part-wire" />
         <text x={376} y={428} textAnchor="middle" className="schem-part-ref">VR3 TREB 10kC</text>

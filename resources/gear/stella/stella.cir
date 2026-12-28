@@ -7,8 +7,9 @@
 *   - オペアンプ（U1・U2）は 8 ピン 1 個の TI MC1458（SLOS067: 開ループ利得 1e5、GBW 1MHz、
 *     スルーレート 0.5V/us、9V 単電源で 4.5V ± 3.0V 付近に出力制限）の 2 回路を使う（写真）
 *   - Bass はアクティブ、Treble はパッシブ（販売店の説明）
-*   - コンデンサの値と個数は写真に合わせる（C1・C6・C7・C8 22n、C2 1n、C3 100n、C9 1u、C4 は赤い WIMA を 470n と推定）
-*   - クリップは、ダイオード接続の BJT 2 個（4.5V バイアスへ）と、U1 の帰還の赤色 LED 2 個（つなぎ方は NAM との比較で推定）
+*   - 抵抗とコンデンサの値は写真で読んだ（C1・C6・C7・C8 22n、C2 1n、C9 1u、R4 39、R5 560、R6 1k、R10 3k、R7・R8 4.7k）。
+*     C3 2.2u と C4 4.7u は、基板の印字「2u」と RAT の値、NAM との比較による
+*   - クリップは、赤色 LED 2 個と、ダイオード接続の BJT 2 個（つなぎ方は写真の並びと NAM との比較で推定）
 *
 * ポットの抵抗（.param rgain rbi rbf rtreb rvt rvb）と入力源 VIN はテスト（crates/vertfx-dsp/tests/spice_stella.rs）が後ろに足す。
 
@@ -22,19 +23,20 @@ R2 in_c1 vb 1Meg
 R3 in_c1 plus 1k
 C2 plus 0 1n
 
-* 非反転増幅段（U1: MC1458 A、帰還に赤色 LED の逆並列）
+* 非反転増幅段（U1: MC1458 A）
 XU1 plus minus op_out vb MC1458
-R4 minus r4_c3 1k
-C3 r4_c3 0 100n
-R5 minus r5_c4 6.8k
-C4 r5_c4 0 470n
+R4 minus r4_c3 39
+C3 r4_c3 0 2.2u
+R5 minus r5_c4 560
+C4 r5_c4 0 4.7u
 C5 minus op_out 100p
 RGAIN minus op_out {rgain}
-DL1 op_out minus DLED
-DL2 minus op_out DLED
 
-* BJT クリップ段（B-E 接合の逆並列を 4.5V バイアスへ）
-R6 op_out clip 1k
+* クリップ段（赤色 LED、続いて B-E 接合の逆並列を 4.5V バイアスへ）
+R6 op_out clip_led 1k
+DL1 clip_led vb DLED
+DL2 vb clip_led DLED
+R10 clip_led clip 3k
 QB1 clip clip vb Q2SC1815
 QB2 vb vb clip Q2SC1815
 
@@ -49,8 +51,7 @@ R9 bass_2 eq_m 10k
 XU2 vb eq_m eq_out vb MC1458
 
 * パッシブ Treble ＋ VOLUME（100kA）
-R10 eq_out treb_1 470
-RTREB treb_1 treb_2 {rtreb}
+RTREB eq_out treb_2 {rtreb}
 C8 treb_2 0 22n
 C9 treb_2 vol_in 1u
 RVT vol_in out {rvt}

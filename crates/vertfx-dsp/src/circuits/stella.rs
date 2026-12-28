@@ -2,9 +2,9 @@
 //!
 //! 実機の回路図は非公開のため、ProCo RAT（ElectroSmash の解析記事）を骨格とし、公開されている製品説明
 //! （「RAT 系を発展」「バイポーラトランジスタと LED のクリップ」「Bass はアクティブ、Treble はパッシブ」）、
-//! 実機基板写真（TI MC1458 1 個＝2 回路、赤色 LED 2 本、TO-92 2 個、フィルムコンデンサの値と個数）、
+//! 実機基板写真（TI MC1458 1 個＝2 回路、赤色 LED 2 本、TO-92 2 個、抵抗とコンデンサの値）、
 //! 実機を録った NAM との比較に沿って構成した推定回路である（`resources/gear/stella/model.md`）。
-//! 入力段 → 非反転増幅段（U1: MC1458、帰還に赤色 LED）→ BJT B-E 接合のクリップ
+//! 入力段 → 非反転増幅段（U1: MC1458）→ 赤色 LED のクリップ → BJT B-E 接合のクリップ
 //! → アクティブ Bass（U2: MC1458）→ パッシブ Treble → VOLUME を、
 //! 一つの回路として 2 倍オーバーサンプリング（96kHz）で解く。
 
@@ -50,7 +50,7 @@ pub const LED_IS: f64 = 5e-18;
 pub const LED_N: f64 = 2.0;
 const VT: f64 = 0.025852;
 
-/// 部品の定数（ProCo RAT 骨格＋基板写真のコンデンサ＋NAM との比較で決めた抵抗）
+/// 部品の定数（ProCo RAT 骨格＋基板写真で読んだ値。ポットの値は NAM との比較で決めた推定）
 pub mod part {
     /// 入力段（RAT 骨格）: R1 1M、C1 22n、R2 1M、R3 1k、C2 1n
     pub const R_IN_PD: f64 = 1e6;
@@ -59,25 +59,25 @@ pub mod part {
     pub const R_IN_SER: f64 = 1e3;
     pub const C_IN_SHUNT: f64 = 1e-9;
 
-    /// 増幅段（U1）: R4 1k + C3 100n、R5 6k8 + C4 470n、C5 100p、GAIN 1MA
-    pub const R_SHUNT_HI: f64 = 1e3;
-    pub const C_SHUNT_HI: f64 = 100e-9;
-    pub const R_SHUNT_LO: f64 = 6.8e3;
-    pub const C_SHUNT_LO: f64 = 470e-9;
+    /// 増幅段（U1）: R4 39 + C3 2.2µ、R5 560 + C4 4.7µ、C5 100p、GAIN 100kA
+    pub const R_SHUNT_HI: f64 = 39.0;
+    pub const C_SHUNT_HI: f64 = 2.2e-6;
+    pub const R_SHUNT_LO: f64 = 560.0;
+    pub const C_SHUNT_LO: f64 = 4.7e-6;
     pub const C_FB: f64 = 100e-12;
-    pub const POT_GAIN: f64 = 1e6;
+    pub const POT_GAIN: f64 = 100e3;
 
-    /// クリップ段: R6 1k（BJT は 4.5V バイアスへ落とすので、結合コンデンサは要らない）
-    pub const R_CLIP: f64 = 1e3;
+    /// クリップ段: R6 1k → 赤色 LED、R10 3k → BJT（どちらも 4.5V バイアスへ落とす）
+    pub const R_CLIP_LED: f64 = 1e3;
+    pub const R_CLIP_BJT: f64 = 3e3;
 
-    /// アクティブ Bass（U2、バクサンドール型の低域だけ）: R7・R8 4k7、C6・C7 22n、R9 10k、BASS 25kB
+    /// アクティブ Bass（U2、バクサンドール型の低域だけ）: R7・R8 4k7、C6・C7 22n、R9 10k、BASS 50kB
     pub const R_BASS_ARM: f64 = 4.7e3;
     pub const C_BASS: f64 = 22e-9;
     pub const R_BASS_MID: f64 = 10e3;
-    pub const POT_BASS: f64 = 25e3;
+    pub const POT_BASS: f64 = 50e3;
 
-    /// パッシブ Treble（RAT の FILTER と同じ 1 次ローパス）: R10 470、TREBLE 10kC、C8 22n
-    pub const R_TREBLE_MIN: f64 = 470.0;
+    /// パッシブ Treble（RAT の FILTER と同じ 1 次ローパス）: TREBLE 10kC、C8 22n
     pub const POT_TREBLE: f64 = 10e3;
     pub const C_TREBLE: f64 = 22e-9;
 
@@ -99,7 +99,7 @@ impl Default for StellaKnobs {
     fn default() -> Self {
         Self {
             volume: 0.5,
-            gain: 0.75,
+            gain: 0.65,
             treble: 0.5,
             bass: 0.5,
         }
@@ -193,7 +193,7 @@ fn build_circuit(knobs: StellaKnobs) -> (Circuit, Pots) {
     c.resistor(in_c1, plus, R_IN_SER);
     c.capacitor(plus, GND, C_IN_SHUNT);
 
-    // 2. 非反転増幅段（U1: MC1458、帰還に逆並列の赤色 LED）
+    // 2. 非反転増幅段（U1: MC1458）
     let minus = c.node("u1_minus");
     let op_out = c.node("u1_out");
     let r4_c3 = c.node("r4_c3");
@@ -205,11 +205,13 @@ fn build_circuit(knobs: StellaKnobs) -> (Circuit, Pots) {
     c.capacitor(r5_c4, GND, C_SHUNT_LO);
     c.capacitor(minus, op_out, C_FB);
     let gain = c.resistor(minus, op_out, p.gain);
-    let led_port = c.port(op_out, minus);
 
-    // 3. BJT クリップ段（B-E 接合の逆並列を 4.5V バイアスへ）
+    // 3. クリップ段（赤色 LED、続いて B-E 接合の逆並列を 4.5V バイアスへ）
+    let clip_led = c.node("clip_led");
     let clip = c.node("clip");
-    c.resistor(op_out, clip, R_CLIP);
+    c.resistor(op_out, clip_led, R_CLIP_LED);
+    let led_port = c.port(clip_led, vb);
+    c.resistor(clip_led, clip, R_CLIP_BJT);
     let bjt_port = c.port(clip, vb);
 
     // 4. アクティブ Bass（U2: MC1458、クリップ段から直流でつながる）
@@ -235,12 +237,10 @@ fn build_circuit(knobs: StellaKnobs) -> (Circuit, Pots) {
     assert_eq!(u2_rail, port::U2_RAIL);
 
     // 5. パッシブ Treble＋VOLUME
-    let treb_1 = c.node("treb_1");
     let treb_2 = c.node("treb_2");
     let vol_in = c.node("vol_in");
     let out = c.node("out");
-    c.resistor(eq_out, treb_1, R_TREBLE_MIN);
-    let treble = c.resistor(treb_1, treb_2, p.treble);
+    let treble = c.resistor(eq_out, treb_2, p.treble);
     c.capacitor(treb_2, GND, C_TREBLE);
     c.capacitor(treb_2, vol_in, C_OUT);
     let vol_top = c.resistor(vol_in, out, p.vol_top);

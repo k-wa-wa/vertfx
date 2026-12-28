@@ -29,7 +29,7 @@ const GAIN_TOL_DB: f64 = 0.1;
 /// 2 倍オーバーサンプリング（96kHz・θ = 0.55）の離散化により 12kHz で約 1.1dB 落ちる分を含める
 /// （192kHz で回すと 0.37dB まで減る）
 const GAIN_HF_TOL_DB: f64 = 1.3;
-/// Treble 最大の 440Hz 0.3V で 96kHz 離散化により 0.6% 程度出る（H3・H5 は 0.02dB 以内）
+/// Treble 最大の 440Hz 0.3V で 96kHz 離散化により 1.0% 程度出る（H3・H5 は 0.02dB 以内）
 const WAVEFORM_TOL: f64 = 0.015;
 const HARMONIC_TOL_DB: f64 = 0.3;
 
@@ -168,7 +168,7 @@ fn small_signal_response_matches_spice_implementation() {
 #[test]
 fn clipped_waveform_matches_spice_implementation() {
     let mut bad = vec![];
-    // 低入力（クリップ直前）、中入力（BJT）、高入力（BJT＋帰還の LED＋Bass の増減）を比べる
+    // 低入力（クリップ直前）、中入力（BJT）、高入力（BJT＋LED＋Bass の増減）を比べる
     for (gain, treble, bass, amp, f) in [
         (0.5, 0.5, 0.5, 0.05, 440.0),
         (0.5, 0.5, 0.5, 0.3, 440.0),
@@ -181,7 +181,8 @@ fn clipped_waveform_matches_spice_implementation() {
         let table = run_spice(
             k,
             &format!("VIN input 0 SIN(0 {amp} {f})"),
-            &format!("tran {step:e} {secs} 0 {step:e}\nlinearize v(out)"),
+            // 刻みが粗いと、偶数次に SPICE 側の誤差が出る（最大 2.9%）。1/4 に刻むと 1.0% になる
+            &format!("tran {step:e} {secs} 0 {:e}\nlinearize v(out)", step / 4.0),
             &format!("tran_{gain}_{treble}_{bass}_{amp}"),
         );
         let spice: Vec<f64> = table.iter().map(|r| r[1]).collect();

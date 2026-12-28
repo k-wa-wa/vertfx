@@ -119,6 +119,6 @@ export const StellaReadOnly: Story = {
     const body = within(document.body);
     const led = await body.findByRole("button", { name: /LED_1・LED_2/ });
     await userEvent.click(led);
-    await body.findByText("帰還の赤色 LED");
+    await body.findByText("赤色 LED クリップ");
   },
 };

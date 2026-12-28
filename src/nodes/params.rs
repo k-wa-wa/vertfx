@@ -107,7 +107,7 @@ pub const BBPREAMP_PARAMS: &[ParamSpec] = &xotic_params(0.5);
 /// Virtues Stella（推定）のつまみ。並びは StellaNode::set_param の番号と合わせる（実機表記・左上から時計/行順）
 pub const STELLA_PARAMS: &[ParamSpec] = &[
     dial("volume", "Volume", 0.5),
-    dial("gain", "Gain", 0.75),
+    dial("gain", "Gain", 0.65),
     dial("treble", "Treble", 0.5),
     dial("bass", "Bass", 0.5),
 ];
