@@ -35,13 +35,13 @@ pub use config::{
     DEFAULT_OTA_PRIV_DIR, DEFAULT_RELEASE_API_URL, DEFAULT_STATE_DIR, DEFAULT_SUBSTITUTER,
     DEFAULT_SYSTEM_RUN_DIR, DEFAULT_VERSION_FILE, SystemConfig, unix_now,
 };
+#[cfg(test)]
+use hostname::read_hostname_state_with;
 pub use hostname::validate_hostname;
 use hostname::{
     read_configured_hostname_raw, read_hostname_state, read_hostname_status_file,
     wait_for_hostname_sync, write_hostname_desired_state, write_hostname_sync_request,
 };
-#[cfg(test)]
-use hostname::read_hostname_state_with;
 pub(crate) use hostname::{read_kernel_hostname, write_hostname_status};
 pub use power::write_poweroff_status;
 use power::{read_poweroff_phase, read_poweroff_state, write_poweroff_request};

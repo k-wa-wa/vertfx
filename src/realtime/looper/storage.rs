@@ -468,5 +468,4 @@ impl LooperEngine {
         let slot = self.find_slot_by_id(id)?;
         Some(self.tracks[slot as usize].number)
     }
-
 }

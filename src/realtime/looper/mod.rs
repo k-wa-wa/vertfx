@@ -1671,8 +1671,7 @@ fn first_rec_window_for(elapsed: usize, sample_rate: usize, max_loop_samples: us
     win
 }
 
-
-#[cfg(test)]
-mod tests;
 #[cfg(test)]
 mod matrix_tests;
+#[cfg(test)]
+mod tests;

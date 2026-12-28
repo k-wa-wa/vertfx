@@ -109,5 +109,4 @@ impl LooperEngine {
         let off = pos % CHUNK_SAMPLES;
         cno > job.next_chunk || (cno == job.next_chunk && off >= job.next_offset)
     }
-
 }

@@ -272,7 +272,10 @@ impl LooperEngine {
         res
     }
 
-    pub(super) fn finish_recording_snapshot(&mut self, is_short: bool) -> Option<RecFinishSnapshot> {
+    pub(super) fn finish_recording_snapshot(
+        &mut self,
+        is_short: bool,
+    ) -> Option<RecFinishSnapshot> {
         let prev_rec = self.rec;
         let prev_undo = self.undo;
         let prev_loop_len = self.loop_len;
@@ -531,7 +534,11 @@ impl LooperEngine {
     }
 
     /// 対象スロットのミュートを切り替える（再生中は次の頭での待ちにし、録音待ち・録音・重ね録りを切らない）
-    pub(super) fn toggle_mute_slot(&mut self, slot: u16, is_short: bool) -> Option<PendingShortKind> {
+    pub(super) fn toggle_mute_slot(
+        &mut self,
+        slot: u16,
+        is_short: bool,
+    ) -> Option<PendingShortKind> {
         let was_pending = self.playing && !self.stopping;
         if was_pending {
             self.tracks[slot as usize].pending_mute = !self.tracks[slot as usize].pending_mute;
@@ -548,7 +555,11 @@ impl LooperEngine {
     }
 
     /// 選択トラックを前後へ動かす（録音待ち・録音・重ね録りを切らない）
-    pub(super) fn move_selection(&mut self, forward: bool, is_short: bool) -> Option<PendingShortKind> {
+    pub(super) fn move_selection(
+        &mut self,
+        forward: bool,
+        is_short: bool,
+    ) -> Option<PendingShortKind> {
         if self.order.is_empty() {
             return None;
         }
@@ -571,7 +582,12 @@ impl LooperEngine {
     }
 
     /// 最初の録音の書き戻し途中で上限（最長またはメモリ満杯）に達したときの共通終了処理
-    pub(super) fn finalize_first_overflow(&mut self, next_idx: usize, written: usize, max_len: bool) {
+    pub(super) fn finalize_first_overflow(
+        &mut self,
+        next_idx: usize,
+        written: usize,
+        max_len: bool,
+    ) {
         if max_len {
             let _ = self.event_tx.push(LooperEvent::MaxLengthReached);
         } else {
@@ -1460,5 +1476,4 @@ impl LooperEngine {
             let _ = self.exec_action(action, None);
         }
     }
-
 }

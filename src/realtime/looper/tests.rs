@@ -2211,8 +2211,8 @@ fn wave_resends_after_new_track_undo_redo_and_short_reverts() {
     run(&mut eng, &vec![0.0; 512]);
     assert!(h.snapshot().tracks.is_empty());
     h.send(LooperCmd::RevertShort { token: 2 });
-    let reverted_clear = wait_wave(&mut eng, &mut h, &tid)
-        .expect("短押し ClearTrack の取り消し後に波形が戻らない");
+    let reverted_clear =
+        wait_wave(&mut eng, &mut h, &tid).expect("短押し ClearTrack の取り消し後に波形が戻らない");
     assert_eq!(reverted_clear.peaks, orig.peaks);
 
     // 4. 短押し ClearAll → RevertShort で波形が再送される
@@ -2223,8 +2223,8 @@ fn wave_resends_after_new_track_undo_redo_and_short_reverts() {
     run(&mut eng, &vec![0.0; 512]);
     assert!(h.snapshot().tracks.is_empty());
     h.send(LooperCmd::RevertShort { token: 3 });
-    let reverted_all = wait_wave(&mut eng, &mut h, &tid)
-        .expect("短押し ClearAll の取り消し後に波形が戻らない");
+    let reverted_all =
+        wait_wave(&mut eng, &mut h, &tid).expect("短押し ClearAll の取り消し後に波形が戻らない");
     assert_eq!(reverted_all.peaks, orig.peaks);
 }
 

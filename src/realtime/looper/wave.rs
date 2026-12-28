@@ -73,7 +73,12 @@ impl LooperEngine {
     }
 
     /// 最初の録音終了時に、仮ウィンドウ基準の 96 点波形を実際のループ長 1 周へ即座に引き伸ばして送る
-    pub(super) fn stretch_first_wave_to_loop(&mut self, slot: u16, old_win: usize, loop_len: usize) {
+    pub(super) fn stretch_first_wave_to_loop(
+        &mut self,
+        slot: u16,
+        old_win: usize,
+        loop_len: usize,
+    ) {
         if old_win == 0 || loop_len == 0 || !self.tracks[slot as usize].in_use {
             return;
         }
@@ -258,5 +263,4 @@ impl LooperEngine {
             }
         }
     }
-
 }
