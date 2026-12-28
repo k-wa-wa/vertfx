@@ -388,14 +388,14 @@ export const FootswitchAndInspector: Story = {
 };
 
 export const AmpPowerLamp: Story = {
-  name: "アンプは電源ランプで ON/OFF し、本体に触れただけでは切れない",
+  name: "NAM は電源ランプで ON/OFF し、本体に触れただけでは切れない",
   args: {
     onSend: fn(),
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
     const lamp = await canvas.findByRole("button", { name: /^Fender Twin Reverb.* ON\/OFF$/ });
-    await userEvent.click(canvasElement.querySelector(".is-amp .pedal-node-title")!);
+    await userEvent.click(canvasElement.querySelector(".is-nam .pedal-node-title")!);
     await expect(lamp).toHaveAttribute("aria-pressed", "true");
     await userEvent.click(lamp);
     await expect(args.onSend).toHaveBeenCalledWith({ t: "node_bypass", id: "amp1", on: true });

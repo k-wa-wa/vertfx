@@ -58,6 +58,7 @@ export type MessageArgs = {
 	'developer.trial.removeLabel': {}
 	'developer.trial.samplesTitle': {}
 	'developer.trial.title': {}
+	'gearBrowser.fileCountText': { count: string }
 	'gearBrowser.searchEmpty': {}
 	'gearBrowser.searchPlaceholder': {}
 	'gearBrowser.title': {}

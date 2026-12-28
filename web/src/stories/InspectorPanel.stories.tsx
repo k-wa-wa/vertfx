@@ -114,7 +114,7 @@ export const Bd2Bypassed: Story = {
 };
 
 export const NamAmp: Story = {
-  name: "アンプ（NAM・Fender 風外観）",
+  name: "NAM（チャンネル切替付き）",
   args: {
     node: makeNode("amp1", "nam:Demo Fender", 0, 0, {
       params: { input_db: 2, output_db: -1.5 },
@@ -123,7 +123,7 @@ export const NamAmp: Story = {
 };
 
 export const NamPackAmp: Story = {
-  name: "アンプ（NAM パック・ファイル名一覧から選択）",
+  name: "NAM パック（ファイル名一覧から選択）",
   args: {
     node: makeNode("pack1", "nampack:demo-twin-pack", 0, 0, {
       params: { input_db: 0, output_db: 0, variant: 1 },
@@ -140,7 +140,7 @@ export const NamPackAmp: Story = {
 };
 
 export const NamPackAmpDspError: Story = {
-  name: "アンプ（NAM パック・読み込み失敗警告）",
+  name: "NAM パック（読み込み失敗警告）",
   args: {
     node: makeNode("pack1", "nampack:demo-twin-pack", 0, 0, {
       params: { input_db: 0, output_db: 0, variant: 1 },

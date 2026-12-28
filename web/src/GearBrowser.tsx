@@ -40,7 +40,7 @@ const FLOOR_CORNER_GENRES = new Set(["amp", "cab"]);
 function previewRawSize(p: Product): { w: number; h: number } {
   if (p.preview_size) return { w: p.preview_size[0], h: p.preview_size[1] };
   if (p.genre === "drive" || p.genre === "space") return { w: 132, h: 200 };
-  if (p.genre === "amp") return { w: 204, h: 160 };
+  if (p.genre === "amp") return { w: 204, h: 152 };
   if (p.genre === "cab" && getCabSkin(p) === "marshall") return { w: 176, h: 162 };
   if (p.genre === "cab") return { w: 152, h: 152 };
   return { w: 184, h: 94 };
@@ -94,9 +94,9 @@ function ProductTile({
   return (
     <button type="button" className="gear-tile nui-pressable" onClick={onClick}>
       <GearPreview product={product} stageW={stageW} stageH={stageH} />
-      <div className="gear-tile-info">
+      <div className={product.genre === "amp" ? "gear-tile-info is-nam" : "gear-tile-info"}>
         <div className="gear-tile-name">{title}</div>
-        <div className="gear-tile-sub">{subtitle}</div>
+        {subtitle && <div className="gear-tile-sub">{subtitle}</div>}
       </div>
     </button>
   );
@@ -210,7 +210,7 @@ export function GearBrowser({
     const out: Array<{ id: string; title: string; products: Product[] }> = [];
     for (const g of orderedGenres) {
       const products = availableProducts.filter((p) => p.genre === g.id);
-      if (products.length === 0) continue;
+      if (products.length === 0 && g.id !== "amp") continue;
       out.push({ id: g.id, title: g.name, products });
     }
     return out;
@@ -253,19 +253,6 @@ export function GearBrowser({
             hidden
             onChange={(e) => void handleUploadChange(e)}
           />
-          <Button
-            variant="secondary"
-            className="gear-browser-upload-btn"
-            disabled={uploading}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Upload size={16} aria-hidden="true" />
-            {t(
-              uploading
-                ? "gearBrowser.upload.uploadingLabel"
-                : "gearBrowser.upload.buttonLabel",
-            )}
-          </Button>
         </div>
 
         {uploadError && (
@@ -313,7 +300,7 @@ export function GearBrowser({
                     >
                       <GearPreview product={p} />
                       <div className="gear-search-name">{getGearDisplayName(p)}</div>
-                      <div className="gear-search-sub">{getGearShelfSubtitle(p)}</div>
+                      <div className="gear-search-sub">{getGearShelfSubtitle(p, t)}</div>
                     </Card>
                   ))}
                 </Grid>
@@ -332,7 +319,7 @@ export function GearBrowser({
                     key={p.id}
                     product={p}
                     title={getGearDisplayName(p)}
-                    subtitle={getGearShelfSubtitle(p)}
+                    subtitle={getGearShelfSubtitle(p, t)}
                     stageW={stageW}
                     stageH={stageH}
                     onClick={() => onSelect(p.id)}
@@ -352,7 +339,26 @@ export function GearBrowser({
                         </div>
                       </div>
                       <div className="gear-floor-stage">
-                        <div className="gear-shelf-row is-floor">{items}</div>
+                        <div className="gear-shelf-row is-floor">
+                          {items}
+                          {shelf.id === "amp" && (
+                            <Button
+                              variant="secondary"
+                              className="gear-browser-upload-btn"
+                              disabled={uploading}
+                              onClick={() => fileInputRef.current?.click()}
+                            >
+                              <span className="gear-upload-content">
+                                <Upload size={22} aria-hidden="true" />
+                                {t(
+                                  uploading
+                                    ? "gearBrowser.upload.uploadingLabel"
+                                    : "gearBrowser.upload.buttonLabel",
+                                )}
+                              </span>
+                            </Button>
+                          )}
+                        </div>
                       </div>
                     </section>
                   );

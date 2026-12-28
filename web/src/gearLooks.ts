@@ -1,6 +1,6 @@
 import type { Product } from "./api";
+import type { TFunction } from "./i18n/t";
 
-export type AmpSkin = "fender" | "marshall" | "default";
 export type CabSkin = "marshall" | "default";
 
 export interface GearNameParts {
@@ -57,19 +57,6 @@ const KNOWN_IR_PARTS: Record<string, GearNameParts> = {
     variant: "e606",
   },
 };
-
-/** 製品名からアンプの外観を判定する（大文字小文字は無視）。 */
-export function getAmpSkin(product?: Product): AmpSkin {
-  if (!product || product.genre !== "amp") return "default";
-  const name = product.name.toLowerCase();
-  if (name.includes("fender") || name.includes("twin") || name.includes("deluxe")) {
-    return "fender";
-  }
-  if (name.includes("jcm") || name.includes("marshall")) {
-    return "marshall";
-  }
-  return "default";
-}
 
 /** 製品名からキャビネットの外観を判定する（大文字小文字は無視）。 */
 export function getCabSkin(product?: Product): CabSkin {
@@ -154,8 +141,12 @@ export function getGearDisplayName(product: Product): string {
   return getGearNameParts(product).displayName;
 }
 
-/** 棚の副題を返す（IR は元の名前を残し、その他は製品の説明を使う）。 */
-export function getGearShelfSubtitle(product: Product): string {
+/** 棚と検索結果では NAM の種類を省き、パックのファイル数だけを添える。 */
+export function getGearShelfSubtitle(product: Product, t: TFunction): string {
+  if (product.genre === "amp") {
+    const count = product.variants?.length;
+    return count ? t("gearBrowser.fileCountText", { count: String(count) }) : "";
+  }
   if (product.id.startsWith("ir:")) return product.name;
   return product.subtitle;
 }

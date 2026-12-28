@@ -3,7 +3,7 @@ import rawCatalog from "../stories/catalog.generated.json";
 
 export const BUNDLED_CATALOG: Catalog = rawCatalog as Catalog;
 
-/** ローカルの .nam ファイルに依存するため、見本帳ではサンプル 2 件（Fender 風外観と既定外観）を補完する。 */
+/** ローカルの .nam ファイルに依存するため、見本帳では単体モデル 2 件とパック 1 件を補完する。 */
 export const DEMO_FENDER_NAM_PRODUCT: Product = {
   id: "nam:Demo Fender",
   genre: "amp",

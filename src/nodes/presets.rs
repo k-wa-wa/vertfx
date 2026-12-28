@@ -28,7 +28,7 @@ pub const GENRES: &[Genre] = &[
     },
     Genre {
         id: "amp",
-        name: "アンプ",
+        name: "NAM",
     },
     Genre {
         id: "cab",

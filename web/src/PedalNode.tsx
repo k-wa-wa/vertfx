@@ -4,7 +4,7 @@ import { Headphones, Play } from "lucide-react";
 import { Knob } from "./Knob";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type { DeviceInfo, GraphNode, KnobTicks, ParamSpec, Product, Status } from "./api";
-import { getAmpSkin, getCabSkin, getGearDisplayName, getGearNameParts } from "./gearLooks";
+import { getCabSkin, getGearDisplayName, getGearNameParts } from "./gearLooks";
 import { fmtParamValue, fromNorm, formatInputPort, formatOutputPort, genreToneClass, parsePort, toNorm } from "./params";
 import { useT, type TFunction } from "./i18n/t";
 import { useLongPress } from "./useLongPress";
@@ -383,7 +383,7 @@ function defaultNodeForProduct(product: Product): GraphNode {
   };
 }
 
-/** アンプのチャンネル。押すたびにもう一方へ替わる。一覧と配置モードでは表示だけにする */
+/** NAMのチャンネル。押すたびにもう一方へ替わる。一覧と配置モードでは表示だけにする */
 function AmpChannel({
   node,
   spec,
@@ -419,7 +419,7 @@ function AmpChannel({
   );
 }
 
-/** キャンバスの箱と一覧の見本で共有するペダル・アンプ・キャビ・入出力の描画 */
+/** キャンバスの箱と一覧の見本で共有するペダル・NAM・キャビ・入出力の描画 */
 function PedalBox({
   node,
   product,
@@ -444,24 +444,22 @@ function PedalBox({
   const genre = isInput || isOutput ? "io" : product?.genre;
   const toneClass = genreToneClass(genre);
   const isPedal = !isMissing && (genre === "drive" || genre === "space");
-  const isAmp = !isMissing && genre === "amp";
+  const isNam = !isMissing && genre === "amp";
   const isCab = !isMissing && genre === "cab";
   const productId = product?.id ?? "";
-  const ampSkin = isAmp ? getAmpSkin(product) : "default";
   const cabSkin = isCab ? getCabSkin(product) : "default";
-  const skinClass =
-    ampSkin !== "default" ? `amp-${ampSkin}` : cabSkin !== "default" ? `cab-${cabSkin}` : "";
+  const skinClass = cabSkin !== "default" ? `cab-${cabSkin}` : "";
   const productClass =
-    (isPedal || isAmp) && productId
+    (isPedal || isNam) && productId
       ? `product-${productId.replace(/[^a-z0-9_-]/gi, "-")}`
       : "";
-  const knobParams = isPedal || isAmp ? visiblePedalParams(product) : [];
+  const knobParams = isPedal || isNam ? visiblePedalParams(product) : [];
   const switchParams = isPedal
     ? (product?.params ?? []).filter((p) => !p.advanced && p.display === "switch")
     : [];
-  const ampChannel = isAmp ? product?.params.find((p) => p.ends) : undefined;
-  const knobTicks: KnobTicks =
-    product?.knob_ticks ?? (ampSkin === "fender" ? "numbers" : "none");
+  const ampChannel = isNam ? product?.params.find((p) => p.ends) : undefined;
+  const knobTicks: KnobTicks = product?.knob_ticks ?? "none";
+  const namFile = product?.variants?.[Math.round(node.params.variant ?? 0)];
 
   const nameParts = product ? getGearNameParts(product) : undefined;
   const title =
@@ -473,14 +471,8 @@ function PedalBox({
         : isOutput
           ? t("common.node.outputTitle")
           : node.kind);
-  const hasTopHandle = isAmp || cabSkin === "marshall";
-  const hasAmpBadge = ampSkin === "fender" || ampSkin === "marshall";
-  const headLabel =
-    hasAmpBadge
-      ? nameParts?.variant ?? ""
-      : cabSkin === "marshall"
-        ? nameParts?.variant ?? title
-        : title;
+  const hasTopHandle = cabSkin === "marshall";
+  const headLabel = hasTopHandle ? nameParts?.variant ?? title : title;
 
   const ledOn = isMissing
     ? false
@@ -503,7 +495,7 @@ function PedalBox({
       ? t("common.powerState.off")
       : t("common.powerState.on");
 
-  // ON/OFF のスイッチ。ペダルは踏む部分、アンプ・キャビ・入出力は電源ランプに付ける（切り替えは App の onNodeClick）。
+  // ON/OFF のスイッチ。ペダルは踏む部分、NAM・キャビ・入出力は電源ランプに付ける（切り替えは App の onNodeClick）。
   // ブラウザ出力の ON / OFF は、この端末で聴くかどうかである
   const powerProps: (React.HTMLAttributes<HTMLElement> & { "data-power": true }) | undefined =
     onParam && !isMissing
@@ -532,7 +524,7 @@ function PedalBox({
         "pedal-node",
         toneClass,
         isPedal ? "is-pedal" : "",
-        isAmp ? "is-amp" : "",
+        isNam ? "is-nam" : "",
         isCab ? "is-cab" : "",
         skinClass,
         productClass,
@@ -669,35 +661,35 @@ function PedalBox({
               <div className="pedal-footswitch-cap" />
             </div>
           </div>
-        ) : isAmp ? (
-          <div className="amp-face">
-            <div className="amp-panel">
-              <div className="amp-panel-knobs">
-                {knobParams.map((p) => (
-                  <PedalKnob
-                    key={p.id}
-                    spec={p}
-                    node={node}
-                    onParam={onParam}
-                    onDraggingParam={onDraggingParam}
-                    ticks={knobTicks}
-                  />
-                ))}
-                {ampChannel?.ends && (
-                  <AmpChannel
-                    node={node}
-                    spec={ampChannel}
-                    ends={ampChannel.ends}
-                    title={title}
-                    onParam={onParam}
-                  />
-                )}
+        ) : isNam ? (
+          <>
+            <div className="nam-controls">
+              {knobParams.map((p) => (
+                <PedalKnob
+                  key={p.id}
+                  spec={p}
+                  node={node}
+                  onParam={onParam}
+                  onDraggingParam={onDraggingParam}
+                  ticks={knobTicks}
+                />
+              ))}
+              {ampChannel?.ends && (
+                <AmpChannel
+                  node={node}
+                  spec={ampChannel}
+                  ends={ampChannel.ends}
+                  title={title}
+                  onParam={onParam}
+                />
+              )}
+            </div>
+            {namFile && (
+              <div className="nam-filename" title={namFile}>
+                {namFile}
               </div>
-            </div>
-            <div className="amp-grille" aria-hidden="true">
-              {hasAmpBadge && <span className="amp-badge">{nameParts?.modelName ?? title}</span>}
-            </div>
-          </div>
+            )}
+          </>
         ) : isCab ? (
           <div className="cab-grille" aria-hidden="true">
             {cabSkin === "marshall" ? (
