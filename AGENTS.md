@@ -136,3 +136,28 @@ sync.rs          AtomicF32（どの層からも使う下回り）
 - ケースの寸法は `hardware/enclosure/dimensions.scad` だけに書き、値ごとに出どころの区分（公式・有志・販売店・仮・設計）を付ける。形や寸法を変えたら `./scripts/build_enclosure.sh` を通し、`hardware/enclosure/README.md` を合わせて直す。
 - lint の設定はルート `Cargo.toml` の `[workspace.lints]` にある。警告を残さない（CI で `-D warnings` にしている）。
 - 未リリースなので、後方互換のためのコード（旧形式の読み込み・別名・移行期間）は足さない。ただし、テスト機（Raspberry Pi）は OTA で更新して使い続ける。更新で起動しなくなる変更や、`/var/lib/vertfx` の `library.json`・`settings.json`・追加した NAM・`ssh-state/`・`hostname-state/`、Wi-Fi 設定を失う変更はしない。避けられないときは、作業の前に人間に確かめる。
+
+## 変更先の手引き
+
+今回の分割後の主な変更先は下表のとおりである。
+
+| 直すもの | 見るファイル |
+| :-- | :-- |
+| Web の全体 CSS（画面・部品ごと） | `web/src/style.css`（`@import` 順）と `web/src/styles/`（`base.css`・`topbar.css`・`pedal.css`・`amp-cab.css`・`cable.css`・`inspector.css`・`settings.css`・`overlays.css`・`browser.css`・`schematic.css`） |
+| 配線キャンバスのノード同期・移動・ゴミ箱・挿入 | `web/src/workspace/useNodeSyncAndDrag.ts` |
+| 配線キャンバスのケーブル接続・つなぎ替え・接続ガイド | `web/src/workspace/useCableConnections.ts` |
+| 配線画面の 10Hz 更新ラッパー・ノード種別割り当て | `web/src/workspace/slots.tsx` |
+| 配線画面全体の組み立て・モーダル開閉・WS 接続 | `web/src/App.tsx` |
+| パラメータ面板の枠・電源・シーン展開・削除 | `web/src/InspectorPanel.tsx` |
+| パラメータ面板の中身（入力・出力・エフェクト・ポート選択） | `web/src/inspector/`（`InputSection.tsx`・`OutputSection.tsx`・`EffectSection.tsx`・`PortSelect.tsx`） |
+| システム管理（`SystemManager` 本体） | `src/system/mod.rs` |
+| システム管理の定数・設定・型定義 | `src/system/config.rs`・`src/system/types.rs` |
+| `settings.json`・バージョン確認・更新検証 | `src/system/settings.rs` |
+| SSH・ホスト名・OTA 更新・電源オフ | `src/system/ssh.rs`・`src/system/hostname.rs`・`src/system/update.rs`・`src/system/power.rs` |
+| システム管理のテスト | `src/system/tests.rs` |
+| ルーパーの公開型・制御ハンドル・`process`・`tick_sample` | `src/realtime/looper/mod.rs` |
+| ルーパーのチャンク・スロット・サンプル読み書き | `src/realtime/looper/storage.rs` |
+| ルーパーの録音・オーバーダブ・短押し取り消し・置換 | `src/realtime/looper/recording.rs` |
+| ルーパーの取り消し・フェード解放・消去 | `src/realtime/looper/undo.rs` |
+| ルーパーの漸進的合成・波形更新 | `src/realtime/looper/merge.rs`・`src/realtime/looper/wave.rs` |
+| ルーパーのテスト | `src/realtime/looper/tests.rs`・`src/realtime/looper/matrix_tests.rs` |
