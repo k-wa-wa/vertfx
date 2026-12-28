@@ -692,13 +692,15 @@ async fn api_system_poweroff(
     }
 }
 
+/// 使うデバイスを開いていないか。配線がどのデバイスも使っていないときも、挿した機器を選べるよう一覧を追う
 fn needs_device_poll(app: &App) -> bool {
     let want = app
         .shared
         .graph
         .required_device()
         .unwrap_or_else(|| NO_INTERFACE.to_string());
-    want != NO_INTERFACE && app.audio.current() != want
+    let current = app.audio.current();
+    current == NO_INTERFACE || (want != NO_INTERFACE && current != want)
 }
 
 async fn refresh_devices_with<F>(app: &App, list_fn: F) -> bool
@@ -754,7 +756,8 @@ fn is_waiting_for_unlisted_device(app: &App) -> bool {
         return false;
     }
     let Some(want) = app.shared.graph.required_device() else {
-        return false;
+        // どの機器が現れるか分からないので、遅れて使えるようになる機器を待つ
+        return true;
     };
     !app.devices.read().unwrap().iter().any(|d| d.id == want)
 }
@@ -841,18 +844,20 @@ async fn poll_devices_with<T, L, S>(
     }
     // 列挙前に構成を読むことで、列挙中に機器が挿さっても次の拍で変化として拾える
     let topology = topology_fn();
-    let topology_changed = match (&topology, poll.initialized) {
-        (None, _) | (Some(_), false) => true,
-        (Some(cur), true) => poll.last_topology.as_ref() != Some(cur),
-    };
-    poll.last_topology = topology;
-    poll.initialized = true;
-
     let want = app
         .shared
         .graph
         .required_device()
         .unwrap_or_else(|| NO_INTERFACE.to_string());
+    let waiting = want != NO_INTERFACE;
+    let topology_changed = match (&topology, poll.initialized) {
+        // 構成を読めない環境で、待つ機器も無いのに列挙し続けない
+        (None, true) if !waiting => false,
+        (None, _) | (Some(_), false) => true,
+        (Some(cur), true) => poll.last_topology.as_ref() != Some(cur),
+    };
+    poll.last_topology = topology;
+    poll.initialized = true;
 
     let should_relist = topology_changed || poll.relist_retries_left > 0;
     if should_relist {
@@ -861,7 +866,7 @@ async fn poll_devices_with<T, L, S>(
         if present && app.audio.current() != want {
             changed |= select_required_device(app, &want, select_fn);
         }
-        if app.audio.current() == want || present {
+        if waiting && (app.audio.current() == want || present) {
             poll.relist_retries_left = 0;
         } else if topology_changed {
             poll.relist_retries_left = RELIST_RETRIES_AFTER_CHANGE;
@@ -1536,9 +1541,9 @@ mod tests {
     }
 
     #[test]
-    fn needs_device_poll_only_when_waiting_for_required_device() {
+    fn needs_device_poll_until_a_device_is_open() {
         let app = test_app();
-        assert!(!needs_device_poll(&app));
+        assert!(needs_device_poll(&app));
 
         app.shared
             .graph
@@ -1548,6 +1553,67 @@ mod tests {
 
         app.audio.set_open_device_for_test("device:hx");
         assert!(!needs_device_poll(&app));
+    }
+
+    /// どのパッチも機器を使っていないとき（初期状態など）も、後から挿した機器が画面の一覧に出る
+    #[tokio::test]
+    async fn poll_devices_lists_plugged_device_even_when_no_patch_uses_one() {
+        let app = test_app();
+        let mut events = app.events_tx.subscribe();
+        let before = "cards:\n0 [hdmi]\npcm:\n";
+        let after = "cards:\n0 [hdmi]\n1 [hx]\npcm:\n";
+        let mut poll = DevicePollState {
+            last_topology: Some(before.into()),
+            initialized: true,
+            relist_retries_left: 0,
+        };
+        let list_calls = Arc::new(AtomicU16::new(0));
+        // 挿す前 → 挿した直後（まだ開く権限が無く 0ch）→ 使える
+        for (topology, inputs, want_calls) in [(before, 0, 0), (after, 0, 1), (after, 2, 2)] {
+            let c = list_calls.clone();
+            poll_devices_with(
+                &app,
+                &mut poll,
+                || Some(topology.into()),
+                move || {
+                    c.fetch_add(1, Ordering::Relaxed);
+                    vec![DeviceInfo {
+                        id: "device:hx".into(),
+                        label: "HX Stomp".into(),
+                        inputs,
+                        outputs: inputs,
+                        aliases: vec![],
+                    }]
+                },
+                |_| panic!("選んでいない機器を開かない"),
+            )
+            .await;
+            assert_eq!(list_calls.load(Ordering::Relaxed), want_calls);
+        }
+        assert_eq!(app.devices.read().unwrap()[0].inputs, 2);
+        for _ in 0..2 {
+            assert!(events.try_recv().unwrap().contains("device:hx"));
+        }
+
+        // 構成が落ち着けば列挙をやめる
+        for _ in 0..10 {
+            let c = list_calls.clone();
+            poll_devices_with(
+                &app,
+                &mut poll,
+                || Some(after.into()),
+                move || {
+                    c.fetch_add(1, Ordering::Relaxed);
+                    vec![]
+                },
+                |_| panic!("選んでいない機器を開かない"),
+            )
+            .await;
+        }
+        assert_eq!(
+            list_calls.load(Ordering::Relaxed),
+            1 + u16::from(super::RELIST_RETRIES_AFTER_CHANGE)
+        );
     }
 
     #[tokio::test]
