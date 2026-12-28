@@ -140,7 +140,7 @@ sync.rs          AtomicF32（どの層からも使う下回り）
 
 ## 変更先の手引き
 
-今回の分割後の主な変更先は下表のとおりである。
+主な変更先は下表のとおりである。
 
 | 直すもの | 見るファイル |
 | :-- | :-- |
@@ -151,14 +151,24 @@ sync.rs          AtomicF32（どの層からも使う下回り）
 | 配線画面全体の組み立て・モーダル開閉・WS 接続 | `web/src/App.tsx` |
 | パラメータ面板の枠・電源・シーン展開・削除 | `web/src/InspectorPanel.tsx` |
 | パラメータ面板の中身（入力・出力・エフェクト・ポート選択） | `web/src/inspector/`（`InputSection.tsx`・`OutputSection.tsx`・`EffectSection.tsx`・`PortSelect.tsx`） |
+| HTTP / WebSocket サーバー（`App`・`serve`・ルーター・共通応答） | `src/server/mod.rs` |
+| 静的配信とキャプティブポータルのリダイレクト | `src/server/static_files.rs` |
+| NAM パックの追加とサンプル音源配信の API | `src/server/media.rs` |
+| Wi-Fi 設定・システム設定の HTTP API | `src/server/wifi.rs`・`src/server/system.rs` |
+| オーディオ機器の監視・再接続 | `src/server/devices.rs` |
+| 計測値・状態の定期配信（10Hz） | `src/server/status.rs` |
+| WebSocket 接続・音声中継 | `src/server/ws.rs` |
+| サーバーのテスト | `src/server/tests.rs` |
 | システム管理（`SystemManager` 本体） | `src/system/mod.rs` |
 | システム管理の定数・設定・型定義 | `src/system/config.rs`・`src/system/types.rs` |
 | `settings.json`・バージョン確認・更新検証 | `src/system/settings.rs` |
 | SSH・ホスト名・OTA 更新・電源オフ | `src/system/ssh.rs`・`src/system/hostname.rs`・`src/system/update.rs`・`src/system/power.rs` |
+| システム管理の特権操作（root 側） | `src/system/ops.rs` |
+| システム設定の擬似モード・温度読み取り | `src/system/fake.rs`・`src/system/thermal.rs` |
 | システム管理のテスト | `src/system/tests.rs` |
 | ルーパーの公開型・制御ハンドル・`process`・`tick_sample` | `src/realtime/looper/mod.rs` |
 | ルーパーのチャンク・スロット・サンプル読み書き | `src/realtime/looper/storage.rs` |
-| ルーパーの録音・オーバーダブ・短押し取り消し・置換 | `src/realtime/looper/recording.rs` |
+| ルーパーの操作振り分け（`exec_action`）・録音・重ね録り・トラック選択・ミュート・短押し取り消し・置換 | `src/realtime/looper/recording.rs` |
 | ルーパーの取り消し・フェード解放・消去 | `src/realtime/looper/undo.rs` |
 | ルーパーの漸進的合成・波形更新 | `src/realtime/looper/merge.rs`・`src/realtime/looper/wave.rs` |
 | ルーパーのテスト | `src/realtime/looper/tests.rs`・`src/realtime/looper/matrix_tests.rs` |
