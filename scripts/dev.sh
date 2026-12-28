@@ -24,7 +24,7 @@ usage() {
   --system-fake            システム設定の擬似モードを有効にする（環境変数 VERTFX_SYSTEM_FAKE=1 でも可）
   --audio-fake <hxstomp>   HX Stomp をつないだときの入出力の一覧をまねる（環境変数 VERTFX_AUDIO_FAKE でも可）
   --live-demo              画面から踏む足元スイッチと、見本のパッチ・曲で始める（環境変数 VERTFX_LIVE_DEMO=1 でも可）
-                           保存先は live-demo.patches.json（消せば見本からやり直せる）
+                           保存先は live-demo-state/（消せば見本からやり直せる）
   -h, --help               このヘルプを表示する
 EOF
 }

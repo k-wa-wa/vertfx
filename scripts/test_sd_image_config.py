@@ -97,11 +97,18 @@ class TestSdImageConfig(unittest.TestCase):
         self.assertTrue(fname.endswith(".nmconnection"))
         self.assertNotIn("\\", fname)
         self.assertNotIn(";", fname)
+        # NetworkManager 1.56.0 の規則に合わせ、SSID の ';' は '\;' にしてから GKeyFile エスケープする
         self.assertIn("id=vertfx-家の\\\\Wi-Fi;1\n", text)
-        self.assertIn("ssid=家の\\\\Wi-Fi;1\n", text)
+        self.assertIn("ssid=家の\\\\Wi-Fi\\\\;1\n", text)
         self.assertIn("hidden=true\n", text)
         self.assertIn(r"psk=\s\spass\\word\t=1;2" + "\n", text)
         self.assertIn("uuid=11111111-2222-4333-8444-555555555555\n", text)
+
+        # nmcli --offline で確認したエッジケース（`65;66;67;` と `a\;b`）
+        _, dec_data = cfg.build_nmconnection(ssid="65;66;67;", password="", hidden=False)
+        self.assertIn("ssid=65\\\\;66\\\\;67\\\\;\n", dec_data.decode("utf-8"))
+        _, bs_semi = cfg.build_nmconnection(ssid=r"a\;b", password="", hidden=False)
+        self.assertIn(r"ssid=a\\\\;b" + "\n", bs_semi.decode("utf-8"))
 
         # オープンネットワークでは wifi-security を書かない
         _, open_data = cfg.build_nmconnection(ssid="CafeFree", password="", hidden=False)
@@ -140,9 +147,22 @@ class TestSdImageConfig(unittest.TestCase):
         self.assertEqual([d["id"] for d in disks], ["disk4"])
         self.assertEqual(disks[0]["name"], "SD Card Reader")
 
+        # 書き込み直前の再照合（同じディスクなら成功、差し替わり・内蔵なら失敗）
+        cfg.verify_disk_matches(info_map["disk4"], "disk4", "SD Card Reader", 64_000_000_000)
+        with self.assertRaises(RuntimeError):
+            cfg.verify_disk_matches(info_map["disk4"], "disk4", "Other Card", 64_000_000_000)
+        with self.assertRaises(RuntimeError):
+            cfg.verify_disk_matches(info_map["disk4"], "disk4", "SD Card Reader", 32_000_000_000)
+        with self.assertRaises(RuntimeError):
+            cfg.verify_disk_matches(info_map["disk0"], "disk0", "APPLE SSD", 500_000_000_000)
+
     def test_inject_writes_and_verifies_ext4_in_mbr_image(self) -> None:
-        if not shutil.which("mkfs.ext4") or not shutil.which("debugfs") or not shutil.which("e2fsck"):
-            self.skipTest("mkfs.ext4 / debugfs / e2fsck が無い環境")
+        missing = [t for t in ("mkfs.ext4", "debugfs", "e2fsck") if not shutil.which(t)]
+        if missing:
+            msg = f"e2fsprogs が不足しています: {', '.join(missing)}"
+            if os.environ.get("VERTFX_REQUIRE_E2FSPROGS") == "1":
+                self.fail(msg)
+            self.skipTest(msg)
 
         with tempfile.TemporaryDirectory(prefix="vertfx-sd-test-") as td:
             root = Path(td)
@@ -207,13 +227,72 @@ class TestSdImageConfig(unittest.TestCase):
             nm_text = nm_bytes.decode("utf-8")
             self.assertEqual(nm_mode, 0o600)
             self.assertEqual((nm_uid, nm_gid), (0, 0))
-            self.assertIn("ssid=家のWi-Fi;1\n", nm_text)
+            self.assertIn("ssid=家のWi-Fi\\\\;1\n", nm_text)
             self.assertIn("hidden=true\n", nm_text)
             self.assertIn("psk=s3cr3t!Pass;\\\\家\n", nm_text)
 
             # e2fsck -fn がクリーンであること
             fsck = subprocess.run(["e2fsck", "-fn", str(extracted)], capture_output=True, text=True)
             self.assertEqual(fsck.returncode, 0, fsck.stdout + fsck.stderr)
+
+    def test_inject_uses_tmp_dir_and_cleans_up_on_sigterm(self) -> None:
+        if not shutil.which("mkfs.ext4") or not shutil.which("debugfs") or not shutil.which("e2fsck"):
+            if os.environ.get("VERTFX_REQUIRE_E2FSPROGS") == "1":
+                self.fail("e2fsprogs が不足しています")
+            self.skipTest("e2fsprogs が無い環境")
+
+        import signal
+        import time
+
+        with tempfile.TemporaryDirectory(prefix="vertfx-sd-sig-") as td:
+            root = Path(td)
+            ext4_img = root / "rootfs.ext4"
+            with ext4_img.open("wb") as f:
+                f.truncate(64 * 1024 * 1024)
+            subprocess.run(["mkfs.ext4", "-q", "-L", "NIXOS_SD", str(ext4_img)], check=True)
+            disk_img = root / "sd.img"
+            build_mbr_image_with_ext4(disk_img, ext4_img)
+
+            tmp_parent = root / "work"
+            tmp_parent.mkdir(mode=0o700)
+            # debugfs を遅くして注入中に SIGTERM を送れるようにする
+            slow_debugfs = root / "slow_debugfs.sh"
+            slow_debugfs.write_text("#!/bin/sh\nsleep 5\nexec debugfs \"$@\"\n", encoding="utf-8")
+            slow_debugfs.chmod(0o755)
+
+            payload = b"vertfx-sig\x00MyNet\x00VerySecretPass!\x000"
+            proc = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(SCRIPT_DIR / "sd_image_config.py"),
+                    "inject",
+                    "--image",
+                    str(disk_img),
+                    "--debugfs",
+                    str(slow_debugfs),
+                    "--tmp-dir",
+                    str(tmp_parent),
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            assert proc.stdin is not None
+            proc.stdin.write(payload)
+            proc.stdin.close()
+
+            # tmp_parent の下に一時ディレクトリが作られたのを待って SIGTERM を送る
+            deadline = time.time() + 5.0
+            while time.time() < deadline and not list(tmp_parent.iterdir()):
+                time.sleep(0.05)
+            self.assertTrue(list(tmp_parent.iterdir()), "一時ディレクトリが作られていない")
+            proc.send_signal(signal.SIGTERM)
+            proc.wait(timeout=5)
+            if proc.stdout is not None:
+                proc.stdout.close()
+            if proc.stderr is not None:
+                proc.stderr.close()
+            self.assertEqual(list(tmp_parent.iterdir()), [], "SIGTERM 後に一時ファイルが残っている")
 
 
 if __name__ == "__main__":

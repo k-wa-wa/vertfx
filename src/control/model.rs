@@ -77,16 +77,13 @@ pub struct Cable {
     pub to_port: String,
 }
 
-/// パッチを持つ前の保存の形（`graph.json`）。1 つのパッチ・1 つのシーンとして読み込む
+/// 初期の配線（`normalize::initial`）を組み立てる型
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct GraphFile {
     pub nodes: Vec<NodeDesc>,
     pub cables: Vec<Cable>,
     #[serde(default)]
     pub next_id: u64,
-    /// オーディオインターフェースのバッファサイズ（サンプル数。0 でデバイスの既定値）
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub buffer_size: Option<u32>,
 }
 
 /// UI へ送る形

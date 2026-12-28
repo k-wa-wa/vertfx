@@ -13,6 +13,7 @@ import os
 import plistlib
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -103,6 +104,11 @@ def escape_gkeyfile_value(value: str) -> str:
     return "".join(out)
 
 
+def escape_nm_ssid(value: str) -> str:
+    """NetworkManager の `[wifi] ssid=` 向けに `;` をエスケープしてから GKeyFile エスケープする。"""
+    return escape_gkeyfile_value(value.replace(";", r"\;"))
+
+
 def nmconnection_filename(ssid: str) -> str:
     """SSID から安全な `.nmconnection` ファイル名を生成する（衝突回避にハッシュ付き）。"""
     slug = re.sub(r"[^A-Za-z0-9_-]+", "_", ssid).strip("_")[:40]
@@ -135,7 +141,7 @@ def build_nmconnection(
         "",
         "[wifi]",
         "mode=infrastructure",
-        f"ssid={escape_gkeyfile_value(clean_ssid)}",
+        f"ssid={escape_nm_ssid(clean_ssid)}",
     ]
     if hidden:
         lines.append("hidden=true")
@@ -209,6 +215,32 @@ def filter_external_physical_disks(
             }
         )
     return candidates
+
+
+def verify_disk_matches(
+    info_plist_bytes: bytes,
+    dev_id: str,
+    expected_name: str,
+    expected_size: int,
+) -> None:
+    """書き込み直前にディスクが外付け物理ディスクで選択時と同一かを検証する。"""
+    if not re.fullmatch(r"disk\d+", dev_id):
+        raise ValueError(f"ディスク識別子が不正です: {dev_id}")
+    info = plistlib.loads(info_plist_bytes)
+    if info.get("Internal") is not False:
+        raise RuntimeError(f"/dev/{dev_id} は外付けディスクではありません")
+    if info.get("VirtualOrPhysical") == "Virtual":
+        raise RuntimeError(f"/dev/{dev_id} は物理ディスクではありません")
+    if info.get("WholeDisk") is False:
+        raise RuntimeError(f"/dev/{dev_id} はディスク全体ではありません")
+    actual_size = int(info.get("TotalSize") or info.get("Size") or 0)
+    actual_name = str(
+        info.get("MediaName") or info.get("IORegistryEntryName") or dev_id
+    ).strip()
+    if actual_size != expected_size or actual_name != expected_name:
+        raise RuntimeError(
+            f"/dev/{dev_id} が選択時と変わっています（現在: {actual_name}, {format_size(actual_size)}）"
+        )
 
 
 def format_size(size_bytes: int) -> str:
@@ -413,6 +445,7 @@ def inject_config(
     hidden: bool,
     debugfs_bin: str = "debugfs",
     e2fsck_bin: str = "e2fsck",
+    tmp_parent: Path | None = None,
 ) -> dict[str, Any]:
     """イメージの ext4 区画にホスト名と（指定時）Wi-Fi 設定を書き込み、検証する。"""
     clean_hostname = validate_hostname(hostname or "vertfx")
@@ -421,8 +454,23 @@ def inject_config(
         nm_file = build_nmconnection(ssid, password, hidden=hidden)
 
     offset, length, label = find_ext4_partition(img_path)
-    tmp_root = Path(tempfile.mkdtemp(prefix="vertfx-sd-inject-"))
+    parent_arg = str(tmp_parent) if tmp_parent is not None else None
+    tmp_root = Path(tempfile.mkdtemp(prefix="vertfx-sd-inject-", dir=parent_arg))
     os.chmod(tmp_root, 0o700)
+
+    # SIGTERM / SIGHUP / SIGINT でも finally の削除を確実に走らせる
+    prev_handlers: dict[int, Any] = {}
+
+    def _handle_signal(signum: int, _frame: Any) -> None:
+        raise SystemExit(128 + signum)
+
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        try:
+            prev_handlers[sig] = signal.getsignal(sig)
+            signal.signal(sig, _handle_signal)
+        except (ValueError, OSError):
+            pass
+
     try:
         part_path = tmp_root / "rootfs.ext4"
         if offset == 0 and length == img_path.stat().st_size:
@@ -547,6 +595,11 @@ def inject_config(
         }
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
+        for sig, handler in prev_handlers.items():
+            try:
+                signal.signal(sig, handler)
+            except (ValueError, OSError):
+                pass
 
 
 def _cmd_validate_ssid(_args: argparse.Namespace) -> int:
@@ -581,7 +634,13 @@ def _cmd_list_disks(_args: argparse.Namespace) -> int:
     disks = filter_external_physical_disks(raw_list, info_map)
     for d in disks:
         proto = f" [{d['protocol']}]" if d["protocol"] else ""
-        print(f"{d['id']}\t{format_size(d['size'])}\t{d['name']}{proto}")
+        print(f"{d['id']}\t{d['size']}\t{format_size(d['size'])}\t{d['name']}{proto}\t{d['name']}")
+    return 0
+
+
+def _cmd_verify_disk(args: argparse.Namespace) -> int:
+    raw_info = subprocess.check_output(["diskutil", "info", "-plist", args.disk])
+    verify_disk_matches(raw_info, args.disk, args.name, args.size)
     return 0
 
 
@@ -600,6 +659,7 @@ def _cmd_inject(args: argparse.Namespace) -> int:
         hidden=(hidden_flag == "1"),
         debugfs_bin=args.debugfs,
         e2fsck_bin=args.e2fsck,
+        tmp_parent=Path(args.tmp_dir) if args.tmp_dir else None,
     )
     print(f"ext4 ラベル: {result['label'] or '(なし)'}")
     print(f"ホスト名: {result['hostname']} -> {result['hostname_path']}")
@@ -619,10 +679,16 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("validate-hostname")
     sub.add_parser("list-disks")
 
+    p_verify = sub.add_parser("verify-disk")
+    p_verify.add_argument("disk")
+    p_verify.add_argument("name")
+    p_verify.add_argument("size", type=int)
+
     p_inject = sub.add_parser("inject")
     p_inject.add_argument("--image", required=True)
     p_inject.add_argument("--debugfs", default="debugfs")
     p_inject.add_argument("--e2fsck", default="e2fsck")
+    p_inject.add_argument("--tmp-dir")
 
     args = parser.parse_args(argv)
     try:
@@ -634,6 +700,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_validate_hostname(args)
         if args.cmd == "list-disks":
             return _cmd_list_disks(args)
+        if args.cmd == "verify-disk":
+            return _cmd_verify_disk(args)
         if args.cmd == "inject":
             return _cmd_inject(args)
     except Exception as exc:

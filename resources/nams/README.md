@@ -1,7 +1,7 @@
 # NAM のモデル
 
-追加用の Neural Amp Modeler（NAM）のモデル（`.nam`）をこのディレクトリ直下に置く。
 既定の A2 モデル 2 本（MIT）は `bundled/` に同梱している。
+追加用の Neural Amp Modeler（NAM）のモデル（`.nam`）は `VERTFX_STATE_DIR/nams/`（開発時の既定は `.vertfx-state/nams/`、Pi では `/var/lib/vertfx/nams/`）に置く。
 
 ## 同梱しているモデル（`bundled/`）
 
@@ -25,7 +25,7 @@ VoLum（MIT）の Marshall JVM210H も同じ方法で試したが、4kHz より�
 
 ## 追加のモデル
 
-このディレクトリ直下に置いた `.nam` ファイルは `.gitignore` で無視しており、コミットしない。
+追加用の `.nam` ファイルは `VERTFX_STATE_DIR/nams/`（開発時の既定は `.vertfx-state/nams/`）に置き、コミットしない。
 TONE3000 のサイト（https://www.tone3000.com/）から落としたモデルは、利用規約（https://www.tone3000.com/terms）で再配布が禁じられているためコミットしない。
 
 - TONE3000（https://www.tone3000.com/）: 公式のモデル置き場。ダウンロードにはアカウントが要る。API の規約で一括取得・キャッシュが禁じられているので、手で選んで落とす。

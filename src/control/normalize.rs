@@ -47,7 +47,6 @@ pub(super) fn initial(samples: &[Arc<Sample>]) -> GraphFile {
         nodes: vec![input, output],
         cables: vec![],
         next_id: 2,
-        buffer_size: None,
     }
 }
 

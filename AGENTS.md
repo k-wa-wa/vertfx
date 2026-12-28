@@ -69,7 +69,7 @@ vertfx で作業するエージェント向けのルールである。
 ./scripts/dev.sh --wifi-fake ap     # Wi-Fi 設定画面を擬似 AP モードで確認する（ap / client）
 ./scripts/dev.sh --system-fake      # システム設定画面を擬似モードで確認する（SSH・OS 更新を擬似実行）
 ./scripts/dev.sh --audio-fake hxstomp # HX Stomp をつないだときの入出力の選択を擬似デバイスで確認する
-./scripts/dev.sh --live-demo        # 画面から踏む足元スイッチと、見本のパッチ・曲でライブ運用を試す（保存先は live-demo.patches.json）
+./scripts/dev.sh --live-demo        # 画面から踏む足元スイッチと、見本のパッチ・曲でライブ運用を試す（保存先は live-demo-state/）
 VERTFX_WIFI_FAKE=client VERTFX_SYSTEM_FAKE=1 ./scripts/dev.sh  # 環境変数でも指定できる
 ```
 
@@ -89,6 +89,7 @@ app/             serve / render / bench の組み立て
          ├ assets/   WAV（Sample）・IR・NAM の読み込み
          └ vertfx-dsp（crates/vertfx-dsp/）  信号処理。外の I/O・サーバー・cpal に依存しない
 offline/         固定チェーン（chain・params）。render / bench / tests/dsp.rs 専用
+storage.rs       永続ファイルの安全な書き込みと保存先パス（どの層からも使う下回り）
 sync.rs          AtomicF32（どの層からも使う下回り）
 ```
 

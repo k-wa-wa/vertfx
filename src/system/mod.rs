@@ -2028,6 +2028,43 @@ mod tests {
     }
 
     #[test]
+    fn ssh_state_file_is_single_source_and_unreadable_defaults_false() {
+        let dir = std::env::temp_dir().join(format!("vertfx-sys-ssh-real-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut cfg = SystemManager::test_config(&dir, false);
+        cfg.ssh_control_enabled = true;
+
+        // 実機経路の書き込み関数で ssh-state/enabled に書かれ、settings.json は作られない
+        write_ssh_desired_state(&cfg, true).unwrap();
+        assert!(read_ssh_enabled(&cfg));
+        assert_eq!(fs::read_to_string(cfg.ssh_enabled_path()).unwrap(), "1\n");
+        assert!(!settings_path(&dir).exists());
+
+        write_ssh_desired_state(&cfg, false).unwrap();
+        assert!(!read_ssh_enabled(&cfg));
+        assert_eq!(fs::read_to_string(cfg.ssh_enabled_path()).unwrap(), "0\n");
+        assert!(!settings_path(&dir).exists());
+
+        // ssh-state/enabled が読めない（ディレクトリ化）ときはパニックせず false 扱いになる
+        fs::remove_file(cfg.ssh_enabled_path()).unwrap();
+        fs::create_dir_all(cfg.ssh_enabled_path()).unwrap();
+        assert!(!read_ssh_enabled(&cfg));
+
+        // settings.json に旧 ssh_enabled が混入していても無視され、ssh-state/enabled が正本になる
+        fs::write(
+            settings_path(&dir),
+            r#"{"metrics":false,"ssh_enabled":true,"channel":"master","foot_demo":false}"#,
+        )
+        .unwrap();
+        let mgr = SystemManager::load(cfg.clone());
+        assert!(!mgr.snapshot().developer.ssh_enabled);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn fake_mode_validates_update_request() {
         let dir = std::env::temp_dir().join(format!("vertfx-sys-fake-val-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);

@@ -2566,4 +2566,121 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
     }
+
+    #[test]
+    fn save_error_is_included_in_state_and_broadcast_on_change() {
+        let dir = std::env::temp_dir().join(format!("vertfx-srv-saveerr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lib_path = crate::storage::library_path(&dir);
+
+        let base = test_app();
+        let res = base.shared.graph.resources().clone();
+        let samples = base.shared.graph.samples().clone();
+        let graph =
+            crate::control::GraphStore::load(Some(&lib_path), res, samples, MAX_BLOCK).unwrap();
+        let shared = Arc::new(crate::control::Shared::new(graph));
+        let (audio_tx, _) = broadcast::channel(8);
+        let (events_tx, mut rx) = broadcast::channel(8);
+        let (audio, _) = crate::audio_io::AudioManager::new(shared.clone(), audio_tx.clone(), 128);
+        let (foot_tx, _) = std::sync::mpsc::channel();
+        let app = Arc::new(super::App {
+            shared,
+            audio,
+            audio_tx,
+            events_tx,
+            devices: std::sync::RwLock::new(vec![]),
+            wifi: base.wifi.clone(),
+            system: crate::system::SystemManager::for_test(&dir),
+            listen_port: AtomicU16::new(8787),
+            midi: Arc::default(),
+            foot_tx,
+            publishing: std::sync::Mutex::new(()),
+            nams_dir: crate::storage::nams_dir(&dir),
+            nam_upload_lock: tokio::sync::Mutex::new(()),
+        });
+
+        // 初期状態は save_error: null
+        let st = super::protocol::state_json(&app);
+        assert!(st["save_error"].is_null());
+
+        // ディレクトリを置いて保存を失敗させる
+        std::fs::create_dir_all(&lib_path).unwrap();
+        let _ = app.shared.graph.add_node("ts808", 0.0, 0.0);
+        assert!(app.shared.graph.save_error().is_some());
+        if let Some(err) = app.shared.graph.take_save_error_changed() {
+            super::publish(
+                &app,
+                || serde_json::json!({"t": "save_error", "error": err}),
+            );
+        }
+        let msg: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(msg["t"], "save_error");
+        assert!(msg["error"].as_str().is_some());
+
+        let st_err = super::protocol::state_json(&app);
+        assert!(st_err["save_error"].as_str().is_some());
+
+        // 同じ失敗が続いても通知は繰り返さない
+        app.shared.graph.save_if_dirty();
+        assert!(app.shared.graph.take_save_error_changed().is_none());
+
+        // 障害を取り除くと回復し、null が配信される
+        std::fs::remove_dir(&lib_path).unwrap();
+        app.shared.graph.save_if_dirty();
+        let cleared = app
+            .shared
+            .graph
+            .take_save_error_changed()
+            .expect("回復通知が出るべき");
+        super::publish(
+            &app,
+            || serde_json::json!({"t": "save_error", "error": cleared}),
+        );
+        let msg_ok: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(msg_ok["t"], "save_error");
+        assert!(msg_ok["error"].is_null());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_buffer_size_updates_audio_even_if_settings_save_fails() {
+        let dir = std::env::temp_dir().join(format!("vertfx-srv-buf-fail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let base = test_app();
+        let shared = base.shared.clone();
+        let (audio_tx, _) = broadcast::channel(8);
+        let (events_tx, _) = broadcast::channel(8);
+        let (audio, _) = crate::audio_io::AudioManager::new(shared.clone(), audio_tx.clone(), 128);
+        let (foot_tx, _) = std::sync::mpsc::channel();
+        let app = Arc::new(super::App {
+            shared,
+            audio,
+            audio_tx,
+            events_tx,
+            devices: std::sync::RwLock::new(vec![]),
+            wifi: base.wifi.clone(),
+            system: crate::system::SystemManager::for_test(&dir),
+            listen_port: AtomicU16::new(8787),
+            midi: Arc::default(),
+            foot_tx,
+            publishing: std::sync::Mutex::new(()),
+            nams_dir: crate::storage::nams_dir(&dir),
+            nam_upload_lock: tokio::sync::Mutex::new(()),
+        });
+
+        // settings.json の場所にディレクトリを置いて保存を失敗させる
+        std::fs::create_dir_all(crate::storage::settings_path(&dir)).unwrap();
+        let res = super::commands::apply_command(
+            &app,
+            super::protocol::Command::SetBufferSize { size: 64 },
+        );
+        assert!(res.is_err(), "保存失敗時はエラーを返すべき");
+        assert_eq!(app.audio.buffer_size(), 64, "音への反映は維持されるべき");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
