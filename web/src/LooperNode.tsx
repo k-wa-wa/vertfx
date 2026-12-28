@@ -4,6 +4,8 @@ import type { GraphNode, LooperMeter, Product } from "./api";
 import { useT } from "./i18n/t";
 import { formatSec } from "./live";
 import { ConnectGuideContext, NodeLiveContext, type PedalFlowNode, type PedalNodeData } from "./PedalNode";
+import { useStatusSelector } from "./statusStore";
+import { sameLooperMeter } from "./statusSelectors";
 import { useLongPress } from "./useLongPress";
 import "./looper.css";
 
@@ -176,7 +178,12 @@ export const LooperNode = memo(function LooperNode({ data, selected }: NodeProps
   const { node } = d;
   const guide = useContext(ConnectGuideContext);
   const live = useContext(NodeLiveContext);
-  const meter = live.status?.node_meters?.[node.id]?.looper;
+  const meter = useStatusSelector(
+    live.statusStore,
+    live.status,
+    (s) => s?.node_meters?.[node.id]?.looper,
+    sameLooperMeter,
+  );
 
   return (
     <LooperBox

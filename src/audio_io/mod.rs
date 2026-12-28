@@ -11,7 +11,9 @@ pub mod fake;
 pub mod input;
 pub mod output;
 
-pub use buffer::{DEFAULT_BUFFER_SIZE, resolve_buffer_size};
+pub use buffer::{
+    DEFAULT_BUFFER_SIZE, DEFAULT_PERIODS, periods_for_buffer_size, resolve_buffer_size,
+};
 pub use clock::{AudioPacket, AudioTx, FRAME_SAMPLES, distribute};
 pub use devices::{DeviceInfo, alsa_topology_signature, list_devices};
 pub use output::{AudioManager, FailureRx};

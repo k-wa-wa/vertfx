@@ -372,6 +372,11 @@ Live:
     "affinity_error": null,
     "cpus": "2"
   },
+  "thermal": {                // CPU 温度と温度制限状態（読めない環境では null）
+    "temp_c": 52.3,           // ℃（/sys/class/thermal/thermal_zone* の CPU ゾーン）
+    "throttled": false,       // 今、温度制限中か（root の timer が書く /run/vertfx-system/throttled の bit 3。読めなければ null）
+    "throttled_occurred": false // 起動後に一度でも温度制限があったか（bit 19。読めなければ null）
+  },
   "node_loads": { "n3": 0.07 },   // 各ノードの処理時間の比（直近 100ms の最大）。計算していないノードは載らない
   "node_meters": {
     "n1": { "peak_db": -12.0, "position": 3.2 },  // WAV の入力

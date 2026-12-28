@@ -339,6 +339,14 @@ export interface AudioRtStatus {
   cpus?: string | null;
 }
 
+export interface ThermalStatus {
+  temp_c: number;
+  /** 今、温度制限中か（/dev/vcio を読めない環境では null / 省略） */
+  throttled?: boolean | null;
+  /** 起動後に一度でも温度制限があったか（/dev/vcio を読めない環境では null / 省略） */
+  throttled_occurred?: boolean | null;
+}
+
 export interface Status {
   t: "status";
   dsp_load: number;
@@ -372,6 +380,8 @@ export interface Status {
   audio_rt?: AudioRtStatus;
   /** 音声入力（録音）スレッドのリアルタイム優先度・コア固定の状態 */
   audio_input_rt?: AudioRtStatus;
+  /** CPU 温度と温度制限状態（読めない環境では null / 省略） */
+  thermal?: ThermalStatus | null;
 }
 
 export interface CableSpec {
