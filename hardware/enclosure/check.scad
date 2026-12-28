@@ -22,7 +22,7 @@ if (t == "knobs-nuts") intersection() { union() { knobs(); nuts(); } union() { s
 
 // 組み立ての途中: かたまりごと上からかぶせる
 if (t == "assemble") intersection() { upper(); for (z = [e : 1.5 : 50]) translate([0, 0, -z]) lower(); }
-if (t == "insert-display") intersection() { shell(); for (z = [e : 1.5 : 46]) translate([0, 0, -z]) { display(); dsi_bend(); } }
+if (t == "insert-display") intersection() { shell(); for (z = [e : 1.5 : 46]) translate([0, 0, -z]) display(); }
 
 // 配線した状態
 if (t == "power-plug") intersection() { power_plug(); union() { shell(); floor_plate(); jacks(); } }
@@ -42,9 +42,10 @@ if (t == "tolerance-floor") intersection() { down() floor_plate(); for (x = [-0.
 // 組み立ての順: DSI ケーブルは Pisound を載せる前に、Pi の端子へ真上から挿せる
 if (t == "insert-dsi") intersection() { translate([px(63.8) - 0.5, py(47.6) - 6, pi_top + 4.2]) cube([1, 12, 40]); union() { cooler(); box_ps(15, 15 + pi_w, 0, pi_d, pi_z, pi_top); floor_plate(); } }
 
-// クーラーとジャックは計算では当たる（README の「計測待ち」）。ほかの部品には当たらず、重なりが 2mm を超えないこと
-if (t == "known-cooler-jack") intersection() { cooler(); jacks(); }
-if (t == "cooler-jack-limit") intersection() { translate([0, 0, -2]) cooler(); jacks(); }
+// ジャックのねじ部が、想定する高さのどこに来ても、本体と底板の穴に入る
+if (t == "jack-range") intersection() { union() { shell(); down() floor_plate(); } for (x = jack_x) hull() for (d = jack_drop_range) at_ps(x, 59, ps_z - d) rotate([-90, 0, 0]) cylinder(d = 11, h = 8); }
+
+if (t == "cooler-jack") intersection() { cooler(); jacks(); }
 if (t == "cooler-others") intersection() { cooler(); union() { boards(); metal(); black_parts(); } }
 
 // この検査が重なりを見つけられることの確認。必ず重なる

@@ -32,8 +32,6 @@ for n in "${names[@]}"; do
   r=$(cat "$tmp/$n.result")
   case "$n:$r" in
     selftest:hit) echo "ok    検査そのものの確認" ;;
-    known-*:hit) echo "注意  $n: 既知の重なり（README の「計測待ち」を見る）" ;;
-    known-*:clear) echo "ok    $n: 重なりが解消した" ;;
     selftest:*) echo "NG    検査が重なりを見つけられていない: $r"; fail=1 ;;
     *:clear) echo "ok    $n" ;;
     *) echo "NG    $n: $r"; fail=1 ;;

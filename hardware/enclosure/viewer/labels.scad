@@ -16,8 +16,8 @@ label("dispback", [disp_x + disp_w / 2, disp_y + disp_d / 2, disp_top - disp_edg
 label("dsi", [22, dsi_yd, 18]);
 label("tape", [case_w / 2, case_d / 2, 0]);
 label("pisound", [px(40), py(25), ps_top]);
-label("cooler", [px(70), py(4), pi_top + cooler_z + cooler_h]);
+label("cooler", [px(70), py(4), pi_top + cooler_fan]);
 label("shell", [disp_x + disp_w / 2, 0, case_h / 2]);
 label("floor", [disp_x + disp_w / 2, 0, wall / 2]);
-label("choco", [bx + 12 + choco[0] / 2, by + 6, choco[2] - 12]);
+label("choco", [bx + 12 + choco[0] / 2, by + 6, choco[2]]);
 label("tuner", [bx + 276 + tuner[0] / 2, by + 24 + tuner[1] / 2, tuner[2] - 12]);
