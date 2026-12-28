@@ -18,9 +18,9 @@ module at_legs(shift = [0, 0]) for (x = [-1, 1], y = [-1, 1])
 
 // ここから下は確認用の模型で、印刷しない。shift は、足の間隔が図面と違うときの 1 本あたりのずれ
 module stand_legs() at_legs() translate([0, 0, stand_t]) cylinder(d = stand_leg_d / cos(30), h = stand_leg_h, $fn = 6);
-module stand_screws(shift = [0, 0]) at_legs(shift) translate([0, 0, stand_head[1]]) {
+module stand_screws(shift = [0, 0], d = stand_screw[0]) at_legs(shift) translate([0, 0, stand_head[1]]) {
   translate([0, 0, -stand_screw[2]]) cylinder(d = stand_screw[1], h = stand_screw[2]);
-  cylinder(d = stand_screw[0], h = stand_screw[3]);
+  cylinder(d = d, h = stand_screw[3]);
 }
 module stand_display() translate([-disp_w / 2, -disp_d / 2, stand_glass_z]) {
   cube([disp_w, disp_d, disp_edge]);

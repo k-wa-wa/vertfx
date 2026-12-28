@@ -36,7 +36,6 @@ const T=await import("three").catch(()=>{throw new Error("three.js を取得で�
 const feel={shell:[.85,.05],floor:[.85,.05],glass:[.15,.2],screen:[.35,0],metal:[.3,.8],cooler:[.35,.75],knobs:[.4,.5],button:[.5,.3],collar:[.3,.8],shafts:[.3,.8],velcro:[1,0],chocosw:[.25,.85],tunersw:[.25,.85],chocoled:[.2,0],tunerscreen:[.15,.1]};
 const clamps=["clampa","clampb","clampc","clampd"],inside=[...clamps,"boards","black","metal","cooler","collar","shafts","knobs","glass","screen","dispback","button"];
 const box2=["shell","floor",...inside],board=["nano","velcro","choco","chocosw","chocoled","tuner","tunersw","tunerscreen","plugs","midi"];
-const stand=["standplate","standlegs","standscrews","standposts","standdisp","standpi","standpiparts"];
 // 名前・見せる部品・カメラの向き・札（文字と、labels.scad の名前）。up は「分解」で本体とボタンを持ち上げる高さ
 const views=[
  {n:"ボードの上",on:[...box2,...board],d:[-.25,-.95,.95],tags:[["Chocolate Plus","choco"],["チューナー","tuner"]]},
@@ -46,9 +45,10 @@ const views=[
  {n:"画面の固定",on:["shell","glass","dispback","dsi",...clamps],d:[-.15,-.55,-1],tags:[["金具（4か所）","clamp"],["画面の裏","dispback"],["画面のケーブル","dsi"]]},
  {n:"底",on:box2,d:[-.25,-.6,-1],tags:[["マジックテープを貼るくぼみ","tape"]]},
  {n:"中身",on:["floor",...inside,"usbcable","dsi"],ghost:1,d:[.5,-.8,.9],tags:[["画面","screen"],["Pisound","pisound"],["クーラー","cooler"]]},
- {n:"分解",on:box2,up:62,d:[-.4,-1,.55],tags:[["本体","shell"],["底板","floor"],["ボタン","button"]]},
- {n:"Audio IF なし版",on:stand,size:"standsize",d:[-.45,-.9,.45],tags:[["画面","standdisp"],["金色の足","standlegs"],["底板","standplate"]]},
- {n:"Audio IF なし版の底",on:stand,size:"standsize",d:[-.3,-.6,-1],tags:[["ネジ（4か所）","standscrews"]]}];
+ {n:"分解",on:box2,up:62,d:[-.4,-1,.55],tags:[["本体","shell"],["底板","floor"],["ボタン","button"]]}];
+const stand=["standplate","standlegs","standscrews","standposts","standdisp","standpi","standpiparts"];
+views.push({n:"Audio IF なし版",on:stand,size:"standsize",d:[-.45,-.9,.45],tags:[["画面","standdisp"],["金色の足","standlegs"],["底板","standplate"]]},
+ {n:"Audio IF なし版の底",on:stand,size:"standsize",d:[-.3,-.6,-1],tags:[["ネジ（4か所）","standscrews"]]});
 const R=new T.WebGLRenderer({antialias:true,alpha:true});R.setPixelRatio(Math.min(devicePixelRatio,2));R.toneMapping=T.ACESFilmicToneMapping;R.toneMappingExposure=1.25;box.prepend(R.domElement);
 const S=new T.Scene(),cam=new T.PerspectiveCamera(32,1,5,3000);cam.up.set(0,0,1);
 S.add(new T.HemisphereLight(0xffffff,0x9a7a55,2.6));

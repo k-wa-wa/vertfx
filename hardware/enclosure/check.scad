@@ -51,8 +51,8 @@ if (t == "cooler-others") intersection() { cooler(); union() { boards(); metal()
 // この検査が重なりを見つけられることの確認。必ず重なる
 if (t == "selftest") intersection() { upper(); translate([2, 2, 0]) lower(); }
 
-// Audio IF なし版の台。足の位置が 1 本あたり前後左右に 0.2mm ずれてもネジが通り、ほかの部品は底板に当たらない
-if (t == "stand-screws") intersection() { stand_plate(); for (x = [-0.2, 0.2], y = [-0.2, 0.2]) translate([0, 0, -e]) stand_screws([x, y]); }
+// Audio IF なし版の台。穴が印刷の誤差で細くなり、足が 1 本あたり前後左右に 0.2mm ずれても、ネジが通る
+if (t == "stand-screws") intersection() { stand_plate(); for (x = [-0.2, 0.2], y = [-0.2, 0.2]) translate([0, 0, -e]) stand_screws([x, y], stand_screw[0] + stand_err); }
 if (t == "stand-parts") intersection() { translate([0, 0, 2]) stand_plate(); union() { stand_pi(); stand_pi_parts(); stand_display(); } }
-// ネジの頭が底から出ず、マジックテープを平らに貼れる
-if (t == "stand-flush") intersection() { translate([-100, -100, -10]) cube([200, 200, 10]); stand_screws(); }
+// くぼみが印刷の誤差で浅くなっても、ネジの頭が底から出ず、マジックテープを平らに貼れる
+if (t == "stand-flush") intersection() { translate([-100, -100, -10]) cube([200, 200, 10]); translate([0, 0, -stand_err]) stand_screws(); }

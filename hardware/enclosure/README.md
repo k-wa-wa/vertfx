@@ -74,7 +74,8 @@ openscad hardware/enclosure/scene.scad  # OpenSCAD の画面で見る
 
 - **四方は囲わない。** 熱を横へ逃がすためである。クーラーのファンは下を向くので、底板との間にケーブルを詰めない。中央の穴は補助で、テープやボードで塞がってもよい。
 - **素材は PLA を避ける。** 熱で反りやすい。ケースと同じ MJF PA12 か、PETG にする。
-- **穴は、足の位置が 1 本あたり 0.2mm ずれても入る大きさにする。** 足の間隔は、足の先の外側どうしの距離と太さの実測から求めた。
+- **穴とくぼみには、印刷の誤差 0.3mm の余裕を持たせる。** さらに、足の位置が 1 本あたり 0.2mm ずれてもネジが入る。足の間隔 99×61mm は、2026-12-29 に足の外側どうしの距離と太さをノギスで測って求めた。
+- **足のネジ穴は、発注の前に確かめる。** M2.5 で合うこと（所有者の見立てで、まだネジを入れていない）と、深さが 4mm 以上あること（ネジは 3.6mm 入る）を見る。
 - 足の長さは測っていない。模型では 30mm としたが、底板の形には関係しない。
 
 ## 寸法の出どころ
@@ -82,7 +83,7 @@ openscad hardware/enclosure/scene.scad  # OpenSCAD の画面で見る
 | 区分 | 資料 |
 | :-- | :-- |
 | 公式 | [Pisound の DXF](https://community.blokas.io/t/pisound-board-dimensions-pcb-board-art/310)（Blokas の管理者が投稿）・[Pisound の仕様](https://blokas.io/pisound/docs/specs/)・[Raspberry Pi 5 の図面](https://datasheets.raspberrypi.com/rpi5/raspberry-pi-5-mechanical-drawing.pdf)・[Active Cooler の図面](https://media.elv.com/file/253864_bauzeichnung.pdf)（販売店が載せた写し）・[スペーサーの高さ](https://community.blokas.io/t/5726) |
-| 実測 | 2026-12-27 に画面、12-29 に画面の足の実物をノギスで測った。柱の位置は左右・前後に均等とみなす（基板の端から柱までは狭くて測れず、差から求めると約 0.5mm）。DSI の差し込み口の向き（ケーブルは画面の端から外へ出る）は、[画面の取り付け説明書](https://raw.githubusercontent.com/Freenove/Freenove_Touchscreen_Monitor_for_Raspberry_Pi/main/Tutorial_FNK0078_D.pdf)（FNK0078D）の写真による |
+| 実測 | 2026-12-27 に画面の実物をノギスで測った。柱の位置は左右・前後に均等とみなす（基板の端から柱までは狭くて測れず、差から求めると約 0.5mm）。DSI の差し込み口の向き（ケーブルは画面の端から外へ出る）は、[画面の取り付け説明書](https://raw.githubusercontent.com/Freenove/Freenove_Touchscreen_Monitor_for_Raspberry_Pi/main/Tutorial_FNK0078_D.pdf)（FNK0078D）の写真による |
 | 有志 | [Pi 5 と Pisound の 3D モデル](https://community.blokas.io/t/pisound-exact-dimensions/5339)（一般の利用者の投稿。平面の位置は DXF と合うが、高さは一部違う） |
 | 販売店 | Nano・PolyTune 3 Mini・MIDI プラグの大きさ |
 | 仮 | 実物を測るまでの値 |
@@ -96,7 +97,6 @@ Pi の図面には「製造用の寸法に使わないこと」と注記があ�
 
 - [x] 画面: 基板とガラスの縦横・表示部の位置・縁の厚み・裏の部品の高さ・四隅の柱の間隔と高さと太さ
 - [ ] 画面: 型番（FNK0078D か）・四隅の柱に合うネジの太さ
-- [x] Audio IF なし版の足: 間隔・太さ・ネジ（M2.5。付属のネジで確かめるとよい）
 - [ ] 画面のケーブル: 模型での道のりは、余りをたたまない場合でも 200mm を少し超えるので、300mm を使う。左の壁との 8mm の間で無理なく折り返せるか（端の硬い部分の長さによる）。端子の面が付属のケーブルと同じ側か。本体を裏返して開いた状態でも Pi に届き、閉じるときに挟まらないか
 - [ ] クーラーとジャック: 計算では約 1.5mm 重なる。[Blokas は 25mm スペーサーで収まるとしている](https://community.blokas.io/t/5726)ので、まず 25mm で組んで基板が傾かないかを見る。当たるなら `stack_gap` を 27 にする（箱は 48mm になる）。その場合も余裕は 0.5mm で、GPIO のピンのかみ合いが 2mm 浅くなるため、接触も確かめる
 - [ ] Pisound: つまみの胴・ボタン・MIDI 端子の高さ
