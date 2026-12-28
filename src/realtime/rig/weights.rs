@@ -79,6 +79,8 @@ const fn measured(weight: usize, note: &'static str) -> GearWeight {
     }
 }
 
+/// 機材を足した直後、Pi で測るまでの間だけ使う
+#[allow(dead_code)]
 const fn unmeasured(weight: usize, note: &'static str) -> GearWeight {
     GearWeight {
         weight,
@@ -87,51 +89,48 @@ const fn unmeasured(weight: usize, note: &'static str) -> GearWeight {
     }
 }
 
+/// 表の値の出どころ。32 フレーム・riff1・コア 2 固定で、既定と重い側の p95 の大きい方を切り上げた。
+const MEASURED_NOTE: &str = "Pi 5 実測（measure-weights、2026-12-28）";
+
 /// 固定エフェクト（`input` / `output` / `switcher` / `looper`・`nam:*`・`ir:*` を除く全製品）の重み表。
 /// 新しい機材を足したら必ずここに追加する（テストで `gear.toml` と照合する）。
 pub const EFFECT_WEIGHTS: &[(&str, GearWeight)] = &[
-    (
-        "bd2",
-        measured(
-            55,
-            "Pi 5 演奏中 100ms 最大値: 中央値 45%・最大 52%（measure-weights での再計測前）",
-        ),
-    ),
-    ("ts808", unmeasured(20, "未測定（旧既定値 20）")),
-    ("janray", unmeasured(20, "未測定（旧既定値 20）")),
-    ("acbooster", unmeasured(20, "未測定（旧既定値 20）")),
-    ("rcbooster", unmeasured(20, "未測定（旧既定値 20）")),
-    ("bbpreamp", unmeasured(20, "未測定（旧既定値 20）")),
-    ("stella", unmeasured(80, "未測定（旧推定値 80）")),
-    ("monica", unmeasured(20, "未測定（旧既定値 20）")),
-    ("zendrive", unmeasured(35, "未測定（旧推定値 35）")),
-    ("dumbloid", unmeasured(55, "未測定（旧推定値 55）")),
-    ("octavia", unmeasured(20, "未測定（旧既定値 20）")),
-    ("bigmuff", unmeasured(20, "未測定（旧既定値 20）")),
-    ("dm2", unmeasured(20, "未測定（旧既定値 20）")),
-    ("reverb", unmeasured(10, "未測定（旧推定値 10）")),
-    ("spring", unmeasured(10, "未測定（旧推定値 10）")),
-    ("delay", unmeasured(2, "未測定（旧推定値 2）")),
+    ("bd2", measured(39, MEASURED_NOTE)),
+    ("ts808", measured(11, MEASURED_NOTE)),
+    ("janray", measured(10, MEASURED_NOTE)),
+    ("acbooster", measured(11, MEASURED_NOTE)),
+    ("rcbooster", measured(10, MEASURED_NOTE)),
+    ("bbpreamp", measured(13, MEASURED_NOTE)),
+    ("stella", measured(36, MEASURED_NOTE)),
+    ("monica", measured(11, MEASURED_NOTE)),
+    ("zendrive", measured(22, MEASURED_NOTE)),
+    ("dumbloid", measured(33, MEASURED_NOTE)),
+    ("octavia", measured(37, MEASURED_NOTE)),
+    ("bigmuff", measured(42, MEASURED_NOTE)),
+    ("dm2", measured(7, MEASURED_NOTE)),
+    ("reverb", measured(2, MEASURED_NOTE)),
+    ("spring", measured(7, MEASURED_NOTE)),
+    ("delay", measured(1, MEASURED_NOTE)),
 ];
 
 /// NAM モデル種別（アーキテクチャと規模）ごとの代表重み。
 /// 個別ファイルの実測値が溜まった後は、そのファイル固有の値で上書きされる。
 pub const fn nam_profile_weight(profile: NamProfile) -> GearWeight {
     match profile {
-        NamProfile::WaveNetSmall => unmeasured(20, "未測定（仮: 小型 WaveNet）"),
-        NamProfile::WaveNetLite => unmeasured(30, "未測定（仮: 軽量 WaveNet）"),
+        NamProfile::WaveNetSmall => measured(6, "Pi 5 実測（A1 Feather 相当の構造、2026-12-28）"),
+        NamProfile::WaveNetLite => measured(12, "Pi 5 実測（A1 Lite 相当の構造、2026-12-28）"),
         NamProfile::WaveNetA2 => measured(
-            42,
-            "Pi 5 演奏中 100ms 最大値: JCM800 中央値 30%・最大 44%（measure-weights での再計測前）",
+            17,
+            "Pi 5 実測（fender-deluxe-reverb・virtues-signe、2026-12-28）",
         ),
-        NamProfile::WaveNetStandard => unmeasured(42, "未測定（仮: 標準 WaveNet）"),
-        NamProfile::LstmSmall => unmeasured(15, "未測定（仮: 小型 LSTM）"),
-        NamProfile::LstmStandard => unmeasured(35, "未測定（仮: 標準 LSTM）"),
+        NamProfile::WaveNetStandard => measured(22, "Pi 5 実測（A1 Standard、2026-12-28）"),
+        NamProfile::LstmSmall => measured(8, "Pi 5 実測（1 層 24 ユニット、2026-12-28）"),
+        NamProfile::LstmStandard => measured(15, "Pi 5 実測（1 層 40 ユニット、2026-12-28）"),
     }
 }
 
 /// IR 畳み込み（`ir:*`）の重み
-pub const IR_WEIGHT: GearWeight = unmeasured(5, "未測定（旧推定値 5）");
+pub const IR_WEIGHT: GearWeight = measured(4, MEASURED_NOTE);
 
 /// 固定エフェクトまたは `ir:*` の土台の重みを返す。表に無い製品は `None` を返す。
 pub fn base_weight_entry(kind: &str) -> Option<GearWeight> {
