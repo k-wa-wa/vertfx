@@ -110,8 +110,8 @@ fn measured_weights_persist_across_patch_switch_and_skip_bypassed_nodes() {
 
     let delay_st = sh.graph.weight_status("delay").expect("delay の記録がある");
     assert!(
-        delay_st.overridden,
-        "ON の delay は実測で上書きされる: {delay_st:?}"
+        delay_st.peak_p95.is_some(),
+        "ON の delay は区間 p95 を計算する: {delay_st:?}"
     );
     assert!(delay_st.samples >= MIN_SAMPLES);
 
@@ -166,7 +166,10 @@ fn measured_weights_persist_across_patch_switch_and_skip_bypassed_nodes() {
     sh.graph.poll_weights();
 
     let after = sh.graph.weight_status("delay").expect("delay の記録がある");
-    assert!(after.overridden, "パッチ切替後も上書き状態が保たれる");
+    assert!(
+        after.peak_p95.is_some(),
+        "パッチ切替後も計測済み状態が保たれる"
+    );
     assert!(
         after.samples > before,
         "パッチ切替後の新部品も同じキーに追記される: {before} -> {}",
@@ -376,23 +379,64 @@ fn engine_block_size_change_resets_learned_weights() {
     g.connect(&d, "n2").unwrap();
 
     let sh = Arc::new(Shared::new(g));
-    // 128 フレームで十分な量を測って上書きする
+    // 128 フレームで十分な量を測って区間 p95 を確定させる
     let mut e128 = Engine::with_block(sh.clone(), None, 128);
     for _ in 0..(WARMUP_BLOCKS as usize + MIN_SAMPLES as usize + 16) {
         e128.render(128, None);
     }
     sh.graph.poll_weights();
-    assert!(sh.graph.weight_status("delay").unwrap().overridden);
+    assert!(sh.graph.weight_status("delay").unwrap().peak_p95.is_some());
 
     // 同じ 128 で作り直しても覚えた値は残る
     drop(e128);
     let _e128_b = Engine::with_block(sh.clone(), None, 128);
-    assert!(sh.graph.weight_status("delay").unwrap().overridden);
+    assert!(sh.graph.weight_status("delay").unwrap().peak_p95.is_some());
 
     // 32 フレームへ切り替えるとリセットされて表の値に戻る
     drop(_e128_b);
     let _e32 = Engine::with_block(sh.clone(), None, 32);
     let st = sh.graph.weight_status("delay").unwrap();
     assert!(!st.overridden, "バッファサイズ変更後は表の値に戻る");
+    assert_eq!(st.peak_p95, None);
     assert_eq!(st.samples, 0);
+}
+
+#[test]
+fn hum_above_silence_threshold_never_lowers_engine_weight() {
+    let hum = Arc::new(Sample {
+        name: "hum".into(),
+        path: "hum".into(),
+        frames: (0..4800)
+            .map(|i| (2.0 * std::f32::consts::PI * 50.0 * i as f32 / 48000.0).sin() * 0.003)
+            .collect(),
+        source_rate: 48000,
+        source_channels: 1,
+    });
+    let res = Arc::new(Resources {
+        nams: vec![],
+        irs: vec![],
+        nam_packs: vec![],
+    });
+    let g = GraphStore::load(None, res, Arc::new(vec![hum]), MAX_BLOCK).unwrap();
+    g.set_bypass("n1", false).unwrap();
+    let st_node = g.add_node("stella", 0.0, 0.0).unwrap();
+    g.connect("n1", &st_node).unwrap();
+    g.connect(&st_node, "n2").unwrap();
+
+    let sh = Arc::new(Shared::new(g));
+    let mut engine = Engine::with_block(sh.clone(), None, 32);
+    let base = sh.graph.weight_status("stella").unwrap().base;
+
+    // -50 dBFS（しきい値 -60 dBFS を超える）のハムを複数区間流しても表の値より下がらない
+    for _ in 0..(WARMUP_BLOCKS as usize + MIN_SAMPLES as usize * 4) {
+        engine.render(32, None);
+    }
+    sh.graph.poll_weights();
+    let st = sh.graph.weight_status("stella").unwrap();
+    assert!(
+        st.samples >= MIN_SAMPLES * 3,
+        "ハムのブロック自体は通過している"
+    );
+    assert_eq!(st.effective, base, "ハムだけで表の値より下がらない");
+    assert!(!st.overridden);
 }
