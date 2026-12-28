@@ -25,6 +25,7 @@ pub struct MeasureOptions<'a> {
     pub seconds: f64,
     pub warmup_seconds: f64,
     pub block: usize,
+    pub evict_kib: usize,
     pub only: &'a [String],
     pub cpu: Option<&'a str>,
 }
@@ -95,12 +96,31 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
     sorted[idx.clamp(1, sorted.len()) - 1]
 }
 
+/// ブロックの合間に触るメモリ。パッチの中では、他の機材がキャッシュを使って追い出し合う。
+/// 1 台だけを続けて回すと係数や履歴がキャッシュに残り、実際より速く見える（NAM は約半分になる）。
+struct Evictor(Vec<u64>);
+
+impl Evictor {
+    fn new(kib: usize) -> Self {
+        Self(vec![0; kib * 1024 / 8])
+    }
+
+    /// キャッシュライン（64 バイト）ごとに読み書きする
+    fn run(&mut self) {
+        for v in self.0.iter_mut().step_by(8) {
+            *v = black_box(*v).wrapping_add(1);
+        }
+        black_box(&self.0);
+    }
+}
+
 fn run_one(
     dsp: &mut dyn NodeDsp,
     input: &[f64],
     block: usize,
     warmup_blocks: usize,
     measure_blocks: usize,
+    evictor: &mut Evictor,
 ) -> Stats {
     let mut in_buf = vec![0.0f64; block];
     let mut out_buf = vec![0.0f64; block];
@@ -125,6 +145,7 @@ fn run_one(
     let fail_before = dsp.failures();
     let mut loads = Vec::with_capacity(measure_blocks);
     for _ in 0..measure_blocks {
+        evictor.run();
         fill(&mut in_buf);
         let t0 = Instant::now();
         dsp.process(black_box(&in_buf), black_box(&mut out_buf));
@@ -452,11 +473,13 @@ pub fn measure_weights(opts: &MeasureOptions<'_>) -> Result<()> {
         .ceil()
         .max(1.0) as usize;
 
+    let mut evictor = Evictor::new(opts.evict_kib);
     println!(
-        "条件: 48 kHz / {} フレーム / 各設定 {:.2} 秒（ウォームアップ {:.2} 秒） / 音源: {} / CPU 固定: {}",
+        "条件: 48 kHz / {} フレーム / 各設定 {:.2} 秒（ウォームアップ {:.2} 秒） / キャッシュ追い出し {} KiB / 音源: {} / CPU 固定: {}",
         opts.block,
         opts.seconds,
         opts.warmup_seconds,
+        opts.evict_kib,
         sample.name,
         opts.cpu.unwrap_or("なし")
     );
@@ -494,6 +517,7 @@ pub fn measure_weights(opts: &MeasureOptions<'_>) -> Result<()> {
             opts.block,
             warmup_blocks,
             measure_blocks,
+            &mut evictor,
         );
         let mut worst_p95 = default_stats.p95;
         let mut failures = default_stats.failures;
@@ -525,6 +549,7 @@ pub fn measure_weights(opts: &MeasureOptions<'_>) -> Result<()> {
                 opts.block,
                 warmup_blocks,
                 measure_blocks,
+                &mut evictor,
             );
             worst_p95 = worst_p95.max(heavy_stats.p95);
             failures += heavy_stats.failures;
