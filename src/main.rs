@@ -136,9 +136,6 @@ enum Cmd {
         /// 処理ブロック長（フレーム数。serve の標準と同じ 32）
         #[arg(long, default_value_t = 32)]
         block: usize,
-        /// ブロックの合間に触るメモリ量（KiB）。他の機材にキャッシュを追い出される状態を再現する。0 で単体だけの速さ
-        #[arg(long, default_value_t = 1024)]
-        evict_kib: usize,
         /// 測る機材を絞る（複数指定・カンマ区切り可。例: --only bd2,ts808 --only nam:wavenet_a2）
         #[arg(long)]
         only: Vec<String>,
@@ -266,7 +263,6 @@ fn main() -> Result<()> {
             seconds,
             warmup_seconds,
             block,
-            evict_kib,
             only,
             cpu,
         } => app::measure_weights(&app::MeasureOptions {
@@ -277,7 +273,6 @@ fn main() -> Result<()> {
             seconds,
             warmup_seconds,
             block,
-            evict_kib,
             only: &only,
             cpu: cpu.as_deref(),
         }),
