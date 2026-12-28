@@ -22,10 +22,9 @@ module stand_screws(shift = [0, 0], d = stand_screw[0]) at_legs(shift) translate
   translate([0, 0, -stand_screw[2]]) cylinder(d = stand_screw[1], h = stand_screw[2]);
   cylinder(d = d, h = stand_screw[3]);
 }
-module stand_display() translate([-disp_w / 2, -disp_d / 2, stand_glass_z]) {
-  cube([disp_w, disp_d, disp_edge]);
+module stand_display() translate([-disp_w / 2, -disp_d / 2, stand_glass_z]) cube([disp_w, disp_d, disp_edge]);
+module stand_screen() translate([-disp_w / 2, -disp_d / 2, stand_glass_z])
   translate([(disp_w - view_w) / 2 + view_off[0], (disp_d - view_d) / 2 + view_off[1], disp_edge]) cube([view_w, view_d, 0.2]);
-}
 module stand_posts() at_legs() translate([0, 0, stand_t + stand_leg_h]) cylinder(d = post_d, h = post_h);
 module stand_pi() translate([-pi_w / 2, -pi_d / 2, stand_glass_z - stand_pi_gap - pi_t]) cube([pi_w, pi_d, pi_t]);
 // Pi は部品の面が下を向く。端子とクーラーは、一番高いものの高さの箱で表す

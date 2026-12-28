@@ -46,7 +46,7 @@ const views=[
  {n:"底",on:box2,d:[-.25,-.6,-1],tags:[["マジックテープを貼るくぼみ","tape"]]},
  {n:"中身",on:["floor",...inside,"usbcable","dsi"],ghost:1,d:[.5,-.8,.9],tags:[["画面","screen"],["Pisound","pisound"],["クーラー","cooler"]]},
  {n:"分解",on:box2,up:62,d:[-.4,-1,.55],tags:[["本体","shell"],["底板","floor"],["ボタン","button"]]}];
-const stand=["standplate","standlegs","standscrews","standposts","standdisp","standpi","standpiparts"];
+const stand=["standplate","standlegs","standscrews","standposts","standdisp","standscreen","standpi","standpiparts"];
 views.push({n:"Audio IF なし版",on:stand,size:"standsize",d:[-.45,-.9,.45],tags:[["画面","standdisp"],["金色の足","standlegs"],["底板","standplate"]]},
  {n:"Audio IF なし版の底",on:stand,size:"standsize",d:[-.3,-.6,-1],tags:[["ネジ（4か所）","standscrews"]]});
 const R=new T.WebGLRenderer({antialias:true,alpha:true});R.setPixelRatio(Math.min(devicePixelRatio,2));R.toneMapping=T.ACESFilmicToneMapping;R.toneMappingExposure=1.25;box.prepend(R.domElement);
