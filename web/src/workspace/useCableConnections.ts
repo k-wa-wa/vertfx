@@ -24,7 +24,6 @@ export interface PendingDropLink {
 }
 
 interface UseCableConnectionsOptions {
-  canvasWrapRef: React.RefObject<HTMLDivElement | null>;
   graph: Graph;
   selectedEdgeId: string | null;
   setSelectedEdgeId: React.Dispatch<React.SetStateAction<string | null>>;
@@ -36,35 +35,8 @@ interface UseCableConnectionsOptions {
   onDropOpenBrowser: (link: PendingDropLink) => void;
 }
 
-/** ケーブルの描画・接続・つなぎ替え・タッチ操作・接続ガイドを管理する */
-export function useCableConnections({
-  canvasWrapRef,
-  graph,
-  selectedEdgeId,
-  setSelectedEdgeId,
-  cableTap,
-  insertEdgeId,
-  insertNodeId,
-  deleteNodeId,
-  onSend,
-  onDropOpenBrowser,
-}: UseCableConnectionsOptions) {
-  const reconnectingRef = useRef<{ edgeId: string; succeeded: boolean } | null>(null);
-  const [reconnectingEdgeId, setReconnectingEdgeId] = useState<string | null>(null);
-
-  const dragFrom = useConnection((c) =>
-    c.inProgress && c.fromHandle
-      ? {
-          nodeId: c.fromHandle.nodeId,
-          handleId: c.fromHandle.id ?? null,
-          handleType: c.fromHandle.type,
-        }
-      : null,
-  );
-  const clickStartHandle = useConnectionStore((s) => s.connectionClickStartHandle);
-  const updateConnectionClickStart = useOptionsStore((s) => s.updateConnectionClickStart);
-
-  // @xyflow/react の EdgeUpdater は onMouseDown しか持たないため、タッチ操作でもプラグを掴めるようにする
+/** @xyflow/react の EdgeUpdater は onMouseDown しか持たないため、タッチ操作でもプラグを掴めるようにする */
+export function useEdgeUpdaterTouch(canvasWrapRef: React.RefObject<HTMLDivElement | null>) {
   useEffect(() => {
     const el = canvasWrapRef.current;
     if (!el) return;
@@ -92,6 +64,34 @@ export function useCableConnections({
     el.addEventListener("touchstart", onTouchStart, { capture: true, passive: false });
     return () => el.removeEventListener("touchstart", onTouchStart, { capture: true });
   }, [canvasWrapRef]);
+}
+
+/** ケーブルの描画・接続・つなぎ替え・接続ガイドを管理する */
+export function useCableConnections({
+  graph,
+  selectedEdgeId,
+  setSelectedEdgeId,
+  cableTap,
+  insertEdgeId,
+  insertNodeId,
+  deleteNodeId,
+  onSend,
+  onDropOpenBrowser,
+}: UseCableConnectionsOptions) {
+  const reconnectingRef = useRef<{ edgeId: string; succeeded: boolean } | null>(null);
+  const [reconnectingEdgeId, setReconnectingEdgeId] = useState<string | null>(null);
+
+  const dragFrom = useConnection((c) =>
+    c.inProgress && c.fromHandle
+      ? {
+          nodeId: c.fromHandle.nodeId,
+          handleId: c.fromHandle.id ?? null,
+          handleType: c.fromHandle.type,
+        }
+      : null,
+  );
+  const clickStartHandle = useConnectionStore((s) => s.connectionClickStartHandle);
+  const updateConnectionClickStart = useOptionsStore((s) => s.updateConnectionClickStart);
 
   const handleDisconnect = useCallback(
     (id: string) => {

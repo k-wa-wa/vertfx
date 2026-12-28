@@ -70,7 +70,11 @@ import {
   hasDebugQueryParam,
   type TapDebugController,
 } from "./tapdebug";
-import { useCableConnections, type PendingDropLink } from "./workspace/useCableConnections";
+import {
+  useCableConnections,
+  useEdgeUpdaterTouch,
+  type PendingDropLink,
+} from "./workspace/useCableConnections";
 import { useNodeSyncAndDrag } from "./workspace/useNodeSyncAndDrag";
 
 /** ドラッグ中のパラメータ更新とサーバー状態を統合してノード一覧を更新する。 */
@@ -227,6 +231,8 @@ export function FlowWorkspace({
 
   const patchId = live.position.patch;
 
+  useEdgeUpdaterTouch(canvasWrapRef);
+
   const {
     rfNodes,
     insertState,
@@ -268,7 +274,6 @@ export function FlowWorkspace({
     onReconnect,
     onReconnectEnd,
   } = useCableConnections({
-    canvasWrapRef,
     graph,
     selectedEdgeId,
     setSelectedEdgeId,
