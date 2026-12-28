@@ -12,11 +12,11 @@
 //!   極端に短い端数、無音・ノイズフロア未満、バッファサイズ不一致を除く）の処理時間比率を、
 //!   ロック・ヒープ確保・I/O なしで 1% 刻みヒストグラム（`LoadStats`）に記録する。
 //! - 制御スレッドは定期的にビンを吸い上げ、`MIN_SAMPLES` ブロックが集まるたびにその区間の
-//!   **p95（95 パーセンタイル）** を計算し、上位 2 番目（`TopTwo::confirmed`）を確定値として使う。
-//!   1 区間だけの一時的な乱れは `first` に留まり、別の区間でも同じ水準が現れたときに初めて採用される。
+//!   **p95（95 パーセンタイル）** を計算し、上位 `CONFIRM_WINDOWS` 番目（`TopN::confirmed`）を確定値として使う。
+//!   1 回だけの一時的な乱れ（区間の境目をまたいで 2 区間を汚す場合を含む）や散発的な乱れでは確定値が跳ね上がらない。
 //! - 重い側と軽い側を分けて扱う理由:
 //!   - 回路ソルバーは無音やハム（-50 dBFS 程度）・小信号で反復が減って軽くなる。
-//!   - 表より重い負荷（確定 p95 > `base`）は 2 区間目で観測した時点で表を上書きする。
+//!   - 表より重い負荷（確定 p95 > `base`）は `CONFIRM_WINDOWS` 区間以上で現れた時点で表を上書きする。
 //!   - 表より軽い値へ下げるのは、明らかな演奏音量（`PLAYING_SIGNAL_PEAK` 以上）のブロックが
 //!     `PLAYING_MIN_SAMPLES`（32 フレームで約 20 秒）以上溜まった後に限り、演奏音量の確定 p95 と
 //!     全入力の確定 p95 の大きい方を採用する。
@@ -41,9 +41,12 @@ use vertfx_dsp::nam::NamProfile;
 /// ヒストグラムのビン数（0%〜200% を 1% 刻み。200% 超は最後のビンにまとめる）
 pub const LOAD_BINS: usize = 201;
 /// 1 区間の p95 を確定させるまでに必要な最小サンプル数（ブロック数）。
-/// 32 フレームで約 0.17 秒、128 フレームで約 0.68 秒。上位 5% が 12〜13 件以上になるため、
-/// 数回の突発的な遅れでは区間 p95 が大きく外れない。
-pub const MIN_SAMPLES: u64 = 256;
+/// 32 フレームで約 0.34 秒、128 フレームで約 1.37 秒。上位 5% が 26 件以上になるため、
+/// 短い突発的な遅れでは区間 p95 が大きく外れない。
+pub const MIN_SAMPLES: u64 = 512;
+/// 確定値として採用するまでに必要な区間数（完了した区間 p95 の上位 N 番目を使う）。
+/// 区間の境目をまたぐ 1 回の乱れ（最大 2 区間を汚す）や離れた散発的な乱れで固定されるのを防ぐ。
+pub const CONFIRM_WINDOWS: usize = 5;
 /// 部品を作った直後・DSP 差し替え直後に記録から除外するブロック数
 pub const WARMUP_BLOCKS: u16 = 8;
 /// 端数ブロックの固定オーバーヘッドで過大計測しないための最小フレーム数
@@ -202,7 +205,7 @@ impl LoadStats {
         }
     }
 
-    /// 現在の重み（確定するまでは表の値、確定後は 2 区間以上で確認された区間 p95）
+    /// 現在の重み（確定するまでは表の値、確定後は `CONFIRM_WINDOWS` 区間以上で確認された区間 p95）
     pub fn weight(&self) -> usize {
         self.weight.load(Ordering::Relaxed)
     }
@@ -264,30 +267,33 @@ pub fn percentile_from_hist(hist: &[u64; LOAD_BINS], total: u64, p: u64) -> usiz
     LOAD_BINS - 1
 }
 
-/// 完了した区間 p95 の上位 2 値を保持する。
-/// 1 区間だけの一時的な乱れは `first` に留め、2 区間以上で現れた値（`second`）だけを採用する。
+/// 完了した区間 p95 の上位 `CONFIRM_WINDOWS` 値を降順で保持し、最下位を確定値とする。
+/// 区間の境目をまたぐ 1 回の乱れやまれな散発的スパイクでは確定値が跳ね上がらない。
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
-struct TopTwo {
-    first: Option<usize>,
-    second: Option<usize>,
+struct TopN {
+    values: [Option<usize>; CONFIRM_WINDOWS],
 }
 
-impl TopTwo {
+impl TopN {
     fn push(&mut self, value: usize) {
-        match (self.first, self.second) {
-            (None, _) => self.first = Some(value),
-            (Some(a), _) if value >= a => {
-                self.second = Some(a);
-                self.first = Some(value);
+        let mut v = value;
+        for slot in &mut self.values {
+            match *slot {
+                None => {
+                    *slot = Some(v);
+                    return;
+                }
+                Some(cur) if v > cur => {
+                    *slot = Some(v);
+                    v = cur;
+                }
+                _ => {}
             }
-            (_, None) => self.second = Some(value),
-            (_, Some(b)) if value > b => self.second = Some(value),
-            _ => {}
         }
     }
 
     fn confirmed(&self) -> Option<usize> {
-        self.second
+        self.values[CONFIRM_WINDOWS - 1]
     }
 }
 
@@ -295,7 +301,7 @@ struct WindowTracker {
     hist: [u64; LOAD_BINS],
     window_samples: u64,
     total: u64,
-    top2: TopTwo,
+    top: TopN,
 }
 
 impl WindowTracker {
@@ -304,7 +310,7 @@ impl WindowTracker {
             hist: [0; LOAD_BINS],
             window_samples: 0,
             total: 0,
-            top2: TopTwo::default(),
+            top: TopN::default(),
         }
     }
 
@@ -318,7 +324,7 @@ impl WindowTracker {
             let window_p95 = percentile_from_hist(&self.hist, self.window_samples, 95);
             self.hist = [0; LOAD_BINS];
             self.window_samples = 0;
-            self.top2.push(window_p95);
+            self.top.push(window_p95);
             return true;
         }
         false
@@ -388,8 +394,8 @@ impl WeightBookEntry {
         let lowered_allowed = self.active.playing.total >= PLAYING_MIN_SAMPLES;
         let (next, overridden) = match (
             lowered_allowed,
-            self.active.playing.top2.confirmed(),
-            self.active.all.top2.confirmed(),
+            self.active.playing.top.confirmed(),
+            self.active.all.top.confirmed(),
         ) {
             (true, Some(play), Some(all)) => (play.max(all), true),
             (true, Some(play), None) => (play, true),
@@ -405,7 +411,7 @@ impl WeightBookEntry {
 }
 
 /// 制御スレッドでプロセス中だけ保持する、機材（NAM はファイル）ごとの重み帳。
-/// ファイルには保存しない。起動直後は表の値を使い、2 区間以上で確定した p95 で上書きする。
+/// ファイルには保存しない。起動直後は表の値を使い、`CONFIRM_WINDOWS` 区間以上で確定した p95 で上書きする。
 #[derive(Default)]
 pub struct WeightBook {
     entries: HashMap<String, WeightBookEntry>,
@@ -449,7 +455,7 @@ impl WeightBook {
             effective: e.active.effective,
             samples: e.active.all.total,
             playing_samples: e.active.playing.total,
-            peak_p95: e.active.all.top2.confirmed(),
+            peak_p95: e.active.all.top.confirmed(),
             overridden: e.active.overridden,
         })
     }
@@ -495,7 +501,7 @@ mod tests {
     }
 
     #[test]
-    fn p95_ignores_isolated_spikes_and_requires_two_windows() {
+    fn p95_ignores_isolated_spikes_and_requires_confirm_windows() {
         let mut book = WeightBook::default();
         let stats = book.stats_for("bd2", 30);
 
@@ -516,23 +522,33 @@ mod tests {
         assert_eq!(st1.peak_p95, None);
         assert_eq!(stats.weight(), 30);
 
-        // 2 区間目で同じ水準（40%）が再現して初めて確定・上書きされる
+        // CONFIRM_WINDOWS - 1 区間までは未確定のまま
+        for _ in 0..(CONFIRM_WINDOWS - 2) {
+            for _ in 0..MIN_SAMPLES {
+                stats.record(0.40, 32, 0.2);
+            }
+            book.poll();
+            assert!(!book.status("bd2").unwrap().overridden);
+            assert_eq!(stats.weight(), 30);
+        }
+
+        // CONFIRM_WINDOWS 区間目で確定・上書きされる
         for _ in 0..MIN_SAMPLES {
             stats.record(0.40, 32, 0.2);
         }
         book.poll();
-        let st2 = book.status("bd2").unwrap();
-        assert!(st2.overridden);
-        assert_eq!(st2.peak_p95, Some(40));
-        assert_eq!(st2.effective, 40, "1 回のスパイクで跳ねない");
+        let st = book.status("bd2").unwrap();
+        assert!(st.overridden);
+        assert_eq!(st.peak_p95, Some(40));
+        assert_eq!(st.effective, 40, "1 回のスパイクで跳ねない");
         assert_eq!(stats.weight(), 40);
 
-        // 通常の演奏で重い側（52%）が 10% 分ある区間が 2 回続けば、平均ではなく重い側を採る
-        for _ in 0..2 {
-            for _ in 0..270 {
+        // 通常の演奏で重い側（52%）が 10% 分ある区間が続けば、平均ではなく重い側を採る
+        for _ in 0..CONFIRM_WINDOWS {
+            for _ in 0..540 {
                 stats.record(0.30, 32, 0.2);
             }
-            for _ in 0..30 {
+            for _ in 0..60 {
                 stats.record(0.52, 32, 0.2);
             }
             book.poll();
@@ -541,41 +557,59 @@ mod tests {
     }
 
     #[test]
-    fn single_glitch_window_does_not_latch_weight() {
+    fn boundary_straddling_and_distant_glitches_do_not_latch_weight() {
         let mut book = WeightBook::default();
         let stats = book.stats_for("bd2", 20);
 
-        // 普段 25% を 200 区間流す
-        for _ in 0..200 {
-            for _ in 0..MIN_SAMPLES {
+        // 普段 25% を流して確定させる（150 ブロックごとの吸い上げを再現）
+        let poll_step = 150u64;
+        for _ in 0..20 {
+            for _ in 0..poll_step {
                 stats.record(0.25, 32, 0.2);
             }
             book.poll();
         }
         assert_eq!(stats.weight(), 25);
 
-        // 1 区間だけ 13 ブロック（区間 p95 を押し上げる量）が 90% に乱れても跳ね上がらない
-        for _ in 0..(MIN_SAMPLES - 13) {
+        // 1. 区間の境目をまたぐ連続 32 ブロックの乱れ（90%）でも跳ね上がらない
+        let remaining = MIN_SAMPLES - book.entries["bd2"].active.all.window_samples;
+        for _ in 0..remaining.saturating_sub(16) {
             stats.record(0.25, 32, 0.2);
         }
-        for _ in 0..13 {
+        for _ in 0..32 {
             stats.record(0.90, 32, 0.2);
         }
         book.poll();
-        assert_eq!(stats.weight(), 25, "1 区間の一時的な乱れで固定されない");
-        assert_eq!(book.status("bd2").unwrap().peak_p95, Some(25));
+        for _ in 0..MIN_SAMPLES {
+            stats.record(0.25, 32, 0.2);
+        }
+        book.poll();
+        assert_eq!(stats.weight(), 25, "境目をまたぐ 1 回の乱れで固定されない");
 
-        // その後も普段の負荷が続けば 25% のまま
-        for _ in 0..10 {
+        // 2. 2 区間をまるごと汚す大きな乱れ（90%）が 2 回離れて起きても跳ね上がらない
+        for _ in 0..MIN_SAMPLES {
+            stats.record(0.90, 32, 0.2);
+        }
+        book.poll();
+        for _ in 0..20 {
             for _ in 0..MIN_SAMPLES {
                 stats.record(0.25, 32, 0.2);
             }
             book.poll();
         }
-        assert_eq!(stats.weight(), 25);
+        for _ in 0..MIN_SAMPLES {
+            stats.record(0.90, 32, 0.2);
+        }
+        book.poll();
+        assert_eq!(
+            stats.weight(),
+            25,
+            "離れた 2 回の乱れでも 90% に固定されない"
+        );
+        assert_eq!(book.status("bd2").unwrap().peak_p95, Some(25));
 
-        // 別の負荷（75%）が 2 回続いたときは 90% ではなく 75% を採用する
-        for _ in 0..2 {
+        // 3. 本当に重い負荷（75%）が CONFIRM_WINDOWS 区間続いたときは 90% ではなく 75% を採用する
+        for _ in 0..CONFIRM_WINDOWS {
             for _ in 0..MIN_SAMPLES {
                 stats.record(0.75, 32, 0.2);
             }
@@ -599,7 +633,7 @@ mod tests {
 
         // 起動直後にしきい値を超えるハム（-50 dBFS ≒ 0.003）が長く続いても表の値より下げない
         for _ in 0..20 {
-            for _ in 0..2000 {
+            for _ in 0..MIN_SAMPLES {
                 stats.record(0.06, 32, 0.003);
             }
             book.poll();
@@ -607,8 +641,8 @@ mod tests {
         assert_eq!(stats.weight(), 20);
         assert!(!book.status("stella").unwrap().overridden);
 
-        // 演奏中の重い値（48%）を 2 区間以上流して覚える
-        for _ in 0..2 {
+        // 演奏中の重い値（48%）を CONFIRM_WINDOWS 区間流して覚える
+        for _ in 0..CONFIRM_WINDOWS {
             for _ in 0..MIN_SAMPLES {
                 stats.record(0.48, 32, 0.2);
             }
@@ -628,7 +662,7 @@ mod tests {
 
         // 演奏後にしきい値を超えるハム（0.003）が長く続いても覚えた値が下がらない
         for _ in 0..100 {
-            for _ in 0..1500 {
+            for _ in 0..MIN_SAMPLES {
                 stats.record(0.06, 32, 0.003);
             }
             book.poll();
@@ -643,14 +677,14 @@ mod tests {
         let stats = book.stats_for("bd2", 30);
 
         // 異なるフレーム数は記録しない
-        for _ in 0..MIN_SAMPLES * 2 {
+        for _ in 0..MIN_SAMPLES * CONFIRM_WINDOWS as u64 {
             stats.record(0.40, 32, 0.2);
         }
         book.poll();
         assert_eq!(book.status("bd2").unwrap().samples, 0);
 
-        // 一致するフレーム数（128）を 2 区間記録して上書きする
-        for _ in 0..2 {
+        // 一致するフレーム数（128）を CONFIRM_WINDOWS 区間記録して上書きする
+        for _ in 0..CONFIRM_WINDOWS {
             for _ in 0..MIN_SAMPLES {
                 stats.record(0.45, 128, 0.2);
             }
@@ -676,7 +710,7 @@ mod tests {
         assert_eq!(stats.weight(), 45);
         assert!(restored.overridden);
         assert_eq!(restored.peak_p95, Some(45));
-        assert_eq!(restored.samples, MIN_SAMPLES * 2);
+        assert_eq!(restored.samples, MIN_SAMPLES * CONFIRM_WINDOWS as u64);
 
         // 機器なし（0）を挟んで 128 に戻っても保持される
         book.set_block_size(0);
@@ -687,11 +721,11 @@ mod tests {
     }
 
     #[test]
-    fn sustained_higher_load_updates_only_after_two_windows_and_never_drops() {
+    fn sustained_higher_load_updates_only_after_confirm_windows_and_never_drops() {
         let mut book = WeightBook::default();
         let stats = book.stats_for("stella", 20);
 
-        for _ in 0..2 {
+        for _ in 0..CONFIRM_WINDOWS {
             for _ in 0..MIN_SAMPLES {
                 stats.record(0.30, 32, 0.2);
             }
@@ -699,14 +733,16 @@ mod tests {
         }
         assert_eq!(stats.weight(), 30);
 
-        // 1 区間だけ重くても上がらない
-        for _ in 0..MIN_SAMPLES {
-            stats.record(0.75, 32, 0.2);
+        // CONFIRM_WINDOWS - 1 区間だけ重くても上がらない
+        for _ in 0..(CONFIRM_WINDOWS - 1) {
+            for _ in 0..MIN_SAMPLES {
+                stats.record(0.75, 32, 0.2);
+            }
+            book.poll();
+            assert_eq!(stats.weight(), 30);
         }
-        book.poll();
-        assert_eq!(stats.weight(), 30);
 
-        // 2 区間目で上書きし、その後軽い区間が続いても下がらない
+        // CONFIRM_WINDOWS 区間目で上書きし、その後軽い区間が続いても下がらない
         for _ in 0..MIN_SAMPLES {
             stats.record(0.75, 32, 0.2);
         }
@@ -728,7 +764,7 @@ mod tests {
         let stats = book.stats_for("stella", 80);
 
         // 演奏音量でも PLAYING_MIN_SAMPLES に届くまでは表の値（80）を維持する
-        let batch = 500u64;
+        let batch = MIN_SAMPLES;
         let mut sent = 0u64;
         while sent + batch < PLAYING_MIN_SAMPLES {
             for _ in 0..batch {
@@ -740,19 +776,23 @@ mod tests {
             assert!(!book.status("stella").unwrap().overridden);
         }
 
-        // 途中で 1 区間だけ 90% の乱れが混ざっても妨げない
-        for _ in 0..MIN_SAMPLES {
-            stats.record(0.90, 32, 0.2);
+        // 途中で 2 区間分の乱れ（90%）が混ざっても妨げない
+        for _ in 0..2 {
+            for _ in 0..MIN_SAMPLES {
+                stats.record(0.90, 32, 0.2);
+            }
+            book.poll();
+            sent += MIN_SAMPLES;
         }
-        book.poll();
-        sent += MIN_SAMPLES;
 
         // 十分な演奏量が溜まったら表（80）より軽い実測値（30）で上書きする
-        let rest = PLAYING_MIN_SAMPLES.saturating_sub(sent) + MIN_SAMPLES;
-        for _ in 0..rest {
-            stats.record(0.30, 32, 0.2);
+        while sent < PLAYING_MIN_SAMPLES + MIN_SAMPLES {
+            for _ in 0..MIN_SAMPLES {
+                stats.record(0.30, 32, 0.2);
+            }
+            book.poll();
+            sent += MIN_SAMPLES;
         }
-        book.poll();
         let st = book.status("stella").unwrap();
         assert!(st.overridden);
         assert_eq!(st.effective, 30);
@@ -760,7 +800,7 @@ mod tests {
 
         // その後でハム（0.003）が長く続いても 30 から下がらない
         for _ in 0..100 {
-            for _ in 0..1500 {
+            for _ in 0..MIN_SAMPLES {
                 stats.record(0.06, 32, 0.003);
             }
             book.poll();
@@ -779,7 +819,7 @@ mod tests {
         book.poll();
         assert_eq!(book.status("delay").unwrap().samples, 0);
 
-        for _ in 0..2 {
+        for _ in 0..CONFIRM_WINDOWS {
             for _ in 0..MIN_SAMPLES {
                 stats.record(5.0, 32, 0.2);
             }

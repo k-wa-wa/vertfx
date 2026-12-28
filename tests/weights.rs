@@ -12,7 +12,7 @@ use vertfx::nodes::Resources;
 use vertfx::nodes::catalog::gear_product_ids;
 use vertfx::realtime::MAX_BLOCK;
 use vertfx::realtime::rig::weights::{
-    EFFECT_WEIGHTS, MIN_SAMPLES, PLAYING_MIN_SAMPLES, WARMUP_BLOCKS, base_weight,
+    CONFIRM_WINDOWS, EFFECT_WEIGHTS, MIN_SAMPLES, PLAYING_MIN_SAMPLES, WARMUP_BLOCKS, base_weight,
     nam_pack_weight_key, nam_profile_weight,
 };
 use vertfx_dsp::core::convolver::Ir;
@@ -461,15 +461,31 @@ fn hum_above_silence_threshold_never_lowers_engine_weight() {
     let mut engine = Engine::with_block(sh.clone(), None, 32);
     let base = sh.graph.weight_status("stella").unwrap().base;
 
-    // -50 dBFS（しきい値 -60 dBFS を超える）のハムを複数区間流しても表の値より下がらない
-    for _ in 0..(WARMUP_BLOCKS as usize + MIN_SAMPLES as usize * 4) {
+    // -50 dBFS（しきい値 -60 dBFS を超える）のハムを区間ごとに吸い上げて確定させても表の値より下がらない
+    for _ in 0..WARMUP_BLOCKS {
         engine.render(32, None);
     }
-    sh.graph.poll_weights();
+    for _ in 0..(CONFIRM_WINDOWS * 4) {
+        for _ in 0..MIN_SAMPLES {
+            engine.render(32, None);
+        }
+        sh.graph.poll_weights();
+        if sh
+            .graph
+            .weight_status("stella")
+            .is_some_and(|s| s.peak_p95.is_some())
+        {
+            break;
+        }
+    }
     let st = sh.graph.weight_status("stella").unwrap();
     assert!(
-        st.samples >= MIN_SAMPLES * 3,
-        "ハムのブロック自体は通過している"
+        st.samples >= MIN_SAMPLES * CONFIRM_WINDOWS as u64,
+        "ハムのブロック自体は通過している: {st:?}"
+    );
+    assert!(
+        st.peak_p95.is_some(),
+        "ハムの確定 p95 が計算されていること（未確定だと低下の不具合を逃す）: {st:?}"
     );
     assert_eq!(st.playing_samples, 0, "ハムは演奏音量として数えない");
     assert!(

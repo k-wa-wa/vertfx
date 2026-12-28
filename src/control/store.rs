@@ -1616,15 +1616,15 @@ mod tests {
     #[test]
     fn weight_override_above_base_survives_patch_and_size_round_trip() {
         use crate::control::LiveOp;
-        use crate::realtime::rig::weights::MIN_SAMPLES;
+        use crate::realtime::rig::weights::{CONFIRM_WINDOWS, MIN_SAMPLES};
 
         let (res, samples) = test_resources();
         let store = GraphStore::load(None, res, samples, 512).unwrap();
         store.set_weight_block_size(32);
         let stats = store.stats_for("delay", 2);
 
-        // 表（2）を超える 50% を 2 区間記録すると実際に上書きされる
-        for _ in 0..2 {
+        // 表（2）を超える 50% を CONFIRM_WINDOWS 区間記録すると実際に上書きされる
+        for _ in 0..CONFIRM_WINDOWS {
             for _ in 0..MIN_SAMPLES {
                 stats.record(0.50, 32, 0.2);
             }
