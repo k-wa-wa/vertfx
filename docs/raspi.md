@@ -215,7 +215,7 @@ journalctl -u vertfx | grep '音声スレッド'
 
 計測表示では、音声スレッドの外（ステータス配信ループ）から 2 秒ごとに `/sys/class/thermal/thermal_zone*/temp`（`cpu-thermal` を優先）を読み、CPU の温度を表示する。読めない環境（Mac 等）や 0℃ 以下の異常値では表示しない。
 
-Raspberry Pi 5 の温度制限状態（`vcgencmd get_throttled` 相当）は、`/dev/vcio`（VideoCore mailbox）の `IOCTL_MBOX_PROPERTY`（タグ `0x00030046`）で取得する。`/dev/vcio` は OTP 書き込みや再起動設定などファームウェアの全タグを受け付けるため、常駐の `vertfx` ユーザーには渡さない。代わりに `nix/raspi5.nix` で root の `vertfx-throttled-sync.timer`（2 秒間隔）を動かし、`get_throttled` の値だけを `/run/vertfx-system/throttled`（`0644`）へ原子的に書き出す。`vertfx` はこのファイルが 30 秒以内に更新されている場合だけ読み、bit 3 を「今、温度制限中」（警告色で表示）、bit 19 を「起動後に一度でも温度制限があった」として扱う。ファイルが無い・古い環境では制限状態を推測せず、温度のみを表示する。
+Raspberry Pi 5 の温度制限状態（`vcgencmd get_throttled` 相当）は、`/dev/vcio`（VideoCore mailbox）の `IOCTL_MBOX_PROPERTY`（タグ `0x00030046`）で取得する。`/dev/vcio` は OTP 書き込みや再起動設定などファームウェアの全タグを受け付けるため、常駐の `vertfx` ユーザーには渡さない。代わりに `nix/raspi5.nix` で root の `vertfx-throttled-sync.timer`（5 秒間隔）を動かし、`get_throttled` の値だけを `/run/vertfx-system/throttled`（`0644`）へ原子的に書き出す。`vertfx` はこのファイルが 30 秒以内に更新されている場合だけ読み、bit 3 を「今、温度制限中」（警告色で表示）、bit 19 を「起動後に一度でも温度制限があった」として扱う。ファイルが無い・古い環境では制限状態を推測せず、温度のみを表示する。
 
 ### ALSA の溜め方（periods）と USB オーディオの余裕
 

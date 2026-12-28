@@ -66,7 +66,9 @@ fn read_hostname_file_safe(path: &Path) -> Result<Option<String>> {
 /// `/dev/vcio` から `get_throttled` の値だけを読み、`cfg.run_dir/throttled` へ書き出す（root 用）。
 pub fn run_throttled_sync(cfg: &SystemConfig) -> Result<()> {
     let target = cfg.run_dir.join("throttled");
-    let _ = super::thermal::sync_throttled_to(&target)?;
+    if super::thermal::sync_throttled_to(&target)?.is_none() {
+        anyhow::bail!("温度制限の状態を /dev/vcio から読めない");
+    }
     Ok(())
 }
 

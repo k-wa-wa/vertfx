@@ -156,9 +156,15 @@ in
   # root の timer が get_throttled の値だけを /run/vertfx-system/throttled へ書き出す。
   systemd.services.vertfx-throttled-sync = {
     description = "Write Raspberry Pi throttled flag for vertfx";
-    unitConfig.ConditionPathExists = "/dev/vcio";
+    unitConfig = {
+      ConditionPathExists = "/dev/vcio";
+      # 定期起動が既定の上限（10 秒に 5 回）に掛かって止まらないようにする
+      StartLimitIntervalSec = 0;
+    };
     serviceConfig = {
       Type = "oneshot";
+      # 起動・終了の通知を SD カードのジャーナルに溜めない（失敗の警告は残る）
+      LogLevelMax = "notice";
       ExecStart = "${vertfx}/bin/vertfx system-throttled-sync";
       Environment = "VERTFX_SYSTEM_RUN_DIR=/run/vertfx-system";
     };
@@ -167,7 +173,7 @@ in
     wantedBy = [ "timers.target" ];
     timerConfig = {
       OnBootSec = "2s";
-      OnUnitActiveSec = "2s";
+      OnUnitActiveSec = "5s";
       AccuracySec = "500ms";
     };
   };
