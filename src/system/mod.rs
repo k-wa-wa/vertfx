@@ -6,16 +6,16 @@
 //! `switch-to-configuration boot`・再起動）は systemd の path ユニット等で起動される
 //! 専用の root サービス（`system-ssh-sync` / `ota-apply` / `ota-boot-guard`）へ委ねる。
 
-pub mod config;
+mod config;
 pub mod fake;
-pub mod hostname;
+mod hostname;
 pub mod ops;
-pub mod power;
-pub mod settings;
-pub mod ssh;
+mod power;
+mod settings;
+mod ssh;
 pub mod thermal;
-pub mod types;
-pub mod update;
+mod types;
+mod update;
 
 use std::fs;
 use std::path::Path;
