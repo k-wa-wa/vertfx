@@ -24,7 +24,15 @@ use super::model::{BROWSER, INPUT, LOOPER, NodeDesc, OUTPUT, SWITCHER, WAV};
 use super::store::{GraphStore, Inner, Live, collect_other_scene_variants, make_shared, send};
 use crate::nodes::NAM_PACK_VARIANT_IDX;
 use crate::realtime::looper::{LooperAction, LooperCmd};
+use crate::realtime::rig::weights::{LoadStats, nam_pack_weight_key, nam_profile_weight};
 use crate::realtime::rig::{Cmd, Slot};
+
+type PreparedSwap = (
+    String,
+    Box<dyn crate::nodes::NodeDsp>,
+    usize,
+    Arc<LoadStats>,
+);
 
 /// 音量ブーストの量
 const BOOST_DB: f32 = 3.0;
@@ -421,8 +429,16 @@ impl GraphStore {
         let mut patch_dsp_errors = Vec::new();
         if let Some(wants) = same_pending_swaps {
             for (node_id, pack_id, variant, required) in wants {
-                match res.create_nam_pack(&pack_id, variant, self.max_block) {
-                    Ok(dsp) => prepared_swaps.push((node_id, dsp)),
+                match res.create_nam_pack_with_profile(&pack_id, variant, self.max_block) {
+                    Ok((dsp, profile)) => {
+                        let file = res
+                            .nam_pack_variant_file(&pack_id, variant)
+                            .expect("読み込みに成功した NAM パックバリアントのファイル名がある");
+                        let key = nam_pack_weight_key(&pack_id, file);
+                        let w = nam_profile_weight(profile).weight;
+                        let stats = self.stats_for(&key, w);
+                        prepared_swaps.push((node_id, dsp, w, stats));
+                    }
                     Err(e) => {
                         let msg = format!(
                             "シーン切替で NAM パック {pack_id} のモデルを読み込めませんでした: {e:#}"
@@ -458,7 +474,7 @@ impl GraphStore {
         g: &mut Inner,
         res: &crate::nodes::Resources,
         scene: &str,
-        swaps: Vec<(String, Box<dyn crate::nodes::NodeDsp>)>,
+        swaps: Vec<PreparedSwap>,
     ) {
         g.patch_mut().load_scene(scene);
         for n in &g.patch().nodes {
@@ -474,11 +490,11 @@ impl GraphStore {
                 shared.bypass.store(n.bypass, Ordering::Relaxed);
             }
         }
-        for (node_id, dsp) in swaps {
+        for (node_id, dsp, base_weight, stats) in swaps {
             if let Some(live) = g.live.get_mut(&node_id) {
                 let slot = live.slot;
                 live.dsp_error = None;
-                if let Err(e) = send(g, Cmd::SwapDsp(slot, dsp)) {
+                if let Err(e) = send(g, Cmd::SwapDsp(slot, dsp, base_weight, Some(stats))) {
                     tracing::warn!("シーン切替での DSP 差し替えに失敗: {e:#}");
                 }
             }

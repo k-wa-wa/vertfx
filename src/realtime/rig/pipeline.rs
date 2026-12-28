@@ -10,28 +10,11 @@ use std::time::{Duration, Instant};
 
 type Slots = [Option<Box<Slot>>];
 
-// Pi 5 の 32 フレームに対する負荷率を目安にする。歪みは演奏時の推定値、
-// NAM は JCM800 の実測値を代表値にする。未測定の機材は仮に 20 とし、
-// 重い機材の追加時は演奏時の計測に合わせて更新する。
-pub(super) fn weight(kind: &str) -> usize {
-    match kind {
-        "stella" => 80,
-        // 実機で演奏中に中央値 45%・最大 52%
-        "bd2" | "dumbloid" => 55,
-        "zendrive" => 35,
-        k if k.starts_with("nam:") || k.starts_with("nampack:") => 42,
-        "delay" => 2,
-        "reverb" | "spring" => 10,
-        k if k.starts_with("ir:") => 5,
-        _ => 20,
-    }
-}
-
 fn active(topo: &Topo, slots: &Slots) -> u128 {
     let mut mask = 0;
     for step in &topo.steps {
         if let Some(slot) = &slots[step.slot as usize]
-            && slot.weight > 0
+            && slot.current_weight() > 0
             && !slot.shared.bypass.load(Ordering::Relaxed)
         {
             mask |= 1u128 << step.slot;
@@ -41,13 +24,17 @@ fn active(topo: &Topo, slots: &Slots) -> u128 {
 }
 
 fn split(topo: &Topo, slots: &Slots, mask: u128, current: Option<usize>) -> usize {
-    let cost = |s: &Step| {
-        if mask & (1u128 << s.slot) == 0 {
-            0
-        } else {
-            slots[s.slot as usize].as_ref().unwrap().weight
+    // 計算途中で制御スレッドが実測重みを更新しても total と front が食い違わないよう、1 回だけ写す。
+    let mut weights = [0usize; SLOTS];
+    for step in &topo.steps {
+        let i = step.slot as usize;
+        if mask & (1u128 << step.slot) != 0
+            && let Some(slot) = &slots[i]
+        {
+            weights[i] = slot.current_weight();
         }
-    };
+    }
+    let cost = |s: &Step| weights[s.slot as usize];
     let total: usize = topo.steps.iter().map(cost).sum();
     // SEND だけがつながる場合、最終使用が段 LOOPS とは限らない。
     let mut last = [0; SLOTS];
@@ -427,7 +414,9 @@ mod tests {
     use super::*;
     use crate::nodes::{Missing, NodeDsp};
     use crate::realtime::TunerSink;
+    use crate::realtime::rig::weights::{self, LoadStats};
     use std::sync::{Arc, mpsc};
+    use vertfx_dsp::nam::NamProfile;
 
     fn step(slot: u16, stage: u8) -> Step {
         Step {
@@ -437,20 +426,39 @@ mod tests {
         }
     }
 
-    fn effect(kind: &str, dsp: impl NodeDsp + 'static) -> Box<Slot> {
+    fn effect_with_weight(weight: usize, dsp: impl NodeDsp + 'static) -> Box<Slot> {
         Slot::effect(
             Box::new(dsp),
             Arc::new(NodeShared::new(&[], false, -1, 0)),
             32,
-            kind,
+            weight,
+            None,
         )
     }
 
-    fn rig(kinds: &[&str]) -> Rig {
+    fn effect_with_weight_and_stats(
+        weight: usize,
+        dsp: impl NodeDsp + 'static,
+    ) -> (Box<Slot>, Arc<LoadStats>) {
+        let stats = Arc::new(LoadStats::new(weight));
+        let slot = Slot::effect(
+            Box::new(dsp),
+            Arc::new(NodeShared::new(&[], false, -1, 0)),
+            32,
+            weight,
+            Some(stats.clone()),
+        );
+        (slot, stats)
+    }
+
+    fn rig_weighted(items: &[Option<usize>]) -> Rig {
         let mut slots: Vec<_> = (0..SLOTS).map(|_| None).collect();
         let mut topo = Topo::empty();
-        for (i, kind) in kinds.iter().enumerate() {
-            slots[i] = Some(effect(kind, Missing));
+        for (i, item) in items.iter().enumerate() {
+            slots[i] = Some(match item {
+                None => Slot::switcher(Arc::new(NodeShared::new(&[1.; LOOPS], false, -1, 0)), 32),
+                Some(w) => effect_with_weight(*w, Missing),
+            });
             topo.steps.push(step(i as u16, 0));
         }
         Rig::new(
@@ -468,16 +476,18 @@ mod tests {
         .0
     }
 
+    fn table_weight(kind: &str) -> usize {
+        if kind.starts_with("nam:") || kind.starts_with("nampack:") {
+            weights::nam_profile_weight(NamProfile::WaveNetA2).weight
+        } else {
+            weights::base_weight(kind).unwrap_or_else(|| panic!("テスト用の未知機材: {kind}"))
+        }
+    }
+
     #[test]
     fn scene_cut_tracks_only_enabled_effects() {
-        let mut r = rig(&[
-            "stella",
-            "zendrive",
-            "dumbloid",
-            "nam:marshall-jcm800",
-            "reverb",
-            "delay",
-        ]);
+        // stella(80), zendrive(35), dumbloid(55), nam(42), reverb(10), delay(2) に相当する固定値
+        let mut r = rig_weighted(&[Some(80), Some(35), Some(55), Some(42), Some(10), Some(2)]);
         let off = |i: usize, v| {
             r.slots[i]
                 .as_ref()
@@ -518,16 +528,20 @@ mod tests {
     #[test]
     fn five_percent_does_not_move_the_cut() {
         // 35 + 5 + 20 + 20 + 20。境界を 1 から 2 へ動かすと重い側が 65 から 60 になる。
-        let r = rig(&["zendrive", "ir:x", "ts808", "ts808", "ts808"]);
+        let r = rig_weighted(&[Some(35), Some(5), Some(20), Some(20), Some(20)]);
         let mask = active(&r.topo, &r.slots);
         assert_eq!(split(&r.topo, &r.slots, mask, None), 2);
         assert_eq!(split(&r.topo, &r.slots, mask, Some(1)), 1);
     }
 
-    /// BD-2 を軽く見積もると、NAM 2 台のうち前の 1 台まで主コアに載り、実機で音が途切れる
+    /// BD-2 を軽く見積もると、NAM 2 台のうち前の 1 台まで主コアに載り、2 コアの偏りが大きくなる
     #[test]
     fn bd2_runs_apart_from_two_nams() {
-        let r = rig(&["bd2", "nampack:x", "nam:y"]);
+        let r = rig_weighted(&[
+            Some(table_weight("bd2")),
+            Some(table_weight("nampack:x")),
+            Some(table_weight("nam:y")),
+        ]);
         let mask = active(&r.topo, &r.slots);
         assert_eq!(split(&r.topo, &r.slots, mask, None), 1);
         // BD-2 を後から ON にしたときも、NAM の間の境界に留まらない
@@ -536,11 +550,7 @@ mod tests {
 
     #[test]
     fn never_splits_between_switcher_stages() {
-        let mut r = rig(&["ts808", "switcher", "ts808", "ts808", "ts808"]);
-        r.slots[1] = Some(Slot::switcher(
-            Arc::new(NodeShared::new(&[1.; LOOPS], false, -1, 0)),
-            32,
-        ));
+        let mut r = rig_weighted(&[Some(20), None, Some(20), Some(20), Some(20)]);
         r.topo.steps.insert(4, step(1, 1));
         let cut = split(&r.topo, &r.slots, active(&r.topo, &r.slots), None);
         assert!(matches!(cut, 1 | 5));
@@ -558,8 +568,8 @@ mod tests {
     impl Rig {
         /// 後半だけに試験用の処理を置き、実際の往復キューを通す。
         pub(crate) fn with_helper_probe(run: impl FnMut() + Send + 'static) -> Self {
-            let mut r = rig(&["delay"]);
-            r.slots[0] = Some(effect("delay", Probe(run)));
+            let mut r = rig_weighted(&[Some(2)]);
+            r.slots[0] = Some(effect_with_weight(2, Probe(run)));
             r.enable_pipeline(32, || Ok(())).unwrap();
             r
         }
@@ -567,7 +577,7 @@ mod tests {
 
     fn job(run: impl FnMut() + Send + 'static) -> Box<Batch> {
         let mut b = Box::new(Batch::new(32));
-        b.slots[0] = Some(effect("delay", Probe(run)));
+        b.slots[0] = Some(effect_with_weight(2, Probe(run)));
         b.steps.push(step(0, 0));
         b.prime = false;
         b.ends.fill(32);
@@ -625,10 +635,10 @@ mod tests {
 
     #[test]
     fn drain_runs_on_helper_and_is_reclaimed_before_rewiring() {
-        let mut r = rig(&["zendrive", "dumbloid"]);
+        let mut r = rig_weighted(&[Some(35), Some(55)]);
         let (tx, rx) = mpsc::channel();
-        r.slots[1] = Some(effect(
-            "dumbloid",
+        r.slots[1] = Some(effect_with_weight(
+            55,
             Probe(move || tx.send(std::thread::current().id()).unwrap()),
         ));
         r.enable_pipeline(32, || Ok(())).unwrap();
@@ -642,5 +652,65 @@ mod tests {
         assert!(r.settle());
         assert!(r.topo.steps.is_empty());
         assert!(r.slots[1].is_some());
+    }
+
+    #[test]
+    fn measured_weight_change_applies_only_on_toggle_or_reset() {
+        let mut slots: Vec<_> = (0..SLOTS).map(|_| None).collect();
+        let mut topo = Topo::empty();
+        // 初期は 20 + 35 + 55 + 2。境界は 2（前半 55 / 後半 57）
+        let (s0, stats0) = effect_with_weight_and_stats(20, Missing);
+        let (s1, _stats1) = effect_with_weight_and_stats(35, Missing);
+        let (s2, _stats2) = effect_with_weight_and_stats(55, Missing);
+        let (s3, _stats3) = effect_with_weight_and_stats(2, Missing);
+        slots[0] = Some(s0);
+        slots[1] = Some(s1);
+        slots[2] = Some(s2);
+        slots[3] = Some(s3);
+        for i in 0..4 {
+            topo.steps.push(step(i, 0));
+        }
+        let r = Rig::new(
+            slots,
+            Box::new(topo),
+            Arc::default(),
+            None,
+            Arc::default(),
+            TunerSink {
+                open: Arc::default(),
+                tx: rtrb::RingBuffer::new(32).0,
+            },
+            32,
+        )
+        .0;
+        let mut p = Pipeline::new(&r, 32, || Ok(())).unwrap();
+        assert_eq!(p.cut, 2);
+
+        // 実測重みが大きく変わっても、ON / OFF の mask が同じ間は境界を動かさない
+        stats0.set_weight_for_test(95);
+        assert!(!p.reconsider(&r.topo, &r.slots));
+        assert_eq!(p.cut, 2);
+        assert_eq!(p.next, 2);
+
+        // ON / OFF（mask 変化）が起きたときに初めて新しい重みで境界が動く
+        // ここでは delay(2) を OFF にしても ts808(95) + zendrive(35) vs dumbloid(55) なので境界が 1 に移る
+        r.slots[3]
+            .as_ref()
+            .unwrap()
+            .shared
+            .bypass
+            .store(true, Ordering::Relaxed);
+        assert!(p.reconsider(&r.topo, &r.slots));
+        assert_eq!(p.next, 1);
+
+        // 配線・パッチの切り替え（reset）でも新しい重みで境界が決まる
+        r.slots[3]
+            .as_ref()
+            .unwrap()
+            .shared
+            .bypass
+            .store(false, Ordering::Relaxed);
+        p.reset(&r.topo, &r.slots);
+        assert_eq!(p.cut, 1);
     }
 }

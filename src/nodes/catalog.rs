@@ -19,7 +19,7 @@ use vertfx_dsp::core::convolver::{Convolver, Ir};
 use vertfx_dsp::core::faust::delay::Delay;
 use vertfx_dsp::core::faust::reverb::Reverb;
 use vertfx_dsp::core::faust::{ParamMap, boxed_zeroed};
-use vertfx_dsp::nam::NamModel;
+use vertfx_dsp::nam::{NamModel, NamProfile};
 use vertfx_dsp::spring::{Spring, SpringKnobs};
 
 use super::impls::{
@@ -72,6 +72,11 @@ pub struct Product {
 
 mod gear_catalog {
     include!(concat!(env!("OUT_DIR"), "/gear_catalog.rs"));
+}
+
+/// `resources/gear/*/gear.toml` から生成された全製品 ID（`nam:*`・`ir:*` を含む）
+pub fn gear_product_ids() -> Vec<&'static str> {
+    gear_catalog::GEAR_PRODUCTS.iter().map(|p| p.id).collect()
 }
 
 /// ノードの部品を作るのに要る、起動時・アップロード時に読み込んだもの
@@ -288,6 +293,23 @@ impl Resources {
         spec.clamp(v)
     }
 
+    /// NAM パックの指定バリアントを読み込んで `NodeDsp` と種別を返す（制御スレッドで呼ぶ）
+    pub fn create_nam_pack_with_profile(
+        &self,
+        pack_id: &str,
+        variant: usize,
+        max_block: usize,
+    ) -> anyhow::Result<(Box<dyn NodeDsp>, NamProfile)> {
+        let pack = self
+            .nam_packs
+            .iter()
+            .find(|p| p.id == pack_id)
+            .ok_or_else(|| anyhow::anyhow!("NAM パックが見つかりません: {pack_id}"))?;
+        let model = pack.load_variant(variant, max_block)?;
+        let profile = model.profile();
+        Ok((Box::new(NamNode::new_pack(model, max_block)), profile))
+    }
+
     /// NAM パックの指定バリアントを読み込んで `NodeDsp` を作る（制御スレッドで呼ぶ）
     pub fn create_nam_pack(
         &self,
@@ -295,13 +317,22 @@ impl Resources {
         variant: usize,
         max_block: usize,
     ) -> anyhow::Result<Box<dyn NodeDsp>> {
-        let pack = self
-            .nam_packs
+        self.create_nam_pack_with_profile(pack_id, variant, max_block)
+            .map(|(dsp, _)| dsp)
+    }
+
+    /// 読み込み済みの単体 NAM モデルを参照する
+    pub fn nam_model(&self, name: &str) -> Option<&NamModel> {
+        self.nams.iter().find(|m| m.name == name)
+    }
+
+    /// NAM パックのバリアントファイル名（例: `0000.nam`）を返す
+    pub fn nam_pack_variant_file(&self, pack_id: &str, variant: usize) -> Option<&str> {
+        self.nam_packs
             .iter()
             .find(|p| p.id == pack_id)
-            .ok_or_else(|| anyhow::anyhow!("NAM パックが見つかりません: {pack_id}"))?;
-        let model = pack.load_variant(variant, max_block)?;
-        Ok(Box::new(NamNode::new_pack(model, max_block)))
+            .and_then(|p| p.variants.get(variant))
+            .map(|v| v.file.as_str())
     }
 
     /// 部品を作る（重いものもあるので制御スレッドで呼ぶ）。知らない製品なら None

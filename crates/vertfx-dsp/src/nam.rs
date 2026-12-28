@@ -25,6 +25,79 @@ pub const PROBE_PEAK_VOLTS: f64 = 0.25;
 /// 音量をそろえる倍率の上下限（dB）。無音に近いモデルで倍率が暴れないようにする
 const NORM_LIMIT_DB: f64 = 30.0;
 
+/// 負荷推定・重み表で使う NAM モデルの種別（アーキテクチャと規模の区分）。
+/// 計算量の目安は 1 サンプルあたりの概算積和演算数（MAC/sample）。
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum NamProfile {
+    /// 小型 WaveNet（A1 Nano / Feather 相当、4,000 MAC/sample 以下）
+    WaveNetSmall,
+    /// 軽量 WaveNet（A1 Lite 相当、4,001〜9,000 MAC/sample）
+    WaveNetLite,
+    /// A2 SlimmableContainer Full 相当（9,001〜12,500 MAC/sample。同梱 JCM800 / Deluxe Reverb）
+    WaveNetA2,
+    /// 標準以上の WaveNet（A1 Standard 相当、12,501 MAC/sample 以上）
+    WaveNetStandard,
+    /// 小型 LSTM（3,000 MAC/sample 以下）
+    LstmSmall,
+    /// 標準以上の LSTM（3,001 MAC/sample 以上）
+    LstmStandard,
+}
+
+impl NamProfile {
+    pub const ALL: &'static [Self] = &[
+        Self::WaveNetSmall,
+        Self::WaveNetLite,
+        Self::WaveNetA2,
+        Self::WaveNetStandard,
+        Self::LstmSmall,
+        Self::LstmStandard,
+    ];
+
+    /// 波形種別と概算 MAC/sample から区分を決める
+    const fn from_wavenet_macs(macs: usize) -> Self {
+        if macs <= 4_000 {
+            Self::WaveNetSmall
+        } else if macs <= 9_000 {
+            Self::WaveNetLite
+        } else if macs <= 12_500 {
+            Self::WaveNetA2
+        } else {
+            Self::WaveNetStandard
+        }
+    }
+
+    const fn from_lstm_macs(macs: usize) -> Self {
+        if macs <= 3_000 {
+            Self::LstmSmall
+        } else {
+            Self::LstmStandard
+        }
+    }
+
+    /// 表や CLI の指定で使う安定した識別子
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::WaveNetSmall => "nam:wavenet_small",
+            Self::WaveNetLite => "nam:wavenet_lite",
+            Self::WaveNetA2 => "nam:wavenet_a2",
+            Self::WaveNetStandard => "nam:wavenet_standard",
+            Self::LstmSmall => "nam:lstm_small",
+            Self::LstmStandard => "nam:lstm_standard",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::WaveNetSmall => "WaveNet Small",
+            Self::WaveNetLite => "WaveNet Lite",
+            Self::WaveNetA2 => "WaveNet A2 Full",
+            Self::WaveNetStandard => "WaveNet Standard",
+            Self::LstmSmall => "LSTM Small",
+            Self::LstmStandard => "LSTM Standard",
+        }
+    }
+}
+
 /// モデルに書かれた付加情報
 #[derive(Clone, Debug, Default)]
 pub struct NamInfo {
@@ -213,6 +286,25 @@ impl NamModel {
         self.prewarm
     }
 
+    /// 1 サンプルあたりの概算積和演算数（MAC/sample）
+    pub fn macs_per_sample(&self) -> usize {
+        self.net.macs_per_sample()
+    }
+
+    /// アーキテクチャと規模から分類した重み表用の種別
+    pub fn profile(&self) -> NamProfile {
+        let macs = self.net.macs_per_sample();
+        match &self.net {
+            Net::WaveNet(_) => NamProfile::from_wavenet_macs(macs),
+            Net::Lstm(_) => NamProfile::from_lstm_macs(macs),
+        }
+    }
+
+    /// モデル構造を識別する短い文字列（測定ログ用）
+    pub fn shape_key(&self) -> String {
+        self.net.shape_key()
+    }
+
     /// input と output は同じ長さで、max_block 以下であること
     pub fn process(&mut self, input: &[f32], output: &mut [f32]) {
         match &mut self.net {
@@ -255,6 +347,77 @@ impl Net {
             _ => unreachable!("同じモデルの状態どうしで写す"),
         }
     }
+
+    fn macs_per_sample(&self) -> usize {
+        match self {
+            Net::WaveNet(w) => w.macs_per_sample(),
+            Net::Lstm(l) => l.macs_per_sample(),
+        }
+    }
+
+    fn shape_key(&self) -> String {
+        match self {
+            Net::WaveNet(w) => w.shape_key(),
+            Net::Lstm(l) => l.shape_key(),
+        }
+    }
+}
+
+fn inspect_leaf_profile(v: &Value) -> Result<NamProfile> {
+    let arch = v["architecture"].as_str().context("architecture が無い")?;
+    let config = &v["config"];
+    match arch {
+        "WaveNet" => {
+            let layers = config["layers"].as_array().context("layers が無い")?;
+            if layers.is_empty() {
+                bail!("layers が空");
+            }
+            let macs: usize = layers
+                .iter()
+                .map(|l| LayerArrayParams::parse(l).map(|p| p.macs_per_sample()))
+                .collect::<Result<Vec<_>>>()?
+                .into_iter()
+                .sum();
+            Ok(NamProfile::from_wavenet_macs(macs))
+        }
+        "LSTM" => {
+            let input_size = get_usize(config, "input_size")?;
+            let hidden = get_usize(config, "hidden_size")?;
+            let num_layers = get_usize(config, "num_layers")?;
+            if num_layers == 0 || hidden == 0 {
+                bail!("LSTM の層か隠れ状態が 0");
+            }
+            Ok(NamProfile::from_lstm_macs(lstm_macs_per_sample(
+                input_size, hidden, num_layers,
+            )))
+        }
+        other => bail!("未対応の形式: {other}（WaveNet・SlimmableContainer・LSTM だけを扱う）"),
+    }
+}
+
+/// 重み構築・prewarm・音量計測を行わず、`architecture` と `config` だけから `NamProfile` を判定する。
+pub fn inspect_profile(text: &str) -> Result<NamProfile> {
+    let v: Value = serde_json::from_str(text).context("JSON として読めない")?;
+    let arch = v["architecture"].as_str().context("architecture が無い")?;
+    if arch == "SlimmableContainer" {
+        let submodels = v["config"]["submodels"]
+            .as_array()
+            .context("SlimmableContainer の submodels が無い")?;
+        let full = submodels
+            .last()
+            .context("SlimmableContainer の submodels が空")?;
+        return inspect_leaf_profile(&full["model"]);
+    }
+    inspect_leaf_profile(&v)
+}
+
+fn lstm_macs_per_sample(input_size: usize, hidden: usize, num_layers: usize) -> usize {
+    let mut total = 0usize;
+    for i in 0..num_layers {
+        let n_in = if i == 0 { input_size } else { hidden };
+        total += (n_in + hidden) * 4 * hidden;
+    }
+    total + hidden
 }
 
 fn parse_weights(v: &Value) -> Result<Vec<f32>> {
@@ -999,6 +1162,18 @@ fn check_disabled_film(v: &Value, key: &str) -> Result<()> {
 }
 
 impl LayerArrayParams {
+    fn macs_per_sample(&self) -> usize {
+        let mut total = self.input_size * self.channels;
+        for &k in &self.kernel_sizes {
+            total += self.channels * self.channels * k + self.cond_size * self.channels;
+            if self.gated {
+                total += self.channels * self.channels * k + self.cond_size * self.channels;
+            }
+            total += self.channels * self.channels;
+        }
+        total + self.channels * self.head_size * self.head_kernel
+    }
+
     fn parse(v: &Value) -> Result<Self> {
         check_keys(
             v,
@@ -1414,6 +1589,42 @@ impl WaveNet {
         self.arrays.iter().map(LayerArray::receptive_field).sum()
     }
 
+    fn macs_per_sample(&self) -> usize {
+        self.arrays.iter().map(|a| a.p.macs_per_sample()).sum()
+    }
+
+    fn shape_key(&self) -> String {
+        let parts: Vec<String> = self
+            .arrays
+            .iter()
+            .map(|a| {
+                let p = &a.p;
+                let first_k = p.kernel_sizes.first().copied().unwrap_or(0);
+                let uniform_k = p.kernel_sizes.iter().all(|&k| k == first_k);
+                let k_part = if uniform_k {
+                    format!("k{first_k}")
+                } else {
+                    format!("ks{}", p.kernel_sizes.iter().sum::<usize>())
+                };
+                let head = if p.head_kernel > 1 {
+                    format!("+h{}", p.head_kernel)
+                } else {
+                    String::new()
+                };
+                let gated = if p.gated { "g" } else { "" };
+                format!(
+                    "c{}l{}{}{}{}",
+                    p.channels,
+                    p.kernel_sizes.len(),
+                    k_part,
+                    gated,
+                    head
+                )
+            })
+            .collect();
+        format!("wavenet:{}", parts.join("-"))
+    }
+
     fn process(&mut self, input: &[f32], output: &mut [f32]) {
         for (xi, yi) in input
             .chunks(self.max_block)
@@ -1549,6 +1760,17 @@ impl Lstm {
             }
             *y = s;
         }
+    }
+
+    fn macs_per_sample(&self) -> usize {
+        let input_size = self.layers.first().map_or(0, |l| l.input_size);
+        let hidden = self.layers.first().map_or(0, |l| l.hidden);
+        lstm_macs_per_sample(input_size, hidden, self.layers.len())
+    }
+
+    fn shape_key(&self) -> String {
+        let hidden = self.layers.first().map_or(0, |l| l.hidden);
+        format!("lstm:{}x{hidden}", self.layers.len())
     }
 }
 
@@ -2003,5 +2225,37 @@ mod tests {
         let s = serde_json::to_string(&lite_only_sr).unwrap();
         let m_lite_sr = NamModel::from_json("A2_lite_sr", &s, 64).unwrap();
         assert_eq!(m_lite_sr.info.sample_rate, Some(44100.0));
+    }
+
+    #[test]
+    fn nam_profile_and_shape_key_classify_fixtures() {
+        let load = |name: &str| {
+            let text = std::fs::read_to_string(format!("{DIR}/{name}.nam")).unwrap();
+            NamModel::from_json(name, &text, 64).unwrap()
+        };
+        let a2 = load("A2");
+        assert_eq!(a2.profile(), NamProfile::WaveNetA2);
+        assert_eq!(a2.macs_per_sample(), 11_776);
+        assert_eq!(a2.shape_key(), "wavenet:c8l23ks156+h16");
+
+        let std_wn = load("wavenet_a1_standard");
+        assert_eq!(std_wn.profile(), NamProfile::WaveNetStandard);
+        assert_eq!(std_wn.macs_per_sample(), 13_320);
+        assert_eq!(std_wn.shape_key(), "wavenet:c16l10k3-c8l10k3");
+
+        let tiny = load("wavenet");
+        assert_eq!(tiny.profile(), NamProfile::WaveNetSmall);
+        assert_eq!(tiny.shape_key(), "wavenet:c3l2k3-c2l1k3");
+
+        let lstm = load("lstm");
+        assert_eq!(lstm.profile(), NamProfile::LstmSmall);
+        assert_eq!(lstm.shape_key(), "lstm:1x3");
+
+        // inspect_profile が完全読み込みの profile() と一致すること
+        for name in ["A2", "wavenet_a1_standard", "wavenet", "lstm"] {
+            let text = std::fs::read_to_string(format!("{DIR}/{name}.nam")).unwrap();
+            let full = NamModel::from_json(name, &text, 64).unwrap();
+            assert_eq!(inspect_profile(&text).unwrap(), full.profile());
+        }
     }
 }

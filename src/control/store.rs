@@ -26,6 +26,9 @@ use crate::assets::nampack::{MAX_CACHE_MODELS, NamPack};
 use crate::assets::wav::Sample;
 use crate::nodes::{Missing, NAM_PACK_VARIANT_IDX, NodeDsp, Resources};
 use crate::realtime::looper::{LooperConfig, LooperHandle, new_looper};
+use crate::realtime::rig::weights::{
+    LoadStats, WeightBook, WeightStatus, base_weight, nam_pack_weight_key, nam_profile_weight,
+};
 use crate::realtime::rig::{
     BROWSER_RING, Capture, Cmd, Link, MAX_NODES, NodeShared, PORT_DEFAULT, Rig, SLOTS, Slot,
     TUNER_RING, Topo, TunerSample, TunerSink,
@@ -157,6 +160,8 @@ pub struct GraphStore {
     dsp_errors_changed: AtomicBool,
     /// バックグラウンド先読みの世代（新しいパッチ切替や `build_rig` で古い先読みを止める）
     preload_gen: Arc<AtomicU64>,
+    /// 機材（NAM はファイル）ごとの実測重み（プロセス中だけ保持し、ファイルに保存しない）
+    weights: Mutex<WeightBook>,
     pub(super) max_block: usize,
 }
 
@@ -276,6 +281,7 @@ impl GraphStore {
             draft_started: AtomicBool::new(false),
             dsp_errors_changed: AtomicBool::new(false),
             preload_gen: Arc::new(AtomicU64::new(0)),
+            weights: Mutex::new(WeightBook::default()),
             max_block,
         })
     }
@@ -509,6 +515,26 @@ impl GraphStore {
             });
     }
 
+    pub(crate) fn stats_for(&self, key: &str, base_weight: usize) -> Arc<LoadStats> {
+        self.weights.lock().unwrap().stats_for(key, base_weight)
+    }
+
+    /// 音声スレッドが記録した負荷ヒストグラムを吸い上げ、閾値以上の機材の重みを更新する。
+    pub fn poll_weights(&self) {
+        self.weights.lock().unwrap().poll();
+    }
+
+    /// 現在のバッファサイズ（フレーム数）を重み帳へ伝える。変わったら全実測値をリセットする。
+    pub fn set_weight_block_size(&self, block: usize) {
+        self.weights.lock().unwrap().set_block_size(block);
+    }
+
+    /// 指定キー（固定機材は `kind`、単体 NAM は `nam:<name>`、NAM パックは `nampack:<id>:<file>`）の
+    /// 現在の重み状態（テスト・調査用）。
+    pub fn weight_status(&self, key: &str) -> Option<WeightStatus> {
+        self.weights.lock().unwrap().status(key)
+    }
+
     /// ノードの部品を作る（重いこともある）。出力ならブラウザへ配る受け口、ルーパーなら制御ハンドルも返す
     /// NAM パックの読み込み失敗時にはエラー理由も返す。
     pub(super) fn make_slot(
@@ -548,32 +574,65 @@ impl GraphStore {
             _ => {
                 let res = self.resources();
                 let mut dsp_error = None;
-                let dsp: Box<dyn NodeDsp> = if let Some(pack_id) = kind.strip_prefix("nampack:") {
+                let (dsp, weight_info): (Box<dyn NodeDsp>, Option<(String, usize)>) = if let Some(
+                    pack_id,
+                ) =
+                    kind.strip_prefix("nampack:")
+                {
                     // パック自体が読めず一覧に無い場合は `make_shared` の値が空になるため、
                     // `Missing` へ落として panic を防ぐ（missing 警告は正規化側で付ける）
                     if !res.nam_packs.iter().any(|p| p.id == pack_id)
                         || shared.len() <= NAM_PACK_VARIANT_IDX
                     {
-                        Box::new(Missing)
+                        (Box::new(Missing), None)
                     } else {
                         let variant = shared.get(NAM_PACK_VARIANT_IDX).round().max(0.0) as usize;
-                        res.create_nam_pack(pack_id, variant, self.max_block)
-                            .unwrap_or_else(|e| {
+                        match res.create_nam_pack_with_profile(pack_id, variant, self.max_block) {
+                            Ok((dsp, profile)) => {
+                                let file = res.nam_pack_variant_file(pack_id, variant).expect(
+                                    "読み込みに成功した NAM パックバリアントのファイル名がある",
+                                );
+                                let key = nam_pack_weight_key(pack_id, file);
+                                let w = nam_profile_weight(profile).weight;
+                                (dsp, Some((key, w)))
+                            }
+                            Err(e) => {
                                 let msg = format!(
                                     "NAM パック「{pack_id}」のモデル（{} 番目）を読み込めませんでした: {e:#}",
                                     variant + 1
                                 );
                                 tracing::warn!("{msg}");
                                 dsp_error = Some(msg);
-                                Box::new(Missing)
-                            })
+                                (Box::new(Missing), None)
+                            }
+                        }
                     }
                 } else {
-                    res.create(kind, self.max_block)
-                        .unwrap_or_else(|| Box::new(Missing))
+                    match res.create(kind, self.max_block) {
+                        Some(dsp) => {
+                            let info = if let Some(name) = kind.strip_prefix("nam:") {
+                                let model = res
+                                    .nam_model(name)
+                                    .expect("create が成功した単体 NAM が一覧にある");
+                                Some((kind.to_string(), nam_profile_weight(model.profile()).weight))
+                            } else {
+                                let w = base_weight(kind).unwrap_or_else(|| {
+                                        panic!("重み表に無い機材: {kind}（src/realtime/rig/weights.rs に追加する）")
+                                    });
+                                Some((kind.to_string(), w))
+                            };
+                            (dsp, info)
+                        }
+                        None => (Box::new(Missing), None),
+                    }
+                };
+                let (w, stats) = match weight_info {
+                    Some((key, w)) => (w, Some(self.stats_for(&key, w))),
+                    // 読み込み失敗・欠落ノードは Missing（無音）なので、実測統計を汚さない
+                    None => (1, None),
                 };
                 (
-                    Slot::effect(dsp, shared, self.max_block, kind),
+                    Slot::effect(dsp, shared, self.max_block, w, stats),
                     None,
                     None,
                     dsp_error,
@@ -951,7 +1010,15 @@ impl GraphStore {
                 return Ok(v);
             }
             let pack_id = kind.strip_prefix("nampack:").expect("確認済み");
-            let dsp = res.create_nam_pack(pack_id, v as usize, self.max_block)?;
+            let variant = v as usize;
+            let (dsp, profile) =
+                res.create_nam_pack_with_profile(pack_id, variant, self.max_block)?;
+            let file = res
+                .nam_pack_variant_file(pack_id, variant)
+                .expect("読み込みに成功した NAM パックバリアントのファイル名がある");
+            let key = nam_pack_weight_key(pack_id, file);
+            let w = nam_profile_weight(profile).weight;
+            let stats = self.stats_for(&key, w);
             let mut g = self.inner.lock().unwrap();
             if node_mut(&mut g, id)?.kind != kind {
                 bail!("対象の機材が変わったため切り替えられませんでした");
@@ -963,7 +1030,7 @@ impl GraphStore {
             live.dsp_error = None;
             live.shared.set(i, v);
             g.record(id);
-            let r = send(&mut g, Cmd::SwapDsp(slot, dsp));
+            let r = send(&mut g, Cmd::SwapDsp(slot, dsp, w, Some(stats)));
             drop(g);
             self.save();
             return r.map(|()| v);
@@ -1119,7 +1186,7 @@ impl GraphStore {
         Ok(g.live[id].shared.clone())
     }
 
-    /// 各ノードの処理の重さ（直近の最大）を読んで 0 に戻す。0 のものは載せない
+    /// 各ノードの処理の重さ（直近の最大）を読んで 0 に戻す。0 のものは載せない。
     pub fn take_loads(&self) -> BTreeMap<String, f32> {
         let mut g = self.inner.lock().unwrap();
         if let Some(l) = g.link.as_mut() {
@@ -1544,5 +1611,57 @@ mod tests {
         assert!(path.is_file());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn weight_override_above_base_survives_patch_and_size_round_trip() {
+        use crate::control::LiveOp;
+        use crate::realtime::rig::weights::{CONFIRM_WINDOWS, MIN_SAMPLES};
+
+        let (res, samples) = test_resources();
+        let store = GraphStore::load(None, res, samples, 512).unwrap();
+        store.set_weight_block_size(32);
+        let stats = store.stats_for("delay", 2);
+
+        // 表（2）を超える 50% を CONFIRM_WINDOWS 区間記録すると実際に上書きされる
+        for _ in 0..CONFIRM_WINDOWS {
+            for _ in 0..MIN_SAMPLES {
+                stats.record(0.50, 32, 0.2);
+            }
+            store.poll_weights();
+        }
+        let st = store.weight_status("delay").unwrap();
+        assert!(st.overridden);
+        assert_eq!(st.effective, 50);
+
+        // 別パッチへ切り替えても覚えた値（50）が引き継がれる
+        store
+            .live_op(LiveOp::PatchAdd {
+                name: "P2".into(),
+                from: None,
+                setlist: None,
+            })
+            .unwrap();
+        let patch2 = store.live_view()["patches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "P2")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        store.live_op(LiveOp::GotoPatch { patch: patch2 }).unwrap();
+        assert_eq!(store.stats_for("delay", 2).weight(), 50);
+
+        // 別サイズ（64）や時計用（480）・機器なし（0）を挟んで 32 に戻っても維持される
+        store.set_weight_block_size(64);
+        assert!(!store.weight_status("delay").unwrap().overridden);
+        store.set_weight_block_size(480);
+        store.set_weight_block_size(0);
+        store.set_weight_block_size(32);
+        let back = store.weight_status("delay").unwrap();
+        assert!(back.overridden);
+        assert_eq!(back.effective, 50);
     }
 }
