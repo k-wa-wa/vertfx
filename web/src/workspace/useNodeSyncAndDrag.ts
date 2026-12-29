@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { OnNodeDrag, OnNodesChange, ReactFlowInstance } from "@xyflow/react";
 
-import type { Connection, Graph } from "../api";
+import type { Connection, Graph, GraphNode } from "../api";
 import type { CableFlowEdge } from "../CableEdge";
 import {
   findInsertTargetEdge,
@@ -9,7 +9,6 @@ import {
   type CableSample,
 } from "../cableGeometry";
 import type { PedalFlowNode, PedalNodeData } from "../PedalNode";
-import type { GraphNode } from "../api";
 
 interface UseNodeSyncAndDragOptions {
   canvasWrapRef: React.RefObject<HTMLDivElement | null>;
