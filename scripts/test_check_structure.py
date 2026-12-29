@@ -61,10 +61,6 @@ class RustLineCountTest(unittest.TestCase):
         src = f"{body}\n\n#[cfg(test)]\nmod tests {{\n{tests}\n}}\n"
         self.assertEqual(check_structure.count_effective_lines("src/a.rs", src), 951)
 
-    def test_excludes_trailing_external_test_mods(self) -> None:
-        src = "fn a() {}\n\n#[cfg(test)]\nmod matrix_tests;\n#[cfg(test)]\nmod tests;\n"
-        self.assertEqual(check_structure.count_effective_lines("src/a.rs", src), 2)
-
     def test_does_not_stop_at_cfg_test_use_or_fn(self) -> None:
         src = (
             "#[cfg(test)]\n"
@@ -81,54 +77,22 @@ class RustLineCountTest(unittest.TestCase):
         )
         self.assertEqual(check_structure.count_effective_lines("src/a.rs", src), 6)
 
-    def test_does_not_stop_at_cfg_test_mod_before_prod_code(self) -> None:
+    def test_ignores_indented_or_commented_test_module(self) -> None:
         src = (
-            "fn a() {}\n"
-            "#[cfg(test)]\n"
-            "mod early_tests {\n"
-            "    fn helper() {}\n"
+            "// #[cfg(test)]\n"
+            "mod a {\n"
+            "    #[cfg(test)]\n"
+            "    mod tests {}\n"
             "}\n"
+            "#[cfg(test)]\n"
+            "mod external;\n"
             "fn b() {}\n"
         )
-        self.assertEqual(check_structure.count_effective_lines("src/a.rs", src), 6)
+        self.assertEqual(check_structure.count_effective_lines("src/a.rs", src), 8)
 
-    def test_handles_escaped_backslash_char_literal(self) -> None:
-        src = (
-            "fn esc(c: char) -> bool {\n"
-            "    matches!(c, '\\\\' | ';')\n"
-            "}\n"
-            "#[cfg(test)]\n"
-            "mod tests {\n"
-            "    fn t() {}\n"
-            "}\n"
-        )
-        self.assertEqual(check_structure.count_effective_lines("src/a.rs", src), 3)
-
-    def test_ignores_cfg_test_in_comments_and_strings(self) -> None:
-        src = (
-            '// #[cfg(test)]\n'
-            '/* #[cfg(test)] /* } */ mod fake { */\n'
-            'fn s() -> &\'static str { "#[cfg(test)] mod fake {" }\n'
-            'fn r() -> &\'static str { r#"#[cfg(test)] mod fake {"# }\n'
-            '#[cfg(test)]\n'
-            'mod tests {\n'
-            '    fn t() {}\n'
-            '}\n'
-        )
-        self.assertEqual(check_structure.count_effective_lines("src/a.rs", src), 4)
-
-    def test_raw_string_and_nested_block_comment_do_not_break_depth(self) -> None:
-        src = (
-            'fn a() {\n'
-            '    let _x = r#"{"#;\n'
-            '    /* { /* } */ { */\n'
-            '}\n'
-            '#[cfg(test)]\n'
-            'mod tests {\n'
-            '    fn t() {}\n'
-            '}\n'
-        )
-        self.assertEqual(check_structure.count_effective_lines("src/a.rs", src), 4)
+    def test_excludes_test_module_with_extra_attribute(self) -> None:
+        src = "fn a() {}\n#[cfg(test)]\n#[allow(dead_code)]\npub(crate) mod tests {\n}\n"
+        self.assertEqual(check_structure.count_effective_lines("src/a.rs", src), 1)
 
     def test_growing_inline_tests_does_not_fail(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -24,7 +24,7 @@ OVERSIZED_ALLOWLIST: dict[str, tuple[int, str]] = {
         "未分割（LiveOp・Undo・ライブ操作・編集・足元処理が 1 ファイルに同居）",
     ),
     "src/realtime/looper/mod.rs": (
-        1773,
+        1777,
         "音声スレッドの状態遷移 tick_sample と公開型・LooperHandle が同居し、状態遷移を割ると壊しやすい",
     ),
     "src/control/store.rs": (
@@ -52,9 +52,10 @@ OVERSIZED_ALLOWLIST: dict[str, tuple[int, str]] = {
 GUIDE_HEADING = "変更先の手引き"
 GUIDE_PATH_COLUMN = "見るファイル"
 
-_CFG_TEST_RE = re.compile(r"^cfg\s*\(\s*test\s*\)$")
-_MOD_DECL_RE = re.compile(
-    r"^(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:\{|;)"
+# 構文解析をせず行頭だけを見る。check.sh の cargo fmt が属性と mod の書き方を揃え、
+# clippy（items_after_test_module）がテストの後ろに本体のコードを置くことを防ぐためである。
+_INLINE_TEST_MOD_RE = re.compile(
+    r"^#\[cfg\(test\)\]\n(?:#\[.*\]\n)*(?:pub(?:\(.*\))? )?mod \w+ \{", re.MULTILINE
 )
 _BACKTICK_RE = re.compile(r"`([^`]+)`")
 _PAREN_AFTER_RE = re.compile(r"^\s*[（(]([^）)]*)[）)]")
@@ -94,245 +95,13 @@ def is_excluded(rel_path: str) -> bool:
     return False
 
 
-def _is_ident_char(ch: str) -> bool:
-    return ch.isalnum() or ch == "_"
-
-
-def _skip_rust_non_code(text: str, i: int) -> int | None:
-    """コメント・文字列・文字リテラルをスキップし、次の位置を返す。該当しなければ None。"""
-    n = len(text)
-    ch = text[i]
-
-    # 行コメント
-    if ch == "/" and i + 1 < n and text[i + 1] == "/":
-        nl = text.find("\n", i + 2)
-        return n if nl == -1 else nl + 1
-
-    # ブロックコメント（ネスト対応）
-    if ch == "/" and i + 1 < n and text[i + 1] == "*":
-        i += 2
-        depth = 1
-        while i < n and depth > 0:
-            if text[i] == "/" and i + 1 < n and text[i + 1] == "*":
-                depth += 1
-                i += 2
-            elif text[i] == "*" and i + 1 < n and text[i + 1] == "/":
-                depth -= 1
-                i += 2
-            else:
-                i += 1
-        return i
-
-    # 通常文字列・バイト文字列
-    if ch == '"' or (ch == "b" and i + 1 < n and text[i + 1] == '"'):
-        prev_ok = i == 0 or not _is_ident_char(text[i - 1])
-        if ch == '"' or prev_ok:
-            i += 2 if ch == "b" else 1
-            while i < n:
-                if text[i] == "\\":
-                    i += 2
-                elif text[i] == '"':
-                    return i + 1
-                else:
-                    i += 1
-            return n
-
-    # raw string（r"...", r#"..."#, br#"..."#）
-    if ch in ("r", "b") and (i == 0 or not _is_ident_char(text[i - 1])):
-        j = i
-        if ch == "b":
-            if j + 1 < n and text[j + 1] == "r":
-                j += 1
-            else:
-                return None
-        j += 1
-        hashes = 0
-        while j < n and text[j] == "#":
-            hashes += 1
-            j += 1
-        if j < n and text[j] == '"':
-            closing = '"' + "#" * hashes
-            end = text.find(closing, j + 1)
-            return n if end == -1 else end + len(closing)
-
-    # 文字リテラル（ライフタイム 'a と区別する）
-    if ch == "'":
-        if i + 1 < n and text[i + 1] == "\\":
-            j = i + 1
-            while j < n:
-                if text[j] == "\\":
-                    j += 2
-                elif text[j] == "'":
-                    return j + 1
-                else:
-                    j += 1
-            return n
-        if i + 2 < n and text[i + 2] == "'":
-            return i + 3
-
-    return None
-
-
-def _line_starts(text: str) -> list[int]:
-    starts = [0]
-    for idx, ch in enumerate(text):
-        if ch == "\n":
-            starts.append(idx + 1)
-    return starts
-
-
-def _offset_to_line(starts: list[int], offset: int) -> int:
-    """文字オフセットから 0-indexed の行番号を返す。"""
-    lo, hi = 0, len(starts) - 1
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        if starts[mid] <= offset:
-            lo = mid
-        else:
-            hi = mid - 1
-    return lo
-
-
-def _scan_bracket_end(text: str, open_pos: int) -> int:
-    """'[' の位置から対応する ']' の直後の位置を返す。"""
-    n = len(text)
-    i = open_pos + 1
-    depth = 1
-    while i < n and depth > 0:
-        skipped = _skip_rust_non_code(text, i)
-        if skipped is not None:
-            i = skipped
-            continue
-        if text[i] == "[":
-            depth += 1
-        elif text[i] == "]":
-            depth -= 1
-        i += 1
-    return i
-
-
-def _scan_brace_end(text: str, open_pos: int) -> int:
-    """'{' の位置から対応する '}' の直後の位置を返す。"""
-    n = len(text)
-    i = open_pos + 1
-    depth = 1
-    while i < n and depth > 0:
-        skipped = _skip_rust_non_code(text, i)
-        if skipped is not None:
-            i = skipped
-            continue
-        if text[i] == "{":
-            depth += 1
-        elif text[i] == "}":
-            depth -= 1
-        i += 1
-    return i
-
-
-def _parse_trailing_test_mod_start_line(text: str) -> int | None:
-    """末尾に連続するトップレベルの #[cfg(test)] mod ... 宣言の開始行（0-indexed）を返す。"""
-    n = len(text)
-    i = 0
-    # (item_start_offset, is_cfg_test_mod)
-    items: list[tuple[int, bool]] = []
-    pending_start: int | None = None
-    pending_has_cfg_test = False
-
-    while i < n:
-        ch = text[i]
-        if ch.isspace():
-            i += 1
-            continue
-
-        skipped = _skip_rust_non_code(text, i)
-        if skipped is not None:
-            i = skipped
-            continue
-
-        # 外属性 #[...]（内属性 #![...] はアイテムに紐づけない）
-        if ch == "#" and i + 1 < n and text[i + 1] == "[":
-            end = _scan_bracket_end(text, i + 1)
-            attr_body = text[i + 2 : end - 1].strip() if end > i + 2 else ""
-            if pending_start is None:
-                pending_start = i
-            if _CFG_TEST_RE.match(attr_body):
-                pending_has_cfg_test = True
-            i = end
-            continue
-
-        if ch == "#" and i + 1 < n and text[i + 1] == "!":
-            if i + 2 < n and text[i + 2] == "[":
-                i = _scan_bracket_end(text, i + 2)
-                continue
-
-        # アイテム開始
-        item_start = pending_start if pending_start is not None else i
-        is_test_mod = False
-        if pending_has_cfg_test:
-            m = _MOD_DECL_RE.match(text[i:])
-            if m:
-                is_test_mod = True
-                end_char = m.group(0)[-1]
-                items.append((item_start, True))
-                pending_start = None
-                pending_has_cfg_test = False
-                if end_char == ";":
-                    i += m.end()
-                else:
-                    i = _scan_brace_end(text, i + m.end() - 1)
-                continue
-
-        items.append((item_start, is_test_mod))
-        pending_start = None
-        pending_has_cfg_test = False
-
-        # このトップレベルアイテムの末尾（深さ 0 の ';' か対応する '}'）まで飛ばす
-        brace_depth = 0
-        while i < n:
-            skipped = _skip_rust_non_code(text, i)
-            if skipped is not None:
-                i = skipped
-                continue
-            c = text[i]
-            if c == "{":
-                brace_depth += 1
-                i += 1
-            elif c == "}":
-                if brace_depth > 0:
-                    brace_depth -= 1
-                    i += 1
-                    if brace_depth == 0:
-                        break
-                else:
-                    i += 1
-                    break
-            elif c == ";" and brace_depth == 0:
-                i += 1
-                break
-            else:
-                i += 1
-
-    # 末尾から連続する #[cfg(test)] mod ... の先頭を返す
-    cut_offset: int | None = None
-    for item_start, is_test_mod in reversed(items):
-        if is_test_mod:
-            cut_offset = item_start
-        else:
-            break
-
-    if cut_offset is None:
-        return None
-    return _offset_to_line(_line_starts(text), cut_offset)
-
-
 def count_effective_lines(rel_path: str, text: str) -> int:
-    """テストを除いた有効行数を数える。"""
-    lines = text.splitlines()
+    """インラインのテストモジュールより前の行数を数える。"""
     if rel_path.endswith(".rs"):
-        cut = _parse_trailing_test_mod_start_line(text)
-        if cut is not None:
-            return cut
-    return len(lines)
+        test_mod = _INLINE_TEST_MOD_RE.search(text)
+        if test_mod:
+            text = text[: test_mod.start()]
+    return len(text.splitlines())
 
 
 def list_tracked_files(root: Path) -> list[str]:
