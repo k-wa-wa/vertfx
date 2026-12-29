@@ -4,6 +4,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+echo "リポジトリの構造（ファイルサイズ・手引きのパス）を検査する..."
+PYTHONDONTWRITEBYTECODE=1 python3 -m py_compile scripts/check_structure.py scripts/test_check_structure.py
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/test_check_structure.py
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_structure.py
+
 echo "Web UI の依存を入れてビルドする..."
 npm --prefix web ci
 npm --prefix web run build
