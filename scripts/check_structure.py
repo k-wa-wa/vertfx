@@ -37,7 +37,7 @@ OVERSIZED_ALLOWLIST: dict[str, tuple[int, str]] = {
     ),
     "crates/vertfx-dsp/src/solver/dk.rs": (
         1507,
-        "DK 法ソルバー本体（回路構築・LU 分解・ニュートン法・継続法・DC 安定化が密結合）",
+        "Dk のニュートン法・継続法・DC 復帰が密結合（Circuit と LU 分解は別型・独立関数だが未分割）",
     ),
     "web/src/App.tsx": (
         1225,
@@ -59,6 +59,7 @@ _MOD_DECL_RE = re.compile(
 _BACKTICK_RE = re.compile(r"`([^`]+)`")
 _PAREN_AFTER_RE = re.compile(r"^\s*[（(]([^）)]*)[）)]")
 _SEP_CELL_RE = re.compile(r"^:?-{2,}:?$")
+_FILENAME_RE = re.compile(r"^[A-Za-z0-9_.-]+\.[A-Za-z0-9]+$")
 
 
 def is_excluded(rel_path: str) -> bool:
@@ -430,18 +431,37 @@ def _looks_like_path(token: str) -> bool:
     return True
 
 
+def _is_filename_token(token: str) -> bool:
+    """拡張子付きのファイル名（例: base.css, Cargo.toml）かを判定する。"""
+    if not token or "/" in token or token.startswith("@"):
+        return False
+    return _FILENAME_RE.match(token) is not None
+
+
+def _is_subdir_token(token: str) -> bool:
+    """ディレクトリ直後の括弧に書いたサブディレクトリ名（例: sub/）かを判定する。"""
+    if len(token) < 2 or not token.endswith("/"):
+        return False
+    if "/" in token[:-1]:
+        return False
+    if token.startswith(("@", "http://", "https://", "/")):
+        return False
+    return not any(ch.isspace() for ch in token)
+
+
 def _extract_paths_from_cell(cell: str) -> list[str]:
-    """表のセルからパスを抽出する。ディレクトリの直後の括弧内のファイル名も結合する。"""
+    """表のセルからパスを抽出する。ディレクトリの直後の括弧内のファイル名等も結合する。"""
     paths: list[str] = []
     pos = 0
     for match in _BACKTICK_RE.finditer(cell):
         if match.start() < pos:
             continue
         token = match.group(1).strip()
-        if not _looks_like_path(token):
+        is_rel_path = _looks_like_path(token)
+        if not is_rel_path and not _is_filename_token(token):
             continue
         paths.append(token)
-        if token.endswith("/"):
+        if is_rel_path and token.endswith("/"):
             paren = _PAREN_AFTER_RE.match(cell[match.end() :])
             if paren:
                 pos = match.end() + paren.end()
@@ -449,10 +469,10 @@ def _extract_paths_from_cell(cell: str) -> list[str]:
                     name = sub.group(1).strip()
                     if not name:
                         continue
-                    if _looks_like_path(name):
-                        paths.append(name)
-                    elif not any(ch.isspace() for ch in name) and not name.startswith("@"):
+                    if _is_filename_token(name) or _is_subdir_token(name):
                         paths.append(token + name)
+                    elif _looks_like_path(name):
+                        paths.append(name)
     return paths
 
 
@@ -479,61 +499,80 @@ def check_guide_paths(root: Path, agents_md: str = "AGENTS.md") -> list[str]:
             "  見出しを削除・改名した場合は、scripts/check_structure.py も合わせて更新する。"
         ]
 
-    # 次の ## 見出しまでを切り出す
+    # 次の ## 見出しまでを切り出し、節内のすべての Markdown 表を集める
     end_idx = len(lines)
     for idx in range(heading_idx + 1, len(lines)):
         if re.match(r"^##\s+", lines[idx]):
             end_idx = idx
             break
 
-    table_rows: list[tuple[int, list[str]]] = []
+    tables: list[list[tuple[int, list[str]]]] = []
+    current_table: list[tuple[int, list[str]]] = []
     for idx in range(heading_idx + 1, end_idx):
         stripped = lines[idx].strip()
-        if stripped.startswith("|") and stripped.endswith("|"):
-            table_rows.append((idx + 1, _split_md_row(stripped)))
-        elif table_rows:
-            break
+        if stripped.startswith("|"):
+            current_table.append((idx + 1, _split_md_row(stripped)))
+        elif current_table:
+            tables.append(current_table)
+            current_table = []
+    if current_table:
+        tables.append(current_table)
 
-    if len(table_rows) < 3 or not all(_SEP_CELL_RE.match(c) for c in table_rows[1][1]):
+    if not tables:
         return [
             f"{agents_md}:{heading_idx + 1}: 「{GUIDE_HEADING}」の下に Markdown 表が見つからない\n"
             "  表を削除・変更した場合は、scripts/check_structure.py も合わせて更新する。"
         ]
 
-    header = table_rows[0][1]
-    if GUIDE_PATH_COLUMN not in header:
-        return [
-            f"{agents_md}:{table_rows[0][0]}: 表に「{GUIDE_PATH_COLUMN}」列が見つからない\n"
-            "  列名を変更した場合は、scripts/check_structure.py も合わせて更新する。"
-        ]
-    col_idx = header.index(GUIDE_PATH_COLUMN)
-
     errors: list[str] = []
-    extracted_count = 0
-    for lineno, row in table_rows[2:]:
-        if col_idx >= len(row):
+    for table_rows in tables:
+        if len(table_rows) < 3 or not all(
+            _SEP_CELL_RE.match(c) for c in table_rows[1][1]
+        ):
+            errors.append(
+                f"{agents_md}:{table_rows[0][0]}: 「{GUIDE_HEADING}」の Markdown 表が不正である\n"
+                "  表を削除・変更した場合は、scripts/check_structure.py も合わせて更新する。"
+            )
             continue
-        for rel in _extract_paths_from_cell(row[col_idx]):
-            extracted_count += 1
-            target = root / rel
-            if rel.endswith("/"):
-                ok = target.is_dir()
-                kind = "ディレクトリ"
-            else:
-                ok = target.exists()
-                kind = "パス"
-            if not ok:
-                errors.append(
-                    f"{agents_md}:{lineno}: 手引きの{kind}が見つからない: {rel}\n"
-                    f"  {agents_md} の「{GUIDE_HEADING}」にある{kind}が実在しない。\n"
-                    "  移動・削除に合わせて正しいパスへ直す。"
-                )
 
-    if extracted_count == 0:
-        errors.append(
-            f"{agents_md}:{table_rows[0][0]}: 「{GUIDE_HEADING}」の表からパスを 1 件も抽出できなかった\n"
-            "  表の書き方を変えた場合は、scripts/check_structure.py も合わせて更新する。"
-        )
+        header = table_rows[0][1]
+        if GUIDE_PATH_COLUMN not in header:
+            errors.append(
+                f"{agents_md}:{table_rows[0][0]}: 表に「{GUIDE_PATH_COLUMN}」列が見つからない\n"
+                "  列名を変更した場合は、scripts/check_structure.py も合わせて更新する。"
+            )
+            continue
+        col_idx = header.index(GUIDE_PATH_COLUMN)
+
+        for lineno, row in table_rows[2:]:
+            if col_idx >= len(row):
+                errors.append(
+                    f"{agents_md}:{lineno}: 表の列数が足りない（{len(row)} 列、{col_idx + 1} 列目が必要）\n"
+                    f"  {agents_md} の「{GUIDE_HEADING}」の行を区切り文字 `|` を含めて直す。"
+                )
+                continue
+            row_paths = _extract_paths_from_cell(row[col_idx])
+            if not row_paths:
+                errors.append(
+                    f"{agents_md}:{lineno}: 「{GUIDE_PATH_COLUMN}」列からパスを 1 件も抽出できなかった\n"
+                    "  バッククォートで囲んだパスを書くか、表の書き方を変えた場合は"
+                    " scripts/check_structure.py も合わせて更新する。"
+                )
+                continue
+            for rel in row_paths:
+                target = root / rel
+                if rel.endswith("/"):
+                    ok = target.is_dir()
+                    kind = "ディレクトリ"
+                else:
+                    ok = target.exists()
+                    kind = "パス"
+                if not ok:
+                    errors.append(
+                        f"{agents_md}:{lineno}: 手引きの{kind}が見つからない: {rel}\n"
+                        f"  {agents_md} の「{GUIDE_HEADING}」にある{kind}が実在しない。\n"
+                        "  移動・削除に合わせて正しいパスへ直す。"
+                    )
 
     return errors
 

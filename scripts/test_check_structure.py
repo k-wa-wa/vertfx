@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import subprocess
 import sys
 import tempfile
@@ -105,13 +107,28 @@ class RustLineCountTest(unittest.TestCase):
     def test_ignores_cfg_test_in_comments_and_strings(self) -> None:
         src = (
             '// #[cfg(test)]\n'
+            '/* #[cfg(test)] /* } */ mod fake { */\n'
             'fn s() -> &\'static str { "#[cfg(test)] mod fake {" }\n'
+            'fn r() -> &\'static str { r#"#[cfg(test)] mod fake {"# }\n'
             '#[cfg(test)]\n'
             'mod tests {\n'
             '    fn t() {}\n'
             '}\n'
         )
-        self.assertEqual(check_structure.count_effective_lines("src/a.rs", src), 2)
+        self.assertEqual(check_structure.count_effective_lines("src/a.rs", src), 4)
+
+    def test_raw_string_and_nested_block_comment_do_not_break_depth(self) -> None:
+        src = (
+            'fn a() {\n'
+            '    let _x = r#"{"#;\n'
+            '    /* { /* } */ { */\n'
+            '}\n'
+            '#[cfg(test)]\n'
+            'mod tests {\n'
+            '    fn t() {}\n'
+            '}\n'
+        )
+        self.assertEqual(check_structure.count_effective_lines("src/a.rs", src), 4)
 
     def test_growing_inline_tests_does_not_fail(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -126,6 +143,25 @@ class RustLineCountTest(unittest.TestCase):
 
 
 class FileSizeCheckTest(unittest.TestCase):
+    def test_new_file_at_exact_limit_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p = root / "src" / "exact.rs"
+            p.parent.mkdir(parents=True)
+            p.write_text("\n".join(f"fn f{i}() {{}}" for i in range(1000)) + "\n", encoding="utf-8")
+            errors = check_structure.check_file_sizes(root, ["src/exact.rs"], allowlist={})
+            self.assertEqual(errors, [])
+
+    def test_allowlisted_file_at_exact_limit_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p = root / "src" / "legacy.rs"
+            p.parent.mkdir(parents=True)
+            p.write_text("\n".join(f"fn f{i}() {{}}" for i in range(1200)) + "\n", encoding="utf-8")
+            allow = {"src/legacy.rs": (1200, "未分割")}
+            errors = check_structure.check_file_sizes(root, ["src/legacy.rs"], allowlist=allow)
+            self.assertEqual(errors, [])
+
     def test_new_file_over_limit_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -243,14 +279,91 @@ class GuidePathsTest(unittest.TestCase):
             root = Path(tmp)
             (root / "src/server").mkdir(parents=True)
             (root / "src/server/commands.rs").write_text("", encoding="utf-8")
+            (root / "web/src/styles/sub").mkdir(parents=True)
+            (root / "web/src/styles/base.css").write_text("", encoding="utf-8")
             self._write_agents(
                 root,
                 "## 変更先の手引き\n\n"
                 "| 直すもの | 見るファイル |\n"
                 "| :-- | :-- |\n"
-                "| 操作（`Command`・`state_json`） | `src/server/commands.rs`（`exec_action`・`@import`） |\n",
+                "| 操作（`Command`・`state_json`） | `src/server/commands.rs`（`exec_action`・`@import`） |\n"
+                "| CSS | `web/src/styles/`（`base.css`・`sub/`・`exec_action`・`@import`・`Command`） |\n",
             )
             self.assertEqual(check_structure.check_guide_paths(root), [])
+
+    def test_checks_rows_without_trailing_pipe_and_multiple_tables(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src").mkdir(parents=True)
+            (root / "src/ok.rs").write_text("", encoding="utf-8")
+            self._write_agents(
+                root,
+                "## 変更先の手引き\n\n"
+                "| 直すもの | 見るファイル |\n"
+                "| :-- | :-- |\n"
+                "| 1 | `src/missing1.rs`\n"
+                "| 2 | `src/missing2.rs` |\n\n"
+                "説明文\n\n"
+                "| 直すもの | 見るファイル |\n"
+                "| :-- | :-- |\n"
+                "| 3 | `src/missing3.rs` |\n"
+                "| 4 | `src/ok.rs` |\n",
+            )
+            errors = check_structure.check_guide_paths(root)
+            self.assertEqual(len(errors), 3)
+            self.assertIn("src/missing1.rs", errors[0])
+            self.assertIn("src/missing2.rs", errors[1])
+            self.assertIn("src/missing3.rs", errors[2])
+
+    def test_short_row_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write_agents(
+                root,
+                "## 変更先の手引き\n\n"
+                "| 直すもの | 見るファイル |\n"
+                "| :-- | :-- |\n"
+                "| 列不足のみ |\n",
+            )
+            errors = check_structure.check_guide_paths(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("列数が足りない", errors[0])
+
+    def test_root_filename_and_unquoted_path_row_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Cargo.toml").write_text("", encoding="utf-8")
+            self._write_agents(
+                root,
+                "## 変更先の手引き\n\n"
+                "| 直すもの | 見るファイル |\n"
+                "| :-- | :-- |\n"
+                "| 実在直下 | `Cargo.toml` |\n"
+                "| 不在直下 | `nofile.toml` |\n"
+                "| バッククォート忘れ | src/none.rs |\n",
+            )
+            errors = check_structure.check_guide_paths(root)
+            self.assertEqual(len(errors), 2)
+            self.assertIn("nofile.toml", errors[0])
+            self.assertIn("パスを 1 件も抽出できなかった", errors[1])
+
+    def test_missing_column_and_missing_agents_md_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            errors = check_structure.check_guide_paths(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("AGENTS.md", errors[0])
+
+            self._write_agents(
+                root,
+                "## 変更先の手引き\n\n"
+                "| 直すもの | 場所 |\n"
+                "| :-- | :-- |\n"
+                "| a | `src/a.rs` |\n",
+            )
+            errors = check_structure.check_guide_paths(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("見るファイル", errors[0])
 
 
 class GitFailureTest(unittest.TestCase):
@@ -275,6 +388,51 @@ class GitFailureTest(unittest.TestCase):
             self.assertTrue(any("git ls-files" in e for e in errors))
             # 最初の 1 件で止めず手引きの検査も走ること
             self.assertTrue(any("a/b.rs" in e for e in errors))
+
+
+class MainExitCodeTest(unittest.TestCase):
+    def _init_repo(self, root: Path) -> None:
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        (root / "src").mkdir(parents=True)
+        (root / "src/ok.rs").write_text("fn ok() {}\n", encoding="utf-8")
+        (root / "AGENTS.md").write_text(
+            "## 変更先の手引き\n\n"
+            "| 直すもの | 見るファイル |\n"
+            "| :-- | :-- |\n"
+            "| ok | `src/ok.rs` |\n",
+            encoding="utf-8",
+        )
+        subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+
+    def test_main_returns_zero_when_clean(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._init_repo(root)
+            err = io.StringIO()
+            with (
+                mock.patch.object(check_structure, "OVERSIZED_ALLOWLIST", {}),
+                contextlib.redirect_stderr(err),
+            ):
+                code = check_structure.main(["--root", str(root)])
+            self.assertEqual(code, 0)
+            self.assertEqual(err.getvalue(), "")
+
+    def test_main_returns_one_when_violations_exist(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._init_repo(root)
+            (root / "src/huge.rs").write_text(
+                "\n".join(f"fn f{i}() {{}}" for i in range(1001)) + "\n", encoding="utf-8"
+            )
+            subprocess.run(["git", "-C", str(root), "add", "src/huge.rs"], check=True)
+            err = io.StringIO()
+            with (
+                mock.patch.object(check_structure, "OVERSIZED_ALLOWLIST", {}),
+                contextlib.redirect_stderr(err),
+            ):
+                code = check_structure.main(["--root", str(root)])
+            self.assertEqual(code, 1)
+            self.assertIn("src/huge.rs: 1001 行（上限 1000 行）", err.getvalue())
 
 
 if __name__ == "__main__":
