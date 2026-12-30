@@ -1,7 +1,7 @@
 //! 実機を録った NAM と回路モデルを、同じ電圧の正弦波で比べる。
 //!
 //! ```text
-//! cargo run --release -p vertfx-dsp --example nam_compare -- <stella|monica|ts808> <モデル.nam>
+//! cargo run --release -p vertfx-dsp --example nam_compare -- <stella|monica|ts808|bd2> <モデル.nam>
 //! cargo run --release -p vertfx-dsp --example nam_compare -- ts808 \
 //!     drive=0,tone=t3,level=l6:OD0.nam drive=od5,tone=t3,level=l6:OD5.nam drive=1,tone=t3,level=l6:MAX.nam
 //! ```
@@ -15,10 +15,12 @@
 //! どの位置でも残る差が、回路の誤りの候補である。NAM 自体の誤差も混ざるので、
 //! 回路図・写真などの根拠と照らしてから直す（手順は `.agents/skills/pedal-verify/SKILL.md`）。
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, SQRT_2};
 
 use anyhow::{Context, Result, bail};
+use vertfx_dsp::circuits::bd2::{Bd2, Bd2Param};
 use vertfx_dsp::circuits::monica::{Monica, MonicaKnobs};
 use vertfx_dsp::circuits::stella::{Stella, StellaKnobs};
 use vertfx_dsp::circuits::ts808::{Ts808, Ts808Knobs};
@@ -58,6 +60,28 @@ fn blocks(x: &[f64], mut f: impl FnMut(&[f64], &mut [f64])) -> Vec<f64> {
     y
 }
 
+thread_local! {
+    /// BD-2 は作るたびに 1 秒ぶんの空回しをするので、スレッドごとに使い回す
+    static BD2: RefCell<Bd2> = RefCell::new(Bd2::new(BLOCK));
+}
+
+/// LEVEL は 12 時（0.5）に置く。後ろの X1 の頭打ちに効くので、録音の位置に合わせてある
+fn run_bd2(k: &[f64], x: &[f64]) -> Vec<f64> {
+    BD2.with_borrow_mut(|d| {
+        for (p, v) in [
+            (Bd2Param::Gain, k[0]),
+            (Bd2Param::Tone, k[1]),
+            (Bd2Param::Level, 0.5),
+        ] {
+            d.set(p, v);
+        }
+        // つまみのなめらか化（20ms）と、前の信号の名残りが消えるまで無音を流す
+        let quiet = vec![0.0; (0.15 * FS) as usize];
+        blocks(&quiet, |a, b| d.process(a, b));
+        blocks(x, |a, b| d.process(a, b))
+    })
+}
+
 fn gear(id: &str) -> Result<Gear> {
     Ok(match id {
         "stella" => Gear {
@@ -88,6 +112,10 @@ fn gear(id: &str) -> Result<Gear> {
                 blocks(x, |a, b| d.process(a, b))
             },
         },
+        "bd2" => Gear {
+            knobs: &["gain", "tone"],
+            run: run_bd2,
+        },
         "ts808" => Gear {
             knobs: &["drive", "tone"],
             run: |k, x| {
@@ -101,7 +129,7 @@ fn gear(id: &str) -> Result<Gear> {
                 blocks(x, |a, b| d.process(a, b))
             },
         },
-        _ => bail!("対応していない機材: {id}（stella・monica・ts808）"),
+        _ => bail!("対応していない機材: {id}（stella・monica・ts808・bd2）"),
     })
 }
 
@@ -373,6 +401,32 @@ fn best_joint(
         .expect("候補が無い")
 }
 
+/// 今の点から一歩動かした候補。`paired` なら入力感度とつまみを同時に動かす
+fn neighbors(at: &Joint, step: f64, level_known: bool, paired: bool) -> Vec<Joint> {
+    let moved = |volts: f64, knob: Option<(usize, f64)>| {
+        let mut j = at.clone();
+        j.log2_volts += 4.0 * volts;
+        if let Some((i, d)) = knob {
+            j.shared[i] = (j.shared[i] + d).clamp(0.0, 1.0);
+        }
+        j
+    };
+    let knob_steps = || (0..at.shared.len()).flat_map(|i| [-step, step].map(|d| Some((i, d))));
+    match (paired, level_known) {
+        (false, true) => knob_steps().map(|k| moved(0.0, k)).collect(),
+        (false, false) => [-step, step]
+            .map(|v| moved(v, None))
+            .into_iter()
+            .chain(knob_steps().map(|k| moved(0.0, k)))
+            .collect(),
+        (true, true) => vec![],
+        (true, false) => [-step, step]
+            .into_iter()
+            .flat_map(|v| knob_steps().map(move |k| moved(v, k)))
+            .collect(),
+    }
+}
+
 /// つまみ違いの録音をまとめて合わせる
 fn compare_jointly(gear: &Gear, args: &[String]) -> Result<()> {
     let mut labels: Vec<String> = vec![];
@@ -440,27 +494,16 @@ fn compare_jointly(gear: &Gear, args: &[String]) -> Result<()> {
         .collect();
     let mut best = best_joint(gear, &captures, first, None);
     for step in [0.2, 0.1, 0.05, 0.025, 0.0125] {
-        loop {
-            let mut near = vec![];
-            for d in [-step, step] {
-                if known.is_none() {
-                    let mut j = best.at.clone();
-                    j.log2_volts += 4.0 * d;
-                    near.push(j);
-                }
-                for i in 0..labels.len() {
-                    let mut j = best.at.clone();
-                    j.shared[i] = (j.shared[i] + d).clamp(0.0, 1.0);
-                    near.push(j);
-                }
-            }
+        // まず 1 つずつ動かす。止まったら、入力感度とつまみを同時に動かす。
+        // どちらも歪みの量を変えるので、片方ずつでは谷に沿って進めずに途中で止まる
+        while let Some(next) = [false, true].into_iter().find_map(|paired| {
+            let near = neighbors(&best.at, step, known.is_some(), paired);
             if near.is_empty() {
-                break;
+                return None;
             }
             let next = best_joint(gear, &captures, near, Some(&best));
-            if next.rms_db >= best.rms_db - 1e-6 {
-                break;
-            }
+            (next.rms_db < best.rms_db - 1e-6).then_some(next)
+        }) {
             best = next;
         }
     }
@@ -534,7 +577,7 @@ fn main() -> Result<()> {
     }
     let [id, path] = args.as_slice() else {
         bail!(
-            "使い方: nam_compare <stella|monica|ts808> <モデル.nam>\n        nam_compare <同> <つまみ=値,…,level=組:モデル.nam>…"
+            "使い方: nam_compare <stella|monica|ts808|bd2> <モデル.nam>\n        nam_compare <同> <つまみ=値,…,level=組:モデル.nam>…"
         );
     };
     let gear = gear(id)?;

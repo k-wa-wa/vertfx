@@ -15,8 +15,8 @@ gain = hslider("gain", 0.5, 0, 1, 0.001) : cm.smooth(0.02);
 // クリップ用ダイオード (D1-D4) の飽和電流と放出係数。既定値は 1N4148 系（1SS133 の代用）
 diodeIs = hslider("diode_is", 2.52e-9, 1e-20, 1e-4, 1e-20) : log : cm.smooth(0.02) : exp; // 桁をまたぐので対数でならす
 diodeN = hslider("diode_n", 1.752, 1.0, 4.0, 0.001) : cm.smooth(0.02) : max(0.5);
-// 差動対 JFET の IDSS [A] と |Vp| [V]。既定は J201 相当
-jIdss = hslider("jfet_idss", 0.6e-3, 0.1e-3, 10e-3, 1e-6) : cm.smooth(0.05) : max(1e-5);
+// 差動対 JFET の IDSS [A] と |Vp| [V]。既定は純正の 2SK184-GR 相当
+jIdss = hslider("jfet_idss", 4e-3, 0.1e-3, 10e-3, 1e-6) : cm.smooth(0.05) : max(1e-5);
 jVp = hslider("jfet_vp", 0.8, 0.2, 3.0, 0.001) : cm.smooth(0.05) : max(0.1);
 
 // ---------------------------------------------------------------- 定数

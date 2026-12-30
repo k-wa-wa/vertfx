@@ -430,11 +430,11 @@ export function Bd2Schematic(props: SchematicProps) {
         <line x1={96} y1={498} x2={96} y2={530} />
         <Gnd x={96} y={530} />
 
-        {/* C15 から TONE B250K -> C16 18n -> GND */}
+        {/* C15 から TONE B10K -> C16 18n -> GND */}
         <line x1={151} y1={450} x2={200} y2={450} />
         <PotH x={212} y={450} />
         <text x={212} y={422} textAnchor="middle" className="schem-val">TONE</text>
-        <text x={212} y={435} textAnchor="middle" className="schem-tiny">B250K</text>
+        <text x={212} y={435} textAnchor="middle" className="schem-tiny">B10K</text>
         <line x1={224} y1={450} x2={236} y2={450} />
         <circle cx={236} cy={450} r={2} className="schem-dot" />
         <line x1={236} y1={450} x2={236} y2={492} />
@@ -465,7 +465,7 @@ export function Bd2Schematic(props: SchematicProps) {
         <polygon points="370,430 370,470 412,450" fill="none" strokeWidth={1.8} />
         <text x={384} y={454} textAnchor="middle" className="schem-val">X1</text>
         <text x={409} y={492} textAnchor="middle" className="schem-tiny">ジャイレータ Q3</text>
-        <text x={409} y={507} textAnchor="middle" className="schem-tiny">共振 119Hz</text>
+        <text x={409} y={507} textAnchor="middle" className="schem-tiny">共振 約 125Hz</text>
         <text x={409} y={522} textAnchor="middle" className="schem-tiny">C21/C22 56n</text>
         <line x1={412} y1={450} x2={462} y2={450} />
         <circle cx={466} cy={450} r={4} className="schem-term" />
