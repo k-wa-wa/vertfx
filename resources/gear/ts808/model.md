@@ -13,7 +13,7 @@ ngspice で解いた参照回路（`resources/gear/ts808/ts808.cir`）と突き�
 - 接続（どの端子がどこにつながるか）: cushychicken「Simulating the TS808 Tube Screamer in LTSpice」の回路図ファイル
   https://cushychicken.github.io/assets/tube_screamer.asc
   - `scripts/asc_netlist.py` で座標から接続を読み起こした。浮いた端子は無かった。
-  - 定数は、出力バッファ手前の結合コンデンサと、下の「回路図との相違」を除いて ElectroSmash の部品表と一致した。
+  - 定数は、下の「回路図との相違」を除いて ElectroSmash の部品表と一致した。
 - 照合に使った独立の資料: General Guitar Gadgets「ITS8」の回路図（https://generalguitargadgets.com/pdf/ggg_its8_sc.pdf ）と部品表（https://generalguitargadgets.com/pdf/ggg_its8_bom.pdf ）
 - 基板と外観の写真: Legendary Tones（https://legendarytones.com/?p=362 ）。1980 年頃の実機と復刻の基板が並んでいる。画像はリポジトリに含めない
 
@@ -32,7 +32,7 @@ CLIP ─R7 1k─ P2 ─C5 0.22µ─ GND、 P2 ─R9 10k─ 4.5V   U1B: P2 が +�
 TOUT ─R11 1k─ M2
 P2 ─TONE 20k(G)─ M2、 ワイパー ─R10 220─ C6 0.22µ ─ GND
 
-TOUT ─C7 1µ─ R12 1k ─ VOLUME 100k(A) ─ GND、 ワイパー ─C8 1µ─ B2 ─R13 510k─ 4.5V
+TOUT ─C7 1µ─ R12 1k ─ VOLUME 100k(A) ─ GND、 ワイパー ─C8 0.1µ─ B2 ─R13 510k─ 4.5V
 B2 ─(Q2 エミッタフォロワ)─ E2 ─R14 10k─ GND、 E2 ─RB 100─ C9 10µ ─ 出力 ─RC 10k─ GND
 ```
 
@@ -67,6 +67,7 @@ B2 ─(Q2 エミッタフォロワ)─ E2 ─R14 10k─ GND、 E2 ─RB 100─ C
 ## 回路図との相違
 
 - LTspice の回路図には、VOLUME のワイパーと 4.5V の間に 510k（R19）がある。ElectroSmash の部品表は 510k を 2 本（入力と出力のバイアス）としているので、入れていない。
+- LTspice の回路図は、出力バッファ手前の結合コンデンサを 1µF にしている。ElectroSmash の部品表と GGG の回路図に合わせて 0.1µF にした（下の「実機との照合」）。
 - LTspice の回路図には、出力の 100Ω・10µF・10k が無い。ElectroSmash にはあるので、入れた。
 - LTspice の回路図はオペアンプを LT1214、ダイオードを 1N4148 にしている。実物は JRC4558 と MA150（ElectroSmash）である。
 
@@ -93,7 +94,7 @@ B2 ─(Q2 エミッタフォロワ)─ E2 ─R14 10k─ GND、 E2 ─RB 100─ C
 ## 実機との照合
 
 スキル `.agents/skills/pedal-verify/SKILL.md` の手順で、資料・写真・実機を録った NAM と照らした。
-**音に効く間違いは見つからなかった。** 資料との食い違いは 1 点あるが、可聴域に影響しない。
+**音に効く間違いは見つからなかった。** 資料との食い違いが 1 点あり、直した（可聴域には影響しない）。
 
 ### 資料との照合
 
@@ -111,12 +112,12 @@ ES は ElectroSmash の部品表、LT は LTspice の回路図、GGG は ITS8 �
 | `POT_TONE` | 20k G | 本文は G、部品表は Lin | 20k | 20k EQ | 一致（カーブの正確な形は未確認） |
 | `C_OUT`・`R_OUT` | 1µ・1k | 同じ | 同じ | 同じ | 一致 |
 | `POT_LEVEL` | 100k A | 本文は audio、部品表は Lin | 100k | 回路図は log、部品表は Linear | 資料の中で割れている |
-| **`C_BUF_IN`** | **1µ** | **0.1µ** | 1µ | **0.1µ** | **相違** |
+| **`C_BUF_IN`** | **0.1µ**（照合前は 1µ） | 0.1µ | 1µ | 0.1µ | **相違があり直した** |
 | `R_BUF_BIAS`・エミッタの 10k | 510k・10k | 同じ | 同じ | 同じ | 一致 |
 | `R_B`・`C_FINAL`・`R_C` | 100・10µ・10k | 同じ | 無し | 同じ | 一致 |
 
-- `C_BUF_IN` は 0.1µF が正しいとみる。独立の 2 資料が一致し、基板写真の電解コンデンサも、初期型・復刻とも 5 個（部品表の 100・47・10・1・1µF と同じ数）で、3 個目の 1µF が見当たらない。
-  0.1µF と 510kΩ のハイパスは約 3Hz で、下の比較の結果も変わらない。モデルはまだ 1µF のままである。
+- `C_BUF_IN` は 0.1µF が正しいとみて直した。独立の 2 資料が一致し、基板写真の電解コンデンサも、初期型・復刻とも 5 個（部品表の 100・47・10・1・1µF と同じ数）で、3 個目の 1µF が見当たらない。
+  0.1µF と 510kΩ のハイパスは約 3Hz で、下の比較の結果も変わらない。
 - 写真で確かめたもの: 4558D が 1 個、クリップ用ダイオードが IC の下に 2 個。抵抗の色帯とコンデンサの刻印は読み取れていない。
 - 外観: つまみの配置（左 OVERDRIVE・右 LEVEL・中央下 TONE）と表記、中央上の LED、白枠、銀のボタンは実機と合う。実機の TONE の文字はつまみの上にあり、画面では下にある。
 
@@ -140,7 +141,7 @@ cargo run --release -p vertfx-dsp --example nam_compare -- ts808 \
 | **今のモデル** | **0.53 dB** | 1.44 dB |
 | `C_CLIP_GND` をわざと 0.1µ にする | 1.37 dB | 1.61 dB |
 | `C_TONE_LP` をわざと 0.1µ にする | 1.22 dB | 2.34 dB |
-| `C_BUF_IN` を 0.1µ にする | 0.53 dB | — |
+| `C_BUF_IN` が 1µ だった照合前のモデル | 0.53 dB | 1.44 dB |
 | `POT_DRIVE` を 400k にする | 0.47 dB | — |
 
 - 求まった値: 入力感度はフルスケール 0.52V、OD5 は回転角 0.64、T1・T3・T5 は 0.14・0.34・0.51。
@@ -162,4 +163,3 @@ cargo run --release -p vertfx-dsp --example nam_compare -- ts808 \
 1. エミッタフォロワを、トランジスタのポート（Vbe・Vbc の 2 ポート × 2 個）にする。2 次高調波と、50Hz で 0.5dB ほどの差が消える。
 2. オペアンプに 1 次の極（GBW 3MHz）と、電源の手前での頭打ちを入れる。
 3. ダイオードを MA150 の値にする（資料が見つかれば）。
-4. `C_BUF_IN` を資料どおりの 0.1µF にする（音は変わらない。`ts808.cir` の `C8` も合わせる）。
