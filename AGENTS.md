@@ -126,7 +126,7 @@ sync.rs          AtomicF32（どの層からも使う下回り）
 - `src/offline/chain.rs` と `src/offline/params.rs` は、`vertfx render` / `bench` と `tests/dsp.rs` が使う固定の連結である。サーバーは使わない。
 - 回路の定数や近似を変えたら、`resources/gear/<モデル>/model.md`（例: `resources/gear/bd2/model.md`・`resources/gear/ts808/model.md`・`resources/gear/dm2/model.md`）を合わせて直す。参照した資料と、近似した理由を必ず残す。
 - 回路図からペダルを足すときは、スキル `.agents/skills/pedal-add/SKILL.md` の手順に従う。参照回路（`resources/gear/<モデル>/<id>.cir`）との突き合わせのテストを通すまでを一つの仕事とする。
-- 既存のペダルに間違いが無いかを、資料・写真・実機の NAM と照らして洗い直すときは、スキル `.agents/skills/pedal-verify/SKILL.md` に従う。
+- 既存のペダルに間違いが無いかを、資料・写真・実機の NAM と照らして洗い直すときは、スキル `.agents/skills/pedal-verify/SKILL.md` に従う。機材ごとの確認状況は `docs/gear-verification.md` にあり、照合したら更新する。
 - 推定で作ったペダルを、写真・資料・録音などの新しい証拠で直すときは、スキル `.agents/skills/pedal-refine/SKILL.md` に従う。
 - TS808 の部品の定数を変えたら、`resources/gear/ts808/ts808.cir` も合わせて直す（突き合わせのテストが外れる）。
 - 回路のソルバー（`crates/vertfx-dsp/src/solver/dk.rs`）を変えたら、使う各ペダルの SPICE との突き合わせのテスト（`spice_*`）と速さの測定（`bench_*`）で、出力・歪み・未収束の回数・速さが悪くなっていないことを確かめる。

@@ -64,9 +64,12 @@ cargo run --release -p vertfx-dsp --example nam_compare -- <id> \
 ## 5. 記録する
 
 `model.md` に「実機との照合」の節を作り、資料の照合表・NAM の結果（実行したコマンド、わざと変えたときの値を含む）・疑いのまま残すものを書く。元の記述が間違っていたら直す。
+`docs/gear-verification.md` の表（機材ごとの確認状況）も、同じ PR で更新する。途中で止めたときも、どこまで済んだかを書く。
 回路を変えていなければ、`./scripts/check.sh` を通して終える。
 
 ## 展開の順の案
+
+今の状況は `docs/gear-verification.md` にある。
 
 1. **BD-2:** SPICE との突き合わせが無く、TONE・LEVEL のポットの値が仮定である。`nam_compare` への対応を先に足す（Faust のモデル）。
 2. **Big Muff:** 録音は多い。年代ごとに定数が違うので、録音の個体に合うプリセットと比べる。
