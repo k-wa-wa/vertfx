@@ -2,12 +2,20 @@
 //!
 //! ```text
 //! cargo run --release -p vertfx-dsp --example nam_compare -- <stella|monica|ts808> <モデル.nam>
+//! cargo run --release -p vertfx-dsp --example nam_compare -- ts808 \
+//!     drive=0,tone=t3,level=l6:OD0.nam drive=od5,tone=t3,level=l6:OD5.nam drive=1,tone=t3,level=l6:MAX.nam
 //! ```
+//!
+//! 2 つ目の形は、同じ個体のつまみ違いの録音をまとめて合わせる。値が数なら回転角（0〜1）として固定し、
+//! 名前なら未知の位置として探索する。同じ名前は録音の間で同じ値にする。`level` は音量をそろえる組の名前である。
+//! 入力レベルの記録が無ければ、入力感度（フルスケールの電圧）も共通の未知数として求める。
+//! 1 本ずつ合わせると、つまみの探索が回路の間違いを吸収する。まとめて合わせると、吸収できずに差として残る。
 //!
 //! NAM のつまみ位置は分からないことが多いので、音量を除くつまみを探索して最も近い位置で比べる。
 //! どの位置でも残る差が、回路の誤りの候補である。NAM 自体の誤差も混ざるので、
-//! 回路図・写真などの根拠と照らしてから直す（手順は `.agents/skills/pedal-refine/SKILL.md`）。
+//! 回路図・写真などの根拠と照らしてから直す（手順は `.agents/skills/pedal-verify/SKILL.md`）。
 
+use std::collections::BTreeMap;
 use std::f64::consts::{PI, SQRT_2};
 
 use anyhow::{Context, Result, bail};
@@ -32,6 +40,9 @@ const DRIVE_FREQS: [f64; 3] = [110.0, 440.0, 1500.0];
 const DRIVE_VOLTS: [f64; 7] = [0.0056, 0.0079, 0.0112, 0.0158, 0.0316, 0.0891, 0.3548];
 /// 高調波がこれより小さければ、違いとして数えない（dBc）
 const HARMONIC_FLOOR_DB: f64 = -40.0;
+
+/// まとめて比べるときに使う周波数の上限（Hz）。これより上は、録音や学習の帯域制限が混ざりやすい
+const JOINT_MAX_HZ: f64 = 5000.0;
 
 struct Gear {
     /// 探索するつまみ（音量は全体の音量差として別に求める）
@@ -107,6 +118,7 @@ fn run_nam(m: &NamModel, x: &[f64]) -> Vec<f64> {
 }
 
 /// 1 つの正弦波で測った値（dB）
+#[derive(Clone)]
 struct Point {
     freq: f64,
     volts: f64,
@@ -206,10 +218,324 @@ fn best_of(gear: &Gear, candidates: &[Vec<f64>], want: &[Point]) -> Fit {
     fits.swap_remove(0)
 }
 
+/// つまみの置き方: 決まった回転角か、録音の間で共有する未知数の番号
+#[derive(Clone, Copy)]
+enum Setting {
+    Fixed(f64),
+    Shared(usize),
+}
+
+struct Capture {
+    name: String,
+    settings: Vec<Setting>,
+    /// 音量が同じ録音の組
+    volume_group: String,
+    want: Vec<Point>,
+}
+
+/// 共有する未知数。`log2_volts` は入力感度（1 フルスケールの電圧）の 2 を底とする対数
+#[derive(Clone)]
+struct Joint {
+    log2_volts: f64,
+    shared: Vec<f64>,
+}
+
+impl Joint {
+    fn knobs(&self, c: &Capture) -> Vec<f64> {
+        c.settings
+            .iter()
+            .map(|s| match *s {
+                Setting::Fixed(v) => v,
+                Setting::Shared(i) => self.shared[i],
+            })
+            .collect()
+    }
+}
+
+struct JointFit {
+    rms_db: f64,
+    at: Joint,
+    /// 録音ごとのモデルの測定
+    points: Vec<Vec<Point>>,
+    /// 組ごとの音量差（NAM − モデル、dB）
+    volumes: BTreeMap<String, f64>,
+}
+
+/// 帯域制限の影響を受けない高調波だけを (何番目か, 次数) で返す
+fn usable_harmonics(freq: f64) -> impl Iterator<Item = usize> {
+    [3.0, 5.0]
+        .into_iter()
+        .enumerate()
+        .filter(move |(_, h)| freq * h <= JOINT_MAX_HZ)
+        .map(|(i, _)| i)
+}
+
+fn joint_fit(captures: &[Capture], at: Joint, points: Vec<Vec<Point>>) -> JointFit {
+    let usable = |p: &Point| p.freq <= JOINT_MAX_HZ;
+    let mut sums: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+    for (c, ps) in captures.iter().zip(&points) {
+        let e = sums.entry(c.volume_group.clone()).or_default();
+        for (w, p) in c.want.iter().zip(ps).filter(|(w, _)| usable(w)) {
+            e.0 += w.fundamental - p.fundamental;
+            e.1 += 1.0;
+        }
+    }
+    let volumes: BTreeMap<String, f64> = sums.into_iter().map(|(k, (s, n))| (k, s / n)).collect();
+    let (mut sum, mut weight) = (0.0, 0.0);
+    for (c, ps) in captures.iter().zip(&points) {
+        let (s, n) = squared_error(c, ps, volumes[&c.volume_group]);
+        sum += s;
+        weight += n;
+    }
+    JointFit {
+        rms_db: (sum / weight).sqrt(),
+        at,
+        points,
+        volumes,
+    }
+}
+
+/// 1 本の録音の差の 2 乗和と重みの和
+fn squared_error(c: &Capture, points: &[Point], volume_db: f64) -> (f64, f64) {
+    let (mut sum, mut weight) = (0.0, 0.0);
+    for (w, p) in c.want.iter().zip(points) {
+        if w.freq > JOINT_MAX_HZ {
+            continue;
+        }
+        sum += (p.fundamental + volume_db - w.fundamental).powi(2);
+        weight += 1.0;
+        if !w.harmonics.is_empty() {
+            for i in usable_harmonics(w.freq) {
+                sum += 0.15 * (p.harmonics[i] - w.harmonics[i]).powi(2);
+                weight += 0.15;
+            }
+        }
+    }
+    (sum, weight)
+}
+
+/// 候補 × 録音を手分けして測り、最も差の小さい候補を返す。
+/// `known` と条件が変わらない録音は、測り直さずにその結果を使う
+fn best_joint(
+    gear: &Gear,
+    captures: &[Capture],
+    candidates: Vec<Joint>,
+    known: Option<&JointFit>,
+) -> JointFit {
+    let reusable = |j: &Joint, c: usize| {
+        known.filter(|k| {
+            k.at.log2_volts == j.log2_volts && k.at.knobs(&captures[c]) == j.knobs(&captures[c])
+        })
+    };
+    let jobs: Vec<(usize, usize)> = (0..candidates.len())
+        .flat_map(|j| (0..captures.len()).map(move |c| (j, c)))
+        .filter(|&(j, c)| reusable(&candidates[j], c).is_none())
+        .collect();
+    let workers = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    let measured: Vec<Vec<Point>> = std::thread::scope(|s| {
+        let handles: Vec<_> = jobs
+            .chunks(jobs.len().div_ceil(workers).max(1))
+            .map(|chunk| {
+                let candidates = &candidates;
+                s.spawn(move || {
+                    chunk
+                        .iter()
+                        .map(|&(j, c)| {
+                            let knobs = candidates[j].knobs(&captures[c]);
+                            let volts = candidates[j].log2_volts.exp2();
+                            measure(&|x| {
+                                let x: Vec<f64> = x.iter().map(|v| v * volts).collect();
+                                (gear.run)(&knobs, &x)
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("測定のスレッドが落ちた"))
+            .collect()
+    });
+    let mut measured = measured.into_iter();
+    candidates
+        .into_iter()
+        .map(|at| {
+            let points = (0..captures.len())
+                .map(|c| match reusable(&at, c) {
+                    Some(k) => k.points[c].clone(),
+                    None => measured.next().expect("測定の数が合わない"),
+                })
+                .collect();
+            joint_fit(captures, at, points)
+        })
+        .min_by(|a, b| a.rms_db.total_cmp(&b.rms_db))
+        .expect("候補が無い")
+}
+
+/// つまみ違いの録音をまとめて合わせる
+fn compare_jointly(gear: &Gear, args: &[String]) -> Result<()> {
+    let mut labels: Vec<String> = vec![];
+    let mut captures = vec![];
+    let mut sensitivities = vec![];
+    for arg in args {
+        let (spec, path) = arg
+            .split_once(':')
+            .with_context(|| format!("「つまみ=値,…:モデル.nam」の形でない: {arg}"))?;
+        let mut given: BTreeMap<&str, &str> = BTreeMap::new();
+        for pair in spec.split(',') {
+            let (k, v) = pair
+                .split_once('=')
+                .with_context(|| format!("「つまみ=値」の形でない: {pair}"))?;
+            if k != "level" && !gear.knobs.contains(&k) {
+                bail!("知らないつまみ: {k}（{} と level）", gear.knobs.join("・"));
+            }
+            given.insert(k, v);
+        }
+        let mut settings = vec![];
+        for knob in gear.knobs {
+            let v = given
+                .get(knob)
+                .with_context(|| format!("{knob} の指定が無い: {arg}"))?;
+            settings.push(match v.parse::<f64>() {
+                Ok(x) if (0.0..=1.0).contains(&x) => Setting::Fixed(x),
+                Ok(x) => bail!("{knob} は 0〜1 の回転角で指定する: {x}"),
+                Err(_) => {
+                    let label = format!("{knob}={v}");
+                    let i = labels.iter().position(|l| *l == label).unwrap_or_else(|| {
+                        labels.push(label);
+                        labels.len() - 1
+                    });
+                    Setting::Shared(i)
+                }
+            });
+        }
+        let text = std::fs::read_to_string(path).with_context(|| format!("{path} を読めない"))?;
+        let nam = NamModel::from_json_at_rate(path, &text, BLOCK, FS)?;
+        sensitivities.push(nam.info.input_level_dbu.map(|_| nam.volts_per_fs()));
+        // 入力感度は後で合わせるので、NAM にはフルスケール基準の信号をそのまま入れる
+        let g = nam.volts_per_fs();
+        let want = measure(&|x| run_nam(&nam, &x.iter().map(|v| v * g).collect::<Vec<_>>()));
+        captures.push(Capture {
+            name: path.rsplit('/').next().unwrap_or(path).to_string(),
+            settings,
+            volume_group: given.get("level").map_or(path, |v| *v).to_string(),
+            want,
+        });
+    }
+    let known = sensitivities[0];
+    if sensitivities.iter().any(|s| *s != known) {
+        bail!("入力レベルの記録が録音の間で違う（または一部にしか無い）。同じ条件の録音だけを渡す");
+    }
+
+    // 入力感度の出発点を変えて、局所解に落ちないようにする
+    let starts: Vec<f64> = known.map_or(vec![-2.0, -1.0, 0.0, 1.0, 2.0], |v| vec![v.log2()]);
+    let shared = vec![0.5; labels.len()];
+    let first = starts
+        .into_iter()
+        .map(|log2_volts| Joint {
+            log2_volts,
+            shared: shared.clone(),
+        })
+        .collect();
+    let mut best = best_joint(gear, &captures, first, None);
+    for step in [0.2, 0.1, 0.05, 0.025, 0.0125] {
+        loop {
+            let mut near = vec![];
+            for d in [-step, step] {
+                if known.is_none() {
+                    let mut j = best.at.clone();
+                    j.log2_volts += 4.0 * d;
+                    near.push(j);
+                }
+                for i in 0..labels.len() {
+                    let mut j = best.at.clone();
+                    j.shared[i] = (j.shared[i] + d).clamp(0.0, 1.0);
+                    near.push(j);
+                }
+            }
+            if near.is_empty() {
+                break;
+            }
+            let next = best_joint(gear, &captures, near, Some(&best));
+            if next.rms_db >= best.rms_db - 1e-6 {
+                break;
+            }
+            best = next;
+        }
+    }
+    print_joint(&captures, &labels, known.is_some(), &best);
+    Ok(())
+}
+
+fn print_joint(captures: &[Capture], labels: &[String], level_known: bool, best: &JointFit) {
+    println!(
+        "入力感度: フルスケール {:.2}V（{}）",
+        best.at.log2_volts.exp2(),
+        if level_known { "記録" } else { "推定" }
+    );
+    for (l, v) in labels.iter().zip(&best.at.shared) {
+        println!("  {l}: {v:.2}");
+    }
+    println!("差の実効値: {:.2}dB（{JOINT_MAX_HZ}Hz まで）", best.rms_db);
+    println!("録音ごと（音量差は、同じ組なら 0 に近いはず）:");
+    for (i, (c, ps)) in captures.iter().zip(&best.points).enumerate() {
+        let shared_volume = best.volumes[&c.volume_group];
+        let (s, n) = squared_error(c, ps, shared_volume);
+        let used = c
+            .want
+            .iter()
+            .zip(ps)
+            .filter(|(w, _)| w.freq <= JOINT_MAX_HZ);
+        let (d, m) = used.fold((0.0, 0.0), |(d, m), (w, p)| {
+            (d + w.fundamental - p.fundamental, m + 1.0)
+        });
+        println!(
+            "  [{i}] {}: 差 {:.2}dB、組の音量からのずれ（NAM − モデル） {:+.2}dB",
+            c.name,
+            (s / n).sqrt(),
+            d / m - shared_volume
+        );
+    }
+    println!(
+        "モデル − NAM（dB）。基音、続けて H3・H5。「×」は {JOINT_MAX_HZ}Hz を超え、合わせるのに使わない"
+    );
+    for k in 0..captures[0].want.len() {
+        let w = &captures[0].want[k];
+        let mark = if w.freq > JOINT_MAX_HZ { "×" } else { " " };
+        let mut line = format!("{:>6}Hz {:>6.1}mFS{mark}", w.freq, w.volts * 1000.0);
+        for (c, ps) in captures.iter().zip(&best.points) {
+            let (w, p) = (&c.want[k], &ps[k]);
+            line += &format!(
+                " |{:+6.1}",
+                p.fundamental + best.volumes[&c.volume_group] - w.fundamental
+            );
+            if !w.harmonics.is_empty() {
+                let usable: Vec<usize> = usable_harmonics(w.freq).collect();
+                for i in 0..w.harmonics.len() {
+                    line += &if usable.contains(&i) {
+                        format!("{:+6.1}", p.harmonics[i] - w.harmonics[i])
+                    } else {
+                        format!("{:>6}", "×")
+                    };
+                }
+            }
+        }
+        println!("{line}");
+    }
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [id, captures @ ..] = args.as_slice()
+        && captures.iter().any(|a| a.contains('='))
+    {
+        return compare_jointly(&gear(id)?, captures);
+    }
     let [id, path] = args.as_slice() else {
-        bail!("使い方: nam_compare <stella|monica|ts808> <モデル.nam>");
+        bail!(
+            "使い方: nam_compare <stella|monica|ts808> <モデル.nam>\n        nam_compare <同> <つまみ=値,…,level=組:モデル.nam>…"
+        );
     };
     let gear = gear(id)?;
     let text = std::fs::read_to_string(path).with_context(|| format!("{path} を読めない"))?;
