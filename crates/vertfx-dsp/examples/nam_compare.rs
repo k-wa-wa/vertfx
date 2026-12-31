@@ -1,7 +1,7 @@
 //! 実機を録った NAM と回路モデルを、同じ電圧の正弦波で比べる。
 //!
 //! ```text
-//! cargo run --release -p vertfx-dsp --example nam_compare -- <stella|monica|ts808|bd2> <モデル.nam>
+//! cargo run --release -p vertfx-dsp --example nam_compare -- <stella|monica|ts808|bd2|bigmuff[-76|-v1|-rh|-gr]> <モデル.nam>
 //! cargo run --release -p vertfx-dsp --example nam_compare -- ts808 \
 //!     drive=0,tone=t3,level=l6:OD0.nam drive=od5,tone=t3,level=l6:OD5.nam drive=1,tone=t3,level=l6:MAX.nam
 //! ```
@@ -21,6 +21,7 @@ use std::f64::consts::{PI, SQRT_2};
 
 use anyhow::{Context, Result, bail};
 use vertfx_dsp::circuits::bd2::{Bd2, Bd2Param};
+use vertfx_dsp::circuits::bigmuff::{self, BigMuff, BigMuffKnobs, BigMuffMods, PartValues};
 use vertfx_dsp::circuits::monica::{Monica, MonicaKnobs};
 use vertfx_dsp::circuits::stella::{Stella, StellaKnobs};
 use vertfx_dsp::circuits::ts808::{Ts808, Ts808Knobs};
@@ -82,6 +83,24 @@ fn run_bd2(k: &[f64], x: &[f64]) -> Vec<f64> {
     })
 }
 
+/// Big Muff は年代ごとに部品が違うので、録音の個体に合う定数の組を選んで比べる
+fn run_bigmuff(parts: PartValues, k: &[f64], x: &[f64]) -> Vec<f64> {
+    let mut d = BigMuff::new(FS, BLOCK);
+    d.set_mods(BigMuffMods {
+        parts,
+        ..BigMuffMods::default()
+    });
+    d.set_knobs(BigMuffKnobs {
+        volume: 1.0,
+        sustain: k[0],
+        tone: k[1],
+    });
+    d.jump_to_target();
+    blocks(x, |a, b| d.process(a, b))
+}
+
+const BIGMUFF_KNOBS: &[&str] = &["sustain", "tone"];
+
 fn gear(id: &str) -> Result<Gear> {
     Ok(match id {
         "stella" => Gear {
@@ -129,7 +148,29 @@ fn gear(id: &str) -> Result<Gear> {
                 blocks(x, |a, b| d.process(a, b))
             },
         },
-        _ => bail!("対応していない機材: {id}（stella・monica・ts808・bd2）"),
+        "bigmuff" => Gear {
+            knobs: BIGMUFF_KNOBS,
+            run: |k, x| run_bigmuff(bigmuff::V3, k, x),
+        },
+        "bigmuff-76" => Gear {
+            knobs: BIGMUFF_KNOBS,
+            run: |k, x| run_bigmuff(bigmuff::V3_76_3, k, x),
+        },
+        "bigmuff-v1" => Gear {
+            knobs: BIGMUFF_KNOBS,
+            run: |k, x| run_bigmuff(bigmuff::V1_TRIANGLE, k, x),
+        },
+        "bigmuff-rh" => Gear {
+            knobs: BIGMUFF_KNOBS,
+            run: |k, x| run_bigmuff(bigmuff::RAMS_HEAD_73, k, x),
+        },
+        "bigmuff-gr" => Gear {
+            knobs: BIGMUFF_KNOBS,
+            run: |k, x| run_bigmuff(bigmuff::GREEN_RUSSIAN, k, x),
+        },
+        _ => bail!(
+            "対応していない機材: {id}（stella・monica・ts808・bd2・bigmuff・bigmuff-76・bigmuff-v1・bigmuff-rh・bigmuff-gr）"
+        ),
     })
 }
 
@@ -577,7 +618,7 @@ fn main() -> Result<()> {
     }
     let [id, path] = args.as_slice() else {
         bail!(
-            "使い方: nam_compare <stella|monica|ts808|bd2> <モデル.nam>\n        nam_compare <同> <つまみ=値,…,level=組:モデル.nam>…"
+            "使い方: nam_compare <stella|monica|ts808|bd2|bigmuff[-76|-v1|-rh|-gr]> <モデル.nam>\n        nam_compare <同> <つまみ=値,…,level=組:モデル.nam>…"
         );
     };
     let gear = gear(id)?;
