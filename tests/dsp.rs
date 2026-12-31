@@ -159,7 +159,7 @@ fn diode_type_changes_clipping() {
 fn jfet_parameters_change_output() {
     let x = sine(220.0, 0.1, 2.0);
     let a = run(&x, &[("gain", 0.7), ("jfet_idss", 0.6), ("jfet_vp", 0.8)]);
-    let b = run(&x, &[("gain", 0.7), ("jfet_idss", 4.0), ("jfet_vp", 0.7)]);
+    let b = run(&x, &[("gain", 0.7), ("jfet_idss", 4.0), ("jfet_vp", 0.8)]);
     let (ta, tb) = (thd(&a, 220.0), thd(&b, 220.0));
     assert!((ta - tb).abs() > 0.005, "thd J201={ta} 2SK184={tb}");
 }

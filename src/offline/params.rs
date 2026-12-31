@@ -160,7 +160,7 @@ pub const PARAMS: &[ParamSpec] = &[
         "mA",
         0.1,
         10.0,
-        0.6,
+        4.0,
         Log,
         1e-3,
         Bd2(Bd2Param::JfetIdss),

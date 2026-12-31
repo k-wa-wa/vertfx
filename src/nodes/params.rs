@@ -50,7 +50,7 @@ pub const BD2_PARAMS: &[ParamSpec] = &[
         "jfet_idss",
         "JFET IDSS",
         "mA",
-        (0.1, 10.0, 0.6),
+        (0.1, 10.0, 4.0),
         Scale::Log,
         Display::Value,
         true,

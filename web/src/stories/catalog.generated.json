@@ -145,7 +145,7 @@
         },
         {
           "advanced": true,
-          "default": 0.6,
+          "default": 4.0,
           "display": "value",
           "id": "jfet_idss",
           "label": "JFET IDSS",
@@ -226,17 +226,17 @@
           }
         },
         {
-          "label": "J201（純正）",
+          "label": "2SK184-GR（純正）",
           "values": {
-            "jfet_idss": 0.6,
+            "jfet_idss": 4.0,
             "jfet_vp": 0.8
           }
         },
         {
-          "label": "2SK184-GR",
+          "label": "J201",
           "values": {
-            "jfet_idss": 4.0,
-            "jfet_vp": 0.7
+            "jfet_idss": 0.6,
+            "jfet_vp": 0.8
           }
         },
         {
