@@ -168,7 +168,7 @@ ts_out ─C7(1µ)─ 1k─ [47k // VOLUME_B(100kB)]─ C8(100n)─ 10k─ m3(IC2
 
 ## 実機との照合
 
-スキル `.agents/skills/pedal-verify/SKILL.md` の手順で、**BB Preamp** を資料・写真・実機を録った NAM と照らした。AC Booster・RC Booster は、同じ読み違いが無いことを接続図で確かめただけである。
+スキル `.agents/skills/pedal-verify/SKILL.md` の手順で、**BB Preamp** を資料・写真・実機を録った NAM と、**AC Booster・RC Booster** を資料と照らした。
 
 ### 資料
 
@@ -181,8 +181,8 @@ Aion FX が実機を開けて起こした回路図（[AT 版](https://aionfx.com
 
 - 参照回路（`bbpreamp.cir`）も同じ読み違いをしていたので、SPICE との突き合わせは通っていた。両方を直した。
 - EQ の前の段の利得が、VOLUME 最小・中央・最大で `11.3 / 9.7 / 14.4 dB` 上がった。
-- AC・RC は Malacandra V1 の回路図と接続を見比べ、並列・直列の取り違えは無かった。定数の照らし直しはまだである。
-- 外観: つまみの並び（GAIN・TREBLE / VOLUME・BASS）と LED の位置（上段の中央）は、下の 2 つの録音ページの写真と合う。**つまみは写真ではどちらも黒だが、画面では白い。** 文字は、朱色の個体が黒、赤い Andy Timmons 版が白である。
+- AC・RC は Malacandra V1 の回路図と接続を見比べ、並列・直列の取り違えは無かった。Aion FX が実機を開けて起こした AC・RC の図とも、接続と定数がすべて一致した。初代と後期で違う値（AC の C6・DRIVE・ダイオード、RC の C7・ダイオード）は、上の相違の表のとおり初代を採っている。
+- 外観: つまみの並び（GAIN・TREBLE / VOLUME・BASS）と LED の位置（上段の中央）は、下の 2 つの録音ページの写真と合う。つまみは写真ではどちらも黒なのに画面では白かったので、AC・RC と同じ黒に直した。 文字は、朱色の個体が黒、赤い Andy Timmons 版が白である。
 
 ### NAM との照合
 
@@ -208,6 +208,7 @@ cargo run --release -p vertfx-dsp --example nam_compare -- bbpreamp \
 
 ### 疑いのまま残すもの
 
+- AC・RC は、つまみの位置が分かる単体の録音が見つからず、NAM と比べていない。
 - Gain 13 の録音だけ差が 1.45dB と大きい（ほかの 2 本は 0.75dB 以下）。110Hz の弱い入力で H3 が 10dB ほど多い。つまみの読み方を変えても 1.41〜1.83dB で、原因は分からない。
 
 ## 処理負荷

@@ -132,6 +132,21 @@ out2 ─C8 1µ─ VOLUME 10k(B) ─ GND、 ワイパー ─ 出力
 | 歪ませた波形 | 1% | 20% |
 | 高調波（−60dB 以上） | 0.3dB | 4.5dB |
 
+## 実機との照合
+
+スキル `.agents/skills/pedal-verify/SKILL.md` の手順で、資料と照らした。
+
+- Coda Effects の回路図とは、接続・値ともすべて一致した。
+- モデルを作ったときに使っていない [Aion FX「Termina」](https://aionfx.com/app/files/docs/termina_documentation.pdf)（Jan Ray 用の置換表つき）とは、次の 3 点だけが違う。どちらが実機に近いかを決める証拠が無いので、Coda の値のままにした。
+
+| 箇所 | モデル（Coda） | Termina |
+| :-- | :-- | :-- |
+| C4 | 47nF | 33nF または 39nF |
+| R5（Termina の R2） | 3.3kΩ | 3.3kΩ（一部の個体は 33kΩ） |
+| オペアンプ | LM4558 | LM1458 |
+
+- NAM は、使える録音が見つからず比べていない。
+
 ## 処理負荷
 
 - 4 倍オーバーサンプリング（192kHz）で、DK 法の状態（コンデンサ）は 8 個、非線形のポートはダイオードの 1 個である。
