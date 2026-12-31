@@ -2,7 +2,7 @@
 *
 * 定数・接続は Aion FX Perelandra V2（2021 実機トレース）を主とし、La Révolution Deux / Madbean（2012）と突き合わせた:
 *   - クリップは初代（2007 年以前 / BB-AT）の対称 1対1（1N4148）
-*   - TS808 相当の固定トーン段（IC1B: 1k + 18k + 220n + 220）→ 2連 VOLUME B（100kB）で駆動する反転増幅段（IC2A）
+*   - TS808 相当の固定トーン段（IC1B: 1k + 18k + 220n + 220）→ 2連 VOLUME B（100kB）と R14 47k の並列で駆動する反転増幅段（IC2A）
 *     ※ 回路図上の C7(1u) と C8(100n) の間に DC 経路が無いため、SPICE 収束用に 1GΩ を接地へ入れる
 *   - バクサンドール EQ（IC2B）→ VOLUME A（100kB）→ 出力バッファ（470Ω）
 *
@@ -46,9 +46,9 @@ R11 tw_r11 0 220
 C7 ts_out c7_r13 1u
 R13 c7_r13 r14_v 1k
 R14 r14_v vb_p1 47k
-RVOLB vb_p1 c8_in {rpre}
-RLEAK c8_in 0 1G
-C8 c8_in r15_in 100n
+RVOLB r14_v vb_p1 {rpre}
+RLEAK vb_p1 0 1G
+C8 vb_p1 r15_in 100n
 R15 r15_in m3 10k
 XIC2A vb m3 eq_in OPAMP
 R16 m3 eq_in 47k

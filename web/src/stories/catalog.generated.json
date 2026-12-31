@@ -527,7 +527,7 @@
         },
         {
           "advanced": false,
-          "default": 0.5,
+          "default": 0.2,
           "display": "dial",
           "id": "volume",
           "label": "VOLUME",
@@ -844,7 +844,7 @@
         },
         {
           "advanced": false,
-          "default": 0.5,
+          "default": 0.33,
           "display": "dial",
           "id": "volume",
           "label": "VOLUME",
@@ -1768,7 +1768,7 @@
         },
         {
           "advanced": false,
-          "default": 0.35,
+          "default": 0.5,
           "display": "dial",
           "id": "intensity",
           "label": "INTENSITY",

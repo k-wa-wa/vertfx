@@ -126,17 +126,3 @@
     0 0 0 2.5px rgba(0, 0, 0, 0.35),
     0 0 10px 3px rgba(255, 202, 40, 0.65);
 }
-
-.pedal-node.is-pedal.product-bbpreamp .pedal-knob-skirt {
-  fill: #e8e2d2;
-  r: 14px;
-}
-
-.pedal-node.is-pedal.product-bbpreamp .pedal-knob-cap {
-  fill: url(#pedal-knob-cream);
-  r: 11.5px;
-}
-
-.pedal-node.is-pedal.product-bbpreamp .pedal-knob-pointer {
-  stroke: #15110a;
-}

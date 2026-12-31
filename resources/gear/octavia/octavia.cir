@@ -1,9 +1,9 @@
 * Tycobrahe Octavia（vertfx の回路モデル crates/vertfx-dsp/src/circuits/octavia.rs と突き合わせる参照回路）
 *
 * 部品の定数は Aion FX Octagon と Fuzz Central（負接地版・正接地版）を突き合わせて採った（resources/gear/octavia/model.md）。
-* 副回路 XFM_OCT（一次側 xfm_p, 二次側 sec_a, sec_b）と、モデル定義（Q2N3904, Q2N3906, D1N34A）は
+* 副回路 XFM_OCT（駆動側 xfm_p, 整流側 sec_a, sec_b）と、モデル定義（Q2N3904, Q2N3906, D1N34A）は
 * テスト（crates/vertfx-dsp/tests/spice_octavia.rs）が後ろで差し替えて 2 段で比べる:
-*   - 実装の確認: 理想トランス + Lp(570mH) + 巻線抵抗、容量・RB/RC/RE 無しの BJT と CJO 無しの 1N34A
+*   - 実装の確認: 理想トランス + 駆動側 195mH + 巻線抵抗、容量・RB/RC/RE 無しの BJT と CJO 無しの 1N34A
 *   - 近似の確認: 結合インダクタ（k=0.99）、寄生容量・RB/RC/RE/TR/TF 付きの BJT、CJO 付きの 1N34A
 *
 * ポットの抵抗（.param rboost rvolt rvolb）・入力源 VIN・副回路 XFM_OCT・.model はテストが後ろに足す。
@@ -37,7 +37,7 @@ R10 q3c v9 1.2k
 R7 q3e 0 470
 C5 q3e 0 220u
 
-* 結合・トランス（42TM022: 1.5kCT : 600CT）
+* 結合・トランス（42TM022。二次の 600Ω 側を駆動し、一次の 1.5kΩ 側を整流に使う）
 C7 q3c xfm_p 33u
 XXFM xfm_p sec_a sec_b XFM_OCT
 

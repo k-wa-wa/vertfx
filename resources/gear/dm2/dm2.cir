@@ -1,70 +1,83 @@
-* BOSS DM-2 Analog Delay（線形のフィルタ部分: BBD の前後のフィルタを crates/vertfx-dsp/src/circuits/dm2.rs と突き合わせる参照回路）
+* BOSS DM-2 の線形なフィルタ部（vertfx の回路モデル crates/vertfx-dsp/src/circuits/dm2.rs と突き合わせる参照回路）
 *
-* 部品の定数は BOSS DM-2 Service Notes（ET5214-510）と Aion FX Amethyst BOM による（resources/gear/dm2/model.md）。
-* BBD（MN3005）・コンパンダ（NE570）の非線形／時変動作を除いた線形フィルタ経路の周波数特性を確かめるため、
-* BBD の位置は利得 1 の理想バッファに置き換え、コンパンダのプリエンファシス／ディエンファシスは相補ペアとして入れている。
+* 接続と定数は BOSS の純正回路図・Aion FX Amethyst・madbean Aquababy の 3 つで一致したものによる（resources/gear/dm2/model.md）。
+* 部品番号は Aion FX Amethyst の回路図に合わせる。
+* 仮定:
+*   - コンプレッサー・BBD・エキスパンダーは線形ではないので、直流 4.5V のまわりで利得 1 の電圧源に置き換える。
+*   - CANCEL 10k は中央に置き、BBD の 2 つの出力を足した内部抵抗 2.5k とする。
 *
-* トランジスタ（Q1..Q4）は副回路 BUF、オペアンプ（IC1A, IC1B）は副回路 OPAMP にしてあり、テストが後ろで定義する:
-*   - 実装の確認: BUF は利得 1 の E 素子、OPAMP は利得 1e5 の E 素子（モデルと同じ近似）
-*   - 近似の確認: BUF は 2SC732 相当の NPN トランジスタ、OPAMP は uPC4558 相当の 1 次極（GBW 3MHz）
-*
-* 入力源 VIN と副回路 BUF / OPAMP はテスト（crates/vertfx-dsp/tests/spice_dm2.rs）が後ろに足す。
+* 副回路 BUF（エミッタフォロワ。re は出力抵抗、rin は入力抵抗で、実物相当のトランジスタでは使わない）と OPAMP、入力源 VIN、原音とエコーの選択（.param kdry kwet）はテスト
+* （crates/vertfx-dsp/tests/spice_dm2.rs）が後ろに足す。
 
 V9 v9 0 9
 VB vb 0 4.5
 
-* 入力バッファ（Q1: R1=10k, C2=47n, R2=470k, R3=10k）
+* 入力バッファ（Q1）
 R1 input c2_in 10k
 C2 c2_in q1_b 47n
 R2 q1_b vb 470k
-XQ1 q1_b q1_e v9 BUF
+XQ1 q1_b q1_e v9 BUF re=1m rin=1G
 R3 q1_e 0 10k
 
-* BBD 前段（C3=1u → IC1A アンチエイリアシング 1次 LPF → Q2 アンチエイリアシング 2次受動 LPF → C13=82n）
-C3 q1_e c3_out 1u
-* IC1A 反転 1次 LPF（R4=47k, R5=47k || C4=6n8, 498Hz）
-R4 c3_out u1a_m 47k
-R5 u1a_m u1a_out 47k
-C4 u1a_m u1a_out 6.8n
+* プリエンファシス（IC1A）
+C3 q1_e pre_in 1u
+R5 pre_in u1a_m 47k
+C4 pre_in pre_hf 6.8n
+R4 pre_hf u1a_m 10k
+R6 u1a_m u1a_out 47k
+C5 u1a_m u1a_out 100p
 XU1A vb u1a_m u1a_out OPAMP
 
-* Q2 段（R10=10k → C12=6n8、R11=10k → C14=330p → Q2 → C13=82n）
-R10 u1a_out aa1 10k
-C12 aa1 0 6.8n
-R11 aa1 q2_b 10k
+* コンプレッサー（利得 1 とみなす）→ 前段の 3 次 Sallen-Key（Q2）
+* NE570 の出力の直流は約 3.0V
+VCMP comp_ref 0 3.0
+ECMP comp_out comp_ref u1a_out vb 1
+R10 comp_out aa_1 10k
+C12 aa_1 0 6.8n
+R11 aa_1 aa_2 10k
+C13 aa_2 q2_e 82n
+R12 aa_2 q2_b 10k
 C14 q2_b 0 330p
-XQ2 q2_b q2_e v9 BUF
-R12 q2_e 0 10k
-C13 q2_e bbd_in 82n
+XQ2 q2_b q2_e v9 BUF re=107.71 rin=3.185Meg
+R13 q2_e 0 10k
+C15 q2_e bbd_in 1u
 R14 bbd_in vb 100k
 
-* BBD 位置（AC 解析では利得 1 の理想バッファに置き換える）
-EBBD bbd_out 0 bbd_in 0 1.0
+* BBD（利得 1 とみなす）→ 後段の 3 次（Q3）と 2 次（Q4）の Sallen-Key
+* MN3005 の出力の直流は約 6.5V
+VBBD bbd_ref 0 6.5
+EBBD bbd_out bbd_ref bbd_in vb 1
+RCAN bbd_out can 2.5k
+R20 can sk3_1 10k
+C19 sk3_1 0 2.2n
+R21 sk3_1 sk3_2 10k
+C20 sk3_2 q3_e 33n
+R22 sk3_2 q3_b 10k
+C21 q3_b 0 1n
+XQ3 q3_b q3_e v9 BUF re=43.81 rin=2.8Meg
+R23 q3_e 0 10k
+R24 q3_e sk4 10k
+C22 sk4 q4_e 39n
+R25 sk4 q4_b 10k
+C23 q4_b 0 330p
+XQ4 q4_b q4_e v9 BUF re=48.77 rin=1.4Meg
+R26 q4_e 0 10k
+* エキスパンダーの入力抵抗（内部の 20k // 10k）
+C24 q4_e exp_in 10u
+REXP exp_in vb 6.6667k
 
-* BBD 後段の再構成 Sallen-Key フィルタ（Q3: 10k, 10k, 33n, 2n2 → Q4: 10k, 10k, 39n, 1n）
-R20 bbd_out sk3_x 10k
-C20 q3_e sk3_x 33n
-R21 sk3_x q3_b 10k
-C19 q3_b 0 2.2n
-XQ3 q3_b q3_e v9 BUF
-R22 q3_e 0 10k
-
-R23 q3_e sk4_x 10k
-C22 q4_e sk4_x 39n
-R24 sk4_x q4_b 10k
-C21 q4_b 0 1n
-XQ4 q4_b q4_e v9 BUF
-R25 q4_e 0 10k
-
-* 結合（C27=1u）と IC1B 反転バッファ・出力段（R30=47k, R31=47k, C30=100p）
-C27 q4_e c27_out 1u
-R26 c27_out vb 100k
-R30 c27_out u1b_m 47k
+* ミックスとディエンファシス（IC1B）。R29 が原音、R28 がエコー
+EDRY dry vb u1a_out vb {kdry}
+EWET wet vb exp_in vb {kwet}
+R29 dry u1b_m 47k
+R28 wet u1b_m 47k
 R31 u1b_m u1b_out 47k
+R30 u1b_m de_hf 10k
+C31 de_hf u1b_out 6.8n
 C30 u1b_m u1b_out 100p
 XU1B vb u1b_m u1b_out OPAMP
 
-* 出力結合（C32=1u, R32=470, R33=100k）
+* 出力
 C32 u1b_out c32_out 1u
 R32 c32_out out 470
 R33 out 0 100k

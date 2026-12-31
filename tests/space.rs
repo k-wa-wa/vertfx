@@ -333,9 +333,11 @@ fn dm2_echoes_at_clock_delay_and_decays() {
         diff < 1e-24,
         "ECHO 0 でエコーや帰還が漏れない（diff={diff}）"
     );
+    // 原音には結合コンデンサ（1µ と 47k で 47ms）のゆっくりした尾が残るので、隣り合う標本の差で比べる
+    let rough = |y: &[f64]| -> f64 { y.windows(2).map(|w| (w[1] - w[0]).powi(2)).sum() };
+    let echo_range = expected - 400..expected + 400;
     assert!(
-        energy(&y0[expected - 400..expected + 400])
-            < energy(&y[expected - 400..expected + 400]) * 1e-6,
+        rough(&y0[echo_range.clone()]) < rough(&y[echo_range]) * 1e-6,
         "ECHO 0 で 160ms のエコーが出ない"
     );
 }

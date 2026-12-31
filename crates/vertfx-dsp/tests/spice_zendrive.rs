@@ -50,7 +50,7 @@ impl Variant {
                  D4 out n3 BAT41_ID\n\
                  D5 n3 minus DBODY_ID\n\
                  .ends\n\
-                 .model BAT41_ID D(IS=1.0e-7 N=1.0)\n\
+                 .model BAT41_ID D(IS=8.0e-9 N=1.04 RS=80)\n\
                  .model D1N34A_ID D(IS=2.0e-7 N=1.3)\n\
                  .model DBODY_ID D(IS=2.71011e-10 N=1.5)"
             }
@@ -84,7 +84,7 @@ impl Variant {
                  D3 out n3 BAT41_REAL\n\
                  XQ2 minus minus n3 M2N7000\n\
                  .ends\n\
-                 .model BAT41_REAL D(IS=1.0e-7 N=1.0 RS=1 CJO=2p)\n\
+                 .model BAT41_REAL D(IS=8.0e-9 N=1.04 RS=80 CJO=2p)\n\
                  .model D1N34A_REAL D(IS=2.0e-7 N=1.3 RS=7 CJO=0.5p)"
             }
         }
@@ -114,17 +114,16 @@ const IMPLEMENTATION: Tolerance = Tolerance {
 };
 
 /// オペアンプ（AD712 相当・GBW 4MHz・出力制限 1.5〜7.5V）とクリップ素子（2N7000 の寄生容量・
-/// ダイオードの RS・CJO）の近似による差。
-/// 小信号（1uV）では 2N7000 の接合容量（CJO=34.1pF・CGS=17.9pF）と BAT41 の高い飽和電流
-/// （Is=100nA によるゼロバイアス抵抗 258kΩ）の直列枝が 2〜12kHz で帰還（250k〜500kΩ）と並列になり、
-/// GAIN 最大・VOICE 最大時に 1.6kHz で 2.38dB、6.4kHz で 5.71dB 低下する（OPAMP の GBW 4MHz による
-/// 低下を含む）。歪ませた波形では 1.0〜1.6%、高調波 0.13dB 以内に収まる。
+/// ダイオードの CJO）の近似による差。
+/// 小信号（1uV）では 2N7000 とダイオードの接合容量の枝が 2〜12kHz で帰還（250k〜500kΩ）と並列になり、
+/// GAIN 最大で 1.6kHz は 1.61dB、12kHz は 2.54dB 低下する（オペアンプの GBW による低下を含む）。
+/// 歪ませた波形では 0.7% 以内、高調波 0.19dB 以内に収まる。
 /// resources/gear/zendrive/model.md に記録した値より少し広く取る
 const APPROXIMATION: Tolerance = Tolerance {
-    gain_db: 2.6,
-    gain_hf_db: 6.0,
-    waveform: 0.03,
-    harmonic_db: 0.5,
+    gain_db: 1.8,
+    gain_hf_db: 2.8,
+    waveform: 0.015,
+    harmonic_db: 0.4,
 };
 
 /// 参照回路の後ろにポットの値と入力源と解析を足し、ngspice で解いて wrdata の表を返す

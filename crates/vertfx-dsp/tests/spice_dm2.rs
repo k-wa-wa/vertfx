@@ -1,7 +1,7 @@
 //! BOSS DM-2 の回路モデル（crates/vertfx-dsp/src/circuits/dm2.rs）を、ngspice で解いた参照回路（resources/gear/dm2/dm2.cir）と突き合わせる。
 //!
-//! - 線形のフィルタ部分（BBD の前後のフィルタ）:
-//!   - 実装の確認（CircuitMode::Ideal）: BUF を利得 1 の E 素子、OPAMP を利得 1e5 の E 素子で解く。
+//! - 線形の部分（原音の経路と、コンパンダ・BBD を利得 1 とみなしたエコーの経路）:
+//!   - 実装の確認（CircuitMode::Ideal）: BUF を出力抵抗つきの利得 1 の E 素子、OPAMP を利得 1e5 の E 素子で解く。
 //!   - 近似の確認（CircuitMode::Real）: BUF を 2SC732 相当の NPN トランジスタ、OPAMP を uPC4558 相当（GBW 3MHz）で解く。
 //! - BBD（MN3005）とクロック（MN3101）の振る舞い:
 //!   - 遅延時間 = 4096 / (2 * clock) の一致、繰り返しの減衰、繰り返すほど高域が落ちてこもること、
@@ -19,7 +19,7 @@ const FS: f64 = 48000.0 * DM2_FACTOR as f64;
 
 #[derive(Copy, Clone, Debug)]
 enum CircuitMode {
-    /// 利得 1 のバッファ＋理想 VCVS オペアンプ（モデルと同じ近似）
+    /// 出力抵抗つきの利得 1 のバッファ＋理想 VCVS オペアンプ（モデルと同じ近似）
     Ideal,
     /// 2SC732 相当トランジスタ＋uPC4558 相当 1 次極（GBW 3MHz）
     Real,
@@ -29,11 +29,11 @@ impl CircuitMode {
     fn defs(self) -> &'static str {
         match self {
             CircuitMode::Ideal => {
-                ".subckt BUF b e vcc\nE1 e 0 b 0 1\n.ends\n\
+                ".subckt BUF b e vcc re=1 rin=1G\nRI b 0 {rin}\nE1 x 0 b 0 1\nRO x e {re}\n.ends\n\
                  .subckt OPAMP plus minus out\nE1 out 0 plus minus 1e5\n.ends"
             }
             CircuitMode::Real => {
-                ".subckt BUF b e vcc\nQ1 vcc b e Q2SC732\n.ends\n\
+                ".subckt BUF b e vcc re=1 rin=1G\nQ1 vcc b e Q2SC732\n.ends\n\
                  .subckt OPAMP plus minus out\n\
                  G1 0 pole plus minus 1m\n\
                  Vbias vb_op 0 4.5\n\
@@ -46,19 +46,32 @@ impl CircuitMode {
     }
 }
 
-fn run_spice_ac(mode: CircuitMode) -> Vec<Vec<f64>> {
+/// 比べる経路
+#[derive(Copy, Clone, Debug)]
+enum Route {
+    /// 原音（プリエンファシス → ディエンファシス）
+    Dry,
+    /// エコーが 1 回通る線形の経路（コンパンダと BBD は利得 1）
+    Wet,
+}
+
+fn run_spice_ac(mode: CircuitMode, path: Route) -> Vec<Vec<f64>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let template = std::fs::read_to_string(root.join("resources/gear/dm2/dm2.cir"))
         .expect("resources/gear/dm2/dm2.cir");
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("spice_dm2");
     std::fs::create_dir_all(&dir).unwrap();
-    let data = dir.join(format!("ac_{mode:?}.txt"));
+    let data = dir.join(format!("ac_{mode:?}_{path:?}.txt"));
+    let (kdry, kwet) = match path {
+        Route::Dry => (1, 0),
+        Route::Wet => (0, 1),
+    };
     let netlist = format!(
-        "{template}\n{}\nVIN input 0 DC 0 AC 1\n.control\nset wr_singlescale\nac dec 40 20 20k\nwrdata {} v(out)\nquit\n.endc\n.end\n",
+        "{template}\n{}\n.param kdry={kdry} kwet={kwet}\nVIN input 0 DC 0 AC 1\n.control\nset wr_singlescale\nac dec 40 20 20k\nwrdata {} v(out)\nquit\n.endc\n.end\n",
         mode.defs(),
         data.display()
     );
-    let cir = dir.join(format!("ac_{mode:?}.cir"));
+    let cir = dir.join(format!("ac_{mode:?}_{path:?}.cir"));
     std::fs::write(&cir, netlist).unwrap();
     let out = Command::new("ngspice")
         .arg("-b")
@@ -93,7 +106,7 @@ fn tone_amplitude(y: &[f64], f: f64, fs: f64) -> f64 {
     2.0 * (re * re + im * im).sqrt() / y.len() as f64
 }
 
-fn linear_filter_gain_db(f: f64) -> f64 {
+fn model_gain_db(path: Route, f: f64) -> f64 {
     let mut core = Dm2Core::new(Dm2Knobs::default(), FS);
     let amp = 0.01;
     let settle = 0.3;
@@ -103,37 +116,36 @@ fn linear_filter_gain_db(f: f64) -> f64 {
     let mut y = Vec::with_capacity(n);
     for t in 0..n {
         let u = amp * (2.0 * PI * f * t as f64 / FS).sin();
-        y.push(core.step_linear_filters(u));
+        y.push(match path {
+            Route::Dry => core.step_dry(u),
+            Route::Wet => core.step_linear_filters(u),
+        });
     }
     let skip = (settle * FS) as usize;
     let len = ((cycles / f) * FS).round() as usize;
     20.0 * (tone_amplitude(&y[skip..skip + len], f, FS) / amp).log10()
 }
 
-const FREQS: [f64; 10] = [
-    50.0, 100.0, 200.0, 400.0, 800.0, 1600.0, 2400.0, 3200.0, 4000.0, 6400.0,
-];
+/// これより上はフィルタの減衰域とみて、許す差を分ける
+const HF_FROM: f64 = 3000.0;
 
-const HF_FROM: f64 = 2000.0;
-
-#[test]
-fn linear_filter_response_matches_spice_implementation() {
-    let table = run_spice_ac(CircuitMode::Ideal);
+/// 通過域と減衰域の最大差が、許す差に収まることを確かめる
+fn linear_response(mode: CircuitMode, path: Route, freqs: &[f64], tol: (f64, f64)) {
+    let table = run_spice_ac(mode, path);
     let spice_db = |f: f64| {
-        let row = table
-            .iter()
-            .min_by(|a, b| (a[0] / f).ln().abs().total_cmp(&(b[0] / f).ln().abs()))
-            .unwrap();
-        assert!((row[0] / f).ln().abs() < 0.03);
-        20.0 * row[1].hypot(row[2]).log10()
+        let i = table
+            .partition_point(|r| r[0] < f)
+            .clamp(1, table.len() - 1);
+        let db = |r: &[f64]| 20.0 * r[1].hypot(r[2]).log10();
+        let (a, b) = (&table[i - 1], &table[i]);
+        let t = (f / a[0]).ln() / (b[0] / a[0]).ln();
+        db(a) + t * (db(b) - db(a))
     };
-    let mut worst_pb = 0.0f64;
-    let mut worst_hf = 0.0f64;
-    let mut line = String::from("Ideal:");
-    for f in FREQS {
-        let model = linear_filter_gain_db(f);
+    let (mut worst_pb, mut worst_hf) = (0.0f64, 0.0f64);
+    let mut line = format!("{mode:?} {path:?}:");
+    for &f in freqs {
         let want = spice_db(f);
-        let diff = model - want;
+        let diff = model_gain_db(path, f) - want;
         if f < HF_FROM {
             worst_pb = worst_pb.max(diff.abs());
         } else {
@@ -142,45 +154,36 @@ fn linear_filter_response_matches_spice_implementation() {
         line += &format!(" {f}Hz {want:+.1}dB({diff:+.2})");
     }
     eprintln!("{line}");
-    eprintln!("Ideal 最大差: {HF_FROM}Hz 未満 {worst_pb:.3}dB / {HF_FROM}Hz 以上 {worst_hf:.3}dB");
-    assert!(worst_pb < 0.1, "通過域の差が大きい: {worst_pb:.3}dB");
-    assert!(worst_hf < 1.2, "減衰域の差が大きい: {worst_hf:.3}dB");
+    eprintln!(
+        "{mode:?} {path:?} 最大差: {HF_FROM}Hz 未満 {worst_pb:.3}dB / {HF_FROM}Hz 以上 {worst_hf:.3}dB"
+    );
+    assert!(worst_pb < tol.0, "通過域の差が大きい: {worst_pb:.3}dB");
+    assert!(worst_hf < tol.1, "減衰域の差が大きい: {worst_hf:.3}dB");
+}
+
+const WET_FREQS: [f64; 11] = [
+    50.0, 100.0, 200.0, 400.0, 800.0, 1200.0, 1600.0, 2000.0, 2400.0, 3200.0, 6400.0,
+];
+const DRY_FREQS: [f64; 7] = [50.0, 200.0, 800.0, 2000.0, 3200.0, 6400.0, 12000.0];
+
+#[test]
+fn wet_path_matches_spice_implementation() {
+    linear_response(CircuitMode::Ideal, Route::Wet, &WET_FREQS, (0.3, 0.8));
 }
 
 #[test]
-fn linear_filter_response_within_approximation() {
-    let table = run_spice_ac(CircuitMode::Real);
-    let spice_db = |f: f64| {
-        let row = table
-            .iter()
-            .min_by(|a, b| (a[0] / f).ln().abs().total_cmp(&(b[0] / f).ln().abs()))
-            .unwrap();
-        20.0 * row[1].hypot(row[2]).log10()
-    };
-    let mut worst_pb = 0.0f64;
-    let mut worst_hf = 0.0f64;
-    let mut line = String::from("Real:");
-    for f in FREQS {
-        let model = linear_filter_gain_db(f);
-        let want = spice_db(f);
-        let diff = model - want;
-        if f < HF_FROM {
-            worst_pb = worst_pb.max(diff.abs());
-        } else {
-            worst_hf = worst_hf.max(diff.abs());
-        }
-        line += &format!(" {f}Hz {want:+.1}dB({diff:+.2})");
-    }
-    eprintln!("{line}");
-    eprintln!("Real 最大差: {HF_FROM}Hz 未満 {worst_pb:.3}dB / {HF_FROM}Hz 以上 {worst_hf:.3}dB");
-    assert!(
-        worst_pb < 1.6,
-        "近似差（{HF_FROM}Hz 未満）が大きい: {worst_pb:.3}dB"
-    );
-    assert!(
-        worst_hf < 4.5,
-        "近似差（{HF_FROM}Hz 以上）が大きい: {worst_hf:.3}dB"
-    );
+fn wet_path_within_approximation() {
+    linear_response(CircuitMode::Real, Route::Wet, &WET_FREQS, (0.8, 0.8));
+}
+
+#[test]
+fn dry_path_matches_spice_implementation() {
+    linear_response(CircuitMode::Ideal, Route::Dry, &DRY_FREQS, (0.05, 0.15));
+}
+
+#[test]
+fn dry_path_within_approximation() {
+    linear_response(CircuitMode::Real, Route::Dry, &DRY_FREQS, (0.25, 0.25));
 }
 
 #[test]
@@ -235,7 +238,7 @@ fn bbd_repeats_decay_and_darken_each_pass() {
         FS,
     );
     let (delay_sec, _) = delay_and_clock(0.9);
-    // 250Hz（低域）と 2200Hz（高域）を含む短いバースト（25ms）
+    // 250Hz（低域）と 3400Hz（高域）を含む短いバースト（25ms）
     let burst_len = (0.025 * FS) as usize;
     let total = ((delay_sec * 4.5) * FS) as usize;
     let mut wet = Vec::with_capacity(total);
@@ -244,7 +247,7 @@ fn bbd_repeats_decay_and_darken_each_pass() {
             let env = (PI * t as f64 / burst_len as f64).sin();
             env * 0.15
                 * ((2.0 * PI * 250.0 * t as f64 / FS).sin()
-                    + (2.0 * PI * 2200.0 * t as f64 / FS).sin())
+                    + (2.0 * PI * 3400.0 * t as f64 / FS).sin())
         } else {
             0.0
         };
@@ -258,11 +261,11 @@ fn bbd_repeats_decay_and_darken_each_pass() {
         let end = (start + burst_len).min(total);
         let seg = &wet[start..end];
         let lo = tone_amplitude(seg, 250.0, FS);
-        let hi = tone_amplitude(seg, 2200.0, FS);
+        let hi = tone_amplitude(seg, 3400.0, FS);
         lo_amps.push(lo);
         hf_ratios.push(hi / lo);
         eprintln!(
-            "repeat {rep}: 250Hz={lo:.4} 2200Hz={hi:.4} ratio={:.3}",
+            "repeat {rep}: 250Hz={lo:.4} 3400Hz={hi:.4} ratio={:.3}",
             hi / lo
         );
     }

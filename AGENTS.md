@@ -21,7 +21,7 @@ vertfx で作業するエージェント向けのルールである。
 | monica の速さ | `cargo test --release -p vertfx-dsp --lib bench_monica -- --ignored --nocapture` |
 | Stella と SPICE の突き合わせ（表を出す） | `cargo test --release -p vertfx-dsp --test spice_stella -- --nocapture` |
 | Stella の速さ | `cargo test --release -p vertfx-dsp --lib bench_stella -- --ignored --nocapture` |
-| 実機を録った NAM と回路の比較（stella・monica・ts808・bd2・bigmuff。Big Muff の年代は `bigmuff-gr` などで選ぶ） | `cargo run --release -p vertfx-dsp --example nam_compare -- <id> <モデル.nam>` |
+| 実機を録った NAM と回路の比較（stella・monica・ts808・bd2・bbpreamp・bigmuff・zendrive。Big Muff の年代は `bigmuff-gr` などで選ぶ） | `cargo run --release -p vertfx-dsp --example nam_compare -- <id> <モデル.nam>` |
 | つまみ違いの NAM をまとめて回路と比較 | `cargo run --release -p vertfx-dsp --example nam_compare -- <id> <つまみ=値,…,level=組:モデル.nam>…` |
 | BD-2 の後段と SPICE の突き合わせ（表を出す） | `cargo test --release -p vertfx-dsp --test spice_bd2 -- --nocapture` |
 | Zendrive と SPICE の突き合わせ（表を出す） | `cargo test --release -p vertfx-dsp --test spice_zendrive -- --nocapture` |

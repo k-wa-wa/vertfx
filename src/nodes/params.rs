@@ -125,7 +125,7 @@ const fn xotic_params(vol_default: f64) -> [ParamSpec; 4] {
 /// Xotic 3 兄弟のつまみ。並びは XoticNode::set_param の番号と合わせる
 pub const ACBOOSTER_PARAMS: &[ParamSpec] = &xotic_params(0.15);
 pub const RCBOOSTER_PARAMS: &[ParamSpec] = &xotic_params(0.15);
-pub const BBPREAMP_PARAMS: &[ParamSpec] = &xotic_params(0.5);
+pub const BBPREAMP_PARAMS: &[ParamSpec] = &xotic_params(0.2);
 
 /// Virtues Stella（推定）のつまみ。並びは StellaNode::set_param の番号と合わせる（実機表記・左上から時計/行順）
 pub const STELLA_PARAMS: &[ParamSpec] = &[
@@ -177,7 +177,7 @@ pub const DUMBLOID_PARAMS: &[ParamSpec] = &[
 
 /// Octavia のつまみ。並びは OctaviaNode::set_param の番号と合わせる（実機表記・左から BOOST・VOLUME）
 pub const OCTAVIA_PARAMS: &[ParamSpec] =
-    &[dial("boost", "BOOST", 0.5), dial("volume", "VOLUME", 0.5)];
+    &[dial("boost", "BOOST", 0.5), dial("volume", "VOLUME", 0.33)];
 
 /// リバーブのつまみ。並びは ReverbNode::set_param の番号と合わせる
 pub const REVERB_PARAMS: &[ParamSpec] = &[
@@ -214,7 +214,7 @@ pub const DELAY_PARAMS: &[ParamSpec] = &[
 pub const DM2_PARAMS: &[ParamSpec] = &[
     dial("repeat_rate", "REPEAT RATE", 0.35),
     dial("echo", "ECHO", 0.5),
-    dial("intensity", "INTENSITY", 0.35),
+    dial("intensity", "INTENSITY", 0.5),
 ];
 
 /// Big Muff の交換できる部品（抵抗・コンデンサ）。値はつまみの単位（Ω・kΩ・pF・nF・µF）で持つ
