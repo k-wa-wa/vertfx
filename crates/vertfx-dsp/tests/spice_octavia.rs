@@ -1,7 +1,7 @@
 //! Octavia の回路モデル（crates/vertfx-dsp/src/circuits/octavia.rs）を、ngspice で解いた参照回路（resources/gear/octavia/octavia.cir）と突き合わせる。
 //!
 //! 突き合わせは 2 段に分ける。
-//! - 実装の確認（Variant::Ideal）: 参照回路もモデルと同じ近似（理想トランス + Lp 570mH + 巻線抵抗、
+//! - 実装の確認（Variant::Ideal）: 参照回路もモデルと同じ近似（理想トランス + 駆動側 195mH + 巻線抵抗、
 //!   寄生容量・直列抵抗無しの BJT と CJO 無しの 1N34A）で解く。配線や式を間違えると、ここで外れる。
 //! - 近似の確認（Variant::Real）: 結合インダクタ（k=0.99）と寄生容量・RB/RC/RE/TR/TF 付き BJT、
 //!   CJO 付き 1N34A にした参照回路と比べ、近似による差が resources/gear/octavia/model.md に書いた範囲に収まっていることを確かめる。
@@ -24,7 +24,7 @@ fn knobs(boost: f64, volume: f64) -> OctaviaKnobs {
 /// 参照回路のトランスと半導体モデルの組み方
 #[derive(Copy, Clone, Debug)]
 enum Variant {
-    /// 理想トランス + Lp(570mH) + 巻線抵抗、容量・RB/RC/RE 無し BJT、CJO 無し 1N34A（モデルと同じ）
+    /// 理想トランス + 駆動側 195mH + 巻線抵抗、容量・RB/RC/RE 無し BJT、CJO 無し 1N34A（モデルと同じ）
     Ideal,
     /// 結合インダクタ（k=0.99）、寄生容量・RB/RC/RE/TR/TF 付き BJT、CJO 付き 1N34A
     Real,
@@ -35,31 +35,31 @@ impl Variant {
         match self {
             Variant::Ideal => {
                 ".subckt XFM_OCT p sa sb\n\
-                 R_PRI p core 65\n\
-                 L_PRI core 0 570m\n\
-                 E_SA sa_raw 0 core 0 {0.5 / 1.725}\n\
-                 E_SB 0 sb_raw core 0 {0.5 / 1.725}\n\
-                 F_SA core 0 E_SA {-0.5 / 1.725}\n\
-                 F_SB core 0 E_SB {-0.5 / 1.725}\n\
-                 R_SA sa_raw sa 22.5\n\
-                 R_SB sb_raw sb 22.5\n\
+                 R_DRV p core 45\n\
+                 L_DRV core 0 195m\n\
+                 E_SA sa_raw 0 core 0 {1.725 / 2}\n\
+                 E_SB 0 sb_raw core 0 {1.725 / 2}\n\
+                 F_SA core 0 E_SA {-1.725 / 2}\n\
+                 F_SB core 0 E_SB {-1.725 / 2}\n\
+                 R_SA sa_raw sa 32.5\n\
+                 R_SB sb_raw sb 32.5\n\
                  .ends\n\
                  .model Q2N3906 PNP(IS=1e-14 BF=200 VAF=100 BR=4)\n\
                  .model Q2N3904 NPN(IS=1e-14 BF=300 VAF=100 BR=4)\n\
                  .model D1N34A D(IS=2.6e-6 N=1.6 RS=6.5)"
             }
             Variant::Real => {
-                // 42TM022: L_PRI=570mH, 巻数比 1.725 : 0.5 : 0.5 → 二次半巻線 L_SEC = 570mH * (0.5/1.725)^2 = 47.89mH
+                // 42TM022 を逆向きに使う: 駆動側（600Ω 側）195mH、整流側（1.5kΩ 側）の半巻線は 195mH * (1.725/2)^2 = 145.06mH
                 ".subckt XFM_OCT p sa sb\n\
-                 R_PRI p core 65\n\
-                 L_PRI core 0 570m\n\
-                 L_SA sa_raw 0 47.89m\n\
-                 L_SB 0 sb_raw 47.89m\n\
-                 K1 L_PRI L_SA 0.99\n\
-                 K2 L_PRI L_SB 0.99\n\
+                 R_DRV p core 45\n\
+                 L_DRV core 0 195m\n\
+                 L_SA sa_raw 0 145.06m\n\
+                 L_SB 0 sb_raw 145.06m\n\
+                 K1 L_DRV L_SA 0.99\n\
+                 K2 L_DRV L_SB 0.99\n\
                  K3 L_SA L_SB 0.99\n\
-                 R_SA sa_raw sa 22.5\n\
-                 R_SB sb_raw sb 22.5\n\
+                 R_SA sa_raw sa 32.5\n\
+                 R_SB sb_raw sb 32.5\n\
                  .ends\n\
                  .model Q2N3906 PNP(IS=1e-14 BF=200 VAF=100 BR=4 RB=10 RC=1 RE=0.5 CJE=4.5p CJC=3.5p TF=0.35n TR=100n)\n\
                  .model Q2N3904 NPN(IS=1e-14 BF=300 VAF=100 BR=4 RB=10 RC=1 RE=0.5 CJE=4.5p CJC=3.5p TF=0.35n TR=100n)\n\
@@ -95,7 +95,8 @@ const IMPLEMENTATION: Tolerance = Tolerance {
 const APPROXIMATION: Tolerance = Tolerance {
     gain_db: 0.5,
     gain_hf_db: 1.0,
-    waveform: 0.10,
+    // 0.2V・BOOST 最大の急峻なエッジの位相ずれで 11.3% 出る（高調波の差は 0.6dB 以内）
+    waveform: 0.13,
     harmonic_db: 1.0,
 };
 

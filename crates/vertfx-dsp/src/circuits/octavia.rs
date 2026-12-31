@@ -52,14 +52,16 @@ pub mod part {
     pub const R_E3: f64 = 470.0;
     pub const C_E3: f64 = 220e-6;
 
-    /// トランス 42TM022（1.5kCT : 600CT）
+    /// トランス 42TM022（1.5kCT : 600CT）。二次（600Ω 側）を Q3 で駆動し、一次（1.5kΩ 側）を整流に使う（逆向き）
     pub const C_XFM: f64 = 33e-6;
-    pub const R_XFM_PRI: f64 = 65.0;
-    pub const L_XFM_PRI: f64 = 570e-3;
-    pub const R_XFM_SEC_HALF: f64 = 22.5;
-    /// 巻数比（データシート: 一次全巻線 1.725 : 二次全巻線 1.0 → 半巻線あたり 0.5）
-    pub const N_PRI: f64 = 1.725;
-    pub const N_SEC_HALF: f64 = 0.5;
+    /// 駆動側（600Ω 側の全巻線）の直流抵抗とインダクタンス
+    pub const R_XFM_DRIVE: f64 = 45.0;
+    pub const L_XFM_DRIVE: f64 = 195e-3;
+    /// 整流側（1.5kΩ 側）の半巻線の直流抵抗
+    pub const R_XFM_RECT_HALF: f64 = 32.5;
+    /// 巻数比（データシート: 1.5kΩ 側 1.725 : 600Ω 側 1.0。整流側は中点タップで半分ずつ使う）
+    pub const N_DRIVE: f64 = 1.0;
+    pub const N_RECT_HALF: f64 = 1.725 / 2.0;
 
     /// 出力: 1N34A 直列抵抗 6.5Ω、VOLUME 500k(A)、出力負荷 1M
     pub const R_DIODE_S: f64 = 6.5;
@@ -104,7 +106,7 @@ impl Default for OctaviaKnobs {
     fn default() -> Self {
         Self {
             boost: 0.5,
-            volume: 0.5,
+            volume: 0.33,
         }
     }
 }
@@ -190,7 +192,7 @@ fn build_circuit(knobs: OctaviaKnobs) -> (Circuit, Pots) {
     // Q3 コレクタから Q1 帰還節点への 47k
     c.resistor(fb_mid, q3c, R_FB);
 
-    // トランス 42TM022: 33µ → 65Ω → (Lp 570mH // 理想トランス 1.725 : 0.5 : 0.5) → 二次巻線抵抗
+    // トランス 42TM022（逆向き）: 33µ → 45Ω → (195mH // 理想トランス 1 : 0.8625 : 0.8625) → 整流側の巻線抵抗
     let xfm_p = c.node("xfm_p");
     let xfm_core = c.node("xfm_core");
     let sec_a_raw = c.node("sec_a_raw");
@@ -198,15 +200,15 @@ fn build_circuit(knobs: OctaviaKnobs) -> (Circuit, Pots) {
     let sec_a = c.node("sec_a");
     let sec_b = c.node("sec_b");
     c.capacitor(q3c, xfm_p, C_XFM);
-    c.resistor(xfm_p, xfm_core, R_XFM_PRI);
-    c.inductor(xfm_core, GND, L_XFM_PRI);
+    c.resistor(xfm_p, xfm_core, R_XFM_DRIVE);
+    c.inductor(xfm_core, GND, L_XFM_DRIVE);
     c.transformer(&[
-        (xfm_core, GND, N_PRI),
-        (sec_a_raw, GND, N_SEC_HALF),
-        (GND, sec_b_raw, N_SEC_HALF),
+        (xfm_core, GND, N_DRIVE),
+        (sec_a_raw, GND, N_RECT_HALF),
+        (GND, sec_b_raw, N_RECT_HALF),
     ]);
-    c.resistor(sec_a_raw, sec_a, R_XFM_SEC_HALF);
-    c.resistor(sec_b_raw, sec_b, R_XFM_SEC_HALF);
+    c.resistor(sec_a_raw, sec_a, R_XFM_RECT_HALF);
+    c.resistor(sec_b_raw, sec_b, R_XFM_RECT_HALF);
 
     // 全波整流 1N34A × 2（直列抵抗 RS を各アノード側に分離）
     let sec_a_d = c.node("sec_a_d");
@@ -223,7 +225,7 @@ fn build_circuit(knobs: OctaviaKnobs) -> (Circuit, Pots) {
     let vol_bottom = c.resistor(out, GND, p.vol_bottom);
     c.resistor(out, GND, R_LOAD);
 
-    // 出力 0: 本来の出力。出力 1: 整流前のトランス二次側（小信号の周波数特性の確認用）
+    // 出力 0: 本来の出力。出力 1: 整流前のトランスの整流側（小信号の周波数特性の確認用）
     c.output(out, GND);
     c.output(sec_a, GND);
 
@@ -548,7 +550,8 @@ mod tests {
             oct.process(&x, &mut o);
         }
         assert_eq!(oct.newton_failures(), 0);
-        assert!(o.iter().all(|v| v.is_finite() && v.abs() < 10.0));
+        // 全開ではトランスの跳ね返りで、参照回路（spice_octavia の Real）でも約 24V が出る
+        assert!(o.iter().all(|v| v.is_finite() && v.abs() < 28.0));
     }
 
     #[test]
@@ -584,7 +587,8 @@ mod tests {
         };
         let h1 = tone(f);
         let h2 = tone(2.0 * f);
-        assert!(h2 > 0.1 && h2 > h1 * 10.0, "h1={h1} h2={h2}");
+        // 参照回路では 8.6 倍（+18.7dB）
+        assert!(h2 > 0.1 && h2 > h1 * 6.0, "h1={h1} h2={h2}");
     }
 
     #[test]

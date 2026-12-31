@@ -328,8 +328,18 @@ fn other_dk_pedals_recover_without_getting_stuck() {
                 let (bf, tf, overall_peak, tail_peak) =
                     run_burst(block, amp, freq, |i, o| step(i, o));
                 // 壊れて失敗し続ける状態や、非有限・異常な爆音を残さないこと
-                // （コンデンサの自然放電による直流テールは octavia で約 1.3V 程度ある）
-                if tf > 0 || !overall_peak.is_finite() || overall_peak > 10.0 || tail_peak > 2.0 {
+                // Octavia だけは上限を分ける。Q3 が切れた瞬間にトランスのコイルが跳ね返り、全開では参照回路
+                // （spice_octavia の Real）でも 23.7V が出る。直流のままの出力なので、放電の尾も長い
+                let (peak_limit, tail_limit) = if name.starts_with("octavia") {
+                    (28.0, 4.0)
+                } else {
+                    (10.0, 2.0)
+                };
+                if tf > 0
+                    || !overall_peak.is_finite()
+                    || overall_peak > peak_limit
+                    || tail_peak > tail_limit
+                {
                     problems.push(format!(
                         "{name} amp={amp} freq={freq}: burst_f={bf} tail_f={tf} peak={overall_peak:.4} tail_peak={tail_peak:.4}"
                     ));

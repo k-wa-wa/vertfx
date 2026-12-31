@@ -177,7 +177,7 @@ pub const DUMBLOID_PARAMS: &[ParamSpec] = &[
 
 /// Octavia のつまみ。並びは OctaviaNode::set_param の番号と合わせる（実機表記・左から BOOST・VOLUME）
 pub const OCTAVIA_PARAMS: &[ParamSpec] =
-    &[dial("boost", "BOOST", 0.5), dial("volume", "VOLUME", 0.5)];
+    &[dial("boost", "BOOST", 0.5), dial("volume", "VOLUME", 0.33)];
 
 /// リバーブのつまみ。並びは ReverbNode::set_param の番号と合わせる
 pub const REVERB_PARAMS: &[ParamSpec] = &[
@@ -214,7 +214,7 @@ pub const DELAY_PARAMS: &[ParamSpec] = &[
 pub const DM2_PARAMS: &[ParamSpec] = &[
     dial("repeat_rate", "REPEAT RATE", 0.35),
     dial("echo", "ECHO", 0.5),
-    dial("intensity", "INTENSITY", 0.35),
+    dial("intensity", "INTENSITY", 0.5),
 ];
 
 /// Big Muff の交換できる部品（抵抗・コンデンサ）。値はつまみの単位（Ω・kΩ・pF・nF・µF）で持つ
