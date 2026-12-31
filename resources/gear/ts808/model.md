@@ -13,7 +13,9 @@ ngspice で解いた参照回路（`resources/gear/ts808/ts808.cir`）と突き�
 - 接続（どの端子がどこにつながるか）: cushychicken「Simulating the TS808 Tube Screamer in LTSpice」の回路図ファイル
   https://cushychicken.github.io/assets/tube_screamer.asc
   - `scripts/asc_netlist.py` で座標から接続を読み起こした。浮いた端子は無かった。
-  - 定数は ElectroSmash の部品表と、値も本数も一致した（下の相違を除く）。
+  - 定数は、下の「回路図との相違」を除いて ElectroSmash の部品表と一致した。
+- 照合に使った独立の資料: General Guitar Gadgets「ITS8」の回路図（https://generalguitargadgets.com/pdf/ggg_its8_sc.pdf ）と部品表（https://generalguitargadgets.com/pdf/ggg_its8_bom.pdf ）
+- 基板と外観の写真: Legendary Tones（https://legendarytones.com/?p=362 ）。1980 年頃の実機と復刻の基板が並んでいる。画像はリポジトリに含めない
 
 ## 回路
 
@@ -30,7 +32,7 @@ CLIP ─R7 1k─ P2 ─C5 0.22µ─ GND、 P2 ─R9 10k─ 4.5V   U1B: P2 が +�
 TOUT ─R11 1k─ M2
 P2 ─TONE 20k(G)─ M2、 ワイパー ─R10 220─ C6 0.22µ ─ GND
 
-TOUT ─C7 1µ─ R12 1k ─ VOLUME 100k(A) ─ GND、 ワイパー ─C8 1µ─ B2 ─R13 510k─ 4.5V
+TOUT ─C7 1µ─ R12 1k ─ VOLUME 100k(A) ─ GND、 ワイパー ─C8 0.1µ─ B2 ─R13 510k─ 4.5V
 B2 ─(Q2 エミッタフォロワ)─ E2 ─R14 10k─ GND、 E2 ─RB 100─ C9 10µ ─ 出力 ─RC 10k─ GND
 ```
 
@@ -65,6 +67,7 @@ B2 ─(Q2 エミッタフォロワ)─ E2 ─R14 10k─ GND、 E2 ─RB 100─ C
 ## 回路図との相違
 
 - LTspice の回路図には、VOLUME のワイパーと 4.5V の間に 510k（R19）がある。ElectroSmash の部品表は 510k を 2 本（入力と出力のバイアス）としているので、入れていない。
+- LTspice の回路図は、出力バッファ手前の結合コンデンサを 1µF にしている。ElectroSmash の部品表と GGG の回路図に合わせて 0.1µF にした（下の「実機との照合」）。
 - LTspice の回路図には、出力の 100Ω・10µF・10k が無い。ElectroSmash にはあるので、入れた。
 - LTspice の回路図はオペアンプを LT1214、ダイオードを 1N4148 にしている。実物は JRC4558 と MA150（ElectroSmash）である。
 
@@ -87,6 +90,68 @@ B2 ─(Q2 エミッタフォロワ)─ E2 ─R14 10k─ GND、 E2 ─RB 100─ C
 | 小信号の利得（2kHz 以上） | 0.5dB | 0.75dB |
 | 歪ませた波形 | 1% | 6% |
 | 高調波（−60dB 以上） | 0.3dB | 1dB（奇数次だけ） |
+
+## 実機との照合
+
+スキル `.agents/skills/pedal-verify/SKILL.md` の手順で、資料・写真・実機を録った NAM と照らした。
+**音に効く間違いは見つからなかった。** 資料との食い違いが 1 点あり、直した（可聴域には影響しない）。
+
+### 資料との照合
+
+ES は ElectroSmash の部品表、LT は LTspice の回路図、GGG は ITS8 の回路図と部品表である。
+
+| 部品（モデルの名前） | モデル | ES | LT | GGG | 判定 |
+| :-- | :-- | :-- | :-- | :-- | :-- |
+| 入力 `C_IN`・`R_IN`・`R_IN_BIAS` | 0.02µ・1k・510k | 同じ | 同じ | 0.022µ・1k・510k | 一致（GGG の 0.022µ は 0.02µ に近い標準値） |
+| `C_CLIP_IN`・`R_CLIP_BIAS` | 1µ・10k | 同じ | 同じ | 同じ | 一致 |
+| `R_CLIP_GND`・`C_CLIP_GND` | 4k7・0.047µ | 同じ | 同じ | 同じ | 一致 |
+| `R_CLIP_FB`・`C_CLIP_FB` | 51k・51p | 同じ | 同じ | 同じ | 一致 |
+| `POT_DRIVE` | 500k A | 500k/470k Log | — | 500k Log | 一致（NAM からの疑いは下） |
+| `R_TONE_LP`・`C_TONE_LP`・`R_TONE_BIAS` | 1k・0.22µ・10k | 同じ | 同じ | 同じ | 一致 |
+| `R_TONE_FB`・`R_TONE_WIPER`・`C_TONE_WIPER` | 1k・220・0.22µ | 同じ | 同じ | 同じ | 一致 |
+| `POT_TONE` | 20k G | 本文は G、部品表は Lin | 20k | 20k EQ | 一致（カーブの正確な形は未確認） |
+| `C_OUT`・`R_OUT` | 1µ・1k | 同じ | 同じ | 同じ | 一致 |
+| `POT_LEVEL` | 100k A | 本文は audio、部品表は Lin | 100k | 回路図は log、部品表は Linear | 資料の中で割れている |
+| **`C_BUF_IN`** | **0.1µ**（照合前は 1µ） | 0.1µ | 1µ | 0.1µ | **相違があり直した** |
+| `R_BUF_BIAS`・エミッタの 10k | 510k・10k | 同じ | 同じ | 同じ | 一致 |
+| `R_B`・`C_FINAL`・`R_C` | 100・10µ・10k | 同じ | 無し | 同じ | 一致 |
+
+- `C_BUF_IN` は 0.1µF が正しいとみて直した。独立の 2 資料が一致し、基板写真の電解コンデンサも、初期型・復刻とも 5 個（部品表の 100・47・10・1・1µF と同じ数）で、3 個目の 1µF が見当たらない。
+  0.1µF と 510kΩ のハイパスは約 3Hz で、下の比較の結果も変わらない。
+- 写真で確かめたもの: 4558D が 1 個、クリップ用ダイオードが IC の下に 2 個。抵抗の色帯とコンデンサの刻印は読み取れていない。
+- 外観: つまみの配置（左 OVERDRIVE・右 LEVEL・中央下 TONE）と表記、中央上の LED、白枠、銀のボタンは実機と合う。実機の TONE の文字はつまみの上にあり、画面では下にある。
+
+### NAM との照合
+
+[TONE3000 の「Ibanez TS808 (Japan Reissue 2003)」](https://www.tone3000.com/tones/ibanez-ts808-japan-reissue-2003-30104)（v24x）の 5 本を使った。再配布できないのでリポジトリに含めない。
+
+```bash
+cargo run --release -p vertfx-dsp --example nam_compare -- ts808 \
+  drive=0,tone=t3,level=l6:23-TS808_Hot_Lvl6_OD0_T3.nam \
+  drive=od5,tone=t3,level=l6:28-TS808_Hot_Lvl6_OD5_T3.nam \
+  drive=1,tone=t3,level=l6:33-TS808_Hot_Lvl6_ODmax_T3.nam \
+  drive=od5,tone=t1,level=l6:6-TS808_Hot_Lvl6_OD5_T1.nam \
+  drive=od5,tone=t5,level=l6:50-TS808_Hot_Lvl6_OD5_T5.nam
+```
+
+録音に入力レベルの記録が無いので、入力感度を 5 本に共通の未知数とした。5 本とも同じ感度・同じ LEVEL で録られたことと、OD0・ODmax がつまみの両端であることは仮定である。
+
+| 回路 | 5 本まとめて（5kHz まで） | OD5・T3 の 1 本だけ（10kHz まで） |
+| :-- | :-- | :-- |
+| **今のモデル** | **0.53 dB** | 1.44 dB |
+| `C_CLIP_GND` をわざと 0.1µ にする | 1.37 dB | 1.61 dB |
+| `C_TONE_LP` をわざと 0.1µ にする | 1.22 dB | 2.34 dB |
+| `C_BUF_IN` が 1µ だった照合前のモデル | 0.53 dB | 1.44 dB |
+| `POT_DRIVE` を 400k にする | 0.47 dB | — |
+
+- 求まった値: 入力感度はフルスケール 0.52V、OD5 は回転角 0.64、T1・T3・T5 は 0.14・0.34・0.51。
+- **7kHz より上の差は、回路の誤りとはみなさない。** モデルは 10kHz で 12〜14dB 高いが、NAM は 10kHz から 12kHz だけで 11〜24dB 落ちる（0.0003〜0.01FS）。弱い入力どうしでは強さを変えても落ち方が変わらず、歪みによるものではない。1 次の RC を重ねたこの回路では作れない急さなので、録音か学習の帯域制限とみる。
+
+### 疑いのまま残すもの（NAM だけが指す差）
+
+- **DRIVE の可変幅:** OD0 と ODmax の音量差が、モデルの方が約 1.0dB 広い。400k にすると消えるが、資料は 500k（または 470k）で揃っている。録音した個体のポットの誤差や、端の位置の仮定でも説明できる。
+- **強い入力の 1.5kHz:** フルスケールの 0.35 倍で、基音が 0.4〜1.8dB 低く、3 次高調波が 1.6〜5.3dB 多い。OD0 で最も大きい。ダイオードの特性・オペアンプの省略・NAM の高域の誤差のどれかは切り分けていない。
+- **3.9kHz の小信号:** モデルの方が 0.5〜1.6dB 高い。上の帯域制限の裾の可能性がある。
 
 ## 処理負荷
 

@@ -54,11 +54,11 @@ pub mod part {
     pub const C_TONE_WIPER: f64 = 0.22e-6;
     /// TONE（20k、G カーブ）
     pub const POT_TONE: f64 = 20e3;
-    /// 出力: 結合 1µ、直列 1k、VOLUME（100k、A カーブ）、出力バッファの結合 1µ とバイアス 510k
+    /// 出力: 結合 1µ、直列 1k、VOLUME（100k、A カーブ）、出力バッファの結合 0.1µ とバイアス 510k
     pub const C_OUT: f64 = 1e-6;
     pub const R_OUT: f64 = 1e3;
     pub const POT_LEVEL: f64 = 100e3;
-    pub const C_BUF_IN: f64 = 1e-6;
+    pub const C_BUF_IN: f64 = 0.1e-6;
     pub const R_BUF_BIAS: f64 = 510e3;
     /// 出力バッファのエミッタ 10k、直列 100Ω、結合 10µ、出力の 10k
     pub const R_B: f64 = 100.0;

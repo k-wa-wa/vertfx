@@ -48,7 +48,7 @@ C7 tout c7 1u
 R12 c7 lin 1k
 RLT lin lw {rlt}
 RLB lw 0 {rlb}
-C8 lw b2 1u
+C8 lw b2 0.1u
 R13 b2 vb 510k
 XQ2 b2 e2 v9 BUF
 R14 e2 0 10k
