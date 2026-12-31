@@ -46,6 +46,9 @@ const views=[
  {n:"底",on:box2,d:[-.25,-.6,-1],tags:[["マジックテープを貼るくぼみ","tape"]]},
  {n:"中身",on:["floor",...inside,"usbcable","usbfront","dsi"],ghost:1,d:[.5,-.8,.9],tags:[["画面","screen"],["Pisound","pisound"],["クーラー","cooler"]]},
  {n:"分解",on:box2,up:62,d:[-.4,-1,.55],tags:[["本体","shell"],["底板","floor"],["ボタン","button"]]}];
+const stand=["standplate","standlegs","standscrews","standposts","standdisp","standscreen","standpi","standpiparts"];
+views.push({n:"Audio IF なし版",on:stand,size:"standsize",d:[-.45,-.9,.45],tags:[["画面","standdisp"],["金色の足","standlegs"],["底板","standplate"]]},
+ {n:"Audio IF なし版の底",on:stand,size:"standsize",d:[-.3,-.6,-1],tags:[["ネジ（4か所）","standscrews"]]});
 const R=new T.WebGLRenderer({antialias:true,alpha:true});R.setPixelRatio(Math.min(devicePixelRatio,2));R.toneMapping=T.ACESFilmicToneMapping;R.toneMappingExposure=1.25;box.prepend(R.domElement);
 const S=new T.Scene(),cam=new T.PerspectiveCamera(32,1,5,3000);cam.up.set(0,0,1);
 S.add(new T.HemisphereLight(0xffffff,0x9a7a55,2.6));
@@ -56,7 +59,7 @@ const lamp=new T.Mesh(new T.SphereGeometry(3,16,8),new T.MeshBasicMaterial({colo
 const O=new OrbitControls(cam,R.domElement);O.enablePan=false;O.minDistance=150;O.maxDistance=1500;
 const M={},L={};let cur=0,tags=[];
 const draw=()=>{R.render(S,cam);const w=box.clientWidth,h=box.clientHeight;for(const[e,p]of tags){const v=p.clone().project(cam),x=(v.x+1)/2*w-e.offsetWidth/2,y=(1-v.y)/2*h-e.offsetHeight-6;e.style.transform=`translate(${Math.max(4,Math.min(w-e.offsetWidth-4,x))}px,${Math.max(4,Math.min(h-e.offsetHeight-4,y))}px)`}};
-function show(i){cur=i;const v=views[i];
+function show(i){cur=i;const v=views[i];document.getElementById("size").textContent=(v.size?L[v.size]:D.size).map(x=>+x.toFixed(1)).join(" × ");
  for(const k in M){const m=M[k];m.visible=v.on.includes(k)||(!!v.ghost&&k==="shell");m.position.z=v.up&&["shell","button"].includes(k)?v.up:0;
   if(k==="shell"){m.material.transparent=!!v.ghost;m.material.opacity=v.ghost?.13:1;m.material.depthWrite=!v.ghost;m.material.needsUpdate=true}}
  tags.forEach(([e])=>e.remove());tags=v.tags.map(([t,id])=>{if(!L[id])throw new Error("labels.scad に "+id+" が無い");const p=[...L[id]];if(v.up&&["shell","button"].includes(id))p[2]+=v.up;const e=document.createElement("div");e.className="tag";e.textContent=t;box.append(e);return[e,new T.Vector3(...p)]});
@@ -69,7 +72,7 @@ function fit(){const v=views[cur],w=box.clientWidth,h=box.clientHeight;R.setSize
  for(let i=0;i<12;i++){cam.position.copy(O.target).addScaledVector(dir,dist);cam.lookAt(O.target);cam.updateMatrixWorld();dist*=Math.max(...q.map(p=>{const n=p.clone().project(cam);return Math.max(Math.abs(n.x)/.93,Math.abs(n.y)/.86)}))}
  cam.position.copy(O.target).addScaledVector(dir,dist);O.update();draw()}
 const r=await fetch("models.json");if(!r.ok)throw new Error(await r.text());const D=await r.json();
-Object.assign(L,D.labels);document.getElementById("size").textContent=D.size.map(x=>+x.toFixed(1)).join(" × ");
+Object.assign(L,D.labels);
 for(const k in D.parts){const p=D.parts[k],g=new T.BufferGeometry();g.setAttribute("position",new T.Float32BufferAttribute(p.v,3));g.setIndex(p.t);
  const f=g.toNonIndexed();f.computeVertexNormals();const[ro,me]=feel[k]??[.6,.1];M[k]=new T.Mesh(f,new T.MeshStandardMaterial({color:p.color,roughness:ro,metalness:me,side:T.DoubleSide}));S.add(M[k])}
 for(const v of views)for(const k of v.on)if(!M[k])throw new Error("scene.scad に "+k+" が無い");

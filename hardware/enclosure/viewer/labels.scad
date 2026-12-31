@@ -22,3 +22,10 @@ label("shell", [disp_x + disp_w / 2, 0, case_h / 2]);
 label("floor", [disp_x + disp_w / 2, 0, wall / 2]);
 label("choco", [bx + 12 + choco[0] / 2, by + 6, choco[2]]);
 label("tuner", [bx + 276 + tuner[0] / 2, by + 24 + tuner[1] / 2, tuner[2] - 12]);
+// Audio IF なし版の台
+use <../stand.scad>
+label("standsize", [stand_size[0], stand_size[1], stand_t + stand_leg_h + post_h + disp_edge]);
+label("standdisp", [0, 0, stand_t + stand_leg_h + post_h + disp_edge]);
+label("standlegs", [-stand_pitch[0] / 2, -stand_pitch[1] / 2, stand_t + stand_leg_h / 2]);
+label("standplate", [10, -stand_size[1] / 2, stand_t]);
+label("standscrews", [-stand_pitch[0] / 2, -stand_pitch[1] / 2, 0]);
