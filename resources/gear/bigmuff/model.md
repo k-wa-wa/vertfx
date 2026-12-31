@@ -136,7 +136,7 @@ q1_c ─C2 100n─ VOLUME 100k(B) ─ GND、ワイパー ─ 出力 ─R_LOAD 1M
 
 | 定数の組 | 照らした資料 | 結果 |
 | :-- | :-- | :-- |
-| V3（ElectroSmash） | ElectroSmash の部品表（Internet Archive の写し） | 一致 |
+| V3（ElectroSmash） | ElectroSmash の部品表（Internet Archive の写し） | 載っている値は一致。R7 は部品表に無く、同じ V3 の 76#3 の図（430k。390k・470k の個体もある）と合う |
 | V3 76#3・V1 Triangle・'73 Ram's Head・Green Russian | Big Muff Page の回路図の画像 | 抵抗 22 本・コンデンサ 13 本とも一致 |
 | Green Russian | PedalPCB「Muffin Fuzz」（https://docs.pedalpcb.com/project/MuffinFuzz.pdf ） | R4 だけ違う（資料 2k、モデル 2.7k） |
 | Green Russian | General Guitar Gadgets（https://generalguitargadgets.com/pdf/ggg_bmp_rusg_bom.pdf ）。抵抗だけを照らした | R4 だけ違う（資料 2k） |
