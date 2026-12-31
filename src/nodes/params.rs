@@ -125,7 +125,7 @@ const fn xotic_params(vol_default: f64) -> [ParamSpec; 4] {
 /// Xotic 3 兄弟のつまみ。並びは XoticNode::set_param の番号と合わせる
 pub const ACBOOSTER_PARAMS: &[ParamSpec] = &xotic_params(0.15);
 pub const RCBOOSTER_PARAMS: &[ParamSpec] = &xotic_params(0.15);
-pub const BBPREAMP_PARAMS: &[ParamSpec] = &xotic_params(0.5);
+pub const BBPREAMP_PARAMS: &[ParamSpec] = &xotic_params(0.2);
 
 /// Virtues Stella（推定）のつまみ。並びは StellaNode::set_param の番号と合わせる（実機表記・左上から時計/行順）
 pub const STELLA_PARAMS: &[ParamSpec] = &[

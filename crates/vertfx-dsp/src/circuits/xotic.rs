@@ -23,6 +23,8 @@ const POT_MIN: f64 = 10.0;
 
 /// オペアンプ（JRC4558 / JRC4557 相当）の開ループ利得。周波数特性と出力の振れ幅の上限は入れない
 pub const OPAMP_GAIN: f64 = 1e5;
+/// 9V 単電源のオペアンプ（JRC4558）が中点から上下に振れる幅（V）。出力の範囲を 1.2〜7.8V とみる
+const OPAMP_SWING: f64 = 3.3;
 /// 電源の半分のバイアス電圧
 pub const VBIAS: f64 = 4.5;
 /// クリップ用ダイオード（1N4148 / 1N914）。1N4148 の SPICE モデルの値
@@ -69,7 +71,7 @@ impl XoticVariant {
             Self::BbPreamp => XoticKnobs {
                 gain: 0.5,
                 treble: 0.5,
-                volume: 0.5,
+                volume: 0.2,
                 bass: 0.5,
             },
         }
@@ -140,9 +142,11 @@ pub mod part {
     pub const R_BB_TS_HIGH: f64 = 18e3;
     pub const C_BB_TS_WIPER: f64 = 220e-9;
     pub const R_BB_TS_WIPER: f64 = 220.0;
-    /// プリ EQ 反転段（IC2A）: C7(1µ) と C8(100n) の直列合成、R13(1k)+R14(47k)+R15(10k) の直列合成
+    /// プリ EQ 反転段（IC2A）: C7(1µ) と C8(100n) の直列合成、R13(1k)+R15(10k) の直列合成。
+    /// R14(47k) は VOLUME B と並列に入る
     pub const C_BB_PRE_EQ: f64 = 1e-6 * 100e-9 / (1e-6 + 100e-9);
-    pub const R_BB_PRE_MIN: f64 = 1e3 + 47e3 + 10e3;
+    pub const R_BB_PRE_SER: f64 = 1e3 + 10e3;
+    pub const R_BB_PRE_PAR: f64 = 47e3;
     pub const R_BB_PRE_FB: f64 = 47e3;
     pub const C_BB_PRE_FB: f64 = 150e-12;
     pub const C_BB_VOL_IN: f64 = 10e-6;
@@ -313,7 +317,8 @@ fn build_circuit(variant: XoticVariant, knobs: XoticKnobs) -> (Circuit, Pots) {
             let m3 = c.node("ic2a_minus");
             let out3 = c.node("ic2a_out");
             c.capacitor(ts_out, pre_c, C_BB_PRE_EQ);
-            c.resistor(pre_c, pre_r, R_BB_PRE_MIN);
+            c.resistor(pre_c, pre_r, R_BB_PRE_SER);
+            c.resistor(pre_r, m3, R_BB_PRE_PAR);
             pre_vol = Some(c.resistor(pre_r, m3, p.pre_vol));
             c.vcvs(out3, GND, vb, m3, OPAMP_GAIN);
             c.resistor(m3, out3, R_BB_PRE_FB);
@@ -453,6 +458,19 @@ impl XoticCore {
         self.dk.output(0)
     }
 
+    /// EQ 段のオペアンプ（IC2B）が 9V 電源で頭打ちになるぶん、出力電圧を抑える。BB Preamp だけに使う。
+    /// EQ 段より後ろは VOLUME の分圧だけとみなせるので、出力の側で切っても同じ形になる。
+    /// 段の中の帰還やコンデンサへの影響は入らない（差は resources/gear/xotic/model.md）
+    pub fn limit_to_supply(&self, y: f64, volume: f64) -> f64 {
+        match self.variant {
+            XoticVariant::BbPreamp => {
+                let max = OPAMP_SWING * volume;
+                y.clamp(-max, max)
+            }
+            XoticVariant::AcBooster | XoticVariant::RcBooster => y,
+        }
+    }
+
     /// ニュートン法が収束しなかったサンプル数の累計
     pub fn newton_failures(&self) -> u64 {
         self.dk.newton_failures
@@ -539,7 +557,8 @@ impl XoticPedal {
             self.track_pots();
             let end = (start + REBUILD_EVERY).min(n);
             for j in start * XOTIC_FACTOR..end * XOTIC_FACTOR {
-                self.hi_out[j] = self.core.step(self.hi_in[j]);
+                let y = self.core.step(self.hi_in[j]);
+                self.hi_out[j] = self.core.limit_to_supply(y, self.current.volume);
             }
         }
         self.down.process(&self.hi_out[..nh], &mut output[..n]);

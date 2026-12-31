@@ -1,7 +1,7 @@
 //! 実機を録った NAM と回路モデルを、同じ電圧の正弦波で比べる。
 //!
 //! ```text
-//! cargo run --release -p vertfx-dsp --example nam_compare -- <stella|monica|ts808|bd2|bigmuff[-76|-v1|-rh|-gr]> <モデル.nam>
+//! cargo run --release -p vertfx-dsp --example nam_compare -- <stella|monica|ts808|bd2|bbpreamp|bigmuff[-76|-v1|-rh|-gr]> <モデル.nam>
 //! cargo run --release -p vertfx-dsp --example nam_compare -- ts808 \
 //!     drive=0,tone=t3,level=l6:OD0.nam drive=od5,tone=t3,level=l6:OD5.nam drive=1,tone=t3,level=l6:MAX.nam
 //! ```
@@ -25,6 +25,7 @@ use vertfx_dsp::circuits::bigmuff::{self, BigMuff, BigMuffKnobs, BigMuffMods, Pa
 use vertfx_dsp::circuits::monica::{Monica, MonicaKnobs};
 use vertfx_dsp::circuits::stella::{Stella, StellaKnobs};
 use vertfx_dsp::circuits::ts808::{Ts808, Ts808Knobs};
+use vertfx_dsp::circuits::xotic::{XoticKnobs, XoticPedal, XoticVariant};
 use vertfx_dsp::nam::NamModel;
 
 const FS: f64 = 48000.0;
@@ -148,6 +149,21 @@ fn gear(id: &str) -> Result<Gear> {
                 blocks(x, |a, b| d.process(a, b))
             },
         },
+        // VOLUME は 2 連で、EQ の前の段の利得と低域の削れ方も変えるので、つまみとして探索する
+        "bbpreamp" => Gear {
+            knobs: &["gain", "treble", "bass", "volume"],
+            run: |k, x| {
+                let mut d = XoticPedal::new(XoticVariant::BbPreamp, FS, BLOCK);
+                d.set_knobs(XoticKnobs {
+                    gain: k[0],
+                    treble: k[1],
+                    bass: k[2],
+                    volume: k[3],
+                });
+                d.jump_to_target();
+                blocks(x, |a, b| d.process(a, b))
+            },
+        },
         "bigmuff" => Gear {
             knobs: BIGMUFF_KNOBS,
             run: |k, x| run_bigmuff(bigmuff::V3, k, x),
@@ -169,7 +185,7 @@ fn gear(id: &str) -> Result<Gear> {
             run: |k, x| run_bigmuff(bigmuff::GREEN_RUSSIAN, k, x),
         },
         _ => bail!(
-            "対応していない機材: {id}（stella・monica・ts808・bd2・bigmuff・bigmuff-76・bigmuff-v1・bigmuff-rh・bigmuff-gr）"
+            "対応していない機材: {id}（stella・monica・ts808・bd2・bbpreamp・bigmuff・bigmuff-76・bigmuff-v1・bigmuff-rh・bigmuff-gr）"
         ),
     })
 }
@@ -618,7 +634,7 @@ fn main() -> Result<()> {
     }
     let [id, path] = args.as_slice() else {
         bail!(
-            "使い方: nam_compare <stella|monica|ts808|bd2|bigmuff[-76|-v1|-rh|-gr]> <モデル.nam>\n        nam_compare <同> <つまみ=値,…,level=組:モデル.nam>…"
+            "使い方: nam_compare <stella|monica|ts808|bd2|bbpreamp|bigmuff[-76|-v1|-rh|-gr]> <モデル.nam>\n        nam_compare <同> <つまみ=値,…,level=組:モデル.nam>…"
         );
     };
     let gear = gear(id)?;
