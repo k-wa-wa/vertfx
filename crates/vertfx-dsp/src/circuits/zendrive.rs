@@ -26,9 +26,11 @@ pub const OPAMP_GAIN: f64 = 1e5;
 /// 電源の半分のバイアス電圧（9V の半分を理想電圧源とする）
 pub const VBIAS: f64 = 4.5;
 
-/// ショットキーダイオード BAT41 の SPICE モデル値（RS・CJO なし）
-pub const BAT41_IS: f64 = 1.0e-7;
-pub const BAT41_N: f64 = 1.0;
+/// ショットキーダイオード BAT41 の SPICE モデル値（CJO なし）。Vishay のデータシートの順方向特性
+/// （25℃で 0.13V 1µA、0.255V 0.1mA、代表 0.40V 1mA）に合わせた
+pub const BAT41_IS: f64 = 8.0e-9;
+pub const BAT41_N: f64 = 1.04;
+pub const BAT41_RS: f64 = 80.0;
 /// ゲルマニウムダイオード 1N34A の SPICE モデル値（RS・CJO なし）
 pub const D1N34A_IS: f64 = 2.0e-7;
 pub const D1N34A_N: f64 = 1.3;
@@ -205,11 +207,13 @@ struct SeriesBranch<const N: usize> {
     u_sum: f64,
     asym_offset: f64,
     r0: f64,
+    rs: f64,
     terms: [DiodeTerm; N],
 }
 
 impl<const N: usize> SeriesBranch<N> {
-    fn new(diodes: [(f64, f64); N]) -> Self {
+    /// ダイオードの (IS, N) の列と、枝全体の直列抵抗から作る
+    fn new(diodes: [(f64, f64); N], rs: f64) -> Self {
         let mut is_min = f64::INFINITY;
         for &(is_k, _) in &diodes {
             if is_k < is_min {
@@ -219,7 +223,7 @@ impl<const N: usize> SeriesBranch<N> {
         let mut u_min = 0.0;
         let mut u_sum = 0.0;
         let mut asym_offset = 0.0;
-        let mut r0 = 0.0;
+        let mut r0 = rs;
         let mut terms = [const { DiodeTerm { r: 1.0, u: 0.0 } }; N];
         let mut i = 0;
         while i < N {
@@ -242,6 +246,7 @@ impl<const N: usize> SeriesBranch<N> {
             u_sum,
             asym_offset,
             r0,
+            rs,
             terms,
         }
     }
@@ -262,7 +267,9 @@ impl<const N: usize> SeriesBranch<N> {
         let mut s = if v > 0.0 {
             let s_asym = (v - self.asym_offset) / self.u_sum;
             let s_lin = v / (self.is_min * self.r0);
-            s_asym.max(0.0).min(s_lin)
+            // 直列抵抗だけで決まる電流を超えないようにして、大きな電圧でも出発点を解の近くに置く
+            let s_rs = (v / (self.rs * self.is_min)).ln_1p();
+            s_asym.max(0.0).min(s_lin).min(s_rs)
         } else {
             v / self.u_min
         };
@@ -270,8 +277,8 @@ impl<const N: usize> SeriesBranch<N> {
         for _ in 0..16 {
             let sc = s.clamp(-80.0, 80.0);
             let es = sc.exp();
-            let mut f = -v;
-            let mut df = 0.0;
+            let mut f = self.rs * self.is_min * (es - 1.0) - v;
+            let mut df = self.rs * self.is_min * es;
             for t in &self.terms {
                 if (t.r - 1.0).abs() < 1e-12 {
                     f += t.u * sc;
@@ -292,7 +299,7 @@ impl<const N: usize> SeriesBranch<N> {
         let sc = s.clamp(-80.0, 80.0);
         let es = sc.exp();
         let i = self.is_min * (es - 1.0);
-        let mut denom = 0.0;
+        let mut denom = self.rs * self.is_min;
         for t in &self.terms {
             let arg = if (t.r - 1.0).abs() < 1e-12 {
                 es
@@ -315,12 +322,15 @@ struct Clipper {
 impl Clipper {
     fn new() -> Self {
         Self {
-            pos: SeriesBranch::new([
-                (BAT41_IS, BAT41_N),
-                (D1N34A_IS, D1N34A_N),
-                (BODY_IS, BODY_N),
-            ]),
-            neg: SeriesBranch::new([(BAT41_IS, BAT41_N), (BODY_IS, BODY_N)]),
+            pos: SeriesBranch::new(
+                [
+                    (BAT41_IS, BAT41_N),
+                    (D1N34A_IS, D1N34A_N),
+                    (BODY_IS, BODY_N),
+                ],
+                BAT41_RS,
+            ),
+            neg: SeriesBranch::new([(BAT41_IS, BAT41_N), (BODY_IS, BODY_N)], BAT41_RS),
         }
     }
 }
